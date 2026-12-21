@@ -296,6 +296,25 @@ fn a_task_that_would_wait_says_the_device_cannot_yet_on_the_embedded_profile() {
 }
 
 #[test]
+fn a_task_that_would_wait_says_it_cannot_here_on_a_page_without_threads() {
+    for src in [
+        "talk = channel();\ntalk.receive()",
+        "full = bounded_channel(1);\nfull.send(1);\nfull.send(2)",
+        "talk = channel();\nspawn(program() do talk.receive() done)",
+    ] {
+        let checked = check_with_prelude(PRELUDE, src).expect("checks");
+        let p = mono_with(&checked, Profile::Desktop, Tasks::InPage).expect("lowers");
+        assert_eq!(verify(&p), Ok(()), "{src}");
+        match run(&p) {
+            Err(InterpError::Trap(message)) => {
+                assert_eq!(message, "tasks can't wait for messages here", "{src}")
+            }
+            other => panic!("expected a trap, got {other:?}"),
+        }
+    }
+}
+
+#[test]
 fn a_task_that_does_not_wait_runs_on_the_embedded_profile() {
     let checked = check_with_prelude(
         PRELUDE,

@@ -73,6 +73,12 @@ docker ^Cargo\.(toml|lock)$
 docker ^(parser|checker|unify|cert|testkit|conformance|mir|wasm|llvm|native|native_driver|turtle|goat|wasmtime|interface|cli|hosts|wamr|board|abi|tasks|grammar|web|editor|prelude|examples)/
 docker ^\.github/workflows/docker-publish\.yml$
 
+# ci.yml: headers. The isolation headers every response of the editor image must carry: the nginx
+# config they are declared in, the scripts that check it, and the page that depends on them.
+headers ^web/nginx\.conf$
+headers ^\.github/scripts/headers-
+headers ^\.github/workflows/ci\.yml$
+
 # apple.yml: the SwiftUI hosts. The engine's Rust crates are covered by `rust` on Linux.
 apple ^hosts/apple/
 apple ^editor/document\.goat$
