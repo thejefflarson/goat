@@ -9,6 +9,10 @@
 # blink and fails unless the program's own lines match what the file documents:
 # atomic operations on RV32IMC, which the board provides as `__atomic_*` calls.
 #
+# With PROGRAM_WASM=tests/atomics.wasm (and no --release) it runs that module
+# under WAMR in place of blink, and fails unless it prints the numbers
+# tests/atomics.wat documents: atomic operations on a shared memory.
+#
 # Needs qemu-system-riscv32 with the esp32c3 machine (idf_tools.py install
 # qemu-riscv32 puts it under ~/.espressif/tools/qemu-riscv32).
 set -euo pipefail
@@ -33,6 +37,11 @@ timeout "${QEMU_SECONDS:-20}" "$qemu" -M esp32c3 -nographic -m 4M \
   -nic none >"$log" 2>&1 || true
 grep '^goat:\|^blinking' "$log" | head -8
 grep -q '^goat: first run Ok(0)' "$log"
+if [ -n "${PROGRAM_WASM:-}" ]; then
+  got="$(tr -d '\r' <"$log" | grep -E '^[0-9]+$' | head -12 | tr '\n' ' ')"
+  echo "atomics: $got"
+  [ "$got" = "3 3 2 1 0 5 13 4 7 7 7 9 " ]
+fi
 if [ -n "${PROGRAM_LL:-}" ]; then
   got="$(tr -d '\r' <"$log" | grep -E '^[0-9]+$' | head -9 | tr '\n' ' ')"
   echo "atomics: $got"

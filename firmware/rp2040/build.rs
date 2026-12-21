@@ -8,7 +8,13 @@ fn main() {
 
     goat_wamr_build::build(&goat_wamr_build::Target {
         compiler: "arm-none-eabi-gcc",
-        cpu_flags: &["-mcpu=cortex-m0plus", "-mthumb"],
+        // Cortex-M0+ has no atomic instructions, so WAMR counts a shared memory's
+        // users under its lock instead of calling `__atomic_fetch_add_2`.
+        cpu_flags: &[
+            "-mcpu=cortex-m0plus",
+            "-mthumb",
+            "-DWASM_UINT16_IS_ATOMIC=0",
+        ],
         wamr_target: "THUMB",
     });
 

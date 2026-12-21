@@ -30,6 +30,8 @@ expect native/src/lib.rs rust=true native=true
 expect cli/src/wit/mod.rs rust=true
 expect board/src/lib.rs rust=true firmware=true
 expect firmware/rp2040/src/main.rs firmware=true rust=false
+expect firmware/wamr-defines.txt firmware=true rust=true
+expect firmware/esp32/tests/atomics.wat firmware=true rust=true
 expect hosts/apple/GoatKit/Sources/GoatCanvas/Frame.swift rust=true native=true apple=true
 expect hosts/apple/App/GoatApp.swift apple=true rust=false native=false
 expect differential/lex_driver.ml coq=true rust=false
