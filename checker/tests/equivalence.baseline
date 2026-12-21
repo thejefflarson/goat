@@ -514,6 +514,11 @@ let _: Unit
 let _: Unit
 type Number
 
+== examples/tasks_stress.goat
+let churn: (a) -> a
+let total: (a, a) -> a
+type Unit
+
 == examples/toolbox.goat
 let math: {double: (Number) -> Number, half: (a) -> Number, clamp: (b, b, b) -> b}
 type Number

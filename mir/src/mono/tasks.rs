@@ -10,7 +10,7 @@
 
 use super::{FnCx, Mono, Subst};
 use crate::canon::ground_fields;
-use crate::mir::{Const, Env, Expr, FuncId, HeapKind, Local, MTy, WAITING_FOR_A_MESSAGE};
+use crate::mir::{Const, Env, Expr, FuncId, HeapKind, Local, MTy};
 use goat_checker::hir::{Builtin, Span};
 use goat_checker::ty::{Row, Ty};
 use goat_checker::{GoatError, Target};
@@ -186,12 +186,19 @@ impl Mono<'_> {
             unreachable!("a cell is a record");
         };
         let (queue_local, cell_local) = (cx.fresh(queue_mty), cx.fresh(cell_mty));
+        let waiting = self.src.profile.waiting_message();
         let closures = methods
             .iter()
             .map(|(label, ty)| {
                 let message = self.lower_ty(message);
                 let id = self.method_fn(ty, cell_mty, |_, cx, params, ret| {
-                    channel_method(cx, label, params, (cell_mty, message, ret), &queue)
+                    channel_method(
+                        cx,
+                        label,
+                        params,
+                        (cell_mty, message, ret),
+                        (&queue, waiting),
+                    )
                 });
                 Expr::MakeClosure(id, vec![local(cell_local)])
             })
@@ -252,7 +259,7 @@ fn channel_method(
     label: &str,
     params: &[Local],
     (cell_mty, message, ret): (MTy, MTy, MTy),
-    queue: &Queue,
+    (queue, waiting): (&Queue, &str),
 ) -> Expr {
     let cell = cx.fresh(cell_mty);
     let call = |f: FuncId, mut args: Vec<Expr>| {
@@ -267,7 +274,7 @@ fn channel_method(
             let (taken, unit) = (cx.fresh(message), cx.fresh(MTy::Unit));
             Expr::If(
                 empty(),
-                Box::new(Expr::Trap(WAITING_FOR_A_MESSAGE.to_string())),
+                Box::new(Expr::Trap(waiting.to_string())),
                 Box::new(Expr::lets(
                     vec![
                         (taken, *call(queue.first, Vec::new())),

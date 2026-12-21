@@ -4,6 +4,19 @@
 
 static char pool[64 * 1024];
 
+/* The critical section a firmware crate supplies (goat_board's lock.rs). */
+void
+goat_critical_enter(uint32_t *restore)
+{
+    *restore = 0;
+}
+
+void
+goat_critical_exit(const uint32_t *restore)
+{
+    (void)restore;
+}
+
 int
 main(void)
 {

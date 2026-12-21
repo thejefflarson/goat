@@ -179,3 +179,18 @@ joins that instance's free list, so one instance's `live` can wrap below zero; t
 `live` across the instances (`Instance::live_across`), which is exact. `goat_native::thread::spawn`
 runs a program export that calls a closure on a new thread with a sibling instance, setting that
 thread's stack limit; `spawn` in goat still runs at the call until #1316.
+
+**Amendment (2026-12-21, #1324): board locks are critical sections, and a board's task cannot wait.**
+`os_mutex_lock` and `os_mutex_unlock` in `firmware/platform/platform.c` enter and leave a critical
+section through `goat_board`'s `lock.rs` (`critical_section::acquire` and `release`; the restore
+token lives in the `korp_mutex`, so locks nest), where WAMR's lock was a no-op. The firmware
+supplies the section: esp-hal's on the ESP32 chips, and on the RP2040 `rp2040-hal`'s
+`critical-section-impl` (interrupts masked, hardware spinlock 31 held), which replaces
+`cortex-m`'s `critical-section-single-core` so that exactly one implementation links. Striping
+objects across the other spinlocks stays later work. On the embedded profile, which every board
+build uses, the stuck-program trap says "tasks can't wait for messages on this device yet" instead
+of "waiting for a message nobody can send": the wait is a limit of the device, not a program with
+no sender. It is a runtime trap raised by mono (`Profile::waiting_message`), and the checker accepts
+the program. The `firmware-qemu` CI job runs the ESP32-C3 under Espressif's QEMU on `blink`,
+`examples/tasks_stress.goat` and `firmware/esp32/tests/atomics.wasm`, each to `goat: first run
+Ok(0)`.

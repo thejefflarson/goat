@@ -77,6 +77,14 @@ impl Profile {
         }
     }
 
+    /// The message a task that would wait stops the program with.
+    pub fn waiting_message(self) -> &'static str {
+        match self {
+            Profile::Desktop => WAITING_FOR_A_MESSAGE,
+            Profile::Embedded => BOARD_CANNOT_WAIT,
+        }
+    }
+
     /// `x` as the profile's `Float` holds it: rounded to the nearest `f32` on
     /// the embedded profile. Rounding the `f64` result of one `+ - * /` gives
     /// the correctly rounded `f32` result, so the interpreter models `f32`
@@ -267,6 +275,10 @@ pub const NOT_A_WHOLE_NUMBER: &str = "this number can't be made a whole number";
 /// What a `receive` that would have to wait, and a `send` that would, stop the program with on a
 /// host that runs a task to the end when it is spawned (ADR 0048).
 pub const WAITING_FOR_A_MESSAGE: &str = "waiting for a message nobody can send";
+
+/// What the same stop says on the embedded profile, where the wait is a limit of the device (no
+/// second task can run) rather than a program nobody answers.
+pub const BOARD_CANNOT_WAIT: &str = "tasks can't wait for messages on this device yet";
 
 /// What `StrByte` and `StrChar` trap with when their position is not inside
 /// the string.

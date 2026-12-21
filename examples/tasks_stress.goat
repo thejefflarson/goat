@@ -1,0 +1,22 @@
+# Tasks and channels, churned. Each call of `churn` makes a channel, sends a list and a
+# record through it, and has a spawned task take them off and hand back a
+# number, so every reference count goes up and down hundreds of times and the
+# program must end with nothing still allocated. A task never waits here:
+# everything it receives was sent before it ran.
+churn = program(n) do
+  lists = channel();
+  records = channel();
+  lists.send([n, n + 1]);
+  lists.send([n]);
+  records.send({base: n, label: "kept"});
+  job = spawn(program() do
+    length(lists.receive()) + length(lists.receive()) + records.receive().base - n
+  done);
+  job.receive()
+done
+
+total = program(n, sum) do
+  if n == 0 then sum else total(n - 1, sum + churn(n)) done
+done
+
+print(total(300, 0))

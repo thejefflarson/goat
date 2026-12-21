@@ -34,6 +34,15 @@ native ^\.github/workflows/ci\.yml$
 firmware ^(firmware|board|wamr|abi)/
 firmware ^\.github/workflows/ci\.yml$
 
+# ci.yml: firmware-qemu. Builds the goat CLI (every crate the compiler and `goat build` reach) and the
+# ESP32 firmware, then runs the programs the job names.
+qemu ^Cargo\.(toml|lock)$
+qemu ^(parser|checker|mir|wasm|llvm|goat|wasmtime|interface|cli|wamr|board|native|native_driver|turtle|unify|cert|abi)/
+qemu ^(prelude|grammar)/
+qemu ^firmware/
+qemu ^examples/(blink|tasks_stress)\.goat$
+qemu ^\.github/workflows/ci\.yml$
+
 # coq.yml: the proofs, the grammar, and the parser examples and testkit corpus binary (and their
 # path dependencies) and corpus the lexer and parser differential tests run.
 coq ^proofs/

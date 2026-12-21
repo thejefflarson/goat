@@ -372,6 +372,7 @@ version = "0.1.0"
 name = "goat_board"
 version = "0.1.0"
 dependencies = [
+ "critical-section",
  "goat_abi",
 ]
 
