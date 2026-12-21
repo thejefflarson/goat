@@ -153,3 +153,60 @@ pub fn foreign_fn(name: &str, params: Vec<MTy>, ret: MTy) -> ForeignFn {
         ret,
     }
 }
+
+/// `StrJoin` and `StrSlice` over literals: "héllo" joined to " wörld" (13
+/// bytes), the "é" cut out of the join (2), and that joined to the empty
+/// string (2, the same object, retained). It gives 13 + 2 + 2 = 17 and
+/// allocates twice.
+pub fn text_building() -> Program {
+    let drops = [7, 5, 2, 6, 1, 0];
+    let tail = drops
+        .into_iter()
+        .zip(10..)
+        .fold(local(8), |rest, (x, at)| let_(at, drop_(x), rest));
+    let body = let_(
+        0,
+        Expr::StrLit(DataId(0)),
+        let_(
+            1,
+            Expr::StrLit(DataId(1)),
+            let_(
+                2,
+                Expr::StrJoin(Local(0), Local(1)),
+                let_(
+                    3,
+                    int(1),
+                    let_(
+                        4,
+                        int(2),
+                        let_(
+                            5,
+                            Expr::StrSlice(Local(2), Local(3), Local(4)),
+                            let_(
+                                6,
+                                Expr::StrLit(DataId(2)),
+                                let_(
+                                    7,
+                                    Expr::StrJoin(Local(5), Local(6)),
+                                    let_(
+                                        8,
+                                        add(
+                                            Expr::StrLen(Local(2)),
+                                            add(Expr::StrLen(Local(7)), Expr::StrLen(Local(5))),
+                                        ),
+                                        tail,
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    );
+    let mut p = program(vec![func(MTy::Int, body)]);
+    p.data = ["h\u{e9}llo", " w\u{f6}rld", ""]
+        .map(|s| s.as_bytes().to_vec())
+        .to_vec();
+    p
+}

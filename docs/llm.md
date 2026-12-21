@@ -696,6 +696,35 @@ clusters (what a reader sees as one character) are not supported. `char_count`
 does not allocate; `char_at` allocates the new string, which the program frees
 when it is no longer used. See `examples/letters.goat`.
 
+### Building a string: `join_text` and `byte_slice`
+
+```goat
+greeting = join_text("hello, ", "goat");
+print(greeting);                       # hello, goat
+print(byte_slice(greeting, 7, 4));     # goat
+print(byte_slice(greeting, -4, 4))     # goat: a negative start counts from the end
+```
+
+`join_text(a, b)` is a new string holding `a`'s bytes and then `b`'s. If either
+one is empty it gives back the other without copying. `byte_slice(s, start,
+count)` is `count` bytes of `s` from byte position `start`. It counts from 0
+like `byte_at`, and a negative `start` counts from the end (-1 is the last
+byte). `count` is never negative. Both results are new strings the program frees
+when it is done with them.
+
+`byte_slice` stops the program, with a trap pointing at the call, if `count` is
+below 0, if `start` is before the first byte, if the slice goes past the end, or
+if either end falls inside a multi-byte character (cutting `"é"` after its first
+byte). Slicing valid text always gives valid text.
+
+Each call copies its whole result, so building a long string by adding to the
+end in a loop takes time that grows with the square of the number of additions.
+That is fine for a line or a label and slow for a large document.
+
+`+` does not join strings: write `join_text(a, b)`. There is no built-in way to
+turn a number into text; `examples/building_text.goat` writes a whole number out
+digit by digit with `byte_slice("0123456789", d, 1)`.
+
 ### Comments
 
 ```goat
@@ -733,10 +762,8 @@ type, instead.
 
 Do not generate these; each one fails on the current build.
 
-- **Building strings.** A string literal can be printed, compared with `==`,
-  and read with `byte_length`, `byte_at`, `char_count` and `char_at`.
-  `char_at` is the only way to make a new string at run time; `+` and `join`
-  do not work on strings.
+- **`+` on strings.** `+` adds numbers. To join two strings write
+  `join_text(a, b)`.
 
 ```goat error
 greeting = "hello, " + "goat"

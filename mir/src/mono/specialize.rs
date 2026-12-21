@@ -130,9 +130,10 @@ impl Mono<'_> {
     }
 
     /// The call to `symbol` over `args`: the import, or the MIR node of the
-    /// compiler's own `text` function. A negative position of `byte_at` or
-    /// `char_at` counts from the end, so it gains the string's length before the
-    /// node reads it; one still outside the string traps there.
+    /// compiler's own `text` function. A negative position of `byte_at`,
+    /// `char_at` or `byte_slice` counts from the end, so it gains the string's
+    /// length before the node reads it; one still outside the string traps
+    /// there.
     fn foreign_op(
         &mut self,
         cx: &mut FnCx,
@@ -148,6 +149,12 @@ impl Mono<'_> {
             (Some(Intrinsic::CharCount), &[s]) => Expr::StrChars(s),
             (Some(Intrinsic::CharAt), &[s, i]) => {
                 counting_from_the_end(cx, i, Expr::StrChars(s), |at| Expr::StrChar(s, at))
+            }
+            (Some(Intrinsic::JoinText), &[a, b]) => Expr::StrJoin(a, b),
+            (Some(Intrinsic::ByteSlice), &[s, start, count]) => {
+                counting_from_the_end(cx, start, Expr::StrLen(s), |at| {
+                    Expr::StrSlice(s, at, count)
+                })
             }
             _ => {
                 let import = self.imports.register(self.src.foreign[&symbol].clone());
@@ -303,7 +310,7 @@ impl Mono<'_> {
         let mut call = self.foreign_op(cx, symbol, &foreign, &locals);
         if matches!(
             foreign.intrinsic(),
-            Some(Intrinsic::ByteAt | Intrinsic::CharAt)
+            Some(Intrinsic::ByteAt | Intrinsic::CharAt | Intrinsic::ByteSlice)
         ) && !span.in_prelude()
         {
             call = super::expr::at_site(cx, span, call);

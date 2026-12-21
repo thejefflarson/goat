@@ -53,6 +53,8 @@ pub const INTRINSICS: &[(&str, &str, &[&str], &str)] = &[
     ("text", "byte_at", &["String", "Int"], "Int"),
     ("text", "char_count", &["String"], "Int"),
     ("text", "char_at", &["String", "Int"], "String"),
+    ("text", "join_text", &["String", "String"], "String"),
+    ("text", "byte_slice", &["String", "Int", "Int"], "String"),
 ];
 
 /// Whether `module` is one the compiler owns, so a declaration in it must be

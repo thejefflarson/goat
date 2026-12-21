@@ -275,6 +275,8 @@ enum Expr {
     HandleEq(a, b),                            // same host handle; borrows both
     StrLen(s), StrByte(s, i),                  // UTF-8 byte count; byte at 0-based Int i, traps outside
     StrChars(s), StrChar(s, i),                // code-point count; new rc=1 string of the code point at 0-based i, traps outside
+    StrJoin(a, b),                             // new rc=1 string of a's bytes then b's (an empty side: the other, retained); borrows both
+    StrSlice(s, start, count),                 // new rc=1 string of count bytes from 0-based start; traps on a bad range or a split code point
     Write(Number(e) | Str(x) | Lit(data) | End), // host output line; Unit
     CallForeign(import, locals),               // host function; effectful; borrows pointers
     Dup(Local), Drop(Local),                   // Phase 6, inserted by the RC pass

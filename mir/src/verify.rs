@@ -708,6 +708,27 @@ impl<'a> Checker<'a> {
                     MTy::Int
                 })
             }
+            Expr::StrJoin(a, b) => {
+                let (a, b) = (self.borrow_str(*a), self.borrow_str(*b));
+                if a.is_none() || b.is_none() {
+                    return Ty::Bad;
+                }
+                Ty::Val(MTy::Ptr(HeapKind::Str))
+            }
+            Expr::StrSlice(s, start, count) => {
+                let s = self.borrow_str(*s);
+                let mut ok = s.is_some();
+                for x in [start, count] {
+                    match self.borrow(*x) {
+                        Some(found) => self.expect(Ty::Val(found), MTy::Int),
+                        None => ok = false,
+                    }
+                }
+                if !ok {
+                    return Ty::Bad;
+                }
+                Ty::Val(MTy::Ptr(HeapKind::Str))
+            }
             Expr::Write(write) => {
                 match write {
                     Write::Number(value) => match self.expr(value, false) {

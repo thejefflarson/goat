@@ -191,6 +191,8 @@ impl ForeignFn {
             ("text", "byte_at") => Some(Intrinsic::ByteAt),
             ("text", "char_count") => Some(Intrinsic::CharCount),
             ("text", "char_at") => Some(Intrinsic::CharAt),
+            ("text", "join_text") => Some(Intrinsic::JoinText),
+            ("text", "byte_slice") => Some(Intrinsic::ByteSlice),
             _ => None,
         }
     }
@@ -204,6 +206,8 @@ pub enum Intrinsic {
     ByteAt,
     CharCount,
     CharAt,
+    JoinText,
+    ByteSlice,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -263,6 +267,12 @@ pub const NOT_A_WHOLE_NUMBER: &str = "this number can't be made a whole number";
 /// What `StrByte` and `StrChar` trap with when their position is not inside
 /// the string.
 pub const BYTE_OUT_OF_RANGE: &str = "this position is outside the string";
+
+/// What `StrSlice` traps with, checked in this order.
+pub const SLICE_NEGATIVE_COUNT: &str = "a slice can't take fewer than 0 bytes";
+pub const SLICE_BEFORE_START: &str = "this slice starts before the text";
+pub const SLICE_PAST_END: &str = "this slice goes past the end of the text";
+pub const SLICE_CUTS_CHARACTER: &str = "this slice cuts a character in half";
 
 /// Integer arithmetic traps on overflow rather than wrapping. `Div` rounds
 /// toward zero; `FloorDiv` and `Mod` round toward negative infinity, so
@@ -443,6 +453,19 @@ pub enum Expr {
     /// A code point is a lead byte and the continuation bytes after it, so the
     /// copy never leaves the string even when it is not valid UTF-8.
     StrChar(Local, Local),
+    /// A new string (`rc = 1`) of the first operand's bytes followed by the
+    /// second's; borrows both. An empty operand gives the other, retained,
+    /// without allocating. A result past the allocator's largest request traps
+    /// with `HEAP_BUDGET_EXHAUSTED`.
+    StrJoin(Local, Local),
+    /// A new string (`rc = 1`) of `count` bytes of the string from the 0-based
+    /// `start`; borrows the string and both `Int`s. Mono has already added the
+    /// length to a negative `start`, so one still negative traps. Traps, in
+    /// this order, on a negative `count` (`SLICE_NEGATIVE_COUNT`), a `start`
+    /// below 0 (`SLICE_BEFORE_START`), `start + count` past `StrLen`, however
+    /// large (`SLICE_PAST_END`), and a cut that splits a code point
+    /// (`SLICE_CUTS_CHARACTER`).
+    StrSlice(Local, Local, Local),
     /// The address of the heap object a pointer refers to, as an `Int` that
     /// identifies it for as long as it lives; borrows the pointer.
     Addr(Local),
@@ -500,6 +523,8 @@ impl Expr {
             | Expr::StrByte(..)
             | Expr::StrChars(_)
             | Expr::StrChar(..)
+            | Expr::StrJoin(..)
+            | Expr::StrSlice(..)
             | Expr::Addr(_)
             | Expr::Shared(_)
             | Expr::Retain(..)
@@ -569,6 +594,8 @@ impl Expr {
             | Expr::StrByte(..)
             | Expr::StrChars(_)
             | Expr::StrChar(..)
+            | Expr::StrJoin(..)
+            | Expr::StrSlice(..)
             | Expr::Addr(_)
             | Expr::Shared(_)
             | Expr::Retain(..)

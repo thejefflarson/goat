@@ -378,3 +378,248 @@ fn the_character_nodes_want_a_string_and_an_int_position() {
             .contains(&ErrorKind::NotAString(MTy::Ptr(HeapKind::Record(RECORD))))
     );
 }
+
+/// `StrSlice` of `text` at `start` for `count`, whether the result holds the
+/// bytes of `expected`; every string dropped.
+fn slice_is(text: &str, start: i64, count: i64, expected: &str) -> Program {
+    let body = let_(
+        0,
+        Expr::StrLit(DataId(0)),
+        let_(
+            1,
+            int(start),
+            let_(
+                2,
+                int(count),
+                let_(
+                    3,
+                    Expr::StrSlice(Local(0), Local(1), Local(2)),
+                    let_(
+                        4,
+                        Expr::StrLit(DataId(1)),
+                        let_(
+                            5,
+                            Expr::StrEq(Local(3), Local(4)),
+                            let_(
+                                6,
+                                Expr::Drop(Local(4)),
+                                let_(
+                                    7,
+                                    Expr::Drop(Local(3)),
+                                    let_(8, Expr::Drop(Local(0)), local(5)),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    );
+    string_program(&[text, expected], body, MTy::Bool)
+}
+
+#[test]
+fn str_slice_copies_the_range_into_a_counted_string() {
+    for (start, count, expected) in [
+        (0, 0, ""),
+        (0, 1, "a"),
+        (1, 2, "é"),
+        (1, 5, "é日"),
+        (3, 3, "日"),
+        (6, 4, "🐐"),
+        (10, 1, "b"),
+        (11, 0, ""),
+        (0, 11, "aé日🐐b"),
+    ] {
+        let out = run_verified(&slice_is("aé日🐐b", start, count, expected));
+        assert_eq!(out.value, Value::Bool(true), "{start} {count}");
+        assert_eq!(out.live_allocations, 0, "{start} {count}");
+    }
+}
+
+#[test]
+fn str_slice_of_the_empty_string_is_the_empty_string() {
+    let out = run_verified(&slice_is("", 0, 0, ""));
+    assert_eq!(out.value, Value::Bool(true));
+    assert_eq!(out.live_allocations, 0);
+}
+
+#[test]
+fn str_slice_traps_on_each_bad_range() {
+    let text = "aé日🐐b";
+    for (start, count, message) in [
+        (0, -1, SLICE_NEGATIVE_COUNT),
+        (0, i64::MIN, SLICE_NEGATIVE_COUNT),
+        (-1, -1, SLICE_NEGATIVE_COUNT),
+        (-1, 1, SLICE_BEFORE_START),
+        (i64::MIN, 0, SLICE_BEFORE_START),
+        (12, 0, SLICE_PAST_END),
+        (i64::MAX, 0, SLICE_PAST_END),
+        (0, 12, SLICE_PAST_END),
+        (5, 7, SLICE_PAST_END),
+        (1, i64::MAX, SLICE_PAST_END),
+        (i64::MAX, i64::MAX, SLICE_PAST_END),
+        (2, 1, SLICE_CUTS_CHARACTER),
+        (0, 2, SLICE_CUTS_CHARACTER),
+        (4, 0, SLICE_CUTS_CHARACTER),
+        (7, 2, SLICE_CUTS_CHARACTER),
+        (1, 3, SLICE_CUTS_CHARACTER),
+    ] {
+        let p = slice_is(text, start, count, "");
+        assert_eq!(verify(&p), Ok(()));
+        assert_eq!(
+            run(&p),
+            Err(InterpError::Trap(message.into())),
+            "start {start}, count {count}"
+        );
+    }
+    assert_eq!(
+        run(&slice_is("", 0, 1, "")),
+        Err(InterpError::Trap(SLICE_PAST_END.into()))
+    );
+}
+
+/// `StrJoin` of the data strings `left` and `right`, giving the result's byte
+/// length; all dropped.
+fn join_length(left: &str, right: &str) -> Program {
+    let body = let_(
+        0,
+        Expr::StrLit(DataId(0)),
+        let_(
+            1,
+            Expr::StrLit(DataId(1)),
+            let_(
+                2,
+                Expr::StrJoin(Local(0), Local(1)),
+                let_(
+                    3,
+                    Expr::StrLen(Local(2)),
+                    let_(
+                        4,
+                        Expr::Drop(Local(2)),
+                        let_(
+                            5,
+                            Expr::Drop(Local(1)),
+                            let_(6, Expr::Drop(Local(0)), local(3)),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    );
+    string_program(&[left, right], body, MTy::Int)
+}
+
+#[test]
+fn str_join_appends_the_second_string_to_the_first() {
+    for (left, right, bytes) in [("ab", "é", 4), ("", "ab", 2), ("ab", "", 2), ("", "", 0)] {
+        let out = run_verified(&join_length(left, right));
+        assert_eq!(out.value, Value::Int(bytes), "{left:?} {right:?}");
+        assert_eq!(out.live_allocations, 0, "{left:?} {right:?}");
+    }
+}
+
+#[test]
+fn str_join_gives_the_other_string_back_when_one_is_empty() {
+    for (left, right, kept) in [("", "ab", 1), ("ab", "", 0)] {
+        let body = let_(
+            0,
+            Expr::StrLit(DataId(0)),
+            let_(
+                1,
+                Expr::StrLit(DataId(1)),
+                let_(
+                    2,
+                    Expr::StrJoin(Local(0), Local(1)),
+                    let_(
+                        3,
+                        Expr::Addr(Local(2)),
+                        let_(
+                            4,
+                            Expr::Addr(Local(kept)),
+                            let_(
+                                5,
+                                Expr::Cmp(CmpOp::Eq, Box::new(local(3)), Box::new(local(4))),
+                                let_(
+                                    6,
+                                    Expr::Drop(Local(2)),
+                                    let_(
+                                        7,
+                                        Expr::Drop(Local(1)),
+                                        let_(8, Expr::Drop(Local(0)), local(5)),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        );
+        let out = run_verified(&string_program(&[left, right], body, MTy::Bool));
+        assert_eq!(out.value, Value::Bool(true), "{left:?} {right:?}");
+        assert_eq!(out.allocations, 0, "{left:?} {right:?}");
+    }
+}
+
+#[test]
+fn the_building_nodes_want_strings_and_int_bounds() {
+    let record = ErrorKind::NotAString(MTy::Ptr(HeapKind::Record(RECORD)));
+    let join = let_(
+        0,
+        alloc_record(1),
+        let_(
+            1,
+            Expr::StrLit(DataId(0)),
+            let_(
+                2,
+                Expr::StrJoin(Local(1), Local(0)),
+                let_(
+                    3,
+                    Expr::Drop(Local(2)),
+                    let_(
+                        4,
+                        Expr::Drop(Local(0)),
+                        let_(5, Expr::Drop(Local(1)), int(0)),
+                    ),
+                ),
+            ),
+        ),
+    );
+    assert!(kinds(&string_program(&["a"], join, MTy::Int)).contains(&record));
+    let float_bound = let_(
+        0,
+        Expr::StrLit(DataId(0)),
+        let_(
+            1,
+            int(0),
+            let_(
+                2,
+                float(1.0),
+                let_(
+                    3,
+                    Expr::StrSlice(Local(0), Local(1), Local(2)),
+                    let_(
+                        4,
+                        Expr::Drop(Local(3)),
+                        let_(5, Expr::Drop(Local(0)), int(0)),
+                    ),
+                ),
+            ),
+        ),
+    );
+    assert_eq!(
+        kinds(&string_program(&["a"], float_bound, MTy::Int)),
+        [ErrorKind::TypeMismatch {
+            expected: MTy::Int,
+            found: MTy::Float
+        }]
+    );
+}
+
+#[test]
+fn text_building_joins_slices_and_retains() {
+    let out = run_verified(&text_building());
+    assert_eq!(out.value, Value::Int(17));
+    assert_eq!(out.allocations, 2);
+    assert_eq!(out.live_allocations, 0);
+}

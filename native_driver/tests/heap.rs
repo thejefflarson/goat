@@ -528,6 +528,15 @@ fn string_nodes_agree_with_the_interpreter() {
 }
 
 #[test]
+fn text_building_agrees_with_the_interpreter() {
+    need_clang!();
+    let run = agree(&text_building(), 0);
+    assert_eq!(run.printed, ["17"]);
+    assert_eq!(run.allocations, 2);
+    agree(&embedded(text_building()), 0);
+}
+
+#[test]
 fn a_large_string_is_served_by_a_large_size_class_and_recycled() {
     need_clang!();
     let body = let_(

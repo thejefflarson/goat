@@ -4,6 +4,7 @@ use super::arith::{compare, convert, float_op, int_op};
 use super::{InterpError, Piece, Value};
 use crate::host::{Host, HostValue};
 use crate::mir::*;
+use goat_abi::layout::{MAX_REQUEST, STR_BYTES};
 
 const IMMORTAL: u32 = u32::MAX;
 /// Most heap objects one run may allocate. Slots are never reused, so this
@@ -27,6 +28,25 @@ fn code_point(bytes: &[u8], at: usize) -> Option<&[u8]> {
     let tail = &bytes[start + 1..];
     let width = 1 + tail.iter().take_while(|&&b| is_continuation(b)).count();
     Some(&bytes[start..start + width])
+}
+
+/// The `count` bytes of `bytes` from the 0-based `start`, or the trap that
+/// refuses them. The checks run in the order `StrSlice` documents.
+fn slice_of(bytes: &[u8], start: i64, count: i64) -> Result<&[u8], &'static str> {
+    if count < 0 {
+        return Err(SLICE_NEGATIVE_COUNT);
+    }
+    let start = usize::try_from(start).map_err(|_| SLICE_BEFORE_START)?;
+    let end = usize::try_from(count)
+        .ok()
+        .and_then(|count| start.checked_add(count))
+        .filter(|&end| end <= bytes.len())
+        .ok_or(SLICE_PAST_END)?;
+    let cuts = |at: usize| bytes.get(at).is_some_and(|&b| is_continuation(b));
+    if cuts(start) || cuts(end) {
+        return Err(SLICE_CUTS_CHARACTER);
+    }
+    Ok(&bytes[start..end])
 }
 
 pub(super) enum Body {
@@ -248,6 +268,33 @@ impl<'p> Interp<'p> {
                     .ok_or_else(|| InterpError::Trap(BYTE_OUT_OF_RANGE.to_string()))?
                     .to_vec();
                 self.alloc(Body::Text(one), 1)
+            }
+            Expr::StrJoin(a, b) => {
+                let (a, b) = (frame.get(*a)?, frame.get(*b)?);
+                let (head, tail) = (self.string_bytes(a)?, self.string_bytes(b)?);
+                if head.is_empty() {
+                    return self.retain(b);
+                }
+                if tail.is_empty() {
+                    return self.retain(a);
+                }
+                if head.len() + tail.len() + STR_BYTES as usize > MAX_REQUEST as usize {
+                    return Err(InterpError::OutOfMemory);
+                }
+                let joined = [head, tail].concat();
+                self.alloc(Body::Text(joined), 1)
+            }
+            Expr::StrSlice(s, start, count) => {
+                let (Value::Int(start), Value::Int(count)) =
+                    (frame.get(*start)?, frame.get(*count)?)
+                else {
+                    return Err(InterpError::Malformed("slice bounds are not Ints"));
+                };
+                let bytes = self.string_bytes(frame.get(*s)?)?;
+                let slice = slice_of(bytes, start, count)
+                    .map_err(|message| InterpError::Trap(message.to_string()))?;
+                let slice = slice.to_vec();
+                self.alloc(Body::Text(slice), 1)
             }
             Expr::Write(Write::Number(value)) => match self.value(value, frame, depth)? {
                 Value::Float(x) => Ok(self.write(Piece::Number(x))),
@@ -907,6 +954,8 @@ impl<'p> Interp<'p> {
             | Expr::StrByte(..)
             | Expr::StrChars(_)
             | Expr::StrChar(..)
+            | Expr::StrJoin(..)
+            | Expr::StrSlice(..)
             | Expr::Write(_) => {
                 return self.text_op(e, frame, depth).map(Flow::Val);
             }

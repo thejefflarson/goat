@@ -194,6 +194,16 @@ char_count = foreign "text" "char_count" (String) -> Int
 # outside the string stops the program.
 char_at = foreign "text" "char_at" (String, Int) -> String
 
+# A new string: the bytes of `a` followed by the bytes of `b`. Its cost is the
+# length of the result, so adding to the end of a string in a loop takes time
+# that grows with the square of the number of additions.
+join_text = foreign "text" "join_text" (String, String) -> String
+
+# `count` bytes of a string from a position, counting from 0 like `item`; a
+# negative `start` counts from the end. The slice has to lie inside the string
+# and may not cut a character in half, or the program stops.
+byte_slice = foreign "text" "byte_slice" (String, Int, Int) -> String
+
 # The nearest whole number below: `floor(-2.5)` is `-3`.
 floor = program(x) do
   whole = truncate(x)
