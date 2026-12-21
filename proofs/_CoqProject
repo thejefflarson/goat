@@ -61,6 +61,7 @@ Examples/TagMatch.v
 Examples/Loops.v
 Examples/HostCalls.v
 Examples/Strings.v
+Examples/Concurrency.v
 Examples/Foreign.v
 Examples/Block.v
 Examples/Groups.v

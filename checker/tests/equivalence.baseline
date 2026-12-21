@@ -227,6 +227,25 @@ error user:693..696 Other: unknown name `Dot`
 error user:1011..1016 Other: unknown tag `Frame`
 error user:1120..1123 Other: unknown name `Box`
 
+== examples/channels.goat
+let square: (a) -> a
+let three: {receive: () -> Number, try_receive: () -> Lookup(Number)}
+let four: {receive: () -> Number, try_receive: () -> Lookup(Number)}
+let _: Unit
+let talk: {receive: () -> String, send: (String) -> Unit, try_receive: () -> Lookup(String)}
+let _: Unit
+let _: Unit
+let _: Unit
+let _: Unit
+let _: Unit
+let greet: ({send: …}) -> a
+let _: {receive: () -> Unit, try_receive: () -> Lookup(Unit)}
+let _: Unit
+let small: {receive: () -> Number, send: (Number) -> Unit, try_receive: () -> Lookup(Number)}
+let _: Unit
+let _: Unit
+type Unit
+
 == examples/circle.goat
 let sides: a
 let radius: a

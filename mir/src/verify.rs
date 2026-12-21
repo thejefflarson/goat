@@ -623,6 +623,25 @@ impl<'a> Checker<'a> {
                 }
                 Ty::Val(MTy::Ptr(HeapKind::Record(*layout)))
             }
+            Expr::SetField(x, i, value) => {
+                let value = self.expr(value, false);
+                match self.borrow_ptr(*x) {
+                    Some(HeapKind::Record(l)) => {
+                        match self.record_fields(l).map(|fields| fields.get(*i)) {
+                            Some(Some(&field)) => self.expect(value, field),
+                            Some(None) => {
+                                self.err(ErrorKind::BadFieldIndex(*i));
+                            }
+                            None => {}
+                        }
+                    }
+                    Some(other) => {
+                        self.err(ErrorKind::NotARecord(MTy::Ptr(other)));
+                    }
+                    None => {}
+                }
+                Ty::Val(MTy::Unit)
+            }
             Expr::Free(x) => {
                 self.take_token(*x);
                 Ty::Val(MTy::Unit)

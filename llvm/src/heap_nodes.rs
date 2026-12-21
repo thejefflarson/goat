@@ -114,19 +114,34 @@ impl<'a> FuncLower<'_, 'a> {
         tys: &[MTy],
         values: &[Val],
     ) -> Result<(), EmitError> {
-        for (i, (slot_ty, value)) in tys.iter().zip(values).enumerate() {
-            let Val::Op(_, operand) = value else { continue };
-            let at = self.slot_address(object, ty, base, tys, i);
-            let (stored_ty, stored) = match slot_ty {
-                MTy::Ptr(_) => ("i64", self.emit(format!("ptrtoint ptr {operand} to i64"))),
-                MTy::Bool => ("i32", self.emit(format!("zext i1 {operand} to i32"))),
-                _ => (
-                    self.module.llty(*slot_ty)?.expect("a value has a type"),
-                    operand.clone(),
-                ),
-            };
-            self.line(format!("store {stored_ty} {stored}, ptr {at}"));
+        for (i, value) in values.iter().enumerate() {
+            self.store_slot(object, ty, base, tys, i, value)?;
         }
+        Ok(())
+    }
+
+    fn store_slot(
+        &mut self,
+        object: &str,
+        ty: &str,
+        base: usize,
+        tys: &[MTy],
+        i: usize,
+        value: &Val,
+    ) -> Result<(), EmitError> {
+        let Val::Op(_, operand) = value else {
+            return Ok(());
+        };
+        let at = self.slot_address(object, ty, base, tys, i);
+        let (stored_ty, stored) = match tys[i] {
+            MTy::Ptr(_) => ("i64", self.emit(format!("ptrtoint ptr {operand} to i64"))),
+            MTy::Bool => ("i32", self.emit(format!("zext i1 {operand} to i32"))),
+            slot_ty => (
+                self.module.llty(slot_ty)?.expect("a value has a type"),
+                operand.clone(),
+            ),
+        };
+        self.line(format!("store {stored_ty} {stored}, ptr {at}"));
         Ok(())
     }
 
@@ -227,6 +242,7 @@ impl<'a> FuncLower<'_, 'a> {
             Expr::ReuseRecord(x, l, fields) => self.reuse_record(*x, *l, fields),
             Expr::Hollow(x) => self.hollow(*x),
             Expr::RefillRecord(x, l, fields) => self.refill_record(*x, *l, fields),
+            Expr::SetField(x, i, value) => self.set_field(*x, *i, value),
             Expr::Field(x, i) => {
                 let (object, kind) = self.pointer(*x)?;
                 let HeapKind::Record(l) = kind else {
@@ -547,6 +563,33 @@ impl<'a> FuncLower<'_, 'a> {
             "phi ptr [ {cell}, %{from_empty} ], [ null, %{from_shared} ]"
         ));
         Ok(Some(Val::Op(MTy::Ptr(kind), token)))
+    }
+
+    /// Overwrites a field of the record `x` holds and releases the value it
+    /// held. The new value is evaluated before the old one is read.
+    fn set_field(&mut self, x: Local, i: usize, value: &Expr) -> Result<Lowered, EmitError> {
+        let Some(new) = self.expr(value)? else {
+            return Ok(None);
+        };
+        let (object, kind) = self.pointer(x)?;
+        let HeapKind::Record(l) = kind else {
+            return Err(EmitError::Malformed("set of a non-record"));
+        };
+        let (ty, tys) = self.module.record_layout(l)?;
+        let slot = *tys.get(i).ok_or(EmitError::Malformed("field index"))?;
+        expect(&new, slot)?;
+        let old = match slot {
+            MTy::Ptr(held) => {
+                let old = self.load_slot(&object, &ty, RECORD_BASE, tys, i, false)?;
+                Some((old.operand()?.to_string(), held))
+            }
+            _ => None,
+        };
+        self.store_slot(&object, &ty, RECORD_BASE, tys, i, &new)?;
+        if let Some((old, held)) = old {
+            self.release(&old, held)?;
+        }
+        Ok(Some(Val::Unit))
     }
 
     /// Fills the token's cell with the new record, or allocates when the

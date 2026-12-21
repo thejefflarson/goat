@@ -1,0 +1,27 @@
+# `spawn` runs a program as a task and gives back a handle; `job.receive()` is
+# its result. A channel carries messages between tasks: `talk.send(x)` puts one
+# on, `talk.receive()` takes the oldest off, and `talk.try_receive()` looks
+# without waiting. A channel is one value, so every message on it has one type.
+square = program(n) do n * n done
+
+three = spawn(program() do square(3) done);
+four = spawn(program() do square(4) done);
+print(three.receive() + four.receive());
+
+talk = channel();
+talk.send("hello");
+talk.send("goat");
+print(talk.receive());
+print(talk.receive());
+print(talk.try_receive());
+
+# A task can send on a channel it is handed.
+greet = program(inbox) do inbox.send("from a task") done;
+spawn(program() do greet(talk) done);
+print(talk.receive());
+
+# A bounded channel holds at most n messages.
+small = bounded_channel(2);
+small.send(1);
+small.send(2);
+print(small.receive() + small.receive())

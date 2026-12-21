@@ -889,6 +889,27 @@ impl<'p> Interp<'p> {
                     _ => self.alloc(Body::Record(fields), 1)?,
                 }
             }
+            Expr::SetField(x, i, value) => {
+                let value = self.value(value, frame, depth)?;
+                let Value::Ptr(addr) = frame.get(*x)? else {
+                    return Err(InterpError::Malformed("set of a non-pointer"));
+                };
+                let Some(Some(Obj {
+                    body: Body::Record(fields),
+                    ..
+                })) = self.slots.get_mut(addr)
+                else {
+                    return Err(InterpError::Malformed("set of a non-record"));
+                };
+                let old = std::mem::replace(
+                    fields
+                        .get_mut(*i)
+                        .ok_or(InterpError::Malformed("set of a missing field"))?,
+                    value,
+                );
+                self.release(old)?;
+                Value::Unit
+            }
             Expr::Free(x) => {
                 if let Value::Ptr(addr) = frame.get(*x)? {
                     self.slots[addr] = None;

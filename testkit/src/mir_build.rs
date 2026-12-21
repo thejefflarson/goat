@@ -210,3 +210,39 @@ pub fn text_building() -> Program {
         .to_vec();
     p
 }
+
+/// The layout of `field_replacement`'s cell: a record of one field that holds a record.
+pub const CELL: LayoutId = LayoutId(2);
+
+/// `SetField` over a pointer field: a cell holds `{1}`, a second reference to that record is
+/// taken, the cell's field is replaced by `{2}`, and both records are read. The replaced record
+/// lives on in the second reference, so it gives `1 * 10 + 2` and allocates three objects.
+pub fn field_replacement() -> Program {
+    let body = let_(
+        0,
+        Expr::AllocRecord(CELL, vec![alloc_record(1)]),
+        let_(
+            1,
+            Expr::Field(Local(0), 0),
+            let_(
+                2,
+                Expr::SetField(Local(0), 0, Box::new(alloc_record(2))),
+                let_(
+                    3,
+                    Expr::Field(Local(0), 0),
+                    let_(
+                        4,
+                        add(
+                            mul(Expr::Field(Local(1), 0), int(10)),
+                            Expr::Field(Local(3), 0),
+                        ),
+                        let_(5, drop_(3), let_(6, drop_(1), let_(7, drop_(0), local(4)))),
+                    ),
+                ),
+            ),
+        ),
+    );
+    let mut p = program(vec![func(MTy::Int, body)]);
+    p.layouts.push(Layout::Record(vec![record_ty()]));
+    p
+}

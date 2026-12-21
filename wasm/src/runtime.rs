@@ -185,7 +185,9 @@ pub(crate) struct Uses {
 impl Uses {
     pub(crate) fn scan(&mut self, program: &Program, root: &Expr) {
         root.for_each_node(&mut |e| match e {
-            Expr::Drop(_) | Expr::ReuseRecord(..) | Expr::Hollow(_) => self.drops = true,
+            Expr::Drop(_) | Expr::ReuseRecord(..) | Expr::Hollow(_) | Expr::SetField(..) => {
+                self.drops = true;
+            }
             Expr::Write(_) => self.writes = true,
             Expr::Frame(_) => {
                 self.frames = true;

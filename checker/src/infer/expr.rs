@@ -140,6 +140,9 @@ impl Inferer {
             ExprKind::Builtin(Builtin::WriteNumber) => Ty::func(vec![Ty::Float], Ty::Unit),
             ExprKind::Builtin(Builtin::WriteWhole) => Ty::func(vec![Ty::Int], Ty::Unit),
             ExprKind::Builtin(Builtin::EndLine) => Ty::func(Vec::new(), Ty::Unit),
+            ExprKind::Builtin(
+                task @ (Builtin::Channel | Builtin::BoundedChannel | Builtin::Spawn),
+            ) => self.task_builtin_ty(expr, *task),
             ExprKind::Builtin(Builtin::Trap) => {
                 self.solver.diag.errors.push(GoatError::new(
                     expr.span,

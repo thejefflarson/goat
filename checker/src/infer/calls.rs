@@ -3,7 +3,7 @@ use super::diagnose::count;
 use super::numbers::{is_certainly_number, may_be_number, require_number};
 use super::{FLOAT_FOR_INT, Flow, Inferer, ProgramFacts};
 use crate::error::{ErrorKind, GoatError};
-use crate::hir::{Expr, ExprId, ExprKind, Span};
+use crate::hir::{Builtin, Expr, ExprId, ExprKind, Span};
 use crate::lower::Take;
 use crate::ty::{METHOD, PLAIN, Row, Ty};
 use std::sync::Arc;
@@ -32,6 +32,16 @@ impl Inferer {
         self.solver.u.cursor = Some(span);
         let ret = self.solver.u.fresh();
         if self.methods.reported_takes.contains(&callee.id) {
+            return ret;
+        }
+        if matches!(callee.kind, ExprKind::Builtin(Builtin::Spawn))
+            && let [arg] = args
+            && let Some(message) = self.spawn_message(arg, &arg_tys[0])
+        {
+            self.solver
+                .diag
+                .errors
+                .push(GoatError::new(arg.span, message));
             return ret;
         }
         if self.solver.diag.errors.len() > before_callee
@@ -186,6 +196,9 @@ impl Inferer {
                     count(passed, "argument"),
                 )
             });
+        }
+        if let Some(message) = self.mixed_messages(dot, head, receiver, before) {
+            return Some(message);
         }
         self.solver.diag.errors[before..]
             .iter()

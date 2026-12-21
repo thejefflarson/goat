@@ -4,7 +4,7 @@
 use crate::mir::*;
 use crate::rc::insert_rc;
 use goat_checker::hir::walk::{for_each_node, push_children};
-use goat_checker::hir::{self, Boundary, Decoder, ExprId, ExprKind, Param, Span, Symbol};
+use goat_checker::hir::{self, Boundary, Builtin, Decoder, ExprId, ExprKind, Param, Span, Symbol};
 use goat_checker::infer::Typed;
 use goat_checker::ty::{Ty, TypeVar};
 use goat_checker::{Checked, GoatError, Target, Vocab};
@@ -17,6 +17,7 @@ mod interactive;
 mod reload;
 mod specialize;
 mod structural;
+mod tasks;
 mod types;
 
 use specialize::generalized_values;
@@ -76,6 +77,7 @@ fn lower(
         src: Source {
             fuse,
             write_value: prelude.get("write_value").copied(),
+            prelude: prelude.clone(),
             profile,
             typed: &checked.typed,
             vocab: &checked.vocab,
@@ -536,6 +538,9 @@ struct Source<'a> {
     fuse: bool,
     /// The prelude's `write_value`, when the program reaches it.
     write_value: Option<Symbol>,
+    /// The prelude's own function definitions by name, which the compiler calls for the
+    /// built-ins it lowers (`channel` calls the `queue_*` functions).
+    prelude: HashMap<&'a str, Symbol>,
 }
 
 /// The program's types as the tables a `Program` carries: signatures, heap
@@ -585,6 +590,8 @@ struct Funcs {
     /// The function that calls a foreign binding with its own parameters, for
     /// one used as a value.
     foreign_fns: HashMap<Symbol, FuncId>,
+    /// The function that makes the handle of each task built-in, by its use type.
+    tasks: HashMap<(Builtin, Ty), FuncId>,
 }
 
 impl Funcs {
@@ -595,6 +602,7 @@ impl Funcs {
             wrappers: HashMap::new(),
             derived: HashMap::new(),
             foreign_fns: HashMap::new(),
+            tasks: HashMap::new(),
         }
     }
 

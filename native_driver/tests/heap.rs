@@ -537,6 +537,15 @@ fn text_building_agrees_with_the_interpreter() {
 }
 
 #[test]
+fn replacing_a_field_agrees_with_the_interpreter() {
+    need_clang!();
+    let run = agree(&field_replacement(), 0);
+    assert_eq!(run.printed, ["12"]);
+    assert_eq!(run.allocations, 3);
+    agree(&embedded(field_replacement()), 0);
+}
+
+#[test]
 fn a_large_string_is_served_by_a_large_size_class_and_recycled() {
     need_clang!();
     let body = let_(
