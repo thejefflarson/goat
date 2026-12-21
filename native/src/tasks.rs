@@ -140,7 +140,7 @@ struct World {
     /// other threads released into them.
     idle: Vec<Instance>,
     /// Each running task's thread, for the watchdog to park.
-    threads: Vec<(u32, usize)>,
+    threads: Vec<(u32, libc::pthread_t)>,
 }
 
 type StopHook = Box<dyn Fn(&str) + Send + Sync>;

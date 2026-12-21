@@ -231,7 +231,7 @@ fn watch(shared: &Shared, output: &dyn Output) {
     while !shared.stopped.load(Ordering::Acquire) {
         std::thread::sleep(WATCHDOG_POLL);
         if shared.overdue() && shared.stop() {
-            park(shared.worker.load(Ordering::Acquire));
+            park(shared.worker.load(Ordering::Acquire) as libc::pthread_t);
             if let Some(tasks) = shared.tasks.get() {
                 tasks.park_all();
             }
@@ -245,7 +245,7 @@ fn watch(shared: &Shared, output: &dyn Output) {
 /// parked inside the host's allocator would keep its lock, but a call that
 /// outlives its budget is in generated code, which allocates from the
 /// instance's own heap.
-pub(crate) fn park(thread: usize) {
+pub(crate) fn park(thread: libc::pthread_t) {
     static HANDLER: Once = Once::new();
     HANDLER.call_once(|| {
         extern "C" fn sleep_forever(_: c_int) {
@@ -259,7 +259,7 @@ pub(crate) fn park(thread: usize) {
     });
     if thread != 0 {
         // SAFETY: `thread` is the worker's id, and the worker never exits.
-        unsafe { libc::pthread_kill(thread as libc::pthread_t, libc::SIGUSR2) };
+        unsafe { libc::pthread_kill(thread, libc::SIGUSR2) };
     }
 }
 
