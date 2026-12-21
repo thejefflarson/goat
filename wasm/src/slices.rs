@@ -9,6 +9,7 @@ use goat_abi::layout::MAX_REQUEST;
 /// What the two functions call.
 pub struct Runtime {
     pub alloc: u32,
+    pub counting: crate::Counting,
     /// Code that traps the program with each message `StrSlice` documents, in
     /// that order.
     pub slice_traps: [Code; 4],
@@ -31,7 +32,7 @@ pub fn join(rt: &Runtime) -> Function {
     ];
     for (empty, other) in [(len_a, b), (len_b, a)] {
         code.extend([LocalGet(empty), I32Eqz, If(BlockType::Empty)]);
-        retain(other, &mut code);
+        retain(rt.counting, other, &mut code);
         code.extend([LocalGet(other), Return, End]);
     }
     code.extend([

@@ -40,6 +40,7 @@ jobs:
       rust: ${{ steps.paths.outputs.rust }}
       native: ${{ steps.paths.outputs.native }}
       firmware: ${{ steps.paths.outputs.firmware }}
+      qemu: ${{ steps.paths.outputs.qemu }}
       editor: ${{ steps.paths.outputs.editor }}
     steps:
       - uses: actions/checkout@v7
@@ -52,7 +53,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          .github/scripts/changed.sh rust native firmware editor >> "$GITHUB_OUTPUT"
+          .github/scripts/changed.sh rust native firmware qemu editor >> "$GITHUB_OUTPUT"
           cat "$GITHUB_OUTPUT"
 
   # Runs on every PR so the structure lints, which cover every tracked file,
@@ -192,7 +193,12 @@ jobs:
         run: cargo build -p goat_native
 
       - name: Test with the native backend
-        run: cargo nextest run --profile ci -p goat -p goat_wasmtime -p goat_cli -p goat_conformance -p goat_llvm -p goat_native -p goat_native_driver
+        run: cargo nextest run --profile ci -p goat -p goat_wasmtime -p goat_cli -p goat_conformance -p goat_llvm -p goat_native -p goat_native_driver -p goat_tasks
+
+      # A program whose tasks poll each other in a cycle is not "stuck" to the runtime, so only
+      # nextest's timeout ends it. This runs the deadlock fixture under a short timeout.
+      - name: Hang guard for the thread tests
+        run: .github/scripts/hang-guard-test.sh
 
       - name: sccache stats
         if: always()
@@ -252,11 +258,17 @@ jobs:
           "$RUNNER_TEMP/nextest/cargo-nextest" nextest --version
 
       - name: Test the llvm and native crates
-        run: cargo nextest run --profile ci -p goat_llvm -p goat_native -p goat_native_driver
+        run: cargo nextest run --profile ci -p goat_llvm -p goat_native -p goat_native_driver -p goat_tasks
+
+      # Native tasks are pthreads, which differ most between Linux and macOS.
+      - name: Test the thread differential suite and its hang guard
+        run: |
+          cargo nextest run --profile ci -p goat_conformance --test threads
+          .github/scripts/hang-guard-test.sh
 
       # nextest skips doctests.
       - name: Doctests of the llvm and native crates
-        run: cargo test --doc -p goat_llvm -p goat_native -p goat_native_driver
+        run: cargo test --doc -p goat_llvm -p goat_native -p goat_native_driver -p goat_tasks
 
       - name: Test goat build
         run: cargo nextest run --profile ci -p goat_cli --test native_build
@@ -399,6 +411,25 @@ jobs:
           printf '\0asm\1\0\0\0' > "$GOAT_WASM"
           cargo build --release --locked
 
+      # The release firmware links the machine code `goat build --target embedded
+      # --board rp2040` writes. A stub that defines `goat_main` stands in for the
+      # program, then tests/atomics.ll (every atomic operation, which Thumb-1
+      # lowers to an `__atomic_*` call) must link too, over the one critical
+      # section rp2040-hal supplies.
+      - name: Link the RP2040 native (release) firmware
+        working-directory: firmware/rp2040
+        env:
+          GOAT_OBJECT: ${{ runner.temp }}/rp2040_program.o
+        run: |
+          rustup component add llvm-tools
+          llc=$(ls "$(rustc --print sysroot)"/lib/rustlib/*/bin/llc | head -1)
+          flags="-mtriple=thumbv6m-none-eabi -mcpu=cortex-m0plus -float-abi=soft"
+          printf 'define i32 @goat_main(ptr %%h, ptr %%c, ptr %%i) {\n  ret i32 0\n}\n' |
+            "$llc" $flags -filetype=obj -o "$GOAT_OBJECT"
+          cargo build --release --locked --no-default-features --features native
+          "$llc" $flags -filetype=obj -o "$GOAT_OBJECT" ../esp32/tests/atomics.ll
+          cargo build --release --locked --no-default-features --features native
+
       # The ESP32 firmware compiles WAMR with Espressif's riscv32-esp-elf
       # toolchain, which supplies the newlib it links, so the Debian riscv64
       # package above does not stand in for it.
@@ -458,6 +489,102 @@ jobs:
             -filetype=obj -o "$GOAT_OBJECT" tests/atomics.ll
           cargo build --release --locked --no-default-features --target riscv32imc-unknown-none-elf \
             --features c3,jtag,native
+
+  # Runs the ESP32-C3 firmware under Espressif's QEMU: blink and a spawn/channel
+  # stress program as machine code, and a shared-memory module under WAMR (which
+  # takes the critical section behind WAMR's lock). Each must reach `goat: first run
+  # Ok(0)`, which for a native build means no allocation is left alive. Hosted
+  # only: it reads no secret, so a fork PR may run it, and it is not a required check.
+  firmware-qemu:
+    runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.qemu == 'true'
+    env:
+      ESP_TOOLCHAIN: riscv32-esp-elf-14.2.0_20260121-x86_64-linux-gnu
+      ESP_TOOLCHAIN_SHA256: b3fce4b04dd15a9f0ed1c209b5a2f389c04eff92ed85e4cc0ebc275b7d95e95a
+      QEMU_RELEASE: esp-develop-9.2.2-20260417
+      QEMU_ARCHIVE: qemu-riscv32-softmmu-esp_develop_9.2.2_20260417-x86_64-linux-gnu
+      QEMU_SHA256: 547f03e04701a92cbb699f7f7d015adc1f5b5ef93cbb94c0dd9b7107e2d84e77
+      ESPFLASH_VERSION: v4.7.0
+      ESPFLASH_SHA256: a9bf20c76ab42d0d4330bbc33707c4424d5541f5129149d889dbfa8dab476910
+      QEMU_SECONDS: "40"
+    steps:
+      - uses: actions/checkout@v7
+
+      # Keyed on every source the compiler builds from, so a change to the firmware
+      # alone reuses the binary.
+      - name: Cache the goat CLI
+        id: cli
+        uses: actions/cache@v6
+        with:
+          path: ~/goat-cli
+          key: goat-cli-${{ runner.os }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml', '**/*.rs', '**/*.goat', 'grammar/**', '!firmware/**', '!target/**') }}
+
+      - name: Build the goat CLI
+        if: steps.cli.outputs.cache-hit != 'true'
+        run: |
+          cargo build -p goat_cli --bin goat
+          mkdir -p ~/goat-cli
+          cp target/debug/goat ~/goat-cli/goat
+
+      - name: Cache the Espressif toolchain
+        id: esp
+        uses: actions/cache@v6
+        with:
+          path: ~/esp-toolchain
+          key: esp-toolchain-${{ env.ESP_TOOLCHAIN_SHA256 }}
+
+      - name: Download the Espressif toolchain
+        if: steps.esp.outputs.cache-hit != 'true'
+        run: |
+          archive="$RUNNER_TEMP/$ESP_TOOLCHAIN.tar.xz"
+          curl -fsSL --retry 5 -o "$archive" \
+            "https://github.com/espressif/crosstool-NG/releases/download/esp-14.2.0_20260121/$ESP_TOOLCHAIN.tar.xz"
+          echo "$ESP_TOOLCHAIN_SHA256  $archive" | sha256sum -c -
+          mkdir -p ~/esp-toolchain
+          tar -xJf "$archive" -C ~/esp-toolchain
+
+      - name: Cache QEMU and espflash
+        id: tools
+        uses: actions/cache@v6
+        with:
+          path: ~/qemu-esp
+          key: qemu-esp-${{ env.QEMU_SHA256 }}-${{ env.ESPFLASH_SHA256 }}
+
+      - name: Download QEMU and espflash
+        if: steps.tools.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/qemu-esp
+          archive="$RUNNER_TEMP/$QEMU_ARCHIVE.tar.xz"
+          curl -fsSL --retry 5 -o "$archive" \
+            "https://github.com/espressif/qemu/releases/download/$QEMU_RELEASE/$QEMU_ARCHIVE.tar.xz"
+          echo "$QEMU_SHA256  $archive" | sha256sum -c -
+          tar -xJf "$archive" -C ~/qemu-esp
+          archive="$RUNNER_TEMP/espflash.zip"
+          curl -fsSL --retry 5 -o "$archive" \
+            "https://github.com/esp-rs/espflash/releases/download/$ESPFLASH_VERSION/espflash-x86_64-unknown-linux-musl.zip"
+          echo "$ESPFLASH_SHA256  $archive" | sha256sum -c -
+          unzip -q "$archive" -d ~/qemu-esp/bin
+          chmod +x ~/qemu-esp/bin/espflash
+
+      # The libraries Espressif's QEMU links beyond what the runner image has.
+      - name: Install QEMU's libraries
+        run: |
+          sudo apt-get -o Acquire::Retries=5 update
+          sudo apt-get -o Acquire::Retries=5 install -y libslirp0 libsdl2-2.0-0 libgcrypt20
+
+      - name: Add the Rust targets
+        run: |
+          rustup target add riscv32imc-unknown-none-elf
+          rustup component add llvm-tools
+
+      - name: Run the ESP32-C3 under QEMU
+        run: |
+          export GOAT="$HOME/goat-cli/goat"
+          export PATH="$HOME/esp-toolchain/riscv32-esp-elf/bin:$HOME/qemu-esp/qemu/bin:$HOME/qemu-esp/bin:$PATH"
+          firmware/esp32/qemu.sh --release
+          PROGRAM="$PWD/examples/tasks_stress.goat" PROGRAM_PRINTS=900 firmware/esp32/qemu.sh --release
+          PROGRAM_WASM="$PWD/firmware/esp32/tests/atomics.wasm" firmware/esp32/qemu.sh
 
   # Type-checks and builds the TypeScript web runtime, then runs it against
   # modules compiled by goat_web itself. The runner image's Node 24 executes .ts tests natively.

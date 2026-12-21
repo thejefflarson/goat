@@ -40,7 +40,29 @@ pub fn mono(checked: &Checked) -> Result<Program, Vec<GoatError>> {
 /// profile cannot hold becomes a runtime trap, the one an overflowing
 /// operation takes (ADR 0017).
 pub fn mono_for(checked: &Checked, profile: Profile) -> Result<Program, Vec<GoatError>> {
-    lower(checked, profile, MAX_SPECS, true)
+    mono_with(checked, profile, Tasks::AtSpawn)
+}
+
+/// How `spawn` runs a task (ADR 0048).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Tasks {
+    /// To the end, at the call: the interpreter, wasm, Pulley and the boards.
+    #[default]
+    AtSpawn,
+    /// On a thread of the host's, which the native backend runs through host calls. Only a
+    /// run-once program on the desktop profile gets threads; any other program is lowered as
+    /// [`Tasks::AtSpawn`], because an interactive program's window host has no thread to hand a
+    /// task to yet and the embedded profile's `Int` cannot carry an address.
+    Threads,
+}
+
+/// Like [`mono_for`], with `tasks` saying how `spawn` runs a task.
+pub fn mono_with(
+    checked: &Checked,
+    profile: Profile,
+    tasks: Tasks,
+) -> Result<Program, Vec<GoatError>> {
+    lower(checked, profile, tasks, MAX_SPECS, true)
 }
 
 /// Like [`mono`], running the prelude's `write_value(describe(x), ..)` as
@@ -48,12 +70,13 @@ pub fn mono_for(checked: &Checked, profile: Profile) -> Result<Program, Vec<Goat
 /// prelude's output.
 #[doc(hidden)]
 pub fn mono_unfused(checked: &Checked) -> Result<Program, Vec<GoatError>> {
-    lower(checked, Profile::Desktop, MAX_SPECS, false)
+    lower(checked, Profile::Desktop, Tasks::AtSpawn, MAX_SPECS, false)
 }
 
 fn lower(
     checked: &Checked,
     profile: Profile,
+    tasks: Tasks,
     max_steps: usize,
     fuse: bool,
 ) -> Result<Program, Vec<GoatError>> {
@@ -79,6 +102,9 @@ fn lower(
             write_value: prelude.get("write_value").copied(),
             prelude: prelude.clone(),
             profile,
+            threads: tasks == Tasks::Threads
+                && profile == Profile::Desktop
+                && checked.interactive.is_none(),
             typed: &checked.typed,
             vocab: &checked.vocab,
             decoders: checked.interactive.as_ref().map_or(&[], |i| &i.decoders),
@@ -200,6 +226,7 @@ fn lower(
         foreign: m.imports.fns,
         interactive,
         method_sites,
+        task_main: m.funcs.task_main,
     };
     insert_rc(&mut program);
     Ok(program)
@@ -518,6 +545,9 @@ impl Mono<'_> {
 /// What the checker and the host fix before lowering starts; never written.
 struct Source<'a> {
     profile: Profile,
+    /// Whether `spawn` and `channel` call the host's threads and locks instead of running at the
+    /// call.
+    threads: bool,
     typed: &'a Typed,
     /// What the host sends and draws, which the interactive glue marshals.
     vocab: &'a Vocab,
@@ -592,6 +622,8 @@ struct Funcs {
     foreign_fns: HashMap<Symbol, FuncId>,
     /// The function that makes the handle of each task built-in, by its use type.
     tasks: HashMap<(Builtin, Ty), FuncId>,
+    /// The function that calls a spawned task's job, once a program spawns on threads.
+    task_main: Option<FuncId>,
 }
 
 impl Funcs {
@@ -603,6 +635,7 @@ impl Funcs {
             derived: HashMap::new(),
             foreign_fns: HashMap::new(),
             tasks: HashMap::new(),
+            task_main: None,
         }
     }
 
@@ -713,7 +746,8 @@ mod tests {
     fn the_step_limit_blames_the_use_site_that_asked_for_the_specialization() {
         let src = "double = program(x) do x + x done\ndouble(2)";
         let checked = check_with_prelude("tag List = Empty | Link(_, List)", src).expect("checks");
-        let errors = lower(&checked, Profile::Desktop, 0, true).expect_err("step limit");
+        let errors =
+            lower(&checked, Profile::Desktop, Tasks::AtSpawn, 0, true).expect_err("step limit");
         let [error] = &errors[..] else {
             panic!("one error: {errors:?}");
         };

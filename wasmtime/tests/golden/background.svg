@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300" viewBox="0 0 400 300">
+<rect width="400" height="300" fill="white"/>
+<rect x="50" y="130" width="215" height="40" fill="green"/>
+<text x="50" y="110" fill="black" font-family="sans-serif" font-size="14" dominant-baseline="hanging">primes up to 3000</text>
+</svg>

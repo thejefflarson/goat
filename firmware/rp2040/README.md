@@ -1,7 +1,8 @@
 # goat on the Adafruit Feather RP2040
 
-A Rust firmware that runs a compiled goat module under WAMR's fast interpreter
-(tail calls and bulk memory on, ADR 0019) and blinks the Feather's red LED on
+A Rust firmware that runs a goat program, either as a compiled module under WAMR's fast interpreter
+(tail calls and bulk memory on, ADR 0019; the development build) or as native Thumb-1 machine code
+(`--release`, ADR 0042), and blinks the Feather's red LED on
 GPIO 13. The board's `gpio`, `timer` and `serial` imports, and goat's own
 `print` imports, are the natives in `board/` (`goat_board`), one table shared by
 every firmware. `wamr/tests/board.rs` checks each embedded example's imports
@@ -34,6 +35,70 @@ Homebrew's copies do not install inside the agent sandbox (brew's own
 writes `target/firmware/rp2040/goat_rp2040.uf2`. Flash it by holding BOOTSEL
 while pressing RESET (or double-tapping RESET) and copying the file to the
 `RPI-RP2` drive.
+
+    firmware/rp2040/build.sh --release [program.goat]
+
+is the release build: `goat build --target embedded --board rp2040` writes a Thumb-1 object (it needs
+`llc` with the ARM target, `rustup component add llvm-tools`, or `$GOAT_LLC`), and the firmware crate
+links it with the `native` feature and no interpreter, giving `goat_rp2040_release.uf2`.
+`PROGRAM_LL=firmware/esp32/tests/atomics.ll firmware/rp2040/build.sh --release` assembles that LLVM IR
+in place of a goat program. Tail calls that are not loops bounce through the trampoline (ADR 0042),
+so they run in constant stack, up to 7 words of arguments.
+
+### Critical section
+
+WAMR's lock (taken on an atomic access to a shared memory) is a critical section: `goat_board`'s
+`lock.rs` calls `critical_section::acquire`, and `rp2040-hal`'s `critical-section-impl` supplies it
+with interrupts masked and hardware spinlock 31 held, so the other core is excluded too. The firmware
+links exactly one implementation (`cortex-m`'s `critical-section-single-core` is off); the native
+build's `__atomic_*` functions (`board/src/atomics.rs`) take the same section. Striping
+objects across the other 31 spinlocks is later work (ADR 0048).
+
+### Owner flashing checklist
+
+Flashing needs the board and a USB cable, so the owner does it.
+
+1. `firmware/rp2040/build.sh`, then hold BOOTSEL, press RESET, and copy
+   `target/firmware/rp2040/goat_rp2040.uf2` to the `RPI-RP2` drive.
+2. Open the USB serial console. Expect `goat: first run Ok(0)` and `Ok(0)` on every `cycle`, and
+   the LED on GPIO 13 blinking.
+3. Run `firmware/rp2040/build.sh examples/tasks_stress.goat` and flash it. Expect `900` and
+   `Ok(0)` every cycle (the task and channel code runs at `spawn` and frees everything it makes).
+4. Run a program whose task waits (`talk = channel(); talk.receive()`). Expect the program to stop with
+   "tasks can't wait for messages on this device yet".
+5. Confirm the build links exactly one critical section: `arm-none-eabi-nm
+   target/firmware/rp2040/goat_rp2040.elf | grep -c _critical_section_1_0_release` prints `1`
+   (the acquire half is inlined away under LTO, so the release symbol is the one to count).
+
+### Owner flashing checklist: native build
+
+CI links the native image but runs nothing on the RP2040, so these steps are the only run-level
+evidence. Do them in order.
+
+1. `cargo build -p goat_cli`, then `firmware/rp2040/build.sh --release`. It prints the section
+   sizes and `built .../goat_rp2040_release.uf2`. Hold BOOTSEL, press RESET, and copy the file to the
+   `RPI-RP2` drive.
+2. Open the USB serial console (it waits up to 8 s for a terminal). Expect, in order:
+
+       goat: native, heap 163840 bytes
+       goat: first run Ok(0)
+       goat: heap used N of 163840; cycle 0 Ok(0), c-stack peak N bytes
+
+   and the LED on GPIO 13 blinking, with one `heap used ... cycle K Ok(0)` line every 2 s after.
+   `Ok(0)` on every cycle means the program finished and no allocation is left alive.
+3. `firmware/rp2040/build.sh --release examples/tasks_stress.goat`, flash it. Expect `900` and
+   `Ok(0)` every cycle.
+4. `PROGRAM_LL=firmware/esp32/tests/atomics.ll firmware/rp2040/build.sh --release`, flash it. Expect
+   the numbers `3 3 2 1 0`, `10 7`, `0 1` (one per line, as `atomics.ll` documents) and `Ok(0)`. This
+   runs every `__atomic_*` function the board provides over the critical section.
+5. A tail-call program (`examples/blink_feather.goat`'s loop is not one; use
+   `bounce = program(f, n) do if n < 1 then 0 else f(n - 1) done done` /
+   `go = program(n) do bounce(program(m) do go(m) done, n) done` / `go(100000)`): expect `Ok(0)`
+   and a c-stack peak that does not grow with the count, because the trampoline runs it in constant
+   stack.
+6. Confirm one critical section: the `_critical_section_1_0_release` count from step 5 above prints
+   `1`, and `arm-none-eabi-objdump -d target/firmware/rp2040/goat_rp2040_release.elf` shows
+   `0xd000017c` (hardware spinlock 31) inside `__atomic_fetch_sub_4`.
 
 ## What the firmware prints
 

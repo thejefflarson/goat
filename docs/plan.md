@@ -842,7 +842,8 @@ Espruino. None are statically typed and GC-free.
 - [ ] **Native board builds (ADR 0042):** goat compiles to a native object
       that the board SDK links; no runtime on the device. This replaces the
       on-device wasm runtime plan, and WAMR AOT is dropped. The WAMR
-      interpreter work already done stays until native boards run.
+      interpreter work already done stays as the hot-swap development path.
+      The ESP32-C3/C6 and the RP2040 build natively.
 - [ ] **First boards:** an ESP32 variant and an RP2040/RP2350.
 - [ ] **Host API (WIT):** GPIO, timers, LEDs (NeoPixel strips), basic
       sensors, serial print.

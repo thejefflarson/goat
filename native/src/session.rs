@@ -16,13 +16,14 @@
 
 use crate::abi::{Ctx, DEFAULT_HEAP_BYTES, GoatHost, GoatInstance, Instance, STR_BYTES, STR_LEN};
 use crate::adapter::Adapter;
+use crate::tasks::{Role, TaskLink, Tasks};
 use goat_abi::pacing::{STUCK_MESSAGE, clamp_step};
 use goat_abi::render::render_trap;
 use goat_abi::{Boundary, Host, HostValue};
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::sync::{Arc, Once};
+use std::sync::{Arc, Once, OnceLock};
 use std::time::{Duration, Instant};
 
 /// Stack for the worker: address space, not memory, so a deep recursion reaches
@@ -130,6 +131,8 @@ struct Shared {
     /// The worker's `pthread_t`, for the watchdog to park it.
     worker: AtomicUsize,
     limits: Limits,
+    /// The program's tasks, which the watchdog parks with the worker (ADR 0021).
+    tasks: OnceLock<Arc<Tasks>>,
 }
 
 impl Shared {
@@ -177,6 +180,7 @@ impl Session {
             stopped: AtomicBool::new(false),
             worker: AtomicUsize::new(0),
             limits,
+            tasks: OnceLock::new(),
         });
         let (input, inbox) = channel();
         let (worker_shared, worker_output) = (shared.clone(), output.clone());
@@ -227,7 +231,10 @@ fn watch(shared: &Shared, output: &dyn Output) {
     while !shared.stopped.load(Ordering::Acquire) {
         std::thread::sleep(WATCHDOG_POLL);
         if shared.overdue() && shared.stop() {
-            park(shared.worker.load(Ordering::Acquire));
+            park(shared.worker.load(Ordering::Acquire) as libc::pthread_t);
+            if let Some(tasks) = shared.tasks.get() {
+                tasks.park_all();
+            }
             output.stopped(Stop::Stuck, STUCK_MESSAGE);
         }
     }
@@ -238,7 +245,7 @@ fn watch(shared: &Shared, output: &dyn Output) {
 /// parked inside the host's allocator would keep its lock, but a call that
 /// outlives its budget is in generated code, which allocates from the
 /// instance's own heap.
-fn park(thread: usize) {
+pub(crate) fn park(thread: libc::pthread_t) {
     static HANDLER: Once = Once::new();
     HANDLER.call_once(|| {
         extern "C" fn sleep_forever(_: c_int) {
@@ -252,7 +259,7 @@ fn park(thread: usize) {
     });
     if thread != 0 {
         // SAFETY: `thread` is the worker's id, and the worker never exits.
-        unsafe { libc::pthread_kill(thread as libc::pthread_t, libc::SIGUSR2) };
+        unsafe { libc::pthread_kill(thread, libc::SIGUSR2) };
     }
 }
 
@@ -390,7 +397,15 @@ impl Worker {
             instance: instance.as_ptr(),
             picture: Vec::new(),
         };
-        let adapter = Box::new(Adapter::new(pictures, trap));
+        // A window host has no thread to hand a task to yet, so the program has no entry to start
+        // one at; its tasks still answer to the watchdog.
+        let tasks = Arc::new(Tasks::new(&instance, None));
+        tasks.enter_root();
+        let _ = shared.tasks.set(tasks.clone());
+        let adapter = Box::new(Adapter::new(pictures, trap).with_tasks(TaskLink {
+            shared: tasks,
+            role: Role::Root,
+        }));
         let table = Box::new(adapter.table());
         // SAFETY: the entry code's table holds `event_count` entries.
         let events =

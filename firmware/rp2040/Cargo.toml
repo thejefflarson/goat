@@ -10,13 +10,21 @@ publish = false
 # compiler workspace.
 [workspace]
 
+[features]
+# How the goat program runs: `wamr` interprets a module (the development build),
+# `native` links the program's machine code in (release). Enable exactly one;
+# `build.sh` picks.
+default = ["wamr"]
+wamr = ["goat_board/wamr"]
+native = ["goat_board/atomic-libcalls"]
+
 [dependencies]
-cortex-m = { version = "0.7.10", features = ["critical-section-single-core"] }
+cortex-m = "0.7.10"
 cortex-m-rt = "0.7.7"
-goat_board = { version = "0.1.0", path = "../../board", features = ["wamr"] }
+goat_board = { version = "0.1.0", path = "../../board" }
 panic-halt = "1.0.0"
 rp2040-boot2 = "0.3.0"
-rp2040-hal = "0.12.0"
+rp2040-hal = { version = "0.12.0", features = ["critical-section-impl"] }
 usb-device = "0.3.3"
 usbd-serial = "0.2.2"
 

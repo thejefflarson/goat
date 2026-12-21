@@ -220,6 +220,12 @@ let _: Unit
 let _: Unit
 type Unit
 
+== examples/canvas/background.goat
+error user:1092..1097 Other: unknown tag `Frame`
+error user:1263..1266 Other: unknown name `Dot`
+error user:1459..1462 Other: unknown name `Box`
+error user:1523..1528 Other: unknown name `Label`
+
 == examples/canvas/bounce.goat
 error user:757..762 Other: unknown tag `Frame`
 error user:851..854 Other: unknown name `Box`
@@ -234,6 +240,10 @@ error user:1360..1363 Other: unknown name `Box`
 error user:1442..1445 Other: unknown name `Dot`
 error user:1508..1511 Other: unknown name `Box`
 error user:1576..1581 Other: unknown name `Label`
+
+== examples/canvas/mandelbrot.goat
+error user:1282..1285 Other: unknown name `Box`
+error user:1704..1709 Other: unknown tag `Frame`
 
 == examples/canvas/sky.goat
 error user:341..344 Other: unknown name `Dot`
@@ -296,6 +306,18 @@ let moved: {x: Number, y: Number}
 let shown: Unit
 let same: (a, a) -> Bool
 let checks: Unit
+type Unit
+
+== examples/creatures.goat
+let listen: ({name: a, energy: b}, Message(b, {send: …})) -> Lookup({name: a, energy: b})
+let adopt: (a, b, b) -> {job: {receive: () -> {name: a, energy: b}, try_receive: () -> Lookup({name: a, energy: b})}, replies: {receive: () -> {name: a, energy: b}, send: ({name: a, energy: b}) -> Unit, try_receive: () -> Lookup({name: a, energy: b})}}
+let fido: {job: {receive: () -> {name: String, energy: Number}, try_receive: () -> Lookup({name: String, energy: Number})}, replies: {receive: () -> {name: String, energy: Number}, send: ({name: String, energy: Number}) -> Unit, try_receive: () -> Lookup({name: String, energy: Number})}}
+let tilly: {job: {receive: () -> {name: String, energy: Number}, try_receive: () -> Lookup({name: String, energy: Number})}, replies: {receive: () -> {name: String, energy: Number}, send: ({name: String, energy: Number}) -> Unit, try_receive: () -> Lookup({name: String, energy: Number})}}
+let _: Unit
+let _: Unit
+let _: Unit
+let _: Unit
+let _: Unit
 type Unit
 
 == examples/dict.goat
@@ -513,6 +535,11 @@ let area: (Shape(a, a)) -> a
 let _: Unit
 let _: Unit
 type Number
+
+== examples/tasks_stress.goat
+let churn: (a) -> a
+let total: (a, a) -> a
+type Unit
 
 == examples/toolbox.goat
 let math: {double: (Number) -> Number, half: (a) -> Number, clamp: (b, b, b) -> b}

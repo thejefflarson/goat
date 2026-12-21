@@ -57,6 +57,13 @@ print(talk.try_receive())";
 }
 
 fn a_task_runs_at_spawn_and_its_handle_holds_the_result(runtime: Runtime) {
+    if runtime == Runtime::Native {
+        // A native task runs on a thread of its own, so its print may fall either side of the
+        // root's; the root prints only what it receives.
+        let src = "job = spawn(program() do 6 * 7 done);\nprint(job.receive());\nprint(job.try_receive())";
+        assert_eq!(run(runtime, src), "42\nFound(42)");
+        return;
+    }
     let src = "job = spawn(program() do print(\"working\");\n6 * 7 done);
 print(\"spawned\");
 print(job.receive());
@@ -107,6 +114,10 @@ fn a_receive_that_would_wait_stops_the_program(runtime: Runtime) {
         trap_text(runtime, "talk = channel();\ntalk.receive()"),
         STUCK
     );
+    if runtime == Runtime::Native {
+        // A stuck task on a thread of its own just ends, and the root goes on.
+        return;
+    }
     assert_eq!(
         trap_text(
             runtime,
@@ -170,4 +181,53 @@ fn the_channels_example_prints_what_it_says(runtime: Runtime) {
     );
 }
 
-conformance::suite!(Wasmtime Wamr Native; messages_come_out_oldest_first try_receive_never_waits a_task_runs_at_spawn_and_its_handle_holds_the_result a_task_sends_on_a_channel_it_is_handed tasks_pass_messages_along_a_pipeline a_bounded_channel_takes_its_capacity_and_no_more a_receive_that_would_wait_stops_the_program channels_of_every_kind_of_message_leave_nothing_allocated a_channel_may_carry_a_channel the_built_ins_work_as_values many_channels_and_tasks_are_freed the_channels_example_prints_what_it_says);
+fn the_tasks_stress_example_prints_its_total(runtime: Runtime) {
+    let path = format!(
+        "{}/../examples/tasks_stress.goat",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    assert_eq!(run(runtime, &fs::read_to_string(path).unwrap()), "900");
+}
+
+fn change_together_gives_the_results_of_change_each_in_order(runtime: Runtime) {
+    let src = "square = program(n) do n * n done
+numbers = program(n, acc) do if n == 0 then acc else numbers(n - 1, link(n, acc)) done done
+print(change_together([7], square));
+print(change_together(numbers(5, []), square));
+print(change_together(numbers(100, []), square) == change_each(numbers(100, []), square));
+print(sum(change_together(numbers(1000, []), square)))";
+    assert_eq!(
+        run(runtime, src),
+        "[49]\n[1, 4, 9, 16, 25]\ntrue\n333833500"
+    );
+}
+
+fn change_together_reports_the_trap_change_each_would(runtime: Runtime) {
+    let src = "check = program(n) do if n == 3 then trap(\"three is unlucky\") else n done done
+change_together([1, 2, 3, 4], check)";
+    assert_eq!(trap_text(runtime, src), "trap: three is unlucky");
+}
+
+fn an_agent_ends_with_the_state_it_stopped_at(runtime: Runtime) {
+    let src = "inbox = channel();
+inbox.send(1);
+inbox.send(2);
+inbox.send(3);
+inbox.send(0);
+inbox.send(100);
+add = program(total, n) do if n == 0 then Missing else Found(total + n) done done
+worker = agent(inbox, 10, add);
+print(worker.receive());
+print(inbox.receive())";
+    assert_eq!(run(runtime, src), "16\n100");
+}
+
+fn the_creatures_example_prints_what_it_says(runtime: Runtime) {
+    let path = format!("{}/../examples/creatures.goat", env!("CARGO_MANIFEST_DIR"));
+    assert_eq!(
+        run(runtime, &fs::read_to_string(path).unwrap()),
+        "{energy: 3, name: \"Fido\"}\n{energy: 7, name: \"Fido\"}\n{energy: 10, name: \"Tilly\"}\n{energy: 11, name: \"Tilly\"}\n{energy: 7, name: \"Fido\"}\n{energy: 11, name: \"Tilly\"}"
+    );
+}
+
+conformance::suite!(Wasmtime Wamr Native; messages_come_out_oldest_first try_receive_never_waits a_task_runs_at_spawn_and_its_handle_holds_the_result a_task_sends_on_a_channel_it_is_handed tasks_pass_messages_along_a_pipeline a_bounded_channel_takes_its_capacity_and_no_more a_receive_that_would_wait_stops_the_program channels_of_every_kind_of_message_leave_nothing_allocated a_channel_may_carry_a_channel the_built_ins_work_as_values many_channels_and_tasks_are_freed the_channels_example_prints_what_it_says the_tasks_stress_example_prints_its_total change_together_gives_the_results_of_change_each_in_order change_together_reports_the_trap_change_each_would an_agent_ends_with_the_state_it_stopped_at the_creatures_example_prints_what_it_says);

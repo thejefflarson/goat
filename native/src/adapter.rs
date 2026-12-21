@@ -4,9 +4,13 @@
 //! runtime's does.
 
 use crate::abi::*;
+use crate::tasks::{Halt, TaskLink};
 use goat_abi::{Host, HostValue};
 use std::ffi::c_void;
 use std::io::Write;
+
+/// The module a program's task and channel calls name.
+const TASKS_MODULE: &[u8] = b"goat";
 
 /// What `ctx` points at while a program runs.
 pub struct Adapter<H> {
@@ -22,6 +26,8 @@ pub struct Adapter<H> {
     /// The string the last `foreign` call returned, which the program copies
     /// before it calls the host again.
     returned: String,
+    /// The program's tasks, when this thread may spawn them or talk to them.
+    pub(crate) tasks: Option<TaskLink>,
 }
 
 impl<H: Host> Adapter<H> {
@@ -35,6 +41,24 @@ impl<H: Host> Adapter<H> {
             trap,
             halt: String::new(),
             returned: String::new(),
+            tasks: None,
+        }
+    }
+
+    /// Lets the program on this thread start tasks and use channels. Lines it prints join those
+    /// of every other thread of the program, in the order they finish.
+    pub fn with_tasks(mut self, tasks: TaskLink) -> Adapter<H> {
+        self.echo |= tasks.shared.echoes();
+        self.tasks = Some(tasks);
+        self
+    }
+
+    /// The lines printed since the last call, from every thread of the program.
+    pub fn take_lines(&mut self) -> Vec<String> {
+        let own = std::mem::take(&mut self.lines);
+        match &self.tasks {
+            Some(link) => link.shared.take_lines(),
+            None => own,
         }
     }
 
@@ -87,6 +111,8 @@ impl<H: Host> Adapter<H> {
         if self.echo {
             // A closed pipe ends the output, not the program.
             let _ = writeln!(std::io::stdout().lock(), "{line}");
+        } else if let Some(link) = &self.tasks {
+            link.shared.push_line(line);
         } else {
             self.lines.push(line);
         }
@@ -97,6 +123,16 @@ impl<H: Host> Adapter<H> {
             Ok(value) => value,
             Err(message) => self.stop(message),
         }
+    }
+
+    /// What a call into the program's tasks that did not return does to this thread: the root
+    /// traps, and a task ends.
+    fn halt(&mut self, halt: Halt) -> ! {
+        let message = match &self.tasks {
+            Some(link) => link.shared.halted(link.role, halt),
+            None => unreachable!("only a call into the tasks halts"),
+        };
+        self.stop(message)
     }
 
     fn stop(&mut self, message: String) -> ! {
@@ -219,12 +255,25 @@ unsafe extern "C" fn foreign<H: Host>(
     result: *mut GoatValue,
 ) {
     let a = unsafe { adapter::<H>(ctx) };
-    let (module, name) = unsafe { (text(module, module_len), text(name, name_len)) };
     let raw = if arg_count == 0 {
         &[]
     } else {
         unsafe { std::slice::from_raw_parts(args, arg_count as usize) }
     };
+    if let Some(link) = &a.tasks
+        && module_len == TASKS_MODULE.len() as u64
+        && unsafe { std::slice::from_raw_parts(module, module_len as usize) } == TASKS_MODULE
+    {
+        let tasks = link.shared.clone();
+        // SAFETY: the generated code passes a name of `name_len` bytes.
+        let name = unsafe { std::slice::from_raw_parts(name, name_len as usize) };
+        match tasks.call(link.role, name, raw) {
+            Ok(value) => unsafe { *result = value },
+            Err(halt) => a.halt(halt),
+        }
+        return;
+    }
+    let (module, name) = unsafe { (text(module, module_len), text(name, name_len)) };
     let mut values = Vec::with_capacity(raw.len());
     for value in raw {
         values.push(match value.tag {

@@ -68,6 +68,18 @@ another program in place of `examples/blink.goat`. The program's own output
 starts without `goat:`, so `qemu.sh` shows only its report lines; read the raw
 console to see it.
 
+### Tail calls on the C3
+
+LLVM's RISC-V backend has no `tailcc`, so a tail call that is not a loop (through a closure, say)
+runs through the trampoline of ADR 0042: it leaves its target and arguments in the instance and
+returns to the call site that is waiting, so a chain of them runs in constant stack. A tail call
+carrying more than 7 words (the closure counts as one) is an ordinary call instead, and a chain
+of those traps at the call-depth bound.
+`tests/tail_deep.goat` makes one 100000 deep and prints `blinking deep ok`; `qemu.sh` shows
+`goat:` lines only, and the program's lines carry that prefix here:
+
+    PROGRAM=firmware/esp32/tests/tail_deep.goat firmware/esp32/qemu.sh --release
+
 ### Atomic operations on the C3
 
 RV32IMC has no atomic instructions, so `llc` lowers an `atomicrmw`, `cmpxchg` or atomic load or
@@ -78,6 +90,37 @@ is IR that uses every one of them, and links without the feature only if they ex
     PROGRAM_LL=firmware/esp32/tests/atomics.ll firmware/esp32/qemu.sh --release
 
     atomics: 3 3 2 1 0 10 7 0 1
+
+### Tasks and the critical section
+
+A board runs each spawned task to the end at `spawn` (ADR 0048), and a task that would wait for
+a message traps with "tasks can't wait for messages on this device yet". WAMR's lock (taken on an
+atomic access to a shared memory) is esp-hal's critical section, reached through `goat_board`'s
+`lock.rs` from `firmware/platform/platform.c`. The `firmware-qemu` CI job runs, on the C3 under
+QEMU, `blink`, `examples/tasks_stress.goat` (it prints 900) and `tests/atomics.wasm` (WAMR), each to
+`goat: first run Ok(0)`. Locally:
+
+    PROGRAM=examples/tasks_stress.goat PROGRAM_PRINTS=900 firmware/esp32/qemu.sh --release
+    PROGRAM_WASM=firmware/esp32/tests/atomics.wasm firmware/esp32/qemu.sh
+
+### Owner flashing checklist (ESP32-C3 and ESP32-C6)
+
+Flashing needs a real board and a USB port, so the owner does it. Build with `jtag` (the default
+console), pass the board's LED pin, and read the console after each step (`espflash monitor`).
+
+1. `firmware/esp32/build.sh --release c3 10 jtag` (or `c6 <pin> jtag`). Flash
+   `target/firmware/esp32c3/goat_esp32_release.bin` (`esp32c6` for the C6) with
+   `espflash write-bin 0x0`, then reset. Expect `goat: native, heap ...`,
+   `goat: first run Ok(0)` and `Ok(0)` on every `cycle`: no allocation left alive.
+2. Repeat with `PROGRAM=examples/tasks_stress.goat`. Expect `900` and `Ok(0)` every cycle.
+3. Repeat with a program whose task waits, `talk = channel(); talk.receive()`. Expect
+   `goat: trap: tasks can't wait for messages on this device yet` every second.
+4. Build the interpreter image (`firmware/esp32/build.sh c3 10 jtag`, no `--release`), flash it,
+   and expect `goat: first run Ok(0)` and `Ok(0)` every cycle. Then with
+   `PROGRAM_WASM=firmware/esp32/tests/atomics.wasm` expect `atomics: 3 3 2 1 0 5 13 4 7 7 7 9`
+   (one number per line), which takes WAMR's lock through the critical section.
+5. On the C6 only, also confirm step 1 prints no `__atomic_*` link error at build time: the C6
+   has the A extension and uses `amo*` instructions, which no QEMU machine has run.
 
 ## Why the sources are not Espressif's WAMR component
 

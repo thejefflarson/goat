@@ -1,7 +1,9 @@
 //! The C seam, declared in `include/goat_engine.h`.
 
+use crate::editor::EditorEngine;
 use crate::engine::{Engine, Sink};
 use crate::events::Pointer;
+use crate::style::StyleEngine;
 use std::ffi::c_void;
 
 /// The host's three callbacks and the pointer they are handed back. Each runs
@@ -203,5 +205,159 @@ pub unsafe extern "C" fn goat_string_free(message: *mut std::ffi::c_char) {
     if !message.is_null() {
         // SAFETY: the caller guarantees the pointer came from `CString::into_raw`.
         drop(unsafe { std::ffi::CString::from_raw(message) });
+    }
+}
+
+/// Start the editor engine: the document program on a thread of its own. Its
+/// `control` callback gets `ready`, `doc` and `failed` messages as JSON, and its
+/// `frame` callback is never called. Free it with `goat_editor_free`.
+#[unsafe(no_mangle)]
+pub extern "C" fn goat_editor_new(callbacks: GoatEngineCallbacks) -> *mut EditorEngine {
+    Box::into_raw(Box::new(EditorEngine::new(callbacks)))
+}
+
+/// The widget's text was replaced wholesale.
+///
+/// # Safety
+/// `editor` came from `goat_editor_new` and is not freed; `text` is valid for
+/// `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn goat_editor_loaded(
+    editor: *const EditorEngine,
+    ticket: u64,
+    text_: *const u8,
+    len: usize,
+) {
+    // SAFETY: the caller guarantees both pointers.
+    if let Some(editor) = unsafe { editor.as_ref() } {
+        editor.loaded(ticket, &unsafe { text(text_, len) });
+    }
+}
+
+/// A change the widget made: it replaced the UTF-8 bytes `from..to` of revision
+/// `base` with `text`. `group` is one of `type`, `paste`, `drop`, `ime`, `format`
+/// or `complete`, and `time` is in milliseconds.
+#[repr(C)]
+pub struct GoatEditorChange {
+    pub base: i64,
+    pub from: i64,
+    pub to: i64,
+    pub time: i64,
+    pub text: *const u8,
+    pub text_len: usize,
+    pub group: *const u8,
+    pub group_len: usize,
+}
+
+/// # Safety
+/// `editor` came from `goat_editor_new` and is not freed; `change` points to a
+/// `GoatEditorChange` whose `text` and `group` are valid for their lengths.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn goat_editor_changed(
+    editor: *const EditorEngine,
+    ticket: u64,
+    change: *const GoatEditorChange,
+) {
+    // SAFETY: the caller guarantees the pointers.
+    if let (Some(editor), Some(change)) = unsafe { (editor.as_ref(), change.as_ref()) } {
+        let body = unsafe { text(change.text, change.text_len) };
+        let group = unsafe { text(change.group, change.group_len) };
+        editor.changed(
+            ticket,
+            change.base,
+            (change.from, change.to),
+            &body,
+            &group,
+            change.time,
+        );
+    }
+}
+
+/// # Safety
+/// `editor` came from `goat_editor_new` and is not freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn goat_editor_selected(
+    editor: *const EditorEngine,
+    ticket: u64,
+    base: i64,
+    anchor: i64,
+    head: i64,
+) {
+    // SAFETY: the caller guarantees the pointer.
+    if let Some(editor) = unsafe { editor.as_ref() } {
+        editor.selected(ticket, base, anchor, head);
+    }
+}
+
+/// # Safety
+/// `editor` came from `goat_editor_new` and is not freed; `chord` is valid for
+/// `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn goat_editor_pressed(
+    editor: *const EditorEngine,
+    ticket: u64,
+    base: i64,
+    chord: *const u8,
+    len: usize,
+    time: i64,
+) {
+    // SAFETY: the caller guarantees both pointers.
+    if let Some(editor) = unsafe { editor.as_ref() } {
+        editor.pressed(ticket, base, &unsafe { text(chord, len) }, time);
+    }
+}
+
+/// Stop the editor engine and free it. `closed` is called once before this
+/// returns, and no callback runs after. Do not call this from a callback.
+///
+/// # Safety
+/// `editor` came from `goat_editor_new` and has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn goat_editor_free(editor: *mut EditorEngine) {
+    if !editor.is_null() {
+        // SAFETY: the caller guarantees the pointer is live and unique.
+        drop(unsafe { Box::from_raw(editor) });
+    }
+}
+
+/// Start the style engine: the theme program, which runs once, and the
+/// highlighter, on a thread of their own. Its `control` callback gets `theme`
+/// (or `theme_failed`), `ready`, `spans` and `failed` messages as JSON, and its
+/// `frame` callback is never called. Free it with `goat_style_free`.
+#[unsafe(no_mangle)]
+pub extern "C" fn goat_style_new(callbacks: GoatEngineCallbacks) -> *mut StyleEngine {
+    Box::into_raw(Box::new(StyleEngine::new(callbacks)))
+}
+
+/// The widget's text is now `text`; the `spans` message that answers carries
+/// `ticket`. A text a newer one replaces before the highlighter reaches it is
+/// not answered.
+///
+/// # Safety
+/// `style` came from `goat_style_new` and is not freed; `text` is valid for
+/// `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn goat_style_edited(
+    style: *const StyleEngine,
+    ticket: u64,
+    text_: *const u8,
+    len: usize,
+) {
+    // SAFETY: the caller guarantees both pointers.
+    if let Some(style) = unsafe { style.as_ref() } {
+        style.edited(ticket, &unsafe { text(text_, len) });
+    }
+}
+
+/// Stop the style engine and free it. `closed` is called once before this
+/// returns, and no callback runs after. Do not call this from a callback.
+///
+/// # Safety
+/// `style` came from `goat_style_new` and has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn goat_style_free(style: *mut StyleEngine) {
+    if !style.is_null() {
+        // SAFETY: the caller guarantees the pointer is live and unique.
+        drop(unsafe { Box::from_raw(style) });
     }
 }

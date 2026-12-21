@@ -1,0 +1,57 @@
+# Background work. `init` starts a job with `spawn`; `update` asks it with
+# `try_receive` on every Frame, which answers `Missing` until the job is done
+# and `Found(answer)` after, and never waits, so the picture keeps moving. A
+# spinner circles while the job runs, then a bar shows its answer. On a host
+# that runs a task to the end when it is spawned (every window host today) the
+# answer is there on the first frame; where tasks run on threads it arrives a
+# few frames in. The canvas is 400 wide and 300 tall.
+
+# Whether `n` has no divisor from `d` up to its square root.
+prime_from = program(n, d) do
+  if d * d > n then true
+  else if n % d == 0 then false
+  else prime_from(n, d + 1) done done
+done
+
+# How many primes there are up to `n`, counting up from `at`.
+primes_to = program(n, at, found) do
+  if at > n then found else
+    primes_to(n, at + 1, if at > 1 and prime_from(at, 2) then found + 1 else found done)
+  done
+done
+
+init = {
+  job: spawn(program() do primes_to(3000, 2, 0) done),
+  answer: Missing,
+  ticks: 0
+}
+
+update = program(model, event) do
+  match event do
+    Frame(dt) then {
+      job: model.job,
+      answer: model.job.try_receive(),
+      ticks: model.ticks + 1
+    }
+    else model
+  done
+done
+
+spinner = program(ticks) do
+  Dot({
+    x: 200 + 60 * cos(ticks * 12),
+    y: 150 + 60 * sin(ticks * 12),
+    r: 12,
+    fill: "tomato"
+  })
+done
+
+draw = program(model) do
+  match model.answer do
+    Found(count) then [
+      Box({x: 50, y: 130, w: count / 2, h: 40, fill: "green"}),
+      Label({x: 50, y: 110, text: "primes up to 3000", fill: "black"})
+    ]
+    Missing then [spinner(model.ticks)]
+  done
+done

@@ -108,8 +108,8 @@ these same `forall a h` schemes.
 atomic load or store to one of these calls and `fence` to an instruction; on RV32IMAC it emits
 `amo*` and `lr`/`sc` and calls none. `firmware/esp32/tests/atomics.ll` exercises each operation, and
 `PROGRAM_LL=firmware/esp32/tests/atomics.ll firmware/esp32/qemu.sh --release` runs it on the C3 under
-QEMU. The RP2040 (thumbv6m) needs the same functions plus `__sync_synchronize` from
-`compiler_builtins`; its firmware enables the feature when it gets a native build. Only 4-byte
+QEMU. The RP2040 (thumbv6m) takes the same functions, and its firmware enables the feature in its
+native build; `__sync_synchronize`, if `llc` calls it, comes from `compiler_builtins`. Only 4-byte
 operations exist, because goat counts references in an `i32`.
 
 **Amendment (2026-12-21, #1310): the LLVM backend counts references atomically on every profile.**
@@ -120,7 +120,7 @@ load of the count. The embedded profile, which the board builds use, is atomic t
 plain counts on boards out. On the ESP32-C3 (RV32IMC, no A extension) `llc` lowers each of these
 to an `__atomic_*_4` call, which `goat_board`'s `atomic-libcalls` feature provides over a critical
 section (#1345, the amendment above); on the ESP32-C6 (RV32IMAC) it emits `amo*` instructions and
-calls none. The RP2040 (thumbv6m) takes the same libcalls when it gets a native build.
+calls none. The RP2040 (thumbv6m) takes the same libcalls in its native build (ADR 0042, 2026-12-21 amendment).
 
 ## Amendment (2026-12-21): the types and run-at-spawn (M3c)
 
@@ -179,3 +179,162 @@ joins that instance's free list, so one instance's `live` can wrap below zero; t
 `live` across the instances (`Instance::live_across`), which is exact. `goat_native::thread::spawn`
 runs a program export that calls a closure on a new thread with a sibling instance, setting that
 thread's stack limit; `spawn` in goat still runs at the call until #1316.
+
+**Amendment (2026-12-21, #1316): native tasks are threads (M4a).** A run-once desktop program
+built for the native backend (`Target::Llvm(Desktop)`, `Tasks::Threads` in `goat_mir`) runs each
+`spawn` on an OS thread; every other target and any interactive program keeps run-at-spawn.
+
+1. **Lowering.** Mono reaches the host through `goat.*` foreign calls, so the host table did not
+   change. A channel is still a cell holding the prelude's queue, beside a host handle
+   (`goat.channel`, whose `-drop` frees the host's state). A method takes the channel's lock
+   (`channel-send` waits for room, `channel-receive` for a message, `channel-poll` never waits),
+   changes the queue with `SetField`, and gives the lock back with `channel-done`, which says how
+   many messages the queue gained. `SetField` is therefore always under the lock. A task is a
+   cell holding `Missing` until the task's thread stores `Found(result)`, beside a handle
+   (`goat.task`); `receive` waits on `task-wait` and reads the cell, `try_receive` asks
+   `task-ready`. The job the thread runs is a `() -> Unit` closure, and the program exports
+   `goat_task_main(host, ctx, inst, job)`, which `goat_native::tasks` calls on the new thread over a
+   sibling instance. Neither cell is a record of constants, so the immortal-record invariant holds.
+2. **Locks.** One mutex and one condition variable guard all channel and task state. Nothing
+   blocks under it except the condition variable's wait (always in a loop), no generated code runs
+   under it, and the heap's refill mutex is a leaf, so there is no lock order to violate. The
+   queue lock is a `held` flag rather than a guard, so no guard lives across a call into the
+   program.
+3. **Stuck programs.** A waiter registers as blocked only after checking its condition; every
+   change that could free a waiter bumps a version and zeroes the registrations. When the last
+   live thread registers, nothing can wake any of them: the root traps with "waiting for a
+   message nobody can send", and a task ends (its thread parks). A waiting `task-wait` counts the
+   same as a waiting `receive`.
+4. **Traps.** A task's trap releases its job's reference to the task's cell. If that was the last
+   reference nobody holds the handle and the trap stops the program (the standalone binary exits
+   at once; the driver reports it when the root next waits or finishes). Otherwise the trap waits
+   in the task: `receive` and `try_receive` raise it again in the receiver, and if the last
+   holder lets go of the handle without receiving, the program stops then. This makes the
+   decision exact and not a race with the spawner dropping its handle.
+5. **Limits.** At most 256 tasks run at once; a `spawn` past it traps with "too many tasks are
+   running at once (the most is 256)". A task's thread has a 64 MiB stack. Finished tasks'
+   instances are reused, so blocks other threads freed into them are not lost.
+6. **Watchdog and reload.** `Tasks::park_all` parks every running task's thread with the same
+   signal the session parks its worker with, and the session's watchdog calls it. A window host
+   has no thread to give a task yet, so an interactive program still runs its tasks at spawn, and
+   no native host reloads yet; the reload sentence for a program with tasks running ("Your sketch
+   started over because it had tasks running, and they can't carry over.") is in
+   `goat::events::ResetReason` (kind `tasks_running`) for the hosts that do.
+7. **Printing.** Every thread's finished lines go to one shared sink in the order they finish. A
+   task has no turtle or window: a host call from a task traps with a message that says so.
+
+**Amendment (2026-12-21, #1324): board locks are critical sections, and a board's task cannot wait.**
+`os_mutex_lock` and `os_mutex_unlock` in `firmware/platform/platform.c` enter and leave a critical
+section through `goat_board`'s `lock.rs` (`critical_section::acquire` and `release`; the restore
+token lives in the `korp_mutex`, so locks nest), where WAMR's lock was a no-op. The firmware
+supplies the section: esp-hal's on the ESP32 chips, and on the RP2040 `rp2040-hal`'s
+`critical-section-impl` (interrupts masked, hardware spinlock 31 held), which replaces
+`cortex-m`'s `critical-section-single-core` so that exactly one implementation links. Striping
+objects across the other spinlocks stays later work. On the embedded profile, which every board
+build uses, the stuck-program trap says "tasks can't wait for messages on this device yet" instead
+of "waiting for a message nobody can send": the wait is a limit of the device, not a program with
+no sender. It is a runtime trap raised by mono (`Profile::waiting_message`), and the checker accepts
+the program. The `firmware-qemu` CI job runs the ESP32-C3 under Espressif's QEMU on `blink`,
+`examples/tasks_stress.goat` and `firmware/esp32/tests/atomics.wasm`, each to `goat: first run
+Ok(0)`.
+
+**Amendment (2026-12-21, #1317): the deterministic scheduler, `change_together` and `agent` (M4b).**
+
+1. **Opt-in.** `GOAT_DETERMINISTIC=1` in the environment of a program built with `goat build`, or
+   `Library::deterministic()` in `goat_native_driver`, runs the program's tasks one at a time. Any
+   other value of the variable, including empty and `0`, leaves threads free-running. Hosts that
+   run each task at `spawn` are deterministic already.
+2. **How.** `goat_native::tasks` keeps a baton naming the one thread that may run. It moves to the
+   next live thread in spawn order (the root first, wrapping round) only when the holder blocks in
+   `receive` or `task-wait`, polls with `try_receive`, or ends. `spawn` does not hand it over, so a
+   new task first runs when the baton reaches it. A thread that is not the holder, new tasks
+   included, waits on the same condition variable as everything else. Stuck detection is
+   unchanged: every live thread registering as blocked at one version still means no wakeup is
+   coming, so the root reports "waiting for a message nobody can send" and a task ends. Traps are
+   unchanged too: a held task's trap comes out of the `receive`, and with one thread running at a
+   time the point in the output where it appears repeats run for run.
+3. **What it is for.** It is the oracle that #1318's differential tests compare 1, 2 and 8 threads
+   against, and a replay mode: a program that is not Kahn-shaped (tasks that print, several
+   senders on one channel) prints the same lines every run. It is slow by design and makes no
+   claim about which order a free-running program would have chosen.
+4. **Helpers in the prelude.** `change_together(xs, f)` cuts `xs` into at most 8 contiguous parts
+   (`change_together_parts`), spawns one task per part, and joins the parts' results in order, so
+   a trap in `f` comes out of the receive just as `change_each`'s does and 256 tasks is never
+   reached. `agent(inbox, state, update)` spawns a task that loops on `inbox.receive()`, setting
+   its state to what `update(state, message)` finds (`Found(next)`) until it answers `Missing`;
+   the handle's result is the final state. Both are ordinary goat definitions over the five
+   primitives: no typing rule, grammar or evaluation changes.
+
+**Amendment (2026-12-21, #1318): Kahn differential tests, a thread budget and a hang guard.**
+
+1. **A thread budget.** The native runtime had no way to run a program on fewer threads than it
+   has tasks, so "1, 2 and 8 threads" had nothing to vary. `GOAT_THREADS=n` in the environment of
+   a program built with `goat build`, or `Library::threads(n)` in `goat_native_driver`, lets at
+   most `n` threads compute at once. Unset, empty, `0` or anything that is not a whole number
+   leaves the threads unlimited, which stays the default. The deterministic scheduler, which runs
+   one thread at a time, takes precedence over a budget.
+2. **How.** `goat_native::tasks` hands out `n` permits. A thread holds one while it runs goat code
+   and gives it up when it blocks in `receive`, `send` or `task-wait`; it takes one back, waiting
+   in a first-come queue, before it goes on. A new task takes one before it starts, and a task's
+   end or trap, and the root's end, give theirs back. Because a waiting thread holds no permit, a
+   program whose tasks wait on each other never needs more permits than it has, whatever `n` is.
+   A thread that polls (`try_receive`, `task-ready`) gives its permit to the longest waiter and
+   queues behind it, so a polling root cannot starve the task it polls. Stuck detection counts
+   threads that wait for a permit as runnable, which they are.
+3. **The differential tests.** `conformance/tests/threads.rs` runs Mandelbrot, creatures, the
+   background job and three pipelines (stages that add one, a sieve of filters, and workers
+   dealt numbers in lanes) on the interpreter, which runs each task to the end at `spawn`, and on
+   the native backend under a budget of 1, 2 and 8 threads (20 runs each) and under the
+   deterministic scheduler. Every run must print the same lines, make the same host calls in the
+   same order and leave 0 live allocations. The other runtimes run each program once against the
+   interpreter (`check` covers run-at-spawn). The examples run once: Mandelbrot's canvas boxes
+   become records, and the background job's `update` polling becomes a loop in the root.
+4. **The hang guard.** A task that polls with `try_receive` never counts as blocked, so two tasks
+   that each poll for a message only the other sends, with the root waiting on one of them, is a
+   deadlock stuck detection does not see. The fixture in `threads.rs` is that program. It is
+   `#[ignore]`d, so the normal suite skips it. `.config/nextest.toml` kills it after 3 minutes
+   with `retries = 0` under the default profile, and under a `hang-guard` profile after 10
+   seconds; `.github/scripts/hang-guard-test.sh` runs it there in the `native` and `native-macos`
+   jobs and requires nextest to report a timeout. Tests assert no wall-clock bounds; this timeout
+   is the only guard against a hang.
+
+**Amendment (2026-12-21, #1320): wasm threads on wasmtime (M5a).** `goat run` runs each `spawn` on an
+OS thread under wasmtime's Cranelift engine; Pulley, WAMR, the boards and the browser keep running a
+task to the end at `spawn`.
+
+1. **Target.** `goat::Target::WasmThreads` lowers with `Tasks::Threads` and emits through
+   `goat_wasm::emit_threaded` (`EmitOptions::threads`). An interactive program, whose window host has
+   no thread to give a task, gets the plain module. `goat run` picks it unless `GOAT_RUNTIME=pulley`;
+   `goat build --wasm` always writes the plain module, which every runtime loads.
+   `goat_wasmtime::run_to_end_scheduled` and `run_to_end_deterministic` always build the threaded
+   Cranelift engine, whatever `GOAT_RUNTIME` says, since Pulley cannot load a threaded module.
+2. **Atomic counts.** A threaded module retains with `i32.atomic.rmw.add`, releases with
+   `i32.atomic.rmw.sub` and tests uniqueness (`reuse`, `hollow`, `unpack`, `shared`) and immortality with
+   `i32.atomic.load`. Wasm offers only sequentially consistent atomics, which are stronger than the LLVM
+   backend's `monotonic` retain and `release` decrement plus `acquire` fence, so the same guarantees hold.
+   A release takes "reached zero" from the value the decrement returned, never from a second load. A
+   count already at zero is not trapped on the release path (the plain module traps there): catching it
+   needs a scratch local, and `free`'s own check on the dead block remains.
+3. **Shared memory.** The module imports `goat.memory` as a shared memory of at most 65536 pages (address
+   space reserved, memory committed as it grows), rather than defining one. Its static data is a passive
+   segment that the first instance copies in with `goat_load_data`; later instances skip it.
+4. **One instance per thread.** Each instance keeps its free-list heads at the address in its own
+   `goat_table` global (the first at the end of the static data, each task's from the shared heap) and its
+   own `live` count. `goat.refill(bytes)` is a host import: wasmtime takes a block from the one bump
+   pointer under a mutex held for a comparison, a `grow` and a store, and never across a call into wasm.
+   A finished task's table and count are kept for the next task, so blocks other threads freed into it are
+   not lost; the leak check sums the root's count and the idle tasks'. The heap limit, which wasmtime's
+   store limiter does not apply to a shared memory, is checked there.
+5. **Scheduler.** `goat_tasks` holds what a channel and a task mean (the state machine that `goat_native`
+   had), so both hosts share waiting, stuck detection, the trap-holder rule, the 256-task limit and the
+   deterministic baton (`GOAT_DETERMINISTIC=1`), and the thread budget (`GOAT_THREADS`, #1318) and
+   `quiesce` (#1369), so `goat run` honours `GOAT_THREADS` too. Each host starts its own threads. Every task thread holds
+   an `Arc` of the memory, module and scheduler, and a stopped, stuck or abandoned task unwinds out of its
+   wait with a wasm trap and returns, so a root that traps leaves no thread that touches freed state. A
+   task has no turtle or window; a host call from one traps ("a task can compute and print, but it can't
+   use ..."). The epoch deadline of `--timeout` is armed on every task's store.
+6. **Locks.** The scheduler's one mutex is held only around counters and never across a call into wasm;
+   the condition variable's wait is the only blocking call under it, always in a loop. The heap mutex is
+   a leaf, so there is no lock order to get wrong.
+7. **Differential tests.** `conformance/tests/threads.rs` (#1318) runs its programs as threaded modules
+   under wasmtime too, under the same budgets of 1, 2 and 8 threads and the deterministic scheduler.

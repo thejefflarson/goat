@@ -976,3 +976,63 @@ mod ios_simulator {
         );
     }
 }
+
+#[test]
+fn a_binary_runs_its_tasks_on_threads_and_reports_a_stuck_root() {
+    needs_clang!();
+    let dir = tempfile::tempdir().unwrap();
+    let source =
+        "talk = channel();\nspawn(program() do talk.send(6 * 7) done);\nprint(talk.receive())";
+    let exe = build_native(dir.path(), "tasks", source).unwrap_or_else(|e| panic!("{e}"));
+    let ran = Command::new(&exe).output().unwrap();
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "42\n");
+
+    let stuck = build_native(dir.path(), "stuck", "talk = channel();\ntalk.receive()")
+        .unwrap_or_else(|e| panic!("{e}"));
+    let ran = Command::new(&stuck).output().unwrap();
+    assert!(!ran.status.success());
+    assert!(
+        String::from_utf8_lossy(&ran.stderr).contains("waiting for a message nobody can send"),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+
+    let trapped = build_native(
+        dir.path(),
+        "trapped",
+        "spawn(program() do trap(\"boom\") done);\ntalk = channel();\ntalk.receive()",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let ran = Command::new(&trapped).output().unwrap();
+    assert!(!ran.status.success());
+    assert!(String::from_utf8_lossy(&ran.stderr).contains("boom"));
+}
+
+#[test]
+fn a_binary_run_with_goat_deterministic_prints_its_tasks_in_a_fixed_order() {
+    needs_clang!();
+    let dir = tempfile::tempdir().unwrap();
+    let source = "a = spawn(program() do print(\"task a\") done);
+b = spawn(program() do print(\"task b\") done);
+print(\"root\");
+a.receive();
+b.receive();
+print(\"root again\")";
+    let exe = build_native(dir.path(), "ordered", source).unwrap_or_else(|e| panic!("{e}"));
+    for _ in 0..5 {
+        let ran = Command::new(&exe)
+            .env("GOAT_DETERMINISTIC", "1")
+            .output()
+            .unwrap();
+        assert!(ran.status.success());
+        assert_eq!(
+            String::from_utf8_lossy(&ran.stdout),
+            "root\ntask a\ntask b\nroot again\n"
+        );
+    }
+}

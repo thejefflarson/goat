@@ -13,6 +13,27 @@ pub mod scene_frame {
     pub const NAME: &str = "frame";
 }
 
+/// The host import a threaded module takes fresh heap blocks from, as `(bytes: i32) -> i32`:
+/// the host hands out blocks of the one shared memory under a lock, so threads never take the
+/// same one (ADR 0048). Like `scene_frame`, it is outside [`RuntimeImport`] because it returns
+/// a value and only a threaded module declares it.
+pub mod refill {
+    pub const MODULE: &str = "goat";
+    pub const NAME: &str = "refill";
+}
+
+/// What a threaded module exports for its host.
+pub mod threads {
+    /// Copies the module's static data into its shared memory; the host calls it once, on the
+    /// first instance.
+    pub const LOAD_DATA: &str = "goat_load_data";
+    /// The mutable global holding the address of an instance's free-list heads. It starts at
+    /// the first instance's table; the host points every later instance at a table of its own.
+    pub const TABLE: &str = "goat_table";
+    /// `(job: i32) -> ()`: runs a task's closure, whose reference the caller retained.
+    pub const TASK_MAIN: &str = "goat_task_main";
+}
+
 /// A wasm value type at the boundary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Val {

@@ -1,5 +1,5 @@
-//! `goat build --target embedded --board c3|c6`: compile a program to a
-//! relocatable RISC-V object that a board's firmware links with its natives
+//! `goat build --target embedded --board c3|c6|rp2040`: compile a program to a
+//! relocatable object that a board's firmware links with its natives
 //! (ADR 0042). The LLVM backend emits IR for the embedded profile, and `llc`
 //! turns it into machine code; no C compiler or linker is involved, because the
 //! firmware crate links the object.
@@ -16,8 +16,7 @@ pub struct BoardTarget {
     pub limits: EmbeddedLimits,
     pub abi: Abi,
     triple: &'static str,
-    features: &'static str,
-    llvm_abi: &'static str,
+    cpu_flags: &'static [&'static str],
 }
 
 /// RV32IMC, the ESP32-C3.
@@ -26,16 +25,24 @@ const C3: BoardTarget = BoardTarget {
     limits: EmbeddedLimits::C3,
     abi: Abi::RISCV32,
     triple: "riscv32-unknown-none-elf",
-    features: "+m,+c,+zicsr,+zifencei",
-    llvm_abi: "ilp32",
+    cpu_flags: &["-mattr=+m,+c,+zicsr,+zifencei", "-target-abi=ilp32"],
 };
 
 /// RV32IMAC, the ESP32-C6.
 const C6: BoardTarget = BoardTarget {
     name: "c6",
     limits: EmbeddedLimits::C6,
-    features: "+m,+a,+c,+zicsr,+zifencei",
+    cpu_flags: &["-mattr=+m,+a,+c,+zicsr,+zifencei", "-target-abi=ilp32"],
     ..C3
+};
+
+/// Thumb-1 with no FPU, the RP2040's Cortex-M0+.
+const RP2040: BoardTarget = BoardTarget {
+    name: "rp2040",
+    limits: EmbeddedLimits::RP2040,
+    abi: Abi::THUMBV6M,
+    triple: "thumbv6m-none-eabi",
+    cpu_flags: &["-mcpu=cortex-m0plus", "-float-abi=soft"],
 };
 
 impl BoardTarget {
@@ -44,23 +51,16 @@ impl BoardTarget {
         match name {
             "c3" => Ok(C3),
             "c6" => Ok(C6),
-            "rp2040" => Err(
-                "a native RP2040 build is not available yet (Thumb-1 has no tail calls): \
-                 build WebAssembly with `goat build --wasm --target embedded --board rp2040`"
-                    .to_string(),
-            ),
+            "rp2040" => Ok(RP2040),
             _ => Err("--board takes c6, c3 or rp2040".to_string()),
         }
     }
 
     fn llc_args(&self) -> Vec<String> {
-        vec![
-            format!("-mtriple={}", self.triple),
-            format!("-mattr={}", self.features),
-            format!("-target-abi={}", self.llvm_abi),
-            "-O2".to_string(),
-            "-filetype=obj".to_string(),
-        ]
+        let mut args = vec![format!("-mtriple={}", self.triple)];
+        args.extend(self.cpu_flags.iter().map(|flag| flag.to_string()));
+        args.extend(["-O2".to_string(), "-filetype=obj".to_string()]);
+        args
     }
 }
 
@@ -99,7 +99,7 @@ pub fn compile_object(ll: &str, board: &BoardTarget) -> Result<Vec<u8>, String> 
     Ok(output.stdout)
 }
 
-const MISSING_LLC: &str = "a native board build needs llc with the RISC-V target: run \
+const MISSING_LLC: &str = "a native board build needs llc with the RISC-V and ARM targets: run \
     `rustup component add llvm-tools` or point GOAT_LLC at one";
 
 /// `$GOAT_LLC`, else the `llc` of the active Rust toolchain's `llvm-tools`

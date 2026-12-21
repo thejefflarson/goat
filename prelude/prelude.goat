@@ -595,3 +595,68 @@ done
 # What a task handle's `try_receive` finds: the result, which `spawn` has
 # already computed.
 task_peek = program(result) do Found(result) done
+
+# The most tasks `change_together` starts: it cuts the list into this many
+# parts, in order, and gives each to a task of its own.
+change_together_parts = 8
+
+# Moves `count` items off the front of `xs`: the ones moved, in order, and the
+# ones left.
+cut_front = program(xs, count, front) do
+  if count == 0 then {front: reverse(front), back: xs} else
+    match xs do
+      [head, ...tail] then cut_front(tail, count - 1, Link(head, front))
+      [] then {front: reverse(front), back: []}
+    done
+  done
+done
+
+# `xs` as a list of parts of `size` items each, in order; the last may be short.
+cut_parts = program(xs, size, parts) do
+  match xs do
+    [head, ...tail] then
+      cut = cut_front(xs, size, [])
+      cut_parts(cut.back, size, Link(cut.front, parts))
+    [] then reverse(parts)
+  done
+done
+
+# Takes each task's results off in order, joined into one list.
+collect_parts = program(tasks, results) do
+  match tasks do
+    [task, ...later] then collect_parts(later, reverse_onto(task.receive(), results))
+    [] then reverse(results)
+  done
+done
+
+# Like `change_each`, with the work shared among tasks (at most
+# `change_together_parts` of them). The results come back in the order of
+# `xs`, and a trap in `f` stops the program as it would in `change_each`. `f`
+# should only compute: it may print, but what tasks print can come out in any
+# order.
+change_together = program(xs, f) do
+  size = ceil(length(xs) / change_together_parts)
+  tasks = change_each(
+    cut_parts(xs, size, []),
+    program(part) do spawn(program() do change_each(part, f) done) done
+  )
+  collect_parts(tasks, [])
+done
+
+# What an agent does with each message: `update` is given the agent's state and
+# the message, and returns `Found(new_state)` to go on or `Missing` to stop.
+agent_loop = program(inbox, state, update) do
+  match update(state, inbox.receive()) do
+    Found(next) then agent_loop(inbox, next, update)
+    Missing then state
+  done
+done
+
+# A task that owns `state` and changes it one message at a time. Messages go
+# to `inbox`, a `channel()`; the task takes each off in turn and sets its state
+# to what `update(state, message)` finds. When `update` says `Missing` the task
+# ends, and `agent(...).receive()` is the state it ended with. Everything sent
+# to `inbox` before the agent starts is handled first, in order.
+agent = program(inbox, state, update) do
+  spawn(program() do agent_loop(inbox, state, update) done)
+done

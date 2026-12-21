@@ -26,5 +26,10 @@ In a workspace build, cargo unifies wasmtime's features across every crate, so
 the trimmed set (`runtime`, `cranelift`, `pulley`, `std`) shows only when
 `goat_apple` is built on its own: `cargo build -p goat_apple`.
 
+- The editor engine (`goat_editor_*`, `src/editor.rs`) is a second engine of its own: a thread
+  that runs `editor/document.goat` (ADR 0047), apart from the user program's thread, with the
+  same epoch budget and heap cap. Events go in with tickets and each `doc` answer carries the
+  ticket it answers. After a `failed` message that engine answers nothing; the host starts another.
+
 Tests are in `tests/`: `engine.rs` drives the Rust API with a recording sink,
-and `c_api.rs` drives the C functions.
+`c_api.rs` drives the C functions, and `editor.rs` drives the editor engine both ways.

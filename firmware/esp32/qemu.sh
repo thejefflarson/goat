@@ -13,6 +13,9 @@
 # under WAMR in place of blink, and fails unless it prints the numbers
 # tests/atomics.wat documents: atomic operations on a shared memory.
 #
+# With PROGRAM=examples/tasks_stress.goat PROGRAM_PRINTS=900 it runs that program in place of
+# blink and also fails unless it printed that line.
+#
 # Needs qemu-system-riscv32 with the esp32c3 machine (idf_tools.py install
 # qemu-riscv32 puts it under ~/.espressif/tools/qemu-riscv32).
 set -euo pipefail
@@ -37,6 +40,9 @@ timeout "${QEMU_SECONDS:-20}" "$qemu" -M esp32c3 -nographic -m 4M \
   -nic none >"$log" 2>&1 || true
 grep '^goat:\|^blinking' "$log" | head -8
 grep -q '^goat: first run Ok(0)' "$log"
+if [ -n "${PROGRAM_PRINTS:-}" ]; then
+  tr -d '\r' <"$log" | grep -qx "$PROGRAM_PRINTS"
+fi
 if [ -n "${PROGRAM_WASM:-}" ]; then
   got="$(tr -d '\r' <"$log" | grep -E '^[0-9]+$' | head -12 | tr '\n' ' ')"
   echo "atomics: $got"

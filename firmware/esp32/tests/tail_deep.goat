@@ -1,0 +1,9 @@
+# A tail call through a closure, 100000 deep. The C3's backend has no `tailcc`, so
+# this runs through the trampoline (ADR 0042); it traps at the call-depth bound
+# without it. Run: PROGRAM=firmware/esp32/tests/tail_deep.goat firmware/esp32/qemu.sh --release
+say = foreign "serial" "print" (String) -> Unit
+bounce = program(f, n) do if n < 1 then 7 else f(n - 1) done done
+go = program(n, k) do bounce(program(m) do go(m, k) done, n) done
+say("blinking start");
+r = go(100000, 5)
+if r == 7 then say("blinking deep ok") else say("blinking deep wrong") done

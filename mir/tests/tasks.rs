@@ -271,6 +271,44 @@ fn a_send_that_would_wait_stops_the_program() {
     );
 }
 
+fn board_trap_of(src: &str) -> String {
+    let checked = check_with_prelude(PRELUDE, src).expect("checks");
+    let p = mono_for(&checked, Profile::Embedded).expect("lowers");
+    assert_eq!(verify(&p), Ok(()), "{src}");
+    match run(&p) {
+        Err(InterpError::Trap(message)) => message,
+        other => panic!("expected a trap, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_task_that_would_wait_says_the_device_cannot_yet_on_the_embedded_profile() {
+    let board = "tasks can't wait for messages on this device yet";
+    assert_eq!(board_trap_of("talk = channel();\ntalk.receive()"), board);
+    assert_eq!(
+        board_trap_of("full = bounded_channel(1);\nfull.send(1);\nfull.send(2)"),
+        board
+    );
+    assert_eq!(
+        board_trap_of("talk = channel();\nspawn(program() do talk.receive() done)"),
+        board
+    );
+}
+
+#[test]
+fn a_task_that_does_not_wait_runs_on_the_embedded_profile() {
+    let checked = check_with_prelude(
+        PRELUDE,
+        "talk = channel();\nspawn(program() do talk.send(7) done);\ntalk.receive()",
+    )
+    .expect("checks");
+    let p = mono_for(&checked, Profile::Embedded).expect("lowers");
+    assert_eq!(verify(&p), Ok(()));
+    let out = run(&p).expect("runs");
+    assert_eq!(out.value, Value::Int(7));
+    assert_eq!(out.live_allocations, 0);
+}
+
 #[test]
 fn a_receive_in_a_task_stops_the_program_too() {
     assert_eq!(
@@ -334,4 +372,66 @@ fn the_built_ins_work_as_values() {
          start = spawn;\nj = start(program() do 9 done);\nprint(j.receive())",
     );
     assert_eq!(lines, ["5", "9"]);
+}
+
+fn threaded(src: &str, tasks: Tasks, profile: Profile) -> Program {
+    let checked = check_with_prelude(PRELUDE, src).expect("checks");
+    let p = mono_with(&checked, profile, tasks).expect("monomorphizes");
+    assert_eq!(verify(&p), Ok(()), "{src}");
+    p
+}
+
+fn host_calls(p: &Program) -> Vec<&str> {
+    p.foreign
+        .iter()
+        .filter(|f| f.module == "goat")
+        .map(|f| f.name.as_str())
+        .collect()
+}
+
+#[test]
+fn spawn_on_threads_calls_the_host_and_names_the_entry_a_thread_starts_at() {
+    let src = "job = spawn(program() do 6 * 7 done);\njob.receive()";
+    let p = threaded(src, Tasks::Threads, Profile::Desktop);
+    assert!(p.task_main.is_some());
+    let calls = host_calls(&p);
+    for name in [
+        "task-new",
+        "task-start",
+        "task-wait",
+        "task-ready",
+        "task-drop",
+    ] {
+        assert!(calls.contains(&name), "{name} in {calls:?}");
+    }
+    let at_spawn = threaded(src, Tasks::AtSpawn, Profile::Desktop);
+    assert!(at_spawn.task_main.is_none() && host_calls(&at_spawn).is_empty());
+}
+
+#[test]
+fn channels_on_threads_lock_around_every_queue_change() {
+    let src = "talk = channel();\ntalk.send(1);\ntalk.receive() + 1";
+    let p = threaded(src, Tasks::Threads, Profile::Desktop);
+    let calls = host_calls(&p);
+    for name in [
+        "channel-new",
+        "channel-send",
+        "channel-receive",
+        "channel-poll",
+        "channel-done",
+        "channel-drop",
+    ] {
+        assert!(calls.contains(&name), "{name} in {calls:?}");
+    }
+    assert!(p.task_main.is_none(), "a channel alone starts no thread");
+}
+
+#[test]
+fn the_embedded_profile_keeps_running_tasks_at_spawn() {
+    let p = threaded(
+        "spawn(program() do 1 done).receive()",
+        Tasks::Threads,
+        Profile::Embedded,
+    );
+    assert!(p.task_main.is_none() && host_calls(&p).is_empty());
 }

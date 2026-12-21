@@ -85,6 +85,25 @@ pub unsafe extern "C" fn refill(_: Ctx, inst: *mut GoatInstance, bytes: u64) -> 
     }
 }
 
+/// A hold on a program's shared heap that makes instances for other threads without borrowing
+/// the instance the program started in.
+#[derive(Clone)]
+pub struct Heap(Arc<SharedHeap>);
+
+impl Heap {
+    /// The address of the heap's first byte: `Expr::Addr` gives an object's offset from it.
+    pub fn address(&self, offset: usize) -> usize {
+        self.0.base as usize + offset
+    }
+
+    /// An instance over this heap, as [`Instance::sibling`] makes one, at `version`.
+    pub fn instance(&self, version: u32) -> Instance {
+        let mut instance = Instance::over(self.0.clone());
+        instance.raw.version = version;
+        instance
+    }
+}
+
 /// A `goat_instance` over a heap it may share with the instances of other
 /// threads. The instance is boxed, so the pointer the generated code keeps
 /// stays valid when this moves.
@@ -123,6 +142,11 @@ impl Instance {
         let mut sibling = Instance::over(self.heap.clone());
         sibling.raw.version = self.raw.version;
         sibling
+    }
+
+    /// A hold on this instance's heap, for a thread that cannot borrow the instance.
+    pub fn heap(&self) -> Heap {
+        Heap(self.heap.clone())
     }
 
     /// Whether a trap ended a run in this instance. A trap can fire in the

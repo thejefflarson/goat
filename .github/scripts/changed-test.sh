@@ -5,7 +5,7 @@ cd "$(dirname "$0")/../.."
 unset BASE HEAD
 
 changed=.github/scripts/changed.sh
-groups=(rust native firmware editor coq verus docker apple)
+groups=(rust native firmware qemu editor coq verus docker apple)
 status=0
 
 fail() {
@@ -30,18 +30,28 @@ expect web/document.ts rust=true editor=true
 expect editor/document.goat rust=true editor=true
 expect board/src/lock.rs editor=false
 expect native/src/lib.rs rust=true native=true
+expect tasks/src/lib.rs rust=true native=true docker=true
+expect conformance/tests/threads.rs rust=true native=true
+expect conformance/tests/tasks.rs rust=true native=false
+expect .config/nextest.toml rust=true native=true
+expect .github/scripts/hang-guard-test.sh rust=true native=true
 expect cli/src/wit/mod.rs rust=true
 expect board/src/lib.rs rust=true firmware=true
 expect firmware/rp2040/src/main.rs firmware=true rust=false
 expect firmware/wamr-defines.txt firmware=true rust=true
+expect firmware/esp32/qemu.sh qemu=true firmware=true rust=false
+expect examples/tasks_stress.goat qemu=true rust=true firmware=false
+expect mir/src/mono/tasks.rs qemu=true
+expect docs/adr/0001-x.md qemu=false
 expect firmware/esp32/tests/atomics.wat firmware=true rust=true
+expect firmware/esp32/tests/atomics.ll firmware=true rust=false
 expect hosts/apple/GoatKit/Sources/GoatCanvas/Frame.swift rust=true native=true apple=true
 expect hosts/apple/App/GoatApp.swift apple=true rust=false native=false
 expect differential/lex_driver.ml coq=true rust=false
 expect proofs/Soundness/Sound.v coq=true rust=false verus=false
 expect proofs/verus/PINS verus=true coq=true
-expect docs/adr/0001-x.md rust=false native=false firmware=false editor=false coq=false verus=false docker=false apple=false
-expect .github/path-groups rust=true native=true firmware=true editor=true coq=true verus=true docker=true apple=true
+expect docs/adr/0001-x.md rust=false native=false firmware=false qemu=false editor=false coq=false verus=false docker=false apple=false
+expect .github/path-groups rust=true native=true firmware=true qemu=true editor=true coq=true verus=true docker=true apple=true
 
 got=$(BASE=0000000000000000000000000000000000000000 "$changed" rust coq </dev/null)
 [ "$got" = $'rust=true\ncoq=true' ] || fail "an unusable BASE must run every group, got: $got"

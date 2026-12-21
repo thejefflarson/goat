@@ -61,6 +61,8 @@ public struct EditorScreen: View {
     @Binding var document: GoatDocument
     private let name: String
     @StateObject private var engine = Engine()
+    @StateObject private var link = DocumentLink(runner: EditorEngineRunner())
+    @StateObject private var style = StyleLink(runner: StyleEngineRunner())
     @State private var ranSource: String?
     #if os(iOS)
     @State private var playing = false
@@ -96,7 +98,7 @@ public struct EditorScreen: View {
                 let layout = geometry.size.width > geometry.size.height
                     ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
                 layout {
-                    CodeEditor(text: sourceBinding, highlights: highlights)
+                    CodeEditor(text: sourceBinding, problems: problems, link: link, style: style)
                     Divider()
                     CanvasView(engine: engine)
                         .accessibilityLabel("drawing")
@@ -107,10 +109,18 @@ public struct EditorScreen: View {
             }
             Divider()
             ProblemsPanel(
-                phase: engine.phase, diagnostics: engine.diagnostics, output: engine.output, reload: engine.reload)
+                phase: engine.phase, problems: problems, output: engine.output, reload: engine.reload,
+                editorStatus: editorStatus,
+                history: link.history, show: link.reveal)
         }
+        .onAppear {
+            link.start()
+            style.start()
+        }
+        .onDisappear { style.stop() }
         #if os(macOS)
         .focusedSceneValue(\.exportMenu, exportMenu)
+        .focusedSceneValue(\.editorMenu, EditorMenu(commands: link.commands, press: { link.pressed($0) }))
         #endif
         .toolbar {
             ToolbarItemGroup {
@@ -130,6 +140,10 @@ public struct EditorScreen: View {
                 .keyboardShortcut(".", modifiers: .command)
                 .disabled(engine.phase != .running)
                 #if os(iOS)
+                if DocumentLink.forUITests {
+                    Button("Undo", action: link.undoLikeTheSystem).accessibilityIdentifier("undoLikeShake")
+                    Button("Redo", action: link.redoLikeTheSystem).accessibilityIdentifier("redoLikeShake")
+                }
                 Button {
                     engine.run(source: document.text)
                     playing = true
@@ -162,8 +176,11 @@ public struct EditorScreen: View {
             })
     }
 
-    private var highlights: [NSRange] {
-        engine.diagnostics.compactMap { $0.range(in: document.text) }
+    private var problems: [Problem] { Array(engine.diagnostics, in: document.text) }
+
+    private var editorStatus: String? {
+        let lines = [link.status, style.status].compactMap { $0 }
+        return lines.isEmpty ? nil : lines.joined(separator: "\n")
     }
 }
 
@@ -210,20 +227,40 @@ struct LoadOverlay: View {
 
 private struct ProblemsPanel: View {
     let phase: Engine.Phase
-    let diagnostics: [Diagnostic]
+    let problems: [Problem]
     let output: [String]
     let reload: Reload?
+    let editorStatus: String?
+    let history: String?
+    /// Moves the caret to a problem.
+    let show: (NSRange) -> Void
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 4) {
-                ForEach(Array(diagnostics.enumerated()), id: \.offset) { _, diagnostic in
-                    Text(describe(diagnostic))
-                        .foregroundStyle(.red)
-                        .accessibilityLabel("problem: \(describe(diagnostic))")
+                ForEach(Array(problems.enumerated()), id: \.offset) { _, problem in
+                    Button { show(problem.range) } label: {
+                        Text(problem.label)
+                            .foregroundStyle(.red)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("problem: \(problem.label)")
+                    .accessibilityHint("Moves the caret to the problem")
                 }
-                if diagnostics.isEmpty, case .failed(let message) = phase {
+                if problems.isEmpty, case .failed(let message) = phase {
                     Text(message).foregroundStyle(.red)
+                }
+                if let editorStatus {
+                    Text(editorStatus)
+                        .accessibilityLabel("editor: \(editorStatus)")
+                        .accessibilityIdentifier("editorStatus")
+                }
+                if let history {
+                    Text(history)
+                        .accessibilityLabel("editor history")
+                        .accessibilityValue(history)
+                        .accessibilityIdentifier("history")
                 }
                 if let reload {
                     Text(reload.summary)
@@ -240,11 +277,6 @@ private struct ProblemsPanel: View {
             .padding(8)
         }
         .frame(height: 110)
-    }
-
-    private func describe(_ diagnostic: Diagnostic) -> String {
-        diagnostic.line > 0
-            ? "\(diagnostic.line):\(diagnostic.column): \(diagnostic.message)" : diagnostic.message
     }
 }
 #endif

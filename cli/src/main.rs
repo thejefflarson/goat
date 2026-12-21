@@ -17,10 +17,11 @@
 //!   neither is the turtle's, and one that names both is an error. `--turtle`
 //!   and `--canvas` choose instead, for `run` as well. Release builds are
 //!   machine code; wasm is for development (ADR 0042).
-//! - `goat build --target embedded --board c3|c6 FILE [-o OUT.o]`  compile to a
-//!   RISC-V object for that board, which its firmware links with the board's
-//!   natives (`firmware/esp32/build.sh native`). It needs `llc` with the RISC-V
-//!   target: `rustup component add llvm-tools`, or `$GOAT_LLC`.
+//! - `goat build --target embedded --board c3|c6|rp2040 FILE [-o OUT.o]`  compile to a
+//!   RISC-V (Thumb-1 for the RP2040) object for that board, which its firmware
+//!   links with the board's natives (`firmware/{esp32,rp2040}/build.sh --release`).
+//!   It needs `llc` with the RISC-V and ARM targets: `rustup component add
+//!   llvm-tools`, or `$GOAT_LLC`.
 //! - `goat build --wasm FILE [-o OUT]`  compile to a WebAssembly module, which
 //!   needs no clang. `--native` is accepted and changes nothing.
 //! - `goat run FILE [-o OUT.svg] [--timeout MS]`  compile and run under
@@ -67,7 +68,7 @@ fn main() -> ExitCode {
     }
 }
 
-const BUILD_USAGE: &str = "usage: goat build FILE [-o OUT] [--turtle|--canvas] [--target ios-sim|ios [--xcode]] | goat build --target embedded --board c3|c6 FILE [-o OUT.o] | goat build --wasm FILE [-o OUT] [--target desktop|embedded] [--board c6|c3|rp2040]";
+const BUILD_USAGE: &str = "usage: goat build FILE [-o OUT] [--turtle|--canvas] [--target ios-sim|ios [--xcode]] | goat build --target embedded --board c3|c6|rp2040 FILE [-o OUT.o] | goat build --wasm FILE [-o OUT] [--target desktop|embedded] [--board c6|c3|rp2040]";
 
 fn run(args: &[String]) -> Result<ExitCode, String> {
     let command = args.get(1).map(String::as_str);
@@ -107,6 +108,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 file,
                 parse_target_flag(&args[3..])?,
                 parse_board_flag(&args[3..])?,
+                goat_wasmtime::threads_available(),
             )?;
             let timeout = parse_timeout_flag(&args[3..])?;
             run_program(&wasm, &source, parse_out_flag(&args[3..]), timeout)
@@ -197,7 +199,7 @@ fn build_native(
 /// object for board `B`, which the board's firmware links (see `firmware/`).
 fn build_board(file: &str, flags: &[String]) -> Result<ExitCode, String> {
     let name = board_name(flags)
-        .ok_or("--target embedded needs --board c3|c6 for machine code (or add --wasm for a WebAssembly module)")?;
+        .ok_or("--target embedded needs --board c3|c6|rp2040 for machine code (or add --wasm for a WebAssembly module)")?;
     let board = BoardTarget::named(name)?;
     let source = read(file)?;
     let host = HostInterface::of(HostKind::Turtle);
@@ -262,7 +264,12 @@ fn parse_native_platform(flags: &[String]) -> Result<Platform, String> {
 /// `goat build --wasm`: write the program as a WebAssembly module.
 fn build_wasm(file: &str, flags: &[String]) -> Result<ExitCode, String> {
     let out = parse_out_flag(flags).unwrap_or_else(|| default_output(file));
-    let wasm = build(file, parse_target_flag(flags)?, parse_board_flag(flags)?)?;
+    let wasm = build(
+        file,
+        parse_target_flag(flags)?,
+        parse_board_flag(flags)?,
+        false,
+    )?;
     fs::write(&out, wasm).map_err(|e| format!("cannot write {}: {e}", out.display()))?;
     eprintln!("goat: wrote {}", out.display());
     Ok(ExitCode::SUCCESS)
@@ -399,13 +406,22 @@ fn print_warnings(file: &str, source: &str, prelude: &str, warnings: &[goat::Goa
     }
 }
 
-fn build(file: &str, profile: Profile, board: Option<EmbeddedLimits>) -> Result<Vec<u8>, String> {
+/// Compiles `file` to wasm. With `threads`, a desktop program is built for an engine with wasm
+/// threads, so each `spawn` runs on a thread of its own (`goat run`); a saved module is the
+/// plain one, which every runtime can load.
+fn build(
+    file: &str,
+    profile: Profile,
+    board: Option<EmbeddedLimits>,
+    threads: bool,
+) -> Result<Vec<u8>, String> {
     if board.is_some() && profile != Profile::Embedded {
         return Err("--board needs --target embedded".to_string());
     }
     let source = read(file)?;
     let target = match board {
         Some(limits) => Target::Embedded(limits),
+        None if threads && profile == Profile::Desktop => Target::WasmThreads,
         None => Target::Wasm(profile),
     };
     let host = HostInterface::of(HostKind::Turtle);

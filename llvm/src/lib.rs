@@ -33,6 +33,7 @@ mod heap_nodes;
 mod host_calls;
 mod interactive;
 mod tail;
+mod threads;
 
 use heap::{Heap, Runtime};
 
@@ -231,6 +232,10 @@ pub fn emit_with_options(program: &Program, options: EmitOptions) -> Result<Stri
         Some(interactive) => module.interactive_exports(interactive)?,
         None => module.main_export()?,
     });
+    if let Some(main) = program.task_main {
+        functions.push_str(&module.task_export(main)?);
+    }
+    functions.push_str(&module.trampoline_text()?);
     let (definitions, runtime) = module.heap_text()?;
     functions.push_str(&runtime);
     Ok(module.finish(&definitions, &functions))
@@ -300,6 +305,10 @@ struct Module<'a> {
     helpers: BTreeSet<Helper>,
     declarations: BTreeSet<String>,
     plan: tail::Plan,
+    /// Tail calls that bounce through the trampoline, whose thunks are emitted
+    /// last, and the return types whose pending tail calls a runner settles.
+    bounces: BTreeSet<tail::Bounce>,
+    runners: BTreeSet<&'static str>,
 }
 
 impl<'a> Module<'a> {
@@ -313,6 +322,8 @@ impl<'a> Module<'a> {
             helpers: BTreeSet::new(),
             declarations: BTreeSet::new(),
             plan: tail::Plan::new(program, program.profile == Profile::Embedded),
+            bounces: BTreeSet::new(),
+            runners: BTreeSet::new(),
         }
     }
 
@@ -386,7 +397,7 @@ impl<'a> Module<'a> {
 
     /// `goat_main`: checks the versions, records the host and context in the
     /// instance, runs the entry and prints its value through the table.
-    fn main_export(&self) -> Result<String, EmitError> {
+    fn main_export(&mut self) -> Result<String, EmitError> {
         let program = self.program;
         let root = program
             .funcs
@@ -415,16 +426,22 @@ impl<'a> Module<'a> {
              %ctx_slot = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 {ctx_field}\n  \
              store ptr %ctx, ptr %ctx_slot\n"
         );
-        let call = format!(
+        let raw = format!(
             "call {} {ret} @{ENTRY}(ptr %inst)",
             self.options.abi.convention
         );
+        let call = match self.run_pending(root.ret, Some("%raw"))? {
+            Some(settle) if root.ret != MTy::Unit => format!("%raw = {raw}\n  %v = {settle}"),
+            Some(settle) => format!("{raw}\n  {settle}"),
+            None if root.ret != MTy::Unit => format!("%v = {raw}"),
+            None => raw,
+        };
         let (printer, arg) = match root.ret {
             MTy::Ptr(HeapKind::Str) => {
                 let (len_at, bytes_at) = (heap::STR_LEN_AT, heap::STR_BYTES_AT);
                 let _ = writeln!(
                     out,
-                    "  %v = {call}\n  \
+                    "  {call}\n  \
                      %len_slot = getelementptr inbounds i8, ptr %v, i64 {len_at}\n  \
                      %len32 = load i32, ptr %len_slot\n  \
                      %len = zext i32 %len32 to i64\n  \
@@ -437,23 +454,23 @@ impl<'a> Module<'a> {
                 ("", String::new())
             }
             MTy::Int if self.narrow() => {
-                let _ = writeln!(out, "  %v = {call}\n  %w = sext i32 %v to i64");
+                let _ = writeln!(out, "  {call}\n  %w = sext i32 %v to i64");
                 ("print_int", "i64 %w".to_string())
             }
             MTy::Int => {
-                let _ = writeln!(out, "  %v = {call}");
+                let _ = writeln!(out, "  {call}");
                 ("print_int", "i64 %v".to_string())
             }
             MTy::Float if self.narrow() => {
-                let _ = writeln!(out, "  %v = {call}\n  %w = fpext float %v to double");
+                let _ = writeln!(out, "  {call}\n  %w = fpext float %v to double");
                 ("print_number", "double %w".to_string())
             }
             MTy::Float => {
-                let _ = writeln!(out, "  %v = {call}");
+                let _ = writeln!(out, "  {call}");
                 ("print_number", "double %v".to_string())
             }
             MTy::Bool => {
-                let _ = writeln!(out, "  %v = {call}\n  %w = zext i1 %v to i32");
+                let _ = writeln!(out, "  {call}\n  %w = zext i1 %v to i32");
                 ("print_bool", "i32 %w".to_string())
             }
             MTy::Ptr(_) => {
@@ -1060,8 +1077,9 @@ impl<'m, 'a> FuncLower<'m, 'a> {
     /// Emits `call`, which waits on a result and returns `ret`. On the
     /// embedded profile it also counts the call in the instance's `depth` and
     /// traps past the bound, as the wasm backend does (ADR 0026); the desktop
-    /// profile checks the stack pointer instead.
-    fn bound_call(&mut self, call: String, ret: MTy) -> Val {
+    /// profile checks the stack pointer instead. A target with a trampoline runs
+    /// the tail calls the callee left pending before the call counts as done.
+    fn bound_call(&mut self, call: String, ret: MTy) -> Result<Val, EmitError> {
         if !self.module.narrow() {
             self.check_stack();
         }
@@ -1080,12 +1098,13 @@ impl<'m, 'a> FuncLower<'m, 'a> {
         } else {
             Val::Op(ret, self.emit(call))
         };
+        let result = self.run_pending(ret, result)?;
         if let Some(depth) = depth {
             let waiting = self.emit(format!("load i32, ptr {depth}"));
             let after = self.emit(format!("sub i32 {waiting}, 1"));
             self.line(format!("store i32 {after}, ptr {depth}"));
         }
-        result
+        Ok(result)
     }
 }
 
