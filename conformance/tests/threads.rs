@@ -1,17 +1,19 @@
 //! Kahn-shaped programs (a fixed set of channels, each with one sender, tasks that block only
 //! on `receive`) print the same lines and make the same host calls however their threads
 //! interleave (ADR 0048). Each program runs on the interpreter, which runs every task to the end
-//! at `spawn`, and on the native backend with its tasks on threads: under a budget of 1, 2 and
-//! 8 computing threads, free-running over many runs, and under the deterministic scheduler. All
-//! of them must match the interpreter and leave nothing allocated.
+//! at `spawn`, and with its tasks on threads, on the native backend and as a threaded module under
+//! wasmtime: under a budget of 1, 2 and 8 computing threads, free-running over many runs, and
+//! under the deterministic scheduler. All of them must match the interpreter and leave nothing
+//! allocated.
 //!
 //! The hang guard at the bottom is a program whose tasks wait on each other in a way stuck
 //! detection cannot see. The normal suite skips it; `.github/scripts/hang-guard-test.sh` runs it
 //! and checks that nextest kills it.
 
 use conformance::{Runtime, TestHost, interpret_hosted, run_foreign};
-use goat::{HostInterface, HostKind, Profile};
+use goat::{HostInterface, HostKind, Profile, Target};
 use goat_native_driver::{Library, Run};
+use goat_wasmtime::Schedule;
 use std::fs;
 
 /// A goat program to run everywhere.
@@ -49,6 +51,13 @@ impl Setting {
         match self {
             Setting::Threads(limit) => library.threads(limit),
             Setting::Deterministic => library.deterministic(),
+        }
+    }
+
+    fn schedule(self) -> Schedule {
+        match self {
+            Setting::Threads(limit) => Schedule::Threads(limit),
+            Setting::Deterministic => Schedule::Deterministic,
         }
     }
 }
@@ -320,9 +329,55 @@ fn build(program: &Program) -> Library {
         .unwrap_or_else(|e| panic!("{} builds natively: {e}", program.name))
 }
 
+/// One run of `module`, a threaded module, under wasmtime on a thread with room for the program's
+/// recursion.
+fn run_threaded_once(module: &[u8], setting: Setting) -> Observed {
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(1 << 30)
+            .spawn_scoped(scope, || {
+                let finished = goat_wasmtime::run_to_end_scheduled(
+                    module,
+                    TestHost::default(),
+                    setting.schedule(),
+                )
+                .expect("the module runs");
+                let live = finished
+                    .result
+                    .unwrap_or_else(|stopped| panic!("the program stopped: {}", stopped.message));
+                Observed {
+                    printed: finished.printed,
+                    log: finished.host.log,
+                    live,
+                }
+            })
+            .expect("a run thread")
+            .join()
+            .expect("the run does not panic")
+    })
+}
+
+/// `program` as a threaded module under wasmtime agrees with `oracle` under every setting.
+fn threaded_wasm_agrees(program: &Program, oracle: &Observed) {
+    let host = HostInterface::of(HostKind::Turtle);
+    let module = goat::compile(&program.source, Target::WasmThreads, &host)
+        .unwrap_or_else(|e| panic!("{} compiles for wasm threads: {e:?}", program.name))
+        .code;
+    for setting in SETTINGS {
+        for run in 1..=setting.runs() {
+            assert_eq!(
+                &run_threaded_once(&module, setting),
+                oracle,
+                "{}: wasm threads, {setting:?}, run {run}",
+                program.name
+            );
+        }
+    }
+}
+
 /// Checks `program` on `runtime` against the interpreter. The native backend runs it under every
-/// setting; the other runtimes run each task at `spawn`, which `run_foreign` compares for output,
-/// host calls and leaks.
+/// setting, and so does wasmtime with a threaded module, after the plain one; the other runtimes
+/// run each task at `spawn`, which `run_foreign` compares for output, host calls and leaks.
 fn agrees_with_the_interpreter(runtime: Runtime, program: &Program) {
     let oracle = expected(program);
     assert_eq!(oracle.live, 0, "{}: the interpreter leaked", program.name);
@@ -331,6 +386,9 @@ fn agrees_with_the_interpreter(runtime: Runtime, program: &Program) {
         let (printed, log) = run_foreign(runtime, &program.source);
         assert_eq!(printed, oracle.printed.join("\n"), "{}", program.name);
         assert_eq!(log, oracle.log, "{}", program.name);
+        if runtime == Runtime::Wasmtime {
+            threaded_wasm_agrees(program, &oracle);
+        }
         return;
     }
     let mut library = build(program);

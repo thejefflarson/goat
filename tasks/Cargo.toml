@@ -1,0 +1,12 @@
+[package]
+name = "goat_tasks"
+version = "0.1.0"
+authors = ["Jeff Larson <thejefflarson@gmail.com>"]
+edition = "2024"
+description = "The scheduler every thread-running host shares (ADR 0048): channels, tasks, stuck detection, the trap-holder rule and the deterministic baton. No threads of its own."
+
+[lints]
+workspace = true
+
+[dependencies]
+goat_abi = { version = "0.1.0", path = "../abi" }

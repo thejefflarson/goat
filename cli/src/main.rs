@@ -108,6 +108,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 file,
                 parse_target_flag(&args[3..])?,
                 parse_board_flag(&args[3..])?,
+                goat_wasmtime::threads_available(),
             )?;
             let timeout = parse_timeout_flag(&args[3..])?;
             run_program(&wasm, &source, parse_out_flag(&args[3..]), timeout)
@@ -263,7 +264,12 @@ fn parse_native_platform(flags: &[String]) -> Result<Platform, String> {
 /// `goat build --wasm`: write the program as a WebAssembly module.
 fn build_wasm(file: &str, flags: &[String]) -> Result<ExitCode, String> {
     let out = parse_out_flag(flags).unwrap_or_else(|| default_output(file));
-    let wasm = build(file, parse_target_flag(flags)?, parse_board_flag(flags)?)?;
+    let wasm = build(
+        file,
+        parse_target_flag(flags)?,
+        parse_board_flag(flags)?,
+        false,
+    )?;
     fs::write(&out, wasm).map_err(|e| format!("cannot write {}: {e}", out.display()))?;
     eprintln!("goat: wrote {}", out.display());
     Ok(ExitCode::SUCCESS)
@@ -400,13 +406,22 @@ fn print_warnings(file: &str, source: &str, prelude: &str, warnings: &[goat::Goa
     }
 }
 
-fn build(file: &str, profile: Profile, board: Option<EmbeddedLimits>) -> Result<Vec<u8>, String> {
+/// Compiles `file` to wasm. With `threads`, a desktop program is built for an engine with wasm
+/// threads, so each `spawn` runs on a thread of its own (`goat run`); a saved module is the
+/// plain one, which every runtime can load.
+fn build(
+    file: &str,
+    profile: Profile,
+    board: Option<EmbeddedLimits>,
+    threads: bool,
+) -> Result<Vec<u8>, String> {
     if board.is_some() && profile != Profile::Embedded {
         return Err("--board needs --target embedded".to_string());
     }
     let source = read(file)?;
     let target = match board {
         Some(limits) => Target::Embedded(limits),
+        None if threads && profile == Profile::Desktop => Target::WasmThreads,
         None => Target::Wasm(profile),
     };
     let host = HostInterface::of(HostKind::Turtle);

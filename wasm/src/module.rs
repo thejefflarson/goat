@@ -14,6 +14,13 @@ pub(crate) fn emit_module(
             "an interactive program on the embedded profile",
         ));
     }
+    let threads = options.threads;
+    if threads && (hosted || bounded || program.interactive.is_some()) {
+        return Err(EmitError::Unsupported(
+            Backend::Wasm,
+            "threads outside a run-once desktop program",
+        ));
+    }
     let mut uses = Uses::default();
     for func in &program.funcs {
         uses.scan(program, &func.body);
@@ -56,7 +63,8 @@ pub(crate) fn emit_module(
     let frame_import = writes_base + if uses.writes { WRITE_IMPORTS } else { 0 };
     let foreign_base = frame_import + uses.frames as u32;
     let trap_import = foreign_base + program.foreign.len() as u32;
-    let imports = trap_import + !uses.traps.is_empty() as u32;
+    let refill_import = trap_import + !uses.traps.is_empty() as u32;
+    let imports = refill_import + threads as u32;
     let foreign_types: Vec<u32> = program
         .foreign
         .iter()
@@ -117,6 +125,11 @@ pub(crate) fn emit_module(
         alloc_fn: runtime_base,
         drop_loop_fn: needs_drop.then_some(runtime_base + allocator::FUNCTIONS),
         hosted,
+        counting: if threads {
+            Counting::Atomic
+        } else {
+            Counting::Plain
+        },
     };
 
     let mut bodies = Vec::new();
@@ -192,6 +205,7 @@ pub(crate) fn emit_module(
         table,
         alloc_fn: shared.alloc_fn,
         poison_freed: options.poison_freed,
+        threads: threads.then_some(allocator::Threads { refill_import }),
         budget: bounded.then(|| allocator::Budget {
             end: heap_end,
             trap_import,
@@ -210,6 +224,10 @@ pub(crate) fn emit_module(
     if hosted {
         func_types.push(entry_ty);
         bodies.push(load_data(shared.alloc_fn, data.len() as u32));
+    }
+    if threads {
+        func_types.push(entry_ty);
+        bodies.push(load_shared_data(data.len() as u32));
     }
     let entry_index = program.funcs.len();
     bodies.splice(entry_index + 1..entry_index + 1, runtime);
@@ -252,6 +270,24 @@ pub(crate) fn emit_module(
     if !uses.traps.is_empty() {
         runtime_import(&mut import_section, RuntimeImport::Trap, print_bool);
     }
+    if threads {
+        import_section.import(
+            abi::imports::refill::MODULE,
+            abi::imports::refill::NAME,
+            EntityType::Function(alloc_ty),
+        );
+        let pages = u64::from(heap_start.div_ceil(PAGE_BYTES)).max(1);
+        import_section.import(
+            "goat",
+            "memory",
+            MemoryType {
+                minimum: pages,
+                maximum: Some(SHARED_MAX_PAGES),
+                shared: true,
+                ..hosted_memory()
+            },
+        );
+    }
     if hosted {
         import_section.import("goat", "memory", hosted_memory());
         import_section.import("goat", "heap", i32_cell());
@@ -278,7 +314,7 @@ pub(crate) fn emit_module(
         module.section(&tables);
     }
 
-    if !hosted {
+    if !hosted && !threads {
         let mut memory = MemorySection::new();
         let pages = u64::from(if bounded { heap_end } else { heap_start }.div_ceil(PAGE_BYTES));
         memory.memory(MemoryType {
@@ -291,6 +327,7 @@ pub(crate) fn emit_module(
 
     let mut globals = GlobalSection::new();
     let allocator_globals: &[i32] = if hosted { &[] } else { &[heap_start as i32, 0] };
+    let first_table = [table as i32];
     // An interactive module's globals run on through `DATA_BASE_GLOBAL`
     // (unused unless hosted) to the three of the frame buffer.
     let site_and_closure_globals = match (&program.interactive, bounded) {
@@ -298,10 +335,13 @@ pub(crate) fn emit_module(
         (None, true) => 2,
         (None, false) => 1,
     };
+    let site_globals = std::iter::repeat_n(0, site_and_closure_globals);
+    let table_global = if threads { &first_table[..] } else { &[] };
     for init in allocator_globals
         .iter()
         .copied()
-        .chain(std::iter::repeat_n(0, site_and_closure_globals))
+        .chain(site_globals)
+        .chain(table_global.iter().copied())
     {
         globals.global(i32_cell(), &ConstExpr::i32_const(init));
     }
@@ -317,6 +357,25 @@ pub(crate) fn emit_module(
         );
     }
     exports.export("goat_site", ExportKind::Global, SITE_GLOBAL);
+    if threads {
+        exports.export(
+            abi::imports::threads::TABLE,
+            ExportKind::Global,
+            allocator::TABLE_GLOBAL,
+        );
+        exports.export(
+            abi::imports::threads::LOAD_DATA,
+            ExportKind::Func,
+            imports + bodies.len() as u32 - 1,
+        );
+        if let Some(main) = program.task_main {
+            exports.export(
+                abi::imports::threads::TASK_MAIN,
+                ExportKind::Func,
+                imports + main.0,
+            );
+        }
+    }
     exports.export("goat_alloc", ExportKind::Func, shared.alloc_fn);
     exports.export("goat_live_allocs", ExportKind::Func, shared.alloc_fn + 2);
     if let Some(interactive) = &program.interactive {
@@ -347,7 +406,7 @@ pub(crate) fn emit_module(
         module.section(&elements);
     }
 
-    if hosted {
+    if hosted || threads {
         module.section(&DataCountSection { count: 1 });
     }
 
@@ -358,7 +417,7 @@ pub(crate) fn emit_module(
     module.section(&code);
 
     let mut segments = DataSection::new();
-    if hosted {
+    if hosted || threads {
         segments.passive(data);
     } else {
         segments.active(0, &ConstExpr::i32_const(DATA_BASE as i32), data);
@@ -401,6 +460,23 @@ pub(crate) fn load_data(alloc_fn: u32, len: u32) -> Function {
         I32Add,
         GlobalSet(DATA_BASE_GLOBAL),
         GlobalGet(DATA_BASE_GLOBAL),
+        I32Const(0),
+        I32Const(len as i32),
+        MemoryInit {
+            mem: 0,
+            data_index: 0,
+        },
+        DataDrop(0),
+    ];
+    assemble(Function::new([]), &code)
+}
+
+/// A threaded module's `goat_load_data`: copies the static data into the shared memory, once,
+/// from the host's first instance.
+pub(crate) fn load_shared_data(len: u32) -> Function {
+    use Instruction::*;
+    let code = [
+        I32Const(DATA_BASE as i32),
         I32Const(0),
         I32Const(len as i32),
         MemoryInit {
@@ -493,7 +569,7 @@ pub(crate) fn interactive_exports(
             Instruction::I32Load(memarg(layout::slot(layout::HEADER, slot), 2)),
             Instruction::LocalSet(local),
         ]);
-        retain(local, &mut setup);
+        retain(shared.counting, local, &mut setup);
     }
     release(shared, 0, root_kind, &mut setup)?;
     setup.extend([
@@ -511,7 +587,7 @@ pub(crate) fn interactive_exports(
         Instruction::GlobalGet(UPDATE_GLOBAL),
         Instruction::LocalSet(2),
     ]);
-    retain(2, &mut update_code);
+    retain(shared.counting, 2, &mut update_code);
     update_code.extend([
         Instruction::LocalGet(2),
         Instruction::LocalGet(0),
@@ -520,12 +596,12 @@ pub(crate) fn interactive_exports(
     ]);
 
     let mut draw_code = Code::new();
-    retain(0, &mut draw_code);
+    retain(shared.counting, 0, &mut draw_code);
     draw_code.extend([
         Instruction::GlobalGet(DRAW_GLOBAL),
         Instruction::LocalSet(1),
     ]);
-    retain(1, &mut draw_code);
+    retain(shared.counting, 1, &mut draw_code);
     draw_code.extend([
         Instruction::LocalGet(1),
         Instruction::LocalGet(0),
@@ -556,12 +632,12 @@ pub(crate) fn interactive_exports(
     // Borrows `image` no more than it must: the rebuilt model shares what it
     // can, and the host keeps its own `fresh` for a reset.
     let mut refresh = Code::new();
-    retain(1, &mut refresh);
+    retain(shared.counting, 1, &mut refresh);
     refresh.extend([
         Instruction::GlobalGet(SITES_GLOBAL),
         Instruction::LocalSet(2),
     ]);
-    retain(2, &mut refresh);
+    retain(shared.counting, 2, &mut refresh);
     refresh.extend([
         Instruction::LocalGet(0),
         Instruction::LocalGet(1),
@@ -576,7 +652,7 @@ pub(crate) fn interactive_exports(
         Instruction::I32Load(memarg(layout::slot(layout::PAYLOAD, 0), 2)),
         Instruction::LocalSet(4),
     ]);
-    retain(4, &mut refresh);
+    retain(shared.counting, 4, &mut refresh);
     release(shared, 3, outcome_kind, &mut refresh)?;
     refresh.extend([Instruction::LocalGet(4), Instruction::Else]);
     release_global(shared, REASON_GLOBAL, node_kind, &mut refresh)?;
@@ -585,7 +661,7 @@ pub(crate) fn interactive_exports(
         Instruction::I32Load(memarg(layout::slot(layout::PAYLOAD, 0), 2)),
         Instruction::LocalSet(4),
     ]);
-    retain(4, &mut refresh);
+    retain(shared.counting, 4, &mut refresh);
     refresh.extend([
         Instruction::LocalGet(4),
         Instruction::GlobalSet(REASON_GLOBAL),
@@ -603,7 +679,7 @@ pub(crate) fn interactive_exports(
         Instruction::LocalGet(1),
         Instruction::If(BlockType::Result(ValType::I32)),
     ]);
-    retain(1, &mut part);
+    retain(shared.counting, 1, &mut part);
     part.push(Instruction::LocalGet(1));
     part.push(Instruction::LocalGet(0));
     if wide {

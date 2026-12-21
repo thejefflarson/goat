@@ -567,6 +567,7 @@ dependencies = [
  "goat_parser",
  "goat_testkit",
  "goat_wasm",
+ "wasmparser 0.264.0",
 ]
 
 [[package]]
@@ -638,6 +639,7 @@ version = "0.1.0"
 dependencies = [
  "bolero",
  "goat",
+ "goat_abi",
  "goat_checker",
  "goat_cli",
  "goat_mir",
@@ -684,6 +686,7 @@ name = "goat_native"
 version = "0.1.0"
 dependencies = [
  "goat_abi",
+ "goat_tasks",
  "goat_turtle",
  "libc",
  "tempfile",
@@ -713,6 +716,13 @@ dependencies = [
  "bolero",
  "goat_testkit",
  "unicode-ident",
+]
+
+[[package]]
+name = "goat_tasks"
+version = "0.1.0"
+dependencies = [
+ "goat_abi",
 ]
 
 [[package]]
@@ -776,6 +786,7 @@ dependencies = [
  "goat_checker",
  "goat_mir",
  "goat_parser",
+ "goat_tasks",
  "goat_testkit",
  "goat_wasm",
  "wasmtime",

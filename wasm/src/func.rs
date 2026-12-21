@@ -131,7 +131,7 @@ impl<'p> FuncCx<'_, 'p> {
         if ty.is_ptr() {
             let temp = self.scratch(ValType::I32);
             out.push(Instruction::LocalTee(temp));
-            retain(temp, out);
+            retain(self.shared.counting, temp, out);
         }
     }
 
@@ -157,7 +157,7 @@ impl<'p> FuncCx<'_, 'p> {
         let result = self.scratch(ValType::I32);
         out.extend([
             Instruction::LocalGet(base),
-            rc_load(),
+            self.shared.counting.load(),
             Instruction::I32Const(1),
             Instruction::I32Eq,
             Instruction::If(BlockType::Empty),
@@ -181,7 +181,7 @@ impl<'p> FuncCx<'_, 'p> {
         }
         out.extend([Instruction::LocalGet(base), Instruction::LocalSet(result)]);
         out.push(Instruction::Else);
-        adjust_rc(base, Instruction::I32Sub, true, out);
+        adjust_rc(self.shared.counting, base, Instruction::I32Sub, true, out);
         out.push(Instruction::End);
         let ptr = self.allocate(layout::object_size(layout::HEADER, fields.len()), out);
         self.fill(ptr, &slots, layout::HEADER, out);
@@ -207,7 +207,7 @@ impl<'p> FuncCx<'_, 'p> {
         let result = self.scratch(ValType::I32);
         out.extend([
             Instruction::LocalGet(base),
-            rc_load(),
+            self.shared.counting.load(),
             Instruction::I32Const(1),
             Instruction::I32Eq,
             Instruction::If(BlockType::Empty),
@@ -228,7 +228,7 @@ impl<'p> FuncCx<'_, 'p> {
         }
         out.extend([Instruction::LocalGet(base), Instruction::LocalSet(result)]);
         out.push(Instruction::Else);
-        adjust_rc(base, Instruction::I32Sub, true, out);
+        adjust_rc(self.shared.counting, base, Instruction::I32Sub, true, out);
         out.extend([
             Instruction::End,
             Instruction::I32Const(0),
@@ -362,15 +362,15 @@ impl<'p> FuncCx<'_, 'p> {
         }
         out.extend([
             Instruction::LocalGet(cell),
-            rc_load(),
+            self.shared.counting.load(),
             Instruction::I32Const(1),
             Instruction::I32Ne,
             Instruction::If(BlockType::Empty),
         ]);
         for index in pointers {
-            retain(index, out);
+            retain(self.shared.counting, index, out);
         }
-        adjust_rc(cell, Instruction::I32Sub, true, out);
+        adjust_rc(self.shared.counting, cell, Instruction::I32Sub, true, out);
         out.extend([
             Instruction::End,
             Instruction::I32Const(0),
@@ -660,7 +660,7 @@ impl<'p> FuncCx<'_, 'p> {
             }
             Expr::Dup(x) => {
                 let (ptr, _) = self.pointer(*x)?;
-                retain(ptr, out);
+                retain(self.shared.counting, ptr, out);
                 Ok(Some(MTy::Unit))
             }
             Expr::Drop(x) => {
@@ -810,7 +810,7 @@ impl<'p> FuncCx<'_, 'p> {
                 let (ptr, _) = self.pointer(*x)?;
                 out.extend([
                     Instruction::LocalGet(ptr),
-                    rc_load(),
+                    self.shared.counting.load(),
                     Instruction::I32Const(2),
                     Instruction::I32Sub,
                     Instruction::I32Const(-3),
@@ -829,7 +829,7 @@ impl<'p> FuncCx<'_, 'p> {
                     out.push(Instruction::I32WrapI64);
                 }
                 out.push(Instruction::LocalSet(ptr));
-                retain(ptr, out);
+                retain(self.shared.counting, ptr, out);
                 out.push(Instruction::LocalGet(ptr));
                 Ok(Some(*ty))
             }
@@ -838,7 +838,7 @@ impl<'p> FuncCx<'_, 'p> {
                 let (len, ptr) = (self.scratch(ValType::I32), self.scratch(ValType::I32));
                 out.extend([
                     Instruction::LocalGet(s),
-                    rc_load(),
+                    self.shared.counting.load(),
                     Instruction::I32Const(IMMORTAL),
                     Instruction::I32Eq,
                     Instruction::If(BlockType::Result(ValType::I32)),
@@ -867,7 +867,7 @@ impl<'p> FuncCx<'_, 'p> {
                     Instruction::LocalGet(ptr),
                     Instruction::Else,
                 ]);
-                retain(s, out);
+                retain(self.shared.counting, s, out);
                 out.extend([Instruction::LocalGet(s), Instruction::End]);
                 Ok(Some(MTy::Ptr(HeapKind::Str)))
             }

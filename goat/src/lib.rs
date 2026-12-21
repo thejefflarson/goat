@@ -22,6 +22,12 @@ pub enum Target {
     /// A wasm module for the number widths of a profile, an embedded one with
     /// the default budgets.
     Wasm(Profile),
+    /// A desktop wasm module for a runtime with wasm threads (wasmtime's Cranelift engine): its
+    /// reference counts are atomic, it imports a shared memory, and each `spawn` runs on a
+    /// thread of the host's (ADR 0048). An interactive program compiles as [`Target::Wasm`] does,
+    /// since its window host has no thread to give a task yet. Pulley, WAMR and the browser take
+    /// [`Target::Wasm`].
+    WasmThreads,
     /// An embedded wasm module with its heap and call-depth budgets spelled
     /// out (ADR 0026).
     Embedded(EmbeddedLimits),
@@ -76,11 +82,12 @@ pub fn compile(
     let warnings = std::mem::take(&mut checked.typed.warnings);
     let profile = match target {
         Target::Wasm(profile) | Target::Llvm(profile) => profile,
+        Target::WasmThreads => Profile::Desktop,
         Target::Embedded(_) | Target::LlvmEmbedded(..) => Profile::Embedded,
         Target::Reloadable | Target::Live => Profile::Desktop,
     };
     let tasks = match target {
-        Target::Llvm(_) => goat_mir::Tasks::Threads,
+        Target::Llvm(_) | Target::WasmThreads => goat_mir::Tasks::Threads,
         _ => goat_mir::Tasks::AtSpawn,
     };
     let program = goat_mir::mono_with(&checked, profile, tasks)?;
@@ -89,6 +96,8 @@ pub fn compile(
     let wasm_error = |e: goat_wasm::EmitError| vec![GoatError::new(Span::new(0, 0), e.to_string())];
     let code = match target {
         Target::Wasm(_) => goat_wasm::emit(&program).map_err(wasm_error)?,
+        Target::WasmThreads if interactive => goat_wasm::emit(&program).map_err(wasm_error)?,
+        Target::WasmThreads => goat_wasm::emit_threaded(&program).map_err(wasm_error)?,
         Target::Embedded(limits) => {
             goat_wasm::emit_with_limits(&program, limits).map_err(wasm_error)?
         }
