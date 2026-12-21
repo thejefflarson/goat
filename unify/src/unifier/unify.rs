@@ -443,6 +443,7 @@ impl Unifier {
     /// unified by [`plain::unify_plain`], which Verus proves sound; the rest of this
     /// function is called for any pair that leaves it.
     pub(super) fn unify_ty(&mut self, a: &Ty, b: &Ty, span: Span) {
+        self.stats.step();
         let mut store = std::mem::take(&mut self.store);
         let mut rest = Rest {
             unifier: self,
@@ -453,6 +454,7 @@ impl Unifier {
     }
 
     pub(crate) fn unify_node(&mut self, a: &Ty, b: &Ty, span: Span) {
+        self.stats.step();
         let (a_held, b_held) = (head(&self.store, a), head(&self.store, b));
         let (mut a, mut b): (&Ty, &Ty) = (&a_held, &b_held);
         if self.unify_selves(a, b, span) {

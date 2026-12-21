@@ -1,6 +1,8 @@
 //! Debug-only counts of how often the plain fragment keeps a record pair and why it lets one go.
 //! The counts live in a [`Stats`] value the unifier carries and the caller reads back.
 
+use std::cell::Cell;
+
 /// Why `Unifier::unify_row` was called on a pair of rows the plain fragment gave up on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Escape {
@@ -41,6 +43,7 @@ const REASONS: [Escape; 13] = [
 pub struct Stats {
     rows: u64,
     rows_plain: u64,
+    steps: Cell<u64>,
     escapes: [u64; REASONS.len()],
     calls: [u64; CLASSES],
     classing: bool,
@@ -62,6 +65,15 @@ impl Stats {
         }
     }
 
+    /// One step of unifier work: a call of `unify_ty` or `unify_node`, a symbol the environment
+    /// index asks about, or a symbol it reads again. A `Cell`, so the read-only environment
+    /// lookups can count too.
+    pub fn step(&self) {
+        if cfg!(debug_assertions) {
+            self.steps.set(self.steps.get() + 1);
+        }
+    }
+
     pub fn row_escaped(&mut self, why: Escape) {
         if cfg!(debug_assertions) {
             self.escapes[why as usize] += 1;
@@ -79,6 +91,11 @@ impl Stats {
     /// `(record pairs unified, of which plain)`.
     pub fn rows(&self) -> (u64, u64) {
         (self.rows, self.rows_plain)
+    }
+
+    /// Unification steps taken, including those nested inside a top-level call.
+    pub fn steps(&self) -> u64 {
+        self.steps.get()
     }
 
     pub fn escapes(&self) -> Vec<(Escape, u64)> {
@@ -119,6 +136,10 @@ mod tests {
         a.rows_finished(true);
         a.rows_finished(false);
         a.row_escaped(Escape::Rec);
+        a.step();
+        a.step();
+        assert_eq!(a.steps(), 2);
+        assert_eq!(b.steps(), 0);
         assert_eq!(a.rows(), (2, 1));
         assert_eq!(b.rows(), (0, 0));
         assert!(a.escapes().contains(&(Escape::Rec, 1)));
