@@ -157,7 +157,8 @@ pub(crate) fn mentioned(e: &Expr, f: &mut impl FnMut(Local)) {
         | Expr::Unpack(x, ..)
         | Expr::ReuseVariant(x, ..)
         | Expr::ReuseRecord(x, ..)
-        | Expr::RefillRecord(x, ..) => f(*x),
+        | Expr::RefillRecord(x, ..)
+        | Expr::SetField(x, ..) => f(*x),
         Expr::StrEq(a, b)
         | Expr::HandleEq(a, b)
         | Expr::StrByte(a, b)

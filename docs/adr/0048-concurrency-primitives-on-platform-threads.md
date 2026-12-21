@@ -122,6 +122,38 @@ to an `__atomic_*_4` call, which `goat_board`'s `atomic-libcalls` feature provid
 section (#1345, the amendment above); on the ESP32-C6 (RV32IMAC) it emits `amo*` instructions and
 calls none. The RP2040 (thumbv6m) takes the same libcalls when it gets a native build.
 
+## Amendment (2026-12-21): the types and run-at-spawn (M3c)
+
+The checker and MIR give `channel`, `bounded_channel` and `spawn` their types and meaning on the
+hosts that run each task to the end when it is spawned (the interpreter, wasm and LLVM).
+
+1. **The handle is a recursive record of methods.** `channel()` has the type `() -> h` where
+   `h = {send: (h, a) -> Unit, receive: (h) -> a, try_receive: (h) -> Lookup(a)}`, and the
+   checker instantiates the calculus's second variable to that type, as the proof note above
+   says. `bounded_channel(n)` takes an `Int`, and `spawn(f)` has the handle without `send`. The
+   checker shows a handle without its first parameter, `{receive: () -> Number, send: (Number) ->
+   Unit, ...}`; that is display only. Two messages with different types on one channel report
+   "`talk` is one channel, so all its messages have one type", and `spawn(work())` reports that
+   `spawn` takes a program to run.
+2. **A channel is a cell and three closures.** Mono makes a record of one field that holds the
+   waiting messages, in the form the prelude's `queue_*` functions keep them, and a closure each
+   for `send`, `receive` and `try_receive` that capture the cell. The cell is replaced with
+   MIR's `SetField`, which counts as an effect. A task handle holds the task's result, which
+   `spawn` has already computed, so its two closures hand it back and nothing is mutated.
+3. **One message for a stuck program.** A `receive` that finds the queue empty, and a `send`
+   that finds a bounded channel full, trap with "waiting for a message nobody can send", in the
+   root and in a task alike. A host that runs a task on its own thread tells them apart: the
+   root reports the error and a task ends. Here both stop the program, because a task that
+   ends would leave its handle's `receive` with nothing to raise.
+4. **Certificates.** A program that calls a handle's methods certifies: the exporter emits the
+   `forall a h` host entry that `goat_cert` accepts, folds the host's answer into the handle,
+   and unfolds the handle to read a method off it. A built-in used as a value (`make =
+   channel`) and a function that takes a handle (its receiver's type is recursive) have no
+   certificate yet; both wait for the equi-recursive conversion of ADR 0045, decision 5.
+5. **The proof** is `proofs/Examples/Concurrency.v`: the two handle types, their instances of
+   the host schemes, a typed program for `channel` and one for `spawn`, and `soundness_host` for
+   each.
+
 **Amendment (2026-12-21, #1323): WAMR runs atomics on boards with shared memory on.** WAMR runs an
 atomic operation only when it is built with `WASM_ENABLE_SHARED_MEMORY`, so every WAMR build (boards
 and host) now sets it, from one line in `firmware/wamr-defines.txt` that `firmware/build.sh`,

@@ -40,12 +40,20 @@ pub struct Reader<'a> {
     /// Whether the term is read for a certificate, which also takes the constructs the
     /// differential leaves out: `trap`, the write builtins and foreign types.
     certify: bool,
-    /// The boundary types of each host name, for a certificate.
-    pub host_sigs: Vec<(Vec<Boundary>, Boundary)>,
+    /// The type of each host name, for a certificate.
+    pub host_sigs: Vec<HostSig>,
     /// The node the reader stopped at, when it was one the calculus has no rule for.
     pub stuck: Option<&'static str>,
     /// Whether a record literal has a method, whose receiver's type is recursive.
     pub has_method: bool,
+}
+
+/// The type of a host name in a certificate: a function over the boundary types, or one of the
+/// built-ins that make channels and tasks, each polymorphic in the message type (ADR 0048).
+#[derive(Clone, Debug, PartialEq)]
+pub enum HostSig {
+    Foreign(Vec<Boundary>, Boundary),
+    Task(Builtin),
 }
 
 /// What a name in scope is bound by: a parameter or `let`, one binder; or a
@@ -681,7 +689,8 @@ impl Reader<'_> {
             }
             ExprKind::Var { symbol, .. } => self.var(symbol),
             ExprKind::Foreign { params, ret, .. } if self.certify => {
-                self.host_sigs.push((params.clone(), ret.clone()));
+                self.host_sigs
+                    .push(HostSig::Foreign(params.clone(), ret.clone()));
                 Some(Core::Host(self.host_sigs.len() - 1))
             }
             ExprKind::Builtin(
@@ -696,7 +705,13 @@ impl Reader<'_> {
                     Builtin::WriteWhole => (vec![Boundary::Int], Boundary::Unit),
                     _ => (Vec::new(), Boundary::Unit),
                 };
-                self.host_sigs.push((params, ret));
+                self.host_sigs.push(HostSig::Foreign(params, ret));
+                Some(Core::Host(self.host_sigs.len() - 1))
+            }
+            ExprKind::Builtin(
+                task @ (Builtin::Channel | Builtin::BoundedChannel | Builtin::Spawn),
+            ) if self.certify => {
+                self.host_sigs.push(HostSig::Task(*task));
                 Some(Core::Host(self.host_sigs.len() - 1))
             }
             ExprKind::Trap(_) if self.certify => Some(self.diverge()),
