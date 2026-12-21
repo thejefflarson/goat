@@ -13,3 +13,32 @@ export function utf16Offsets(source: string): (byteOffset: number) => number {
   toIndex.push(index);
   return (byteOffset) => toIndex[Math.min(byteOffset, toIndex.length - 1)];
 }
+
+// A change from one text to the next: `before.slice(from, to)` became `length` code units.
+export interface Edit {
+  from: number;
+  to: number;
+  length: number;
+}
+
+// Texts are compared a chunk at a time, because a character loop over a megabyte costs
+// more than the rest of a keystroke while comparing slices is a memory comparison.
+const CHUNK = 2048;
+
+// The smallest single edit that turns `before` into `after`.
+export function editBetween(before: string, after: string): Edit {
+  const shortest = Math.min(before.length, after.length);
+  let from = 0;
+  while (from + CHUNK <= shortest && before.slice(from, from + CHUNK) === after.slice(from, from + CHUNK)) from += CHUNK;
+  while (from < shortest && before.charCodeAt(from) === after.charCodeAt(from)) from++;
+  const room = shortest - from;
+  let tail = 0;
+  while (
+    tail + CHUNK <= room &&
+    before.slice(before.length - tail - CHUNK, before.length - tail) === after.slice(after.length - tail - CHUNK, after.length - tail)
+  ) {
+    tail += CHUNK;
+  }
+  while (tail < room && before.charCodeAt(before.length - 1 - tail) === after.charCodeAt(after.length - 1 - tail)) tail++;
+  return { from, to: before.length - tail, length: after.length - tail - from };
+}

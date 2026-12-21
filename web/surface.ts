@@ -7,6 +7,7 @@
 // CSS rule that owns every metric that moves a glyph.
 
 import { type Host, type Token, type TokenKind, check, createCompleter, createTokenizer } from "./compile.ts";
+import { type ChangeGroup, type DocumentLink, type DocumentView, chordOf, isApple } from "./document.ts";
 import type { Formatter, TextEdit } from "./formatter.ts";
 import type { TokenSource } from "./highlighter.ts";
 import { type LintDiagnostic, lintDiagnostics } from "./lint.ts";
@@ -27,6 +28,9 @@ import {
 import type { Popup } from "./popup.ts";
 import { cleared, diagnosticAt, groupProblems, place, stepProblem, summary } from "./problems.ts";
 import type { ProblemsUi } from "./problems.ts";
+import { type Edit, editBetween } from "./offsets.ts";
+
+export { type Edit, editBetween };
 
 export interface GoatEditor {
   text(): string;
@@ -42,6 +46,16 @@ const ANNOUNCE_GAP_MS = 50;
 let popupCount = 0;
 
 export const CODE_METRICS = "code-metrics";
+
+const UNDO = "Mod-z";
+const REDO = "Mod-Shift-z";
+
+// Where a change came from, by the input event that reported it.
+export function groupOf(inputType: string): ChangeGroup {
+  if (inputType === "insertFromPaste" || inputType === "insertFromPasteAsQuotation" || inputType === "insertFromYank") return "paste";
+  if (inputType === "insertFromDrop") return "drop";
+  return "type";
+}
 
 // Every property that decides where a glyph lands lives in the `.code-metrics`
 // rule and nowhere else. The line height is an integer so lines never drift by
@@ -103,23 +117,6 @@ export interface Segment {
   text: string;
   token?: TokenKind;
   problem?: "error" | "note";
-}
-
-// A change from one text to the next: `before.slice(from, to)` became `length` code units.
-export interface Edit {
-  from: number;
-  to: number;
-  length: number;
-}
-
-// The smallest single edit that turns `before` into `after`.
-export function editBetween(before: string, after: string): Edit {
-  const shortest = Math.min(before.length, after.length);
-  let from = 0;
-  while (from < shortest && before[from] === after[from]) from++;
-  let tail = 0;
-  while (tail < shortest - from && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail++;
-  return { from, to: before.length - tail, length: after.length - tail - from };
 }
 
 // Where `position` goes after `edit`. A position inside the replaced text lands at
@@ -210,6 +207,9 @@ function segmentNode({ text, token, problem }: Segment): Node {
 // `formatter` answers the Format command and its shortcut, Shift-Alt-F.
 // `problems` names the page's elements for the problems list; the textarea's
 // `aria-describedby` points at its bar.
+// `documents` connects the textarea to the document program: it is given the surface's
+// view of the widget and returns the link, which the surface then starts. Without it undo
+// and the editing keys are the textarea's own.
 export function mountSurface(
   parent: HTMLElement,
   doc: string,
@@ -218,6 +218,7 @@ export function mountSurface(
   tokens?: TokenSource,
   formatter?: Formatter,
   problems?: ProblemsUi,
+  documents?: (view: DocumentView) => DocumentLink,
 ): GoatEditor {
   if (!document.getElementById("goat-surface-css")) {
     const style = document.createElement("style");
@@ -274,9 +275,28 @@ export function mountSurface(
   let shownCount = 0;
   let popup: Popup = closed;
   let probe: HTMLElement | undefined;
+  let nextGroup: ChangeGroup | undefined;
   input.value = doc;
 
   const head = () => (input.selectionDirection === "backward" ? input.selectionStart : input.selectionEnd);
+
+  const view: DocumentView = {
+    text: () => input.value,
+    selection: () => {
+      const backward = input.selectionDirection === "backward";
+      return backward
+        ? { anchor: input.selectionEnd, head: input.selectionStart }
+        : { anchor: input.selectionStart, head: input.selectionEnd };
+    },
+    apply: (from, to, insert, { anchor, head: at }) => {
+      input.setRangeText(insert, from, to, "preserve");
+      input.setSelectionRange(Math.min(anchor, at), Math.max(anchor, at), at < anchor ? "backward" : "forward");
+      changed();
+    },
+    announce: (label) => speak(label),
+  };
+  const link = documents?.(view);
+  const apple = typeof navigator !== "undefined" && isApple(navigator.platform);
 
   function paint() {
     overlay.replaceChildren(...overlaySegments(text, colours, found).map(segmentNode));
@@ -415,7 +435,7 @@ export function mountSurface(
     const replacement = accepted(popup);
     if (!replacement) return;
     show(afterAccept(popup, replacement));
-    replace(text.slice(0, replacement.from) + replacement.insert + text.slice(replacement.to));
+    replace(text.slice(0, replacement.from) + replacement.insert + text.slice(replacement.to), "complete");
     const end = replacement.from + replacement.insert.length;
     input.setSelectionRange(end, end);
   }
@@ -500,16 +520,19 @@ export function mountSurface(
 
   // Replaces only what differs, through the browser's own editing command so the
   // textarea's undo takes the whole change back in one step.
-  function replace(next: string) {
+  function replace(next: string, group: ChangeGroup) {
     const edit = editBetween(input.value, next);
     const inserted = next.slice(edit.from, edit.from + edit.length);
     input.focus();
     input.setSelectionRange(edit.from, edit.to);
+    nextGroup = group;
     if (!(inserted ? document.execCommand("insertText", false, inserted) : document.execCommand("delete"))) {
       input.setRangeText(inserted, edit.from, edit.to, "end");
     }
     if (input.value !== next) input.value = next;
+    nextGroup = undefined;
     changed();
+    link?.changed(group);
   }
 
   async function format(): Promise<boolean> {
@@ -522,7 +545,7 @@ export function mountSurface(
       return false;
     }
     if (edits.length === 0 || input.value !== before) return false;
-    replace(applyEdits(before, edits));
+    replace(applyEdits(before, edits), "format");
     return true;
   }
 
@@ -533,16 +556,27 @@ export function mountSurface(
     if (next.wrapped) announce(next.wrapped);
   }
 
+  input.addEventListener("beforeinput", (event) => {
+    const { inputType } = event as InputEvent;
+    if ((inputType === "historyUndo" || inputType === "historyRedo") && link?.pressed(inputType === "historyUndo" ? UNDO : REDO)) {
+      event.preventDefault();
+    }
+  });
   input.addEventListener("input", (event) => {
     changed();
+    link?.changed(nextGroup ?? groupOf((event as InputEvent).inputType));
     const typed = (event as InputEvent).inputType === "insertText";
     if (typed || popup.phase !== "closed") requestCompletion(false);
   });
   input.addEventListener("scroll", syncScroll);
-  input.addEventListener("compositionstart", () => root.classList.add("composing"));
+  input.addEventListener("compositionstart", () => {
+    root.classList.add("composing");
+    link?.compositionStart();
+  });
   input.addEventListener("compositionend", () => {
     root.classList.remove("composing");
     changed();
+    link?.compositionEnd();
   });
   input.addEventListener("keydown", (event) => {
     const plain = !event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing;
@@ -560,10 +594,14 @@ export function mountSurface(
     } else if (formatter && event.shiftKey && event.altKey && event.code === "KeyF") {
       event.preventDefault();
       void format();
+    } else if (link && !event.isComposing) {
+      const chord = chordOf(event, apple);
+      if (chord !== undefined && link.pressed(chord)) event.preventDefault();
     }
   });
   document.addEventListener("selectionchange", () => {
     if (document.activeElement !== input) return;
+    link?.selected();
     renderBar();
     const moved = caretMoved(popup, input.selectionEnd, input.selectionStart === input.selectionEnd);
     if (moved !== popup) show(moved);
@@ -588,12 +626,14 @@ export function mountSurface(
   requestColours();
   paint();
   scheduleCheck(0);
+  void link?.start();
   return {
     text: () => input.value,
     onChange: (listener) => void listeners.push(listener),
     setText: (next) => {
       input.value = next;
       changed();
+      link?.loaded();
     },
     format,
   };

@@ -22,6 +22,8 @@ pub enum HostKind {
     Editor,
     /// A reader of color themes: its swatches.
     Theme,
+    /// A text editor whose program owns the document (ADR 0047).
+    Document,
 }
 
 /// What a host provides: the `foreign` functions a program may call, declared
@@ -59,6 +61,7 @@ impl HostInterface {
             HostKind::Canvas => Self::with_vocab(goat_checker::STDLIB, canvas::vocab()),
             HostKind::Editor => Self::with_vocab(goat_checker::STDLIB, editor::vocab()),
             HostKind::Theme => Self::with_vocab(goat_checker::STDLIB, editor::theme()),
+            HostKind::Document => Self::with_vocab(goat_checker::STDLIB, editor::document()),
         }
     }
 

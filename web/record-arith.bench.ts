@@ -42,6 +42,8 @@ class Counting implements Scene {
   span() {}
   edit() {}
   swatch() {}
+  doc() {}
+  bind() {}
 }
 
 function median(samples: number[]): number {

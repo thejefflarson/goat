@@ -10,6 +10,7 @@ const HOST_TURTLE = 0;
 const HOST_CANVAS = 1;
 const HOST_EDITOR = 2;
 const HOST_THEME = 3;
+const HOST_DOCUMENT = 4;
 const TARGET_PLAIN = 0;
 const TARGET_LIVE = 1;
 
@@ -157,6 +158,11 @@ export function hostTags(compiler: WebAssembly.Module, host: Host): string {
   if (!ok) throw new Error("could not read the host's tags");
   return new TextDecoder().decode(payload);
 }
+
+// A program over the document vocabulary (`Loaded`, `Changed`, `Doc`), like
+// `editor/document.goat`, as a module that owns the editor's text.
+export const compileDocument = (compiler: WebAssembly.Module, source: string): Promise<CompileResult> =>
+  compileFor(compiler, source, HOST_DOCUMENT, TARGET_PLAIN);
 
 export function decodeDiagnostics(payload: Uint8Array, source: string): Diagnostic[] {
   const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);

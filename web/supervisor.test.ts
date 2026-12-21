@@ -315,3 +315,23 @@ test("a restart after a stuck call runs the last module that reloaded, not one t
   assert.equal(workers.length, 2);
   assert.equal((workers[1]!.posted[0]!.message as Extract<ToWorker, { type: "run" }>).module, reloaded);
 });
+
+test("a document program's answers reach the sink with their ticket, and its input is routed by event", () => {
+  const { supervisor, last, sink } = harness();
+  const heard: Array<[number, string, string[]]> = [];
+  supervisor.start(
+    { mode: "document", module: new Uint8Array(0), compiler },
+    { ...sink, onDoc: (ticket, doc, binds) => heard.push([ticket, doc.text, binds.map((bind) => bind.chord)]) },
+  );
+  last().emit({ type: "ready", subscriptions: ["Loaded", "Changed"] });
+  supervisor.input({ kind: "Loaded", text: "x" }, 1);
+  supervisor.input({ kind: "Pressed", base: 0, chord: "Enter", time: 0 }, 2);
+  assert.deepEqual(last().inputs, [{ kind: "Loaded", text: "x" }]);
+  last().emit({
+    type: "doc",
+    ticket: 1,
+    doc: { rev: 1, text: "x", anchor: 0, head: 0, canUndo: false, canRedo: false },
+    binds: [{ chord: "Enter", label: "New line" }],
+  });
+  assert.deepEqual(heard, [[1, "x", ["Enter"]]]);
+});

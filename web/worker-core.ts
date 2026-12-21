@@ -20,7 +20,7 @@ import {
 import { createPolicy } from "./policy.ts";
 import { type FromWorker, Heartbeat, type ToWorker } from "./protocol.ts";
 import { animate, run, stopMessage } from "./runtime.ts";
-import { CanvasScene, type DrawingContext, type HostEvent, SpanScene, SwatchScene, constructEvent, subscriptions } from "./scene.ts";
+import { CanvasScene, DocScene, type DrawingContext, type HostEvent, SpanScene, SwatchScene, constructEvent, subscriptions } from "./scene.ts";
 
 export interface WorkerCoreEnv {
   post(message: FromWorker): void;
@@ -45,9 +45,19 @@ interface Highlighter {
   model: number;
 }
 
+// A program over the document vocabulary: `update` takes each input event and
+// `draw` runs after every one, so each event is answered with the whole `Doc`.
+interface Document {
+  exports: InteractiveExports;
+  scene: DocScene;
+  heartbeat: Heartbeat;
+  model: number;
+}
+
 export function createWorkerCore(env: WorkerCoreEnv) {
   let loop: ReturnType<typeof startLoop> | undefined;
   let highlighter: Highlighter | undefined;
+  let document: Document | undefined;
   let reloadable: { ctx: DrawingContext; hosted: Hosted; heartbeat: Heartbeat } | undefined;
 
   const runInteractiveProgram = async (message: Extract<ToWorker, { type: "run" }>) => {
@@ -85,6 +95,15 @@ export function createWorkerCore(env: WorkerCoreEnv) {
     env.post({ type: "ready", subscriptions: subscriptions(exports) });
   };
 
+  const runDocument = async (message: Extract<ToWorker, { type: "run" }>) => {
+    const heartbeat = new Heartbeat(message.heartbeat);
+    const scene = new DocScene();
+    const exports = await instantiateWithScene(message.module, scene);
+    const model = heartbeat.during(() => exports.goat_setup());
+    document = { exports, scene, heartbeat, model };
+    env.post({ type: "ready", subscriptions: subscriptions(exports) });
+  };
+
   const runTheme = async (message: Extract<ToWorker, { type: "run" }>) => {
     const heartbeat = new Heartbeat(message.heartbeat);
     const scene = new SwatchScene();
@@ -102,6 +121,18 @@ export function createWorkerCore(env: WorkerCoreEnv) {
     if (event.kind !== "Edited") return;
     heartbeat.during(() => exports.goat_draw(session.model));
     env.post({ type: "spans", ticket: ticket ?? 0, spans: scene.take(), edits: scene.takeEdits() });
+  };
+
+  const answer = (session: Document, event: HostEvent, ticket: number | undefined) => {
+    const { exports, heartbeat, scene } = session;
+    session.model = heartbeat.during(() => {
+      const built = constructEvent(exports, event);
+      return built === null ? session.model : exports.goat_update(session.model, built);
+    });
+    heartbeat.during(() => exports.goat_draw(session.model));
+    const drawn = scene.take();
+    if (!drawn) throw new Error("the document program drew no document");
+    env.post({ type: "doc", ticket: ticket ?? 0, ...drawn });
   };
 
   const reloadProgram = async (module: Uint8Array<ArrayBuffer>) => {
@@ -149,10 +180,12 @@ export function createWorkerCore(env: WorkerCoreEnv) {
       try {
         if (message.type === "input") {
           if (highlighter) return highlight(highlighter, message.event, message.ticket);
+          if (document) return answer(document, message.event, message.ticket);
           return loop?.send(message.event);
         }
         if (message.type === "reload") return await reloadProgram(message.module);
         if (message.mode === "highlight") return await runHighlighter(message);
+        if (message.mode === "document") return await runDocument(message);
         if (message.mode === "theme") return await runTheme(message);
         await (message.mode === "interactive" ? runInteractiveProgram(message) : runOnceProgram(message));
       } catch (e) {
