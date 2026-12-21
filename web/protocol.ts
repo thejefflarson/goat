@@ -4,6 +4,7 @@
 // polls, because a worker spinning inside wasm can send nothing.
 
 import type { Reloaded } from "./loop.ts";
+import type { TaskPolicy } from "./policy.ts";
 import type { EventKind, HostEvent, RawBind, RawDoc, RawEdit, RawSpan, RawSwatch } from "./scene.ts";
 
 // `highlight` runs a program over the editor vocabulary (the highlighter, which
@@ -15,6 +16,24 @@ import type { EventKind, HostEvent, RawBind, RawDoc, RawEdit, RawSpan, RawSwatch
 // and takes no input.
 export type Mode = "interactive" | "once" | "highlight" | "theme" | "document";
 
+// What the workers of one program share: the memory they run over, the heap's one bump pointer,
+// the block this worker waits on for the page's answers, and the limits and words every host of
+// tasks agrees on.
+export interface GroupLink {
+  memory: WebAssembly.Memory;
+  heap: SharedArrayBuffer;
+  control: SharedArrayBuffer;
+  maxPages: number;
+  policy: TaskPolicy;
+}
+
+// What a finished task leaves for the next: the address of its free-list heads, whose blocks
+// other threads released into it, and the allocations it counted.
+export interface Seat {
+  table: number;
+  live: number;
+}
+
 export type ToWorker =
   | {
       type: "run";
@@ -23,6 +42,17 @@ export type ToWorker =
       compiler: WebAssembly.Module;
       canvas: OffscreenCanvas;
       heartbeat: SharedArrayBuffer;
+      // Present when the module is a threaded one: this worker is the program's root.
+      group?: GroupLink;
+    }
+  | {
+      type: "task";
+      id: number;
+      job: number;
+      seat: Seat | null;
+      module: Uint8Array<ArrayBuffer>;
+      heartbeat: SharedArrayBuffer;
+      group: GroupLink;
     }
   | { type: "input"; event: HostEvent; ticket?: number }
   | { type: "reload"; module: Uint8Array<ArrayBuffer> };
@@ -35,8 +65,16 @@ export type FromWorker =
   | { type: "spans"; ticket: number; spans: RawSpan[]; edits: RawEdit[] }
   | { type: "swatches"; swatches: RawSwatch[] }
   | { type: "doc"; ticket: number; doc: RawDoc; binds: RawBind[] }
-  | { type: "finished" }
-  | { type: "failed"; message: string };
+  | { type: "finished"; liveAllocs?: number }
+  | { type: "failed"; message: string }
+  // The rest are what the workers of a threaded program say to the page that runs its tasks.
+  // A call into the page blocks the worker until the page answers through its control block.
+  | { type: "call"; name: string; args: number[] }
+  | { type: "line"; text: string }
+  | ({ type: "task_finished" } & Seat)
+  | { type: "task_trapped"; message: string }
+  // The program was over or stuck: the task ended where it was.
+  | { type: "task_ended" };
 
 // One Int32 that counts times goat was entered or left: odd while goat runs,
 // even while the worker is idle. The supervisor kills a worker whose word stays

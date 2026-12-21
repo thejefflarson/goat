@@ -3,14 +3,16 @@
 pub use events::{Event, EventValue, Leaf, Payload, Reloaded, ResetReason};
 pub use goat_abi::pacing::{MAX_STEP_MS, STUCK_MESSAGE, clamp_step};
 pub use goat_abi::render::render_trap;
+pub use goat_abi::tasks as task_limits;
 pub use goat_checker::hir::{Boundary, Span};
 pub use goat_checker::ty::{Group, Row, Ty};
 pub use goat_checker::{ErrorKind, GoatError, Label, Vocab};
 pub use goat_llvm::Abi;
 pub use goat_mir::{
-    Host, HostValue, NoHost, Profile, Scene, SceneCommand, SceneHost, SceneSink, check_color,
+    HEAP_BUDGET_EXHAUSTED, Host, HostValue, NoHost, Profile, Scene, SceneCommand, SceneHost,
+    SceneSink, check_color,
 };
-pub use goat_wasm::{EmbeddedLimits, STACK_OVERFLOW};
+pub use goat_wasm::{EmbeddedLimits, STACK_OVERFLOW, TABLE_BYTES};
 pub use hosts::{HostInterface, HostKind};
 
 mod events;
@@ -35,6 +37,10 @@ pub enum Target {
     /// For a live editor on Pulley: [`Target::Reloadable`] with locked counts for an interactive
     /// program, [`Target::Pulley`] for a run-once one.
     PulleyLive,
+    /// The desktop module a page that is not cross-origin isolated runs: [`Target::Wasm`] for
+    /// the desktop profile, except that a task that would wait stops the program with "tasks
+    /// can't wait for messages here", since the page cannot give a task a thread.
+    WasmPage,
     /// An embedded wasm module with its heap and call-depth budgets spelled
     /// out (ADR 0026).
     Embedded(EmbeddedLimits),
@@ -89,12 +95,13 @@ pub fn compile(
     let warnings = std::mem::take(&mut checked.typed.warnings);
     let profile = match target {
         Target::Wasm(profile) | Target::Llvm(profile) => profile,
-        Target::WasmThreads => Profile::Desktop,
+        Target::WasmThreads | Target::WasmPage => Profile::Desktop,
         Target::Embedded(_) | Target::LlvmEmbedded(..) => Profile::Embedded,
         Target::Reloadable | Target::Live | Target::Pulley | Target::PulleyLive => Profile::Desktop,
     };
     let tasks = match target {
         Target::Llvm(_) | Target::WasmThreads => goat_mir::Tasks::Threads,
+        Target::WasmPage => goat_mir::Tasks::InPage,
         _ => goat_mir::Tasks::AtSpawn,
     };
     let program = goat_mir::mono_with(&checked, profile, tasks)?;
@@ -102,7 +109,7 @@ pub fn compile(
     let interactive = program.interactive.is_some();
     let wasm_error = |e: goat_wasm::EmitError| vec![GoatError::new(Span::new(0, 0), e.to_string())];
     let code = match target {
-        Target::Wasm(_) => goat_wasm::emit(&program).map_err(wasm_error)?,
+        Target::Wasm(_) | Target::WasmPage => goat_wasm::emit(&program).map_err(wasm_error)?,
         Target::WasmThreads if interactive => goat_wasm::emit(&program).map_err(wasm_error)?,
         Target::WasmThreads => goat_wasm::emit_threaded(&program).map_err(wasm_error)?,
         Target::Embedded(limits) => {

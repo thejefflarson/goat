@@ -203,7 +203,7 @@ impl Mono<'_> {
             unreachable!("a cell is a record");
         };
         let (queue_local, cell_local) = (cx.fresh(queue_mty), cx.fresh(cell_mty));
-        let waiting = self.src.profile.waiting_message();
+        let waiting = self.src.waiting;
         let closures = methods
             .iter()
             .map(|(label, ty)| {

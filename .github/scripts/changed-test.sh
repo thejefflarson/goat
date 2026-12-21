@@ -5,7 +5,7 @@ cd "$(dirname "$0")/../.."
 unset BASE HEAD
 
 changed=.github/scripts/changed.sh
-groups=(rust native firmware qemu coq verus docker apple)
+groups=(rust native firmware qemu headers coq verus docker apple)
 status=0
 
 fail() {
@@ -40,6 +40,10 @@ expect firmware/esp32/qemu.sh qemu=true firmware=true rust=false
 expect examples/tasks_stress.goat qemu=true rust=true firmware=false
 expect mir/src/mono/tasks.rs qemu=true
 expect docs/adr/0001-x.md qemu=false
+expect web/nginx.conf headers=true docker=true rust=true
+expect .github/scripts/headers-check.sh headers=true rust=true
+expect .github/scripts/headers-test.sh headers=true
+expect web/supervisor.ts headers=false rust=true
 expect firmware/esp32/tests/atomics.wat firmware=true rust=true
 expect firmware/esp32/tests/atomics.ll firmware=true rust=false
 expect hosts/apple/GoatKit/Sources/GoatCanvas/Frame.swift rust=true native=true apple=true
@@ -47,8 +51,8 @@ expect hosts/apple/App/GoatApp.swift apple=true rust=false native=false
 expect differential/lex_driver.ml coq=true rust=false
 expect proofs/Soundness/Sound.v coq=true rust=false verus=false
 expect proofs/verus/PINS verus=true coq=true
-expect docs/adr/0001-x.md rust=false native=false firmware=false qemu=false coq=false verus=false docker=false apple=false
-expect .github/path-groups rust=true native=true firmware=true qemu=true coq=true verus=true docker=true apple=true
+expect docs/adr/0001-x.md rust=false native=false firmware=false qemu=false headers=false coq=false verus=false docker=false apple=false
+expect .github/path-groups rust=true native=true firmware=true qemu=true headers=true coq=true verus=true docker=true apple=true
 
 got=$(BASE=0000000000000000000000000000000000000000 "$changed" rust coq </dev/null)
 [ "$got" = $'rust=true\ncoq=true' ] || fail "an unusable BASE must run every group, got: $got"

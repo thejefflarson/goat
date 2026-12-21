@@ -97,7 +97,7 @@ export function createEngine({ canvas, compiler, post, runner, heartbeat = false
     if (!runner && !heartbeat) return fail(UNPROTECTED_MESSAGE);
     if (!runner) canvas.getContext("2d")!.clearRect(0, 0, canvas.width, canvas.height);
     try {
-      const compiled = await compile(compiler, source);
+      const compiled = await compile(compiler, source, "turtle", false, runner ? "threads" : "page");
       if (!current()) return;
       if (!compiled.ok) {
         post({ type: "diagnostics", diagnostics: parseDiagnostics(compiled.diagnostics) });

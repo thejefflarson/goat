@@ -7,7 +7,21 @@
 import { type CompilerExports, invoke, takeRecord } from "./compile.ts";
 import type { Reloaded } from "./loop.ts";
 
+// What a host that runs each task on a thread of its own shares with every other, read from
+// the compiler (`goat_web`'s `gw_task_policy`).
+export interface TaskPolicy {
+  maxTasks: number;
+  tooManyTasks: string;
+  waitingForAMessage: string;
+  // The bytes of an instance's table of free-list heads.
+  tableBytes: number;
+  // What a task's call to a host function it cannot use says, up to the function's name.
+  cannotUse: string;
+  heapExhausted: string;
+}
+
 export interface Policy {
+  readonly tasks: TaskPolicy;
   // The step a frame reports for `elapsedMs` since the last one.
   clampStep(elapsedMs: number): number;
   // What is said when a program outlived its frame budget and was stopped.
@@ -20,7 +34,11 @@ export function createPolicy(compiler: WebAssembly.Module): Policy {
   const instance = new WebAssembly.Instance(compiler, {});
   const exports = instance.exports as unknown as CompilerExports;
   const { payload } = takeRecord(exports, exports.gw_stuck_message());
+  const [maxTasks, tooManyTasks, waitingForAMessage, tableBytes, cannotUse, heapExhausted] = new TextDecoder()
+    .decode(takeRecord(exports, exports.gw_task_policy()).payload)
+    .split("\n") as [string, string, string, string, string, string];
   return {
+    tasks: { maxTasks: Number(maxTasks), tooManyTasks, waitingForAMessage, tableBytes: Number(tableBytes), cannotUse, heapExhausted },
     clampStep: (elapsedMs) => exports.gw_clamp_step(elapsedMs),
     stuckMessage: new TextDecoder().decode(payload),
     reloadSays: ({ outcome, reason }) => {

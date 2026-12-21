@@ -280,6 +280,10 @@ pub const NOT_A_WHOLE_NUMBER: &str = "this number can't be made a whole number";
 /// host that runs a task to the end when it is spawned (ADR 0048).
 pub use goat_abi::tasks::WAITING_FOR_A_MESSAGE;
 
+/// What the same stop says on a page that is not cross-origin isolated, which can give a task
+/// no thread to wait on.
+pub const BROWSER_CANNOT_WAIT: &str = "tasks can't wait for messages here";
+
 /// What the same stop says on the embedded profile, where the wait is a limit of the device (no
 /// second task can run) rather than a program nobody answers.
 pub const BOARD_CANNOT_WAIT: &str = "tasks can't wait for messages on this device yet";
