@@ -525,30 +525,29 @@ impl<'a> Module<'a> {
     }
 
     /// `refill(inst, class) -> ptr`: a fresh block of `class`, called when the
-    /// class's free list is empty. It carves the block from the instance's
-    /// bump region and traps when the region is full.
+    /// class's free list is empty. The host's `refill` carves it, so instances
+    /// that share a heap take blocks under the host's lock; null means the heap
+    /// is full and traps.
     fn refill_function(&mut self) -> String {
         let over = self.trap_lines(HEAP_BUDGET_EXHAUSTED, "over");
-        let top_at = Self::instance_at("top", "heap_top");
-        let limit_at = Self::instance_at("limit", "heap_size");
-        let heap_at = Self::instance_at("heap", "heap");
+        let (host, slot) = (instance_slot("host"), host_slot("refill"));
+        let ctx = instance_slot("ctx");
         format!(
             "define internal ptr @goat.refill(ptr %inst, i32 %class) nounwind {{\n\
              entry:\n  \
-             %block_bytes = call i32 @goat.class_bytes(i32 %class)\n{top_at}  \
-             %top0 = load i64, ptr %top.at\n  \
-             %fresh = icmp ult i64 %top0, 16\n  \
-             %top = select i1 %fresh, i64 16, i64 %top0\n  \
+             %block_bytes = call i32 @goat.class_bytes(i32 %class)\n  \
              %span = zext i32 %block_bytes to i64\n  \
-             %end = add i64 %top, %span\n{limit_at}  \
-             %limit = load i64, ptr %limit.at\n  \
-             %past = icmp ugt i64 %end, %limit\n  \
-             br i1 %past, label %full, label %take\n\
+             %host.at = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 {host}\n  \
+             %host = load ptr, ptr %host.at\n  \
+             %ctx.at = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 {ctx}\n  \
+             %ctx = load ptr, ptr %ctx.at\n  \
+             %refill.at = getelementptr inbounds %goat_host, ptr %host, i32 0, i32 {slot}\n  \
+             %refill = load ptr, ptr %refill.at\n  \
+             %block = call ptr %refill(ptr %ctx, ptr %inst, i64 %span) nounwind\n  \
+             %none = icmp eq ptr %block, null\n  \
+             br i1 %none, label %full, label %take\n\
              full:\n{over}\
              take:\n  \
-             store i64 %end, ptr %top.at\n{heap_at}  \
-             %heap = load ptr, ptr %heap.at\n  \
-             %block = getelementptr inbounds i8, ptr %heap, i64 %top\n  \
              ret ptr %block\n}}\n"
         )
     }

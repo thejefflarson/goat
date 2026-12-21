@@ -78,6 +78,7 @@ impl<H: Host> Adapter<H> {
             turtle_pen_down: turtle_pen_down::<H>,
             turtle_color: turtle_color::<H>,
             foreign: foreign::<H>,
+            refill,
         }
     }
 

@@ -32,7 +32,8 @@ fn reset(instance: &mut GoatInstance) {
 #[cfg(target_pointer_width = "32")]
 const _: () = {
     use core::mem::{offset_of, size_of};
-    assert!(size_of::<GoatHost>() == 84);
+    assert!(size_of::<GoatHost>() == 88);
+    assert!(offset_of!(GoatHost, refill) == 84);
     assert!(offset_of!(GoatHost, foreign) == 80);
     assert!(size_of::<GoatValue>() == 24);
     assert!(offset_of!(GoatInstance, heap) == 20);
@@ -42,7 +43,8 @@ const _: () = {
     assert!(offset_of!(GoatInstance, heap_top) == 104);
     assert!(offset_of!(GoatInstance, free) == 120);
     assert!(offset_of!(GoatInstance, stack_limit) == 364);
-    assert!(size_of::<GoatInstance>() == 368);
+    assert!(offset_of!(GoatInstance, heap_share) == 368);
+    assert!(size_of::<GoatInstance>() == 376);
 };
 
 /// What the table functions reach through `ctx`.
@@ -233,6 +235,12 @@ unsafe extern "C" fn foreign(
     }
 }
 
+/// The board's instance owns one region, so a fresh block comes from it alone.
+unsafe extern "C" fn refill(_: Ctx, instance: *mut GoatInstance, bytes: u64) -> *mut u8 {
+    // SAFETY: the generated code passes the instance it is running in.
+    unsafe { (*instance).bump(bytes) }
+}
+
 /// The table every program is called with.
 pub const TABLE: GoatHost = GoatHost {
     version: HOST_VERSION,
@@ -256,6 +264,7 @@ pub const TABLE: GoatHost = GoatHost {
     turtle_pen_down: no_vocabulary,
     turtle_color: no_vocabulary_text,
     foreign,
+    refill,
 };
 
 /// What a chip's firmware supplies besides its [`Board`].
