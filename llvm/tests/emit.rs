@@ -453,25 +453,18 @@ fn reused_record() -> Program {
 }
 
 #[test]
-fn counts_are_atomic_off_the_embedded_profile() {
-    let ir = ll(&reused_record());
-    let retaining = ll(&text_building());
-    assert!(
-        retaining.contains("atomicrmw add ptr %p, i32 1 monotonic"),
-        "{retaining}"
-    );
-    assert!(ir.contains("atomicrmw sub ptr %p, i32 1 release"), "{ir}");
-    assert!(ir.contains("fence acquire"), "{ir}");
-    assert!(ir.contains(" acquire, align 4"), "{ir}");
-    assert!(!ir.contains("store i32 %n, ptr %p"), "{ir}");
-}
-
-#[test]
-fn embedded_counts_stay_plain_for_want_of_atomics() {
-    for p in [heap(), reused_record(), text_building()] {
-        let ir = ll(&embedded(p));
-        assert!(!ir.contains("atomic"), "{ir}");
-        assert!(!ir.contains("fence"), "{ir}");
+fn counts_are_atomic_on_every_profile() {
+    for profile in [std::convert::identity, embedded] {
+        let ir = ll(&profile(reused_record()));
+        let retaining = ll(&profile(text_building()));
+        assert!(
+            retaining.contains("atomicrmw add ptr %p, i32 1 monotonic"),
+            "{retaining}"
+        );
+        assert!(ir.contains("atomicrmw sub ptr %p, i32 1 release"), "{ir}");
+        assert!(ir.contains("fence acquire"), "{ir}");
+        assert!(ir.contains(" acquire, align 4"), "{ir}");
+        assert!(!ir.contains("store i32 %n, ptr %p"), "{ir}");
     }
 }
 

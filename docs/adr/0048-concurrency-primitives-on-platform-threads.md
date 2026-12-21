@@ -100,12 +100,12 @@ while the `forall a h` form is satisfied in both (`proofs/Examples/HostCalls.v`)
 recursive handle type is the instance `h :=` that type. The certificate clause (#1314) MUST check
 these same `forall a h` schemes.
 
-**Amendment (2026-12-21): the LLVM backend counts atomically except on the embedded profile.**
+**Amendment (2026-12-21, #1310): the LLVM backend counts references atomically on every profile.**
 `goat_llvm` retains with `atomicrmw add monotonic` and releases with `atomicrmw sub release`
 followed by `fence acquire` before the drop. Immortal objects (`rc == -1`) are tested first and
 never written. Every uniqueness test (`reuse`, `hollow`, `unpack`, and `shared`) is one acquire
-load of the count. The embedded profile, which is what the board builds use, keeps plain counts.
-RV32IMC (the ESP32-C3 has no A extension) and thumbv6m lower `atomicrmw` to `__atomic_*` libcalls,
-and a board image would fail to link until the critical-section shims of decision 5 exist. This
-is safe today because a board runs each task to completion at `spawn` (decision 4), so no second
-thread touches a count. The shims (#1345) must land before the embedded profile turns atomics on.
+load of the count. The embedded profile, which the board builds use, is atomic too: the owner ruled
+plain counts on boards out. On the ESP32-C3 (RV32IMC, no A extension) `llc` lowers each of these
+to an `__atomic_*_4` call, which `goat_board`'s `atomic-libcalls` feature provides over a critical
+section (#1345, the amendment above); on the ESP32-C6 (RV32IMAC) it emits `amo*` instructions and
+calls none. The RP2040 (thumbv6m) takes the same libcalls when it gets a native build.

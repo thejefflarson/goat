@@ -569,18 +569,13 @@ impl<'a> Module<'a> {
 
     fn retain_function(&mut self) -> String {
         let load = self.count_load("%p", false);
-        let inc = if self.atomic_counts() {
-            "%old = atomicrmw add ptr %p, i32 1 monotonic"
-        } else {
-            "%n = add i32 %rc, 1\n  store i32 %n, ptr %p"
-        };
         format!(
             "define internal void @goat.retain(ptr %p) nounwind alwaysinline {{\n  \
              %rc = {load}\n  \
              %immortal = icmp eq i32 %rc, -1\n  \
              br i1 %immortal, label %done, label %inc\n\
              inc:\n  \
-             {inc}\n  \
+             %old = atomicrmw add ptr %p, i32 1 monotonic\n  \
              br label %done\n\
              done:\n  \
              ret void\n}}\n"
@@ -592,12 +587,7 @@ impl<'a> Module<'a> {
     fn release_function(&mut self) -> String {
         let twice = self.trap_lines(DOUBLE_RELEASE, "twice");
         let load = self.count_load("%p", false);
-        let dec = self.decrement("%p", "%rc", "n", "dead").join("\n  ");
-        let acquire = if self.atomic_counts() {
-            "  fence acquire\n"
-        } else {
-            ""
-        };
+        let dec = self.decrement("%p", "n", "dead").join("\n  ");
         format!(
             "define internal void @goat.release(ptr %inst, ptr %p, i32 %id) nounwind alwaysinline {{\n\
              entry:\n  \
@@ -611,7 +601,8 @@ impl<'a> Module<'a> {
              dec:\n  \
              {dec}\n  \
              br i1 %dead, label %drop, label %done\n\
-             drop:\n{acquire}  \
+             drop:\n  \
+             fence acquire\n  \
              call void @goat.drop_loop(ptr %inst, ptr %p, i32 %id)\n  \
              br label %done\n\
              done:\n  \
@@ -828,20 +819,13 @@ impl<'a> Module<'a> {
             body.start(&format!("twice{n}"));
             body.out.push_str(&message);
             body.start(&format!("dec{n}"));
-            for line in self.decrement(
-                &child,
-                &format!("%rc{n}"),
-                &format!("n{n}"),
-                &format!("dead{n}"),
-            ) {
+            for line in self.decrement(&child, &format!("n{n}"), &format!("dead{n}")) {
                 body.line(line);
             }
             body.line(format!("br i1 %dead{n}, label %push{n}, label %join{n}"));
             let skipped = body.block.clone();
             body.start(&format!("push{n}"));
-            if self.atomic_counts() {
-                body.line("fence acquire".to_string());
-            }
+            body.line("fence acquire".to_string());
             body.line(format!("store i32 {before}, ptr {child}"));
             let tag = match id {
                 Some(id) => (id << DROP_ID_SHIFT).to_string(),
