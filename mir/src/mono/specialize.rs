@@ -1,6 +1,7 @@
 use super::{FnCx, Lambda, MAX_SPECIALIZATIONS, Mono, Subst, instance, match_ty};
 use crate::mir::{
-    Callee, Env, Expr, ForeignFn, Func, FuncId, HeapKind, Intrinsic, LayoutId, Local, MTy, Sig,
+    Callee, CmpOp, Const, Env, Expr, ForeignFn, Func, FuncId, HeapKind, IntOp, Intrinsic, LayoutId,
+    Local, MTy, Sig,
 };
 use goat_checker::hir::walk::for_each_node;
 use goat_checker::hir::{self, ExprId, ExprKind, Span, Symbol};
@@ -129,13 +130,25 @@ impl Mono<'_> {
     }
 
     /// The call to `symbol` over `args`: the import, or the MIR node of the
-    /// compiler's own `text` function.
-    fn foreign_op(&mut self, symbol: Symbol, foreign: &ForeignFn, args: &[Local]) -> Expr {
+    /// compiler's own `text` function. A negative position of `byte_at` or
+    /// `char_at` counts from the end, so it gains the string's length before the
+    /// node reads it; one still outside the string traps there.
+    fn foreign_op(
+        &mut self,
+        cx: &mut FnCx,
+        symbol: Symbol,
+        foreign: &ForeignFn,
+        args: &[Local],
+    ) -> Expr {
         match (foreign.intrinsic(), args) {
             (Some(Intrinsic::ByteLength), &[s]) => Expr::StrLen(s),
-            (Some(Intrinsic::ByteAt), &[s, i]) => Expr::StrByte(s, i),
+            (Some(Intrinsic::ByteAt), &[s, i]) => {
+                counting_from_the_end(cx, i, Expr::StrLen(s), |at| Expr::StrByte(s, at))
+            }
             (Some(Intrinsic::CharCount), &[s]) => Expr::StrChars(s),
-            (Some(Intrinsic::CharAt), &[s, i]) => Expr::StrChar(s, i),
+            (Some(Intrinsic::CharAt), &[s, i]) => {
+                counting_from_the_end(cx, i, Expr::StrChars(s), |at| Expr::StrChar(s, at))
+            }
             _ => {
                 let import = self.imports.register(self.src.foreign[&symbol].clone());
                 Expr::CallForeign(import, args.to_vec())
@@ -240,20 +253,19 @@ impl Mono<'_> {
             Some(&f) => f,
             None => {
                 let foreign = self.src.foreign[&symbol].clone();
-                let locals: Vec<Local> = (0..foreign.params.len() as u32).map(Local).collect();
+                let mut wrapper = FnCx::new(Subst::new());
+                let locals: Vec<Local> =
+                    foreign.params.iter().map(|&ty| wrapper.fresh(ty)).collect();
                 let body = match foreign.intrinsic() {
                     Some(Intrinsic::Float(function)) => {
                         Expr::FloatFn(function, Box::new(Expr::Local(Local(0))))
                     }
-                    _ => self.foreign_op(symbol, &foreign, &locals),
+                    _ => self.foreign_op(&mut wrapper, symbol, &foreign, &locals),
                 };
-                let id = self.funcs.push(Func {
-                    params: locals.into_iter().zip(foreign.params).collect(),
-                    env: None,
-                    ret: foreign.ret,
-                    body,
-                    locals: BTreeMap::new(),
-                });
+                let params = locals.into_iter().zip(foreign.params).collect();
+                let id = self
+                    .funcs
+                    .push(wrapper.into_func(params, None, foreign.ret, body));
                 self.funcs.foreign_fns.insert(symbol, id);
                 id
             }
@@ -288,7 +300,7 @@ impl Mono<'_> {
             .map(|(a, ty)| (cx.fresh(ty), self.argument(cx, a, ty == MTy::Float)))
             .collect();
         let locals: Vec<Local> = bound.iter().map(|(l, _)| *l).collect();
-        let mut call = self.foreign_op(symbol, &foreign, &locals);
+        let mut call = self.foreign_op(cx, symbol, &foreign, &locals);
         if matches!(
             foreign.intrinsic(),
             Some(Intrinsic::ByteAt | Intrinsic::CharAt)
@@ -298,6 +310,32 @@ impl Mono<'_> {
         }
         Expr::lets(bound, call)
     }
+}
+
+/// `read` at the 0-based position in `at`: a negative one counts from the end,
+/// so it gains `count`, the length of the thing read.
+fn counting_from_the_end(
+    cx: &mut FnCx,
+    at: Local,
+    count: Expr,
+    read: impl FnOnce(Local) -> Expr,
+) -> Expr {
+    let counted = cx.fresh(MTy::Int);
+    let negative = Expr::Cmp(
+        CmpOp::Lt,
+        Box::new(Expr::Local(at)),
+        Box::new(Expr::Const(Const::Int(0))),
+    );
+    let from_end = Expr::BinInt(IntOp::Add, Box::new(Expr::Local(at)), Box::new(count));
+    Expr::Let(
+        counted,
+        Box::new(Expr::If(
+            Box::new(negative),
+            Box::new(from_end),
+            Box::new(Expr::Local(at)),
+        )),
+        Box::new(read(counted)),
+    )
 }
 
 /// A captured or local variable's value.

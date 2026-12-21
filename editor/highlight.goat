@@ -4,7 +4,7 @@
 # tags the host itself provides (`Empty`, `Tick`, ...), space separated. A span's `from` and `to` are
 # 0-based byte offsets into the text, `to` exclusive, and its `kind` is the
 # style role of the web editor's `tok-<kind>` classes. The offsets are 0-based
-# throughout: `at` reads position p with the 1-based `byte_at(text, p + 1)`.
+# throughout: `at` reads position p with `byte_at(text, p)`.
 #
 # The scanner follows `parser::lexer` rule for rule and is tested against it
 # byte for byte, including `lexer::highlight`'s rule that `self` is a keyword
@@ -68,7 +68,7 @@ puncts = ["(", ")", "{", "}", "[", "]", "=", ":", ";", "|", ",", "...", "."]
 
 # The byte at 0-based position p, or -1 outside the text.
 at = program(text, p) do
-  if p >= 0 and p < byte_length(text) then byte_at(text, p + 1) else 0 - 1 done
+  if p >= 0 and p < byte_length(text) then byte_at(text, p) else 0 - 1 done
 done
 
 is_space = program(c) do c == 32 or c == 9 or c == 10 or c == 13 done
@@ -117,8 +117,8 @@ done
 
 # Does `word` sit at p, counting its bytes from i?
 spelled_at = program(text, p, word, i) do
-  if i > byte_length(word) then true
-  else if at(text, p + i - 1) == byte_at(word, i) then spelled_at(text, p, word, i + 1)
+  if i >= byte_length(word) then true
+  else if at(text, p + i) == byte_at(word, i) then spelled_at(text, p, word, i + 1)
   else false done done
 done
 
@@ -131,7 +131,7 @@ done
 
 # Does `word` sit at p as a whole word, not the start of a longer name?
 word_at = program(text, p, word) do
-  spelled_at(text, p, word, 1) and not is_inner(at(text, p + byte_length(word)))
+  spelled_at(text, p, word, 0) and not is_inner(at(text, p + byte_length(word)))
 done
 
 # The length of the first of `words` at p as a whole word, or 0.
@@ -147,7 +147,7 @@ done
 symbol_length = program(text, p, symbols) do
   match symbols do
     [head, ...tail] then
-      if spelled_at(text, p, head, 1) then byte_length(head) else symbol_length(text, p, tail) done
+      if spelled_at(text, p, head, 0) then byte_length(head) else symbol_length(text, p, tail) done
     [] then 0
   done
 done
@@ -188,7 +188,7 @@ lex = program(text, p, found) do
 done
 
 is_text = program(text, token, word) do
-  token.b - token.a == byte_length(word) and spelled_at(text, token.a, word, 1)
+  token.b - token.a == byte_length(word) and spelled_at(text, token.a, word, 0)
 done
 
 is_punct = program(text, token, word) do token.kind == punct and is_text(text, token, word) done

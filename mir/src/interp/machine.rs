@@ -225,9 +225,8 @@ impl<'p> Interp<'p> {
                     return Err(InterpError::Malformed("byte position is not an Int"));
                 };
                 let bytes = self.string_bytes(frame.get(*s)?)?;
-                position
-                    .checked_sub(1)
-                    .and_then(|at| usize::try_from(at).ok())
+                usize::try_from(position)
+                    .ok()
                     .and_then(|at| bytes.get(at))
                     .map(|&byte| Value::Int(byte.into()))
                     .ok_or_else(|| InterpError::Trap(BYTE_OUT_OF_RANGE.to_string()))
@@ -243,9 +242,8 @@ impl<'p> Interp<'p> {
                     return Err(InterpError::Malformed("character position is not an Int"));
                 };
                 let bytes = self.string_bytes(frame.get(*s)?)?;
-                let one = position
-                    .checked_sub(1)
-                    .and_then(|at| usize::try_from(at).ok())
+                let one = usize::try_from(position)
+                    .ok()
                     .and_then(|at| code_point(bytes, at))
                     .ok_or_else(|| InterpError::Trap(BYTE_OUT_OF_RANGE.to_string()))?
                     .to_vec();

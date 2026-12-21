@@ -267,7 +267,7 @@ fn strings() -> Program {
         Expr::StrLit(DataId(0)),
         let_(
             1,
-            int(2),
+            int(1),
             let_(
                 2,
                 add(Expr::StrLen(Local(0)), Expr::StrByte(Local(0), Local(1))),

@@ -48,8 +48,8 @@ byte_slice = foreign "text" "byte_slice" (String, Int, Int) -> String
 
 - `join_text(a, b)` returns `a`'s bytes followed by `b`'s. If either argument is empty it
   returns the other without allocating.
-- `byte_slice(s, start, count)` returns `count` bytes starting at the 1-based byte position
-  `start`, matching `byte_at`. It requires `1 ≤ start` and `start + count - 1 ≤ byte_length(s)`.
+- `byte_slice(s, start, count)` returns `count` bytes starting at the 0-based byte position
+  `start`, matching `byte_at`. It requires `0 ≤ start` and `start + count ≤ byte_length(s)`.
   It traps outside that range, and it traps when a cut falls inside a code point, so slicing
   valid UTF-8 always gives valid UTF-8.
 - **Cost.** Both are linear in the output length. Each makes one allocation with a reference

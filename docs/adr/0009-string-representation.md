@@ -57,9 +57,9 @@ The owner approved string building on 2026-12-20, for the goat-owned editor (#26
 
 - `join_text(a, b)` returns `a`'s bytes followed by `b`'s. If either string is empty, it returns
   the other without allocating.
-- `byte_slice(s, start, count)` returns `count` bytes starting at the 1-based byte position
+- `byte_slice(s, start, count)` returns `count` bytes starting at the 0-based byte position
   `start`, matching `byte_at`.
-  - It requires `1 ≤ start` and `start + count - 1 ≤ byte_length(s)`.
+  - It requires `0 ≤ start` and `start + count ≤ byte_length(s)`.
   - It traps outside that range, and when a cut falls inside a code point, so slicing valid UTF-8
     always gives valid UTF-8.
 

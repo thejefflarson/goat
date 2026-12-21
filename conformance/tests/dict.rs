@@ -198,7 +198,7 @@ fn ten_thousand_keys_insert_look_up_and_stay_balanced(runtime: Runtime) {
 
 fn ten_thousand_keys_come_out_sorted(runtime: Runtime) {
     let src = format!(
-        "{BIG}keys = d.keys()\nprint(first(keys));\nprint(item(keys, 10000));\nprint(ascending(keys));\nprint(length(d.values()))"
+        "{BIG}keys = d.keys()\nprint(first(keys));\nprint(item(keys, 9999));\nprint(ascending(keys));\nprint(length(d.values()))"
     );
     assert_eq!(run(runtime, &src), "1\n10006\ntrue\n10000");
 }

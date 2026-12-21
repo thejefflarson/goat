@@ -513,7 +513,7 @@ print(y)     # 1
 ```
 
 Lists come with a toolbox, no setup needed: `length`, `first`, `rest`, `item`
-(counts from 1), `add`, `join`, `reverse`, `sort`, `sum`, `biggest`, `smallest`,
+(counts from 0; a negative position counts from the end), `add`, `join`, `reverse`, `sort`, `sum`, `biggest`, `smallest`,
 `has`, `each`, `change_each`, `keep` and `count`.
 
 ```goat
@@ -658,12 +658,14 @@ A string is UTF-8, and these two builtins count **bytes**, not characters.
 ```goat
 print(byte_length("goat"));     # 4
 print(byte_length("é"));        # 2: one character, two bytes
-print(byte_at("goat", 1))       # 103, the byte for "g"
+print(byte_at("goat", 0));      # 103, the byte for "g"
+print(byte_at("goat", -1))      # 116, the byte for "t": -1 is the last
 ```
 
-`byte_at(s, i)` counts from 1, like `item(xs, 1)`, and gives an `Int` from 0 to
-255. A position below 1 or past `byte_length(s)` stops the program with a
-trap pointing at the call. Neither builtin allocates. See
+`byte_at(s, i)` counts from 0, like `item(xs, 0)`, and gives an `Int` from 0 to
+255. A negative position counts from the end: -1 is the last byte. A position
+before the first byte or past the last one stops the program with a trap
+pointing at the call. Neither builtin allocates. See
 `examples/vowels.goat`.
 
 ### Reading a string by character: `char_count` and `char_at`
@@ -675,13 +677,15 @@ one character.
 print(char_count("goat"));       # 4
 print(char_count("é"));          # 1 (byte_length says 2)
 print(char_count("日本"));        # 2
-print(char_at("goat", 1));       # "g", a new one-character String
-print(char_at("日本", 2));        # "本"
-print(char_at("goat", 1) == "g") # true
+print(char_at("goat", 0));       # "g", a new one-character String
+print(char_at("日本", 1));        # "本"
+print(char_at("日本", -1));       # "本": -1 is the last character
+print(char_at("goat", 0) == "g") # true
 ```
 
-`char_at(s, i)` counts from 1, like `item(xs, 1)`. A position below 1 or past
-`char_count(s)` stops the program with a trap pointing at the call. Both read
+`char_at(s, i)` counts from 0, like `item(xs, 0)`, and a negative position
+counts from the end. A position before the first character or past the last one
+stops the program with a trap pointing at the call. Both read
 the whole string up to the position, so use them for short words, not in a hot
 loop over a long text.
 

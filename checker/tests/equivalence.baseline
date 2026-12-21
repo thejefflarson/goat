@@ -136,14 +136,14 @@ let go: ({stop: Bool, …}) -> a
 type Number
 
 == editor/format.goat
-error user:9122..9126 Other: unknown name `Edit`
-error user:23372..23376 Other: unknown name `Edit`
-error user:24087..24093 Other: unknown tag `Edited`
+error user:9115..9119 Other: unknown name `Edit`
+error user:23365..23369 Other: unknown name `Edit`
+error user:24080..24086 Other: unknown tag `Edited`
 
 == editor/highlight.goat
-error user:12463..12467 Other: unknown name `Span`
-error user:12988..12994 Other: unknown tag `Edited`
-error user:13091..13099 Other: unknown tag `HostTags`
+error user:12440..12444 Other: unknown name `Span`
+error user:12965..12971 Other: unknown tag `Edited`
+error user:13068..13076 Other: unknown tag `HostTags`
 
 == editor/theme.goat
 error user:657..663 Other: unknown tag `Opened`

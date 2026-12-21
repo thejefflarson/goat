@@ -21,7 +21,7 @@ pub(super) enum Derived {
     Eq,
     /// Three-way order of two values of one type: -1, 0 or 1.
     Cmp,
-    /// Three-way order of two strings from a 1-based byte position on.
+    /// Three-way order of two strings from a 0-based byte position on.
     StrCmp,
     Arith(FloatOp),
     /// Writes a value without ending the line.
@@ -441,7 +441,7 @@ impl Deriver<'_> {
             }
             Ty::Str => {
                 let f = self.str_compare_fn();
-                call(f, vec![a, b, int(1)], tail)
+                call(f, vec![a, b, int(0)], tail)
             }
             Ty::Unit => self.sequence(cx, vec![a, b, int(0)]),
             Ty::Record(_) | Ty::Variant(_) => {
@@ -577,15 +577,15 @@ impl Deriver<'_> {
                 )),
             );
             let a_is_done = Expr::If(
-                test(CmpOp::Gt, i, len_b),
+                test(CmpOp::Ge, i, len_b),
                 Box::new(int(0)),
                 Box::new(int(-1)),
             );
             let body = Expr::If(
-                test(CmpOp::Gt, i, len_a),
+                test(CmpOp::Ge, i, len_a),
                 Box::new(a_is_done),
                 Box::new(Expr::If(
-                    test(CmpOp::Gt, i, len_b),
+                    test(CmpOp::Ge, i, len_b),
                     Box::new(int(1)),
                     Box::new(bytes),
                 )),

@@ -929,9 +929,9 @@ impl<'a> Module<'a> {
     }
 
     /// `str_char(inst, s, position) -> ptr`: a new string holding the code
-    /// point at the 1-based `position`, trapping outside the string. The scan
-    /// counts `position - 1` down to zero as an unsigned number, so a position
-    /// below 1 is a huge count that runs off the end. Every read is checked
+    /// point at the 0-based `position`, trapping outside the string. The scan
+    /// counts `position` down to zero as an unsigned number, so a negative
+    /// position is a huge count that runs off the end. Every read is checked
     /// against the header's length, so the copy stays inside the string even
     /// when it is not valid UTF-8.
     fn str_char_function(&mut self) -> String {
@@ -951,13 +951,12 @@ impl<'a> Module<'a> {
         format!(
             "define internal ptr @goat.str_char(ptr %inst, ptr %s, {t} %position) nounwind {{\n\
              entry:\n  \
-             %skip0 = sub {t} %position, 1\n  \
              %len.at = getelementptr inbounds i8, ptr %s, i64 {STR_LEN_AT}\n  \
              %len = load i32, ptr %len.at\n  \
              br label %scan\n\
              scan:\n  \
              %start = phi i32 [ 0, %entry ], [ %start1, %advance ]\n  \
-             %skip = phi {t} [ %skip0, %entry ], [ %skip1, %advance ]\n  \
+             %skip = phi {t} [ %position, %entry ], [ %skip1, %advance ]\n  \
              %off_end = icmp uge i32 %start, %len\n  \
              br i1 %off_end, label %outside, label %check\n\
              outside:\n{outside}\
