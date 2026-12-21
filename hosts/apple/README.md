@@ -148,26 +148,51 @@ engine's phase as its accessibility value (`finished` once a run-once program dr
 ## Export App…
 
 On macOS, File > Export App… saves the program as `Name.app`. It is enabled once the program
-has run without problems and is unchanged since. `GoatPlayer.app` is built beside Goat and
-embedded in Goat's `Contents/Resources`; the export copies it, writes `program.goat` to its
-Resources, sets `CFBundleName`, `CFBundleDisplayName` and `CFBundleIdentifier`
-(`local.goat.<slug>`; `CFBundleExecutable` stays `GoatPlayer`), and signs the copy ad hoc,
-last, because the signature seals every file. The player reads `program.goat` at launch and
-titles its window with the app's name; a program error shows as one line under the canvas.
-Like `goat build --native`, an export replaces an app already at that path only if its bundle
-identifier starts with `local.goat.`, and refuses anything else. The save panel's security
-scope stays open until `codesign` exits.
+has run without problems and is unchanged since. A machine-code app is the default, the same one
+`goat build -o Name.app` writes (ADR 0042, ADR 0043's 2026-12-19 amendment); the prebuilt Player
+is the fallback.
 
-The exported app carries the same default icon as `goat build --native` bundles
-(`native/appkit/AppIcon.icns`, named by `CFBundleIconFile` in `GoatPlayer`'s Info.plist).
+**Native (default).** The editor calls the engine's `goat_native_export`, which runs
+`goat_cli::native_build::bundle` in process: goat compiles the program to LLVM IR, `clang` and
+`swiftc` link it with `libgoat_native.a` and the AppKit host, and the result gets the default icon
+(`native/appkit/AppIcon.icns`) and an ad hoc signature. It builds in the app's temporary folder,
+then copies the bundle to the chosen path and signs the copy there (`exportBundle`), so the
+save panel's folder only ever receives a finished app. A sheet shows progress, since the first
+build compiles the AppKit host (about as long as `goat build` takes; later builds reuse the
+object from the app container's `Library/Caches/goat`).
 
-File > Export Native App… appears when the Command Line Tools are installed
-(`/Library/Developer/CommandLineTools/usr/bin/clang`). It does not build anything: the sandbox
-forbids the app from running `xcrun`, `clang` or a `goat` binary, and ADR 0043 keeps the sandbox,
-so the item explains this and shows the command to run in Terminal:
-`goat build --native Name.goat -o Name.app`. A one-click native export would need a compiler
-helper outside the sandbox (possible only with Developer ID distribution) or dropping the
-sandbox; both wait on the distribution decision (ADR 0043).
+The sandbox does not get in the way: a sandboxed app may spawn the Command Line Tools directly,
+with no extra entitlement. It cannot resolve them through `xcrun` or `PATH`, so `NativeToolchain`
+names `/Library/Developer/CommandLineTools/usr/bin/{clang,swiftc}` and the SDK
+(`SDKs/MacOSX.sdk`) by full path, passed as `GOAT_CLANG`, `GOAT_SWIFTC` and `SDKROOT`. The
+runtime library `libgoat_native.a` (both Mac architectures, staged by
+`scripts/stage-engine.sh` into `Frameworks/`) sits in Goat's `Contents/Resources`
+and is passed as `GOAT_NATIVE_LIB`.
+
+**Player (fallback).** `GoatPlayer.app` is built beside Goat and embedded in Goat's
+`Contents/Resources`; the export copies it, writes `program.goat` to its Resources, sets
+`CFBundleName`, `CFBundleDisplayName` and `CFBundleIdentifier` (`local.goat.<slug>`;
+`CFBundleExecutable` stays `GoatPlayer`), and signs the copy ad hoc, last, because the signature
+seals every file. The player reads `program.goat` at launch and titles its window with the app's
+name; a program error shows as one line under the canvas. The editor uses it, and says why in an
+alert, when:
+
+- the Mac has no Command Line Tools (`xcode-select --install` installs them);
+- Goat carries no `libgoat_native.a`;
+- the program is run-once (a turtle drawing with no `init`/`update`/`draw`), which has no window to
+  put in a native app, so the player draws it;
+- the native build fails (the alert quotes the tool's message).
+
+Either way, an export replaces an app already at that path only if its bundle identifier starts
+with `local.goat.`, and refuses anything else. The save panel's security scope stays open until
+the build's children, `codesign` among them, exit.
+
+Both kinds carry the same default icon as `goat build` bundles.
+
+Tests: `GoatKit/Tests/GoatKitTests/NativeExportTests.swift` covers the choice and the fallback
+reasons under `swift test`, and the real native build (inside the sandbox, with the test host's
+copy of the runtime) under `xcodebuild test -scheme GoatKitTests-macOS`;
+`engine/tests/native_export.rs` covers the engine call.
 
 ## Play mode on iOS
 
@@ -183,7 +208,7 @@ Guideline 2.5.2 forbids an app from downloading or executing code that changes t
 features. Goat runs only the program the user typed: source is always visible and editable in the
 native editor, including while a program runs, and the engine never fetches anything (the apps
 have no network entitlement). Programs are interpreted in this process (Pulley), so the apps need
-no JIT entitlement. iOS has no export. On macOS, Export App… copies a player that runs the same
+no JIT entitlement. iOS has no export. On macOS, Export App… writes an app that runs the same
 program the user wrote, to a file the user chose.
 
 Game-style programs read keys from the canvas, so click the picture before using

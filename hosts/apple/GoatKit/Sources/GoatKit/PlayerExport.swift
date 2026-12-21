@@ -48,23 +48,4 @@ public enum PlayerExport {
             .write(to: path)
     }
 }
-
-/// Whether this Mac has the Command Line Tools, which a native export needs.
-public enum NativeExport {
-    public static let clangPath = "/Library/Developer/CommandLineTools/usr/bin/clang"
-
-    public static func toolsInstalled(clang: String = clangPath) -> Bool {
-        FileManager.default.isExecutableFile(atPath: clang)
-    }
-
-    /// Why the app cannot run a native build itself, and what to do instead.
-    public static func explanation(name: String) -> String {
-        """
-        A native app is compiled with the Command Line Tools and the goat command, and \
-        Goat's sandbox does not let it run either. Save the program, then in Terminal run:
-
-        goat build --native \(name).goat -o \(name).app
-        """
-    }
-}
 #endif

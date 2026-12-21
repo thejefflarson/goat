@@ -17,3 +17,9 @@ wasmtime = { version = "51.0.0", default-features = false, features = ["runtime"
 
 [lints]
 workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+goat_cli = { version = "0.1.0", path = "../../../cli" }
+
+[dev-dependencies]
+tempfile = "3.27.0"

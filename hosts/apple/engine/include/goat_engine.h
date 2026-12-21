@@ -85,6 +85,22 @@ void goat_engine_pointer(const goat_engine *engine, uint32_t kind, double x, dou
  */
 void goat_engine_free(goat_engine *engine);
 
+/*
+ * macOS only. Compiles UTF-8 `source` to machine code and writes the signed app
+ * bundle at the NUL-terminated path `app`, as `goat build -o Name.app` does. The
+ * caller names the tools through the environment first: GOAT_CLANG, GOAT_SWIFTC,
+ * SDKROOT and GOAT_NATIVE_LIB (the path of libgoat_native.a). It blocks until
+ * the build ends, so call it off the main thread.
+ *
+ * Returns 0 on success, 1 when `source` is a run-once program, which has no
+ * window to put in an app, and 2 for any other failure. On a nonzero return
+ * `*error` holds a message to release with goat_string_free.
+ */
+int32_t goat_native_export(const uint8_t *source, size_t len, const char *app, char **error);
+
+/* Releases a message goat_native_export returned. */
+void goat_string_free(char *message);
+
 #ifdef __cplusplus
 }
 #endif

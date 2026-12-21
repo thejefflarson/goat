@@ -18,9 +18,14 @@ for target in aarch64-apple-darwin x86_64-apple-darwin aarch64-apple-ios aarch64
   cargo build -j "${GOAT_JOBS:-2}" -p goat_apple --release --target "$target"
 done
 
+# The runtime a native Export App links into every app, for both Mac architectures.
+for target in aarch64-apple-darwin x86_64-apple-darwin; do
+  cargo build -j "${GOAT_JOBS:-2}" -p goat_native --release --target "$target"
+done
+
 lib() { echo "$root/target/$1/release/libgoat_apple.a"; }
 
-rm -rf "$work" "$out/GoatEngine.xcframework"
+rm -rf "$work" "$out/GoatEngine.xcframework" "$out/libgoat_native.a"
 mkdir -p "$work/headers" "$work/macos" "$out"
 cp "$here/engine/include/goat_engine.h" "$work/headers/"
 cat > "$work/headers/module.modulemap" <<'MAP'
@@ -31,6 +36,9 @@ module GoatEngine {
 MAP
 
 lipo -create "$(lib aarch64-apple-darwin)" "$(lib x86_64-apple-darwin)" -output "$work/macos/libgoat_apple.a"
+
+lipo -create "$root/target/aarch64-apple-darwin/release/libgoat_native.a" \
+  "$root/target/x86_64-apple-darwin/release/libgoat_native.a" -output "$out/libgoat_native.a"
 
 xcodebuild -create-xcframework \
   -library "$work/macos/libgoat_apple.a" -headers "$work/headers" \

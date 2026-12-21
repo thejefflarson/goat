@@ -257,9 +257,25 @@ The owner decided: "wasm is dev, and release is machine code" (see the 2026-12-1
 
 - **Decision 4 is superseded.** The Pulley Player no longer is the default Export App. Export App
   defaults to a native build through ADR 0042's LLVM path, in the same bundle layout, and the
-  Player export becomes the option for a Mac without the Command Line Tools. The implementation
-  is a follow-up; until it lands, the shipped export is still the Player.
+  Player export becomes the option for a Mac without the Command Line Tools. This is
+  implemented (see the implementation note below): Export App builds natively when it can and
+  falls back to the Player, saying why.
 - **Decision 5 follows the CLI:** `goat build -o Name.app` is now the native path with no flag.
 - **iOS.** Pulley, in process, remains the only wasm interpreter on iOS, so live programs run on
   it. An iOS app exported ahead of time through the native backend is a supported path; the
   export itself is a follow-up. Distribution (decision 7) stays deferred.
+
+### Implementation note: the sandbox allows the native build
+
+The 2026-11-24 claim that "the sandbox forbids running `xcrun`, `clang` or a `goat` binary" held
+for `xcrun` and `PATH` lookup only. A sandboxed, entitlement-free app (`app-sandbox` plus
+`files.user-selected.read-write`) can spawn `/Library/Developer/CommandLineTools/usr/bin/clang`
+and `swiftc` by full path, and they compile and link when given the SDK explicitly
+(`-isysroot` / `SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk`); without the SDK
+the link fails with `library 'System' not found`. No temporary exception is needed, so the
+sandbox stays (decision 7 unchanged). Export App therefore calls `goat_cli::native_build::bundle`
+inside the editor process through `goat_native_export` (`hosts/apple/engine`), builds in the
+container's temporary folder, then copies and signs the bundle at the user's chosen path. The
+Player is the fallback: no Command Line Tools, no bundled `libgoat_native.a`, a run-once program
+(no window for a native app), or a failed native build. Only a Mac with the Command Line Tools
+(not Xcode alone) builds natively; Xcode-only Macs get the Player.
