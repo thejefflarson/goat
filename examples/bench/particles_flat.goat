@@ -4,9 +4,9 @@
 # and fusing the temporaries would buy. See goat/examples/record_arith_bench.rs.
 count = 1000
 
-spawn = program(i, acc) do
+spawn_particle = program(i, acc) do
   if i == 0 then acc else
-    spawn(i - 1, link({
+    spawn_particle(i - 1, link({
       px: i * 0.4,
       py: i * 0.3,
       vx: 1.5 - i * 0.003,
@@ -15,7 +15,7 @@ spawn = program(i, acc) do
   done
 done
 
-init = {ps: spawn(count, [])}
+init = {ps: spawn_particle(count, [])}
 
 # step begin
 step = program(q) do

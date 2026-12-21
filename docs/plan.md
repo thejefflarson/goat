@@ -580,6 +580,17 @@ the table:
   traps on a negative `count`, a range outside the text, or a cut inside a
   code point. They lower to MIR's `StrJoin` and `StrSlice`. `+` on strings stays
   a type error whose message points at `join_text`.
+- `channel()`, `bounded_channel(n)` and `spawn(task)` (ADR 0048, M3c) are built-ins the checker
+  types with let-polymorphic schemes: each returns a record of methods that take the handle first,
+  so `talk.send(3)` and `job.receive()` are dot calls and the handle's type is recursive. The
+  checker prints that type without the handle parameter of each method. On the interpreter, wasm
+  and LLVM a task runs to the end at `spawn`. Mono lowers a channel to a cell holding a queue
+  (the prelude's `queue_*` functions) and three closures over it; the queue is replaced with
+  MIR's `SetField`, the one node that mutates a heap object, which counts as an effect
+  (`Effect::Store`). A `receive` that finds nothing, or a `send` that finds the channel full,
+  stops the program with "waiting for a message nobody can send". The proof is
+  `proofs/Examples/Concurrency.v`; handle programs certify, but a built-in used as a value does
+  not yet (it needs a conversion between a function type and its unrolling).
 - Every function that walks a whole list is tail-recursive, so long lists use
   constant stack.
 - `first`, `rest`, `item` (out of range, or not a whole position inside the

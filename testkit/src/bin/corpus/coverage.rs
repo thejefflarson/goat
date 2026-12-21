@@ -48,6 +48,7 @@ fn node_gap(kind: &ExprKind) -> Option<NoRule> {
     match kind {
         ExprKind::Builtin(Builtin::Describe) => Some(NoRule::Describe),
         ExprKind::Builtin(Builtin::Trap) | ExprKind::Trap(_) => Some(NoRule::Trap),
+        ExprKind::Builtin(Builtin::Channel | Builtin::BoundedChannel | Builtin::Spawn) => None,
         ExprKind::Builtin(_) => Some(NoRule::WriteBuiltin),
         ExprKind::Foreign { .. } => Some(NoRule::Foreign),
         ExprKind::Tag { group: None, .. } => Some(NoRule::HostTag),

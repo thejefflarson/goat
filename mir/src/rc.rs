@@ -27,6 +27,7 @@
 //!   other pointer; every backend treats those as no-ops on the sentinel, which
 //!   keeps the verifier's exactly-once rule uniform.
 //! - `ReuseRecord` moves its base after its fields, like a by-value use of it.
+//! - `SetField` borrows its record, like `Field`, and moves its value in.
 //! - `Hollow` moves its operand and yields a reuse token, which one
 //!   `RefillRecord` consumes; neither is ever dropped.
 //! - `Unpack`, `ReuseVariant` and `Free` (in-place reuse) are produced before
@@ -321,6 +322,16 @@ impl<'p> Cx<'p> {
             }
             Expr::ReuseRecord(base, layout, fields) => {
                 self.reuse_record(*base, *layout, fields, after)
+            }
+            Expr::SetField(x, i, value) => {
+                let record = self.borrow(Expr::Const(Const::Unit), *x, after);
+                let live: Set = after | &record.uses;
+                let value = self.go(value, &live);
+                Out {
+                    expr: Expr::SetField(*x, *i, Box::new(value.expr)),
+                    uses: &record.uses | &value.uses,
+                    pending: &record.pending | &value.pending,
+                }
             }
             Expr::Hollow(x) => {
                 let mut out = self.consumed(e.clone(), *x);

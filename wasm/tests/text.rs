@@ -218,3 +218,10 @@ fn a_program_that_only_joins_carries_no_slice_messages() {
     assert!(text.contains("memory.copy"), "{text}");
     assert!(!text.contains(SLICE_PAST_END), "{text}");
 }
+
+#[test]
+fn replacing_a_field_stores_into_the_record_and_releases_what_it_held() {
+    let text = wat(&field_replacement());
+    assert!(text.contains("i32.store"), "{text}");
+    assert!(text.contains("call"), "{text}");
+}

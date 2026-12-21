@@ -361,6 +361,9 @@ impl Mono<'_> {
                 self.value_ty.get_or_insert_with(|| (**ret).clone());
                 self.deriver().describe_fn(&args[0])
             }
+            Builtin::Channel | Builtin::BoundedChannel | Builtin::Spawn => {
+                self.task_fn(builtin, &ty, e.span)
+            }
             _ => self.deriver().write_fn(builtin),
         };
         self.closure_of(target, &ty)
@@ -375,6 +378,18 @@ impl Mono<'_> {
         tail: bool,
     ) -> Expr {
         let mut values: Vec<Expr> = args.iter().map(|a| self.expr(cx, a, false)).collect();
+        if matches!(
+            builtin,
+            Builtin::Channel | Builtin::BoundedChannel | Builtin::Spawn
+        ) {
+            let ty = self.src.node_ty(cx, callee.id);
+            let make = self.task_fn(builtin, &ty, callee.span);
+            return if tail {
+                Expr::TailCall(Callee::Direct(make), values)
+            } else {
+                Expr::CallDirect(make, values)
+            };
+        }
         if builtin != Builtin::Describe {
             return self.deriver().write_builtin(cx, builtin, values);
         }
@@ -682,8 +697,15 @@ impl Mono<'_> {
             _ => None,
         };
         let enters_prelude = !span.in_prelude()
-            && matches!(&callee.kind, ExprKind::Var { symbol, .. }
-                if self.src.lambdas.get(&Target::Named(*symbol)).is_some_and(|f| f.body.span.in_prelude()));
+            && match &callee.kind {
+                ExprKind::Var { symbol, .. } => self
+                    .src
+                    .lambdas
+                    .get(&Target::Named(*symbol))
+                    .is_some_and(|f| f.body.span.in_prelude()),
+                ExprKind::Field { label, .. } => is_handle_method(label),
+                _ => false,
+            };
         let target = match direct {
             Some(id) => Callee::Direct(id),
             None => Callee::Closure(Box::new(self.expr(cx, callee, false))),
@@ -725,6 +747,12 @@ impl Mono<'_> {
         let call = at_site(cx, span, call);
         Expr::lets(bound, call)
     }
+}
+
+/// Whether `label` names a method of a channel or task handle, which can trap in the runtime's
+/// own code: a call of one is blamed on its source like a call into the prelude.
+fn is_handle_method(label: &str) -> bool {
+    matches!(label, "send" | "receive" | "try_receive")
 }
 
 /// `e` run after naming `span` as the user code a trap should be blamed on.

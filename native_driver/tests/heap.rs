@@ -537,6 +537,15 @@ fn text_building_agrees_with_the_interpreter() {
 }
 
 #[test]
+fn replacing_a_field_agrees_with_the_interpreter() {
+    need_clang!();
+    let run = agree(&field_replacement(), 0);
+    assert_eq!(run.printed, ["12"]);
+    assert_eq!(run.allocations, 3);
+    agree(&embedded(field_replacement()), 0);
+}
+
+#[test]
 fn a_large_string_is_served_by_a_large_size_class_and_recycled() {
     need_clang!();
     let body = let_(
@@ -800,7 +809,7 @@ fn the_interpreter_wasm_and_native_agree() {
 fn a_particle_step_makes_the_allocations_the_interpreter_counts() {
     need_clang!();
     // The #544 benchmark's step, applied to unrolled records: the benchmark's own
-    // `spawn` and `change_each` loop by tail call, which the native backend
+    // `spawn_particle` and `change_each` loop by tail call, which the native backend
     // does not lower yet.
     let source = "mk = program(x, y) do {x: x, y: y} done
 step = program(q) do

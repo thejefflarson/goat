@@ -5,16 +5,16 @@
 # `step` markers to isolate costs, so keep the markers on their own lines.
 count = 1000
 
-spawn = program(i, acc) do
+spawn_particle = program(i, acc) do
   if i == 0 then acc else
-    spawn(i - 1, link({
+    spawn_particle(i - 1, link({
       p: {x: i * 0.4, y: i * 0.3},
       v: {x: 1.5 - i * 0.003, y: 0.7 + i * 0.002}
     }, acc))
   done
 done
 
-init = {ps: spawn(count, [])}
+init = {ps: spawn_particle(count, [])}
 
 # step begin
 step = program(q) do

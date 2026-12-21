@@ -564,3 +564,34 @@ print = program(x) do
   write_value(describe(x), false, []);
   end_line()
 done
+
+# The messages waiting on a channel, on a host that runs a task to the end when
+# it is spawned (ADR 0048): the most it holds (negative for no limit), and the
+# messages, oldest first. The built-in `channel` and `bounded_channel` keep one
+# of these in a cell and call the functions below.
+queue_new = program(limit) do {limit: limit + 0, items: []} done
+
+queue_put = program(queue, message) do
+  if queue.limit >= 0 and length(queue.items) >= queue.limit then
+    trap("waiting for a message nobody can send")
+  else
+    {limit: queue.limit, items: add(queue.items, message)}
+  done
+done
+
+queue_is_empty = program(queue) do length(queue.items) == 0 done
+
+queue_first = program(queue) do first(queue.items) done
+
+queue_rest = program(queue) do {limit: queue.limit, items: rest(queue.items)} done
+
+queue_peek = program(queue) do
+  match queue.items do
+    [head, ...tail] then Found(head)
+    [] then Missing
+  done
+done
+
+# What a task handle's `try_receive` finds: the result, which `spawn` has
+# already computed.
+task_peek = program(result) do Found(result) done

@@ -239,6 +239,56 @@ impl<'p> FuncCx<'_, 'p> {
         Ok(Some(MTy::Ptr(HeapKind::Record(l))))
     }
 
+    /// Overwrites a field of the record `x` holds and releases the value it
+    /// held. The new value is evaluated before the old one is read.
+    pub(crate) fn set_field(
+        &mut self,
+        x: Local,
+        i: usize,
+        value: &Expr,
+        out: &mut Code,
+    ) -> Result<Ty, EmitError> {
+        let Some(found) = self.lower(value, out)? else {
+            return Ok(None);
+        };
+        let temp = val_type(self.program.profile, found).map(|vt| self.scratch(vt));
+        if let Some(temp) = temp {
+            out.push(Instruction::LocalSet(temp));
+        }
+        let (base, kind) = self.pointer(x)?;
+        let HeapKind::Record(l) = kind else {
+            return Err(EmitError::Malformed("set of a non-record"));
+        };
+        let Some(Layout::Record(types)) = self.program.layouts.get(l.0 as usize) else {
+            return Err(EmitError::Malformed("record layout"));
+        };
+        let ty = *types.get(i).ok_or(EmitError::Malformed("field index"))?;
+        let offset = layout::slot(layout::HEADER, i);
+        let old = match (ty, load(self.program.profile, ty, offset)) {
+            (MTy::Ptr(kind), Some(load)) => {
+                let old = self.scratch(ValType::I32);
+                out.extend([
+                    Instruction::LocalGet(base),
+                    load,
+                    Instruction::LocalSet(old),
+                ]);
+                Some((old, kind))
+            }
+            _ => None,
+        };
+        if let (Some(temp), Some(store)) = (temp, store(self.program.profile, ty, offset)) {
+            out.extend([
+                Instruction::LocalGet(base),
+                Instruction::LocalGet(temp),
+                store,
+            ]);
+        }
+        if let Some((old, kind)) = old {
+            release(self.shared, old, kind, out)?;
+        }
+        Ok(Some(MTy::Unit))
+    }
+
     /// Writes the record into the token's cell, or allocates when the token
     /// is 0.
     pub(crate) fn refill_record(
@@ -595,6 +645,7 @@ impl<'p> FuncCx<'_, 'p> {
             Expr::ReuseRecord(x, l, fields) => self.reuse_record(*x, *l, fields, out),
             Expr::Hollow(x) => self.hollow(*x, out),
             Expr::RefillRecord(x, l, fields) => self.refill_record(*x, *l, fields, out),
+            Expr::SetField(x, i, value) => self.set_field(*x, *i, value, out),
             Expr::Field(x, i) => {
                 let (ptr, kind) = self.pointer(*x)?;
                 let HeapKind::Record(l) = kind else {

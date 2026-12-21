@@ -264,6 +264,10 @@ pub const HEAP_BUDGET_EXHAUSTED: &str = "the program ran out of memory";
 pub const DIVISION_BY_ZERO: &str = "division by zero";
 pub const NOT_A_WHOLE_NUMBER: &str = "this number can't be made a whole number";
 
+/// What a `receive` that would have to wait, and a `send` that would, stop the program with on a
+/// host that runs a task to the end when it is spawned (ADR 0048).
+pub const WAITING_FOR_A_MESSAGE: &str = "waiting for a message nobody can send";
+
 /// What `StrByte` and `StrChar` trap with when their position is not inside
 /// the string.
 pub const BYTE_OUT_OF_RANGE: &str = "this position is outside the string";
@@ -344,6 +348,7 @@ pub enum Effect {
     Foreign(ForeignId),
     Write,
     Frame,
+    Store,
 }
 
 /// One value a `FrameOp::Put` appends to the frame buffer (ADR 0015, second
@@ -431,6 +436,12 @@ pub enum Expr {
     /// token's cell when the token holds one, allocated when it is empty.
     /// Consumes the token after evaluating the fields.
     RefillRecord(Local, LayoutId, Vec<Expr>),
+    /// Overwrites field `i` of the record a local holds with the value, releases
+    /// the value it held, and yields `Unit`. It borrows the record and moves the
+    /// value in. The one node that mutates a heap object: a channel's queue is a
+    /// field of a record its handle's functions share (ADR 0048). Effectful: it
+    /// is never dropped, duplicated or reordered (see `effects`).
+    SetField(Local, usize, Box<Expr>),
     Free(Local),
     StrLit(DataId),
     /// Whether two strings hold the same bytes; borrows both operands.
@@ -573,6 +584,7 @@ impl Expr {
             Expr::Unpack(_, _, _, body) => f(body),
             Expr::IntToFloat(value)
             | Expr::FloatFn(_, value)
+            | Expr::SetField(_, _, value)
             | Expr::Write(Write::Number(value)) => f(value),
         }
     }
@@ -644,6 +656,7 @@ impl Expr {
             Expr::Unpack(_, _, _, body) => f(body),
             Expr::IntToFloat(value)
             | Expr::FloatFn(_, value)
+            | Expr::SetField(_, _, value)
             | Expr::Write(Write::Number(value)) => f(value),
         }
     }
@@ -727,6 +740,7 @@ pub fn effects(e: &Expr) -> Vec<Effect> {
         Expr::CallForeign(f, _) => out.push(Effect::Foreign(*f)),
         Expr::Write(_) => out.push(Effect::Write),
         Expr::Frame(_) => out.push(Effect::Frame),
+        Expr::SetField(..) => out.push(Effect::Store),
         _ => {}
     });
     out
