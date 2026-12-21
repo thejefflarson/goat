@@ -16,9 +16,6 @@ fn an_interactive_program_exports_the_contract_and_no_main() {
         "@goat_draw",
         "@goat_release_model",
         "@goat_shutdown",
-        "@goat_snapshot",
-        "@goat_refresh",
-        "@goat_reason_part",
         "@goat_free_static",
         "@goat_alloc",
         "@goat_event_Tick",
@@ -31,6 +28,9 @@ fn an_interactive_program_exports_the_contract_and_no_main() {
         );
     }
     assert!(!ir.contains("@goat_main"), "{ir}");
+    for retired in ["@goat_snapshot", "@goat_refresh", "@goat_reason_part"] {
+        assert!(!ir.contains(retired), "{retired} in:\n{ir}");
+    }
     assert!(
         ir.contains("@goat.frame_present"),
         "draw presents one frame"

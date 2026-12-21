@@ -10,7 +10,7 @@
 //! copy of those four fields per module and puts the running module's in the
 //! instance around each call.
 
-use super::heap::{RECORD_BASE, Runtime, TAG_AT, VARIANT_BASE};
+use super::heap::{RECORD_BASE, Runtime};
 use super::*;
 
 /// The `goat_event_*` labels of the program, NUL-separated and closed by an
@@ -43,7 +43,6 @@ impl<'a> Module<'a> {
         };
         let root = func(program.entry)?;
         let (update, draw) = (func(interactive.update)?, func(interactive.draw)?);
-        let reload = &interactive.reload;
         let root_kind = kind_of(root.ret)?;
         let root_layout = match root_kind {
             HeapKind::Record(l) => l,
@@ -59,8 +58,6 @@ impl<'a> Module<'a> {
         let update_ty = param(update, 0)?;
         let model_ty = param(update, 1)?;
         let draw_ty = param(draw, 0)?;
-        let node = MTy::Ptr(HeapKind::Variant(reload.node));
-        let outcome_kind = HeapKind::Variant(reload.outcome);
         let ptr = |name: &str, ty: MTy| -> Param { ("ptr", format!("%{name}"), ty) };
 
         let mut out = String::new();
@@ -139,99 +136,11 @@ impl<'a> Module<'a> {
                 ("update", update_ty),
                 ("draw", draw_ty),
                 ("sites", sites_ty),
-                ("reason", node),
             ] {
                 l.release_instance_ptr(field, kind_of(ty)?)?;
             }
             Ok(None)
         })?);
-
-        let snapshot = func(reload.snapshot)?;
-        out.push_str(
-            &self.export("goat_snapshot", &[ptr("model", model_ty)], "ptr", |l| {
-                let args = vec![Val::Op(param(snapshot, 0)?, "%model".into())];
-                let image = l.call_function(reload.snapshot, args)?;
-                Ok(Some(image.operand()?.to_string()))
-            })?,
-        );
-
-        let refresh = func(reload.refresh)?;
-        out.push_str(&self.export(
-            "goat_refresh",
-            &[
-                ptr("image", param(refresh, 0)?),
-                ptr("fresh", param(refresh, 1)?),
-            ],
-            "ptr",
-            |l| {
-                l.retain("%fresh");
-                let sites = l.load_instance_ptr("sites");
-                l.retain(&sites);
-                let args = vec![
-                    Val::Op(param(refresh, 0)?, "%image".into()),
-                    Val::Op(param(refresh, 1)?, "%fresh".into()),
-                    Val::Op(param(refresh, 2)?, sites),
-                ];
-                let outcome = l.call_function(reload.refresh, args)?;
-                let outcome = outcome.operand()?.to_string();
-                let tag = l.load_i32_at(&outcome, TAG_AT);
-                let refreshed = l.emit(format!("icmp eq i32 {tag}, {REFRESHED}"));
-                let (ok, reset, join) = (l.label("refreshed"), l.label("reset"), l.label("join"));
-                l.line(format!("br i1 {refreshed}, label %{ok}, label %{reset}"));
-
-                l.start(&ok);
-                let (ty, tys) = l.module.variant_layout(reload.outcome, REFRESHED)?;
-                let rebuilt = l.load_slot(&outcome, &ty, VARIANT_BASE, tys, 0, true)?;
-                let rebuilt = rebuilt.operand()?.to_string();
-                l.release(&outcome, outcome_kind)?;
-                let ok_end = l.block.clone();
-                l.line(format!("br label %{join}"));
-
-                l.start(&reset);
-                l.release_instance_ptr("reason", kind_of(node)?)?;
-                let (ty, tys) = l.module.variant_layout(reload.outcome, RESET)?;
-                let reason = l.load_slot(&outcome, &ty, VARIANT_BASE, tys, 0, true)?;
-                l.store_instance_ptr("reason", reason.operand()?);
-                l.release(&outcome, outcome_kind)?;
-                let reset_end = l.block.clone();
-                l.line(format!("br label %{join}"));
-
-                l.start(&join);
-                Ok(Some(l.emit(format!(
-                    "phi ptr [ {rebuilt}, %{ok_end} ], [ null, %{reset_end} ]"
-                ))))
-            },
-        )?);
-
-        let part = func(reload.part)?;
-        out.push_str(&self.export(
-            "goat_reason_part",
-            &[("i32", "%index".into(), MTy::Int)],
-            "ptr",
-            |l| {
-                let reason = l.load_instance_ptr("reason");
-                let held = l.emit(format!("icmp ne ptr {reason}, null"));
-                let (some, join) = (l.label("some"), l.label("join"));
-                let entry = l.block.clone();
-                l.line(format!("br i1 {held}, label %{some}, label %{join}"));
-                l.start(&some);
-                l.retain(&reason);
-                let index = l.emit("zext i32 %index to i64");
-                let args = vec![
-                    Val::Op(param(part, 0)?, reason.clone()),
-                    Val::Op(MTy::Int, index),
-                ];
-                let text = l.call_function(reload.part, args)?;
-                let text = text.operand()?.to_string();
-                l.release(&text, HeapKind::Str)?;
-                let some_end = l.block.clone();
-                l.line(format!("br label %{join}"));
-                l.start(&join);
-                Ok(Some(l.emit(format!(
-                    "phi ptr [ {text}, %{some_end} ], [ null, %{entry} ]"
-                ))))
-            },
-        )?);
 
         out.push_str(&self.export("goat_free_static", &[], "void", |_| Ok(None))?);
 
