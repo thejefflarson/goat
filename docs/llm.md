@@ -725,33 +725,82 @@ That is fine for a line or a label and slow for a large document.
 turn a number into text; `examples/building_text.goat` writes a whole number out
 digit by digit with `byte_slice("0123456789", d, 1)`.
 
-### Tasks and channels: `spawn`, `channel` and `bounded_channel`
+### Working together: `change_together`
+
+```goat
+square = program(n) do n * n done
+print(change_together([1, 2, 3, 4], square))   # [1, 4, 9, 16]
+```
+
+`change_together(xs, f)` is `change_each(xs, f)` with the work shared among tasks: it cuts `xs`
+into at most 8 parts in order, gives each part to a task, and joins the results back in the order
+of `xs`. Use it when `f` takes long and does not depend on the other items. `f` should only
+compute: what several tasks print can come out in any order. A trap in `f` stops the program as it
+would in `change_each`. It is written in goat on top of `spawn`; see `prelude/prelude.goat`.
+
+`agent(inbox, state, update)` is the other helper: a task that owns `state` and changes it one
+message at a time. Messages go to `inbox`, a `channel()`. For each one the task asks
+`update(state, message)`, which answers `Found(new_state)` to go on or `Missing` to stop; the
+handle's `receive()` is then the state it stopped with. A message can carry a reply channel for the
+agent to answer on. See `examples/creatures.goat`, and `examples/canvas/mandelbrot.goat` for
+`change_together`.
+
+### Tasks: `spawn`
 
 ```goat
 job = spawn(program() do 6 * 7 done);
-print(job.receive());                  # 42
-
-talk = channel();
-talk.send("hello");
-talk.send("goat");
-print(talk.receive());                 # hello: the oldest message comes out first
-print(talk.try_receive())              # Found("goat"); Missing when nothing is waiting
+print(job.receive())                   # 42
 ```
 
 `spawn(task)` runs `task`, a program with no parameters, and gives back a handle whose
-`receive()` is the task's result. `channel()` makes a channel: `send(x)` puts a message on it,
-`receive()` takes the oldest one off, and `try_receive()` is `Found(message)` when one is waiting
-and `Missing` when none is. `bounded_channel(n)` is a channel that holds at most `n` messages.
-A handle is a record of functions that each take the handle first, so these are dot calls
-(`talk.send(3)`), and a function can take a handle as a parameter. One channel carries one type of
-message, and `c = channel()` fixes it at the first `send`. `spawn(work())` is rejected: `spawn`
-takes the program to run, `spawn(program() do work() done)`.
+`receive()` is the task's result, waiting for it if it is not done. `spawn(work())` is rejected:
+`spawn` takes the program to run, `spawn(program() do work() done)`. A trap in a task comes out of
+the `receive()` that asks for its result.
 
-On the hosts that exist today a task runs to the end when it is spawned. A `receive` that finds
-nothing waiting, or a `send` on a full bounded channel, would wait for a task that cannot run, so
-the program stops with "waiting for a message nobody can send", pointing at the call; on a board
-(`--target embedded`) the message is "tasks can't wait for messages on this device yet". See
-`examples/channels.goat` and [ADR 0048](adr/0048-concurrency-primitives-on-platform-threads.md).
+A task is a thread of the computer, so tasks can run at the same time and what they print can come
+out in any order; a program whose channels each have one sender, whose tasks wait only in
+`receive` and where only one task prints gives the same output every run. Set `GOAT_DETERMINISTIC=1`
+when running a program built with `goat build` to run one task at a time, in the order they were
+spawned, for output that repeats exactly: the next task starts only when the running one waits in
+`receive`, looks with `try_receive`, or ends.
+
+### Channels: `channel` and `bounded_channel`
+
+```goat
+talk = channel();
+talk.send("hello");
+talk.send("goat");
+print(talk.receive())                  # hello: the oldest message comes out first
+```
+
+`channel()` makes a channel: `send(x)` puts a message on it and `receive()` takes the oldest one
+off, waiting for one if none has arrived. `bounded_channel(n)` is a channel that holds at most `n`
+messages, and `send` waits while it is full. A handle is a record of functions that each take the
+handle first, so these are dot calls (`talk.send(3)`), and a function can take a handle as a
+parameter, and a channel can be sent on a channel to say where to reply. One channel carries one
+type of message, and `c = channel()` fixes it at the first `send`.
+
+### Looking without waiting: `try_receive`
+
+```goat
+talk = channel();
+print(talk.try_receive());             # Missing: nothing has arrived
+talk.send(7);
+print(talk.try_receive())              # Found(7)
+```
+
+`try_receive()` on a channel is `Found(message)` when one is waiting, taking it off, and `Missing`
+when none is; it never waits. On a task's handle it is `Found(result)` once the task is done and
+`Missing` before, so a program that must not stand still, such as an interactive one, can start a
+task in `init` and ask on every frame. See `examples/canvas/background.goat`.
+
+On the hosts that run a task to the end when it is spawned (the interpreter, wasm, the window
+hosts and the boards) a `receive` that finds nothing waiting, or a `send` on a full bounded
+channel, would wait for a task that cannot run, so the program stops with "waiting for a message
+nobody can send", pointing at the call; on a board (`--target embedded`) the message is "tasks
+can't wait for messages on this device yet". Send a task's messages before it starts if it must run
+there. See `examples/channels.goat` and
+[ADR 0048](adr/0048-concurrency-primitives-on-platform-threads.md).
 
 ### Comments
 

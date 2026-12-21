@@ -237,3 +237,30 @@ no sender. It is a runtime trap raised by mono (`Profile::waiting_message`), and
 the program. The `firmware-qemu` CI job runs the ESP32-C3 under Espressif's QEMU on `blink`,
 `examples/tasks_stress.goat` and `firmware/esp32/tests/atomics.wasm`, each to `goat: first run
 Ok(0)`.
+
+**Amendment (2026-12-21, #1317): the deterministic scheduler, `change_together` and `agent` (M4b).**
+
+1. **Opt-in.** `GOAT_DETERMINISTIC=1` in the environment of a program built with `goat build`, or
+   `Library::deterministic()` in `goat_native_driver`, runs the program's tasks one at a time. Any
+   other value of the variable, including empty and `0`, leaves threads free-running. Hosts that
+   run each task at `spawn` are deterministic already.
+2. **How.** `goat_native::tasks` keeps a baton naming the one thread that may run. It moves to the
+   next live thread in spawn order (the root first, wrapping round) only when the holder blocks in
+   `receive` or `task-wait`, polls with `try_receive`, or ends. `spawn` does not hand it over, so a
+   new task first runs when the baton reaches it. A thread that is not the holder, new tasks
+   included, waits on the same condition variable as everything else. Stuck detection is
+   unchanged: every live thread registering as blocked at one version still means no wakeup is
+   coming, so the root reports "waiting for a message nobody can send" and a task ends. Traps are
+   unchanged too: a held task's trap comes out of the `receive`, and with one thread running at a
+   time the point in the output where it appears repeats run for run.
+3. **What it is for.** It is the oracle that #1318's differential tests compare 1, 2 and 8 threads
+   against, and a replay mode: a program that is not Kahn-shaped (tasks that print, several
+   senders on one channel) prints the same lines every run. It is slow by design and makes no
+   claim about which order a free-running program would have chosen.
+4. **Helpers in the prelude.** `change_together(xs, f)` cuts `xs` into at most 8 contiguous parts
+   (`change_together_parts`), spawns one task per part, and joins the parts' results in order, so
+   a trap in `f` comes out of the receive just as `change_each`'s does and 256 tasks is never
+   reached. `agent(inbox, state, update)` spawns a task that loops on `inbox.receive()`, setting
+   its state to what `update(state, message)` finds (`Found(next)`) until it answers `Missing`;
+   the handle's result is the final state. Both are ordinary goat definitions over the five
+   primitives: no typing rule, grammar or evaluation changes.

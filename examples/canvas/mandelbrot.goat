@@ -1,0 +1,64 @@
+# The Mandelbrot set, drawn once. A point c is in the set when repeating
+# z = z * z + c from z = 0 never sends z far from the origin; points outside
+# it escape, and the number of steps they take picks their color. Every row of
+# the picture is independent of the others, so `change_together` hands the rows
+# to tasks and gives back the rows in order. The canvas is 400 wide and 300
+# tall, drawn as 40 by 30 cells of 10.
+columns = 40
+rows = 30
+cell = 10
+most_steps = 24
+
+# How many steps z = z * z + c takes to pass 2 away from the origin, or
+# `most_steps` if it never does.
+steps = program(re, im, x, y, n) do
+  if n == most_steps or x * x + y * y > 4 then n else
+    steps(re, im, x * x - y * y + re, 2 * x * y + im, n + 1)
+  done
+done
+
+shade = program(n) do
+  if n == most_steps then "black"
+  else if n > 12 then "navy"
+  else if n > 6 then "royalblue"
+  else if n > 3 then "skyblue"
+  else "white" done done done done
+done
+
+# The whole numbers from 0 up to but not including `n`.
+upto = program(n, acc) do
+  if n == 0 then acc else upto(n - 1, link(n - 1, acc)) done
+done
+
+# The cells of one row of the picture, as boxes.
+row_shapes = program(row) do
+  change_each(upto(columns, []), program(column) do
+    re = column / columns * 3.5 - 2.5
+    im = row / rows * 2 - 1
+    Box({
+      x: column * cell,
+      y: row * cell,
+      w: cell,
+      h: cell,
+      fill: shade(steps(re, im, 0, 0, 0))
+    })
+  done)
+done
+
+join_rows = program(rows, shapes) do
+  match rows do
+    [row, ...later] then join_rows(later, join(shapes, row))
+    [] then shapes
+  done
+done
+
+init = {shapes: join_rows(change_together(upto(rows, []), row_shapes), [])}
+
+update = program(model, event) do
+  match event do
+    Frame(dt) then model
+    else model
+  done
+done
+
+draw = program(model) do model.shapes done

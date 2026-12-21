@@ -86,11 +86,13 @@ fn run(goat_main: GoatMain, task_main: Option<Thunk>, out: Option<PathBuf>) -> b
     let raw = instance.as_ptr();
     INSTANCE.store(raw, Ordering::Release);
     // A task nobody holds that traps ends the process, as the root's trap does.
-    let tasks = Arc::new(
-        Tasks::new(&instance, task_main)
-            .echoing()
-            .on_stop(|message| report(message, None)),
-    );
+    let mut tasks = Tasks::new(&instance, task_main)
+        .echoing()
+        .on_stop(|message| report(message, None));
+    if Tasks::deterministic_requested() {
+        tasks = tasks.deterministic();
+    }
+    let tasks = Arc::new(tasks);
     let mut adapter = Adapter::new(TurtleHost::default(), trap)
         .echoing()
         .with_tasks(TaskLink {

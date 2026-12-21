@@ -63,7 +63,12 @@ fn the_vocabulary_is_well_formed() {
 
 #[test]
 fn the_examples_check_against_the_canvas_vocabulary() {
-    for file in ["bounce.goat", "catch.goat"] {
+    for file in [
+        "bounce.goat",
+        "catch.goat",
+        "mandelbrot.goat",
+        "background.goat",
+    ] {
         compile(&example(file)).unwrap_or_else(|e| panic!("{file}: {e}"));
     }
 }
@@ -218,6 +223,20 @@ fn the_pictures_render_to_their_goldens() {
     assert_golden("bounce.svg", &bounce);
     let catch = render(&example("catch.goat"), &events("catch.events")).unwrap();
     assert_golden("catch.svg", &catch);
+    let mandelbrot = render(&example("mandelbrot.goat"), &[]).unwrap();
+    assert_golden("mandelbrot.svg", &mandelbrot);
+    let background = render(&example("background.goat"), &events("background.events")).unwrap();
+    assert_golden("background.svg", &background);
+}
+
+#[test]
+fn the_background_job_is_polled_until_it_answers() {
+    let source = example("background.goat");
+    let spinning = render(&source, &[]).unwrap();
+    assert!(spinning.contains("fill=\"tomato\""), "{spinning}");
+    let answered = render(&source, &frames(1)).unwrap();
+    assert!(answered.contains("primes up to 3000"), "{answered}");
+    assert!(!answered.contains("tomato"), "{answered}");
 }
 
 /// The picture the MIR interpreter draws for `events`.
@@ -242,14 +261,20 @@ fn interpreted(source: &str, events: &[Event]) -> Vec<SceneCommand> {
 
 #[test]
 fn wasmtime_and_the_interpreter_draw_the_same_picture() {
-    let source = example("bounce.goat");
-    let events = frames(90);
-    let mut canvas = Canvas::new(&compile(&source).unwrap()).unwrap();
-    for event in &events {
-        canvas.send(event).unwrap();
+    for file in ["bounce.goat", "mandelbrot.goat", "background.goat"] {
+        let source = example(file);
+        let events = frames(90);
+        let mut canvas = Canvas::new(&compile(&source).unwrap()).unwrap();
+        for event in &events {
+            canvas.send(event).unwrap();
+        }
+        assert_eq!(
+            canvas.draw().unwrap(),
+            interpreted(&source, &events),
+            "{file}"
+        );
+        assert_eq!(canvas.finish().unwrap(), 0, "wasm leaked on {file}");
     }
-    assert_eq!(canvas.draw().unwrap(), interpreted(&source, &events));
-    assert_eq!(canvas.finish().unwrap(), 0, "wasm leaked");
 }
 
 #[test]
