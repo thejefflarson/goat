@@ -23,6 +23,15 @@
 # rebases with less precision and no change is dropped. `prune` turns the exact
 # drops off, which a test uses to get the unbounded log to compare against.
 #
+# Undo history: a step is {from, removed, inserted, before, after, time, group},
+# the bytes `inserted` that stand at `from` where `removed` stood, and the
+# selection before and after. Steps are in goat's own coordinates and replay in
+# order, so undoing the newest step always lands on the text it was made over.
+# Undo and redo are goat's own edits and go through the log like `Loaded` does.
+# Typing merges into the newest step while it is adjacent, in the `type` group
+# and under `merge_gap` milliseconds after it. The history keeps at most
+# `step_limit` steps and `history_bytes` bytes of text; the oldest drop first.
+#
 # A "span" below says how goat's text differs from the widget's: the `cut`
 # bytes at `at` in the widget's text are `put` bytes in goat's. Spans are in
 # order of `at` and do not overlap.
@@ -30,6 +39,9 @@
 cap = 1048576
 log_limit = 4096
 prune = true
+step_limit = 500
+history_bytes = 4194304
+merge_gap = 1000
 
 smaller = program(a, b) do if a < b then a else b done done
 
@@ -229,12 +241,99 @@ push = program(model, entry, text, anchor, head) do
   longer = Link(entry, model.log)
   bounded = if length(longer) > log_limit then compact(longer) else longer done
   {
+    ...model,
     rev: entry.rev,
     text: text,
     anchor: anchor,
     head: head,
     log: if prune and not has_goat(bounded) then [] else bounded done
   }
+done
+
+cost = program(s) do byte_length(s.removed) + byte_length(s.inserted) done
+
+trim_history = program(model) do
+  if model.count > step_limit or model.used > history_bytes then
+    match reverse(model.undo) do
+      [oldest, ...newer] then
+        trim_history({
+          ...model,
+          undo: reverse(newer),
+          count: model.count - 1,
+          used: model.used - cost(oldest)
+        })
+      [] then model
+    done
+  else model done
+done
+
+joins = program(last, s) do
+  appended = s.removed == "" and s.from == last.from + byte_length(last.inserted)
+  deleting = last.inserted == "" and s.inserted == ""
+  backspaced = deleting and s.from + byte_length(s.removed) == last.from
+  forward = deleting and s.from == last.from
+  s.group == "type" and last.group == "type" and s.time - last.time < merge_gap
+    and (appended or backspaced or forward)
+done
+
+joined = program(last, s) do
+  if s.removed == "" and s.from == last.from + byte_length(last.inserted) then
+    {
+      ...last,
+      inserted: join_text(last.inserted, s.inserted),
+      after: s.after,
+      time: s.time
+    }
+  else if s.from < last.from then
+    {
+      ...last,
+      from: s.from,
+      removed: join_text(s.removed, last.removed),
+      after: s.after,
+      time: s.time
+    }
+  else
+    {
+      ...last,
+      removed: join_text(last.removed, s.removed),
+      after: s.after,
+      time: s.time
+    }
+  done done
+done
+
+# The model once the new step s is in its history, and nothing is left to redo.
+remember = program(model, s) do
+  match model.undo do
+    [last, ...older] then
+      if not model.sealed and joins(last, s) then
+        j = joined(last, s)
+        trim_history({
+          ...model,
+          undo: Link(j, older),
+          used: model.used - cost(last) + cost(j),
+          redo: []
+        })
+      else
+        trim_history({
+          ...model,
+          undo: Link(s, model.undo),
+          count: model.count + 1,
+          used: model.used + cost(s),
+          redo: [],
+          sealed: false
+        })
+      done
+    [] then
+      trim_history({
+        ...model,
+        undo: [s],
+        count: 1,
+        used: cost(s),
+        redo: [],
+        sealed: false
+      })
+  done
 done
 
 changed = program(held, e) do
@@ -249,13 +348,25 @@ changed = program(held, e) do
   start = snap(text, clamp(c.from, 0, size))
   stop = snap(text, clamp(c.to, start, size))
   edit = {from: start, to: stop, len: c.len}
+  caret = start + byte_length(e.text)
   if size - (stop - start) + c.len > cap then model else
-    push(
-      model,
-      {rev: model.rev + 1, goat: false, from: from, to: to, len: c.len},
-      join_text(join_text(slice(text, 0, start), e.text), slice(text, stop, size)),
-      shifted(model.anchor, edit),
-      shifted(model.head, edit)
+    remember(
+      push(
+        model,
+        {rev: model.rev + 1, goat: false, from: from, to: to, len: c.len},
+        join_text(join_text(slice(text, 0, start), e.text), slice(text, stop, size)),
+        shifted(model.anchor, edit),
+        shifted(model.head, edit)
+      ),
+      {
+        from: start,
+        removed: slice(text, start, stop),
+        inserted: e.text,
+        before: {anchor: model.anchor, head: model.head},
+        after: {anchor: caret, head: caret},
+        time: e.time,
+        group: e.group
+      }
     )
   done
 done
@@ -273,23 +384,98 @@ done
 loaded = program(model, l) do
   size = byte_length(model.text)
   if byte_length(l.text) > cap then model else
-    push(model, {
-      rev: model.rev + 1,
-      goat: true,
-      from: 0,
-      to: size,
-      len: byte_length(l.text)
-    }, l.text, 0, 0)
+    {
+      ...push(model, {
+        rev: model.rev + 1,
+        goat: true,
+        from: 0,
+        to: size,
+        len: byte_length(l.text)
+      }, l.text, 0, 0),
+      undo: [],
+      redo: [],
+      count: 0,
+      used: 0,
+      sealed: false
+    }
   done
 done
 
-init = {rev: 0, text: "", anchor: 0, head: 0, log: []}
+# The model once `put` stands in place of the `cut` bytes at s.from, with the
+# selection `place`: a goat edit, so a widget change still in flight rebases.
+swapped = program(model, s, cut, put, place) do
+  text = model.text
+  size = byte_length(text)
+  from = clamp(s.from, 0, size)
+  to = clamp(from + cut, from, size)
+  fresh = join_text(join_text(slice(text, 0, from), put), slice(text, to, size))
+  at = program(p) do snap(fresh, clamp(p, 0, byte_length(fresh))) done
+  push(
+    model,
+    {rev: model.rev + 1, goat: true, from: from, to: to, len: byte_length(put)},
+    fresh,
+    at(place.anchor),
+    at(place.head)
+  )
+done
+
+undone = program(held, base) do
+  model = trimmed(held, base)
+  match model.undo do
+    [s, ...older] then
+      {
+        ...swapped(model, s, byte_length(s.inserted), s.removed, s.before),
+        undo: older,
+        redo: Link(s, model.redo),
+        count: model.count - 1,
+        used: model.used - cost(s),
+        sealed: true
+      }
+    [] then model
+  done
+done
+
+redone = program(held, base) do
+  model = trimmed(held, base)
+  match model.redo do
+    [s, ...newer] then
+      trim_history({
+        ...swapped(model, s, byte_length(s.removed), s.inserted, s.after),
+        undo: Link(s, model.undo),
+        redo: newer,
+        count: model.count + 1,
+        used: model.used + cost(s),
+        sealed: true
+      })
+    [] then model
+  done
+done
+
+pressed = program(model, p) do
+  if p.chord == "Mod-z" then undone(model, p.base)
+  else if p.chord == "Mod-Shift-z" or p.chord == "Ctrl-y" then redone(model, p.base)
+  else model done done
+done
+
+init = {
+  rev: 0,
+  text: "",
+  anchor: 0,
+  head: 0,
+  log: [],
+  undo: [],
+  redo: [],
+  count: 0,
+  used: 0,
+  sealed: false
+}
 
 update = program(model, event) do
   match event do
     Loaded(l) then loaded(model, l)
     Changed(e) then changed(model, e)
     Selected(s) then selected(model, s)
+    Pressed(p) then pressed(model, p)
     else model
   done
 done
@@ -301,8 +487,8 @@ draw = program(model) do
       text: model.text,
       anchor: model.anchor,
       head: model.head,
-      can_undo: false,
-      can_redo: false
+      can_undo: model.count > 0,
+      can_redo: length(model.redo) > 0
     })
   ]
 done
