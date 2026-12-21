@@ -809,7 +809,7 @@ fn the_interpreter_wasm_and_native_agree() {
 fn a_particle_step_makes_the_allocations_the_interpreter_counts() {
     need_clang!();
     // The #544 benchmark's step, applied to unrolled records: the benchmark's own
-    // `spawn` and `change_each` loop by tail call, which the native backend
+    // `spawn_particle` and `change_each` loop by tail call, which the native backend
     // does not lower yet.
     let source = "mk = program(x, y) do {x: x, y: y} done
 step = program(q) do

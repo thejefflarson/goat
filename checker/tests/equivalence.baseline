@@ -169,12 +169,12 @@ type {init: {x: Number, y: Number, path: List({x: Number, y: Number})}, update: 
 warning user:682..729 Other: tag `Polyline` is constructed but never matched anywhere
 
 == examples/bench/particles.goat
-error user:960..965 Other: unknown tag `Frame`
-error user:1059..1062 Other: unknown name `Dot`
+error user:987..992 Other: unknown tag `Frame`
+error user:1086..1089 Other: unknown name `Dot`
 
 == examples/bench/particles_flat.goat
-error user:912..917 Other: unknown tag `Frame`
-error user:1011..1014 Other: unknown name `Dot`
+error user:939..944 Other: unknown tag `Frame`
+error user:1038..1041 Other: unknown name `Dot`
 
 == examples/blink.goat
 let led: (Number, Bool) -> Unit
