@@ -112,6 +112,16 @@ QEMU. The RP2040 (thumbv6m) needs the same functions plus `__sync_synchronize` f
 `compiler_builtins`; its firmware enables the feature when it gets a native build. Only 4-byte
 operations exist, because goat counts references in an `i32`.
 
+**Amendment (2026-12-21, #1310): the LLVM backend counts references atomically on every profile.**
+`goat_llvm` retains with `atomicrmw add monotonic` and releases with `atomicrmw sub release`
+followed by `fence acquire` before the drop. Immortal objects (`rc == -1`) are tested first and
+never written. Every uniqueness test (`reuse`, `hollow`, `unpack`, and `shared`) is one acquire
+load of the count. The embedded profile, which the board builds use, is atomic too: the owner ruled
+plain counts on boards out. On the ESP32-C3 (RV32IMC, no A extension) `llc` lowers each of these
+to an `__atomic_*_4` call, which `goat_board`'s `atomic-libcalls` feature provides over a critical
+section (#1345, the amendment above); on the ESP32-C6 (RV32IMAC) it emits `amo*` instructions and
+calls none. The RP2040 (thumbv6m) takes the same libcalls when it gets a native build.
+
 ## Amendment (2026-12-21): the types and run-at-spawn (M3c)
 
 The checker and MIR give `channel`, `bounded_channel` and `spawn` their types and meaning on the

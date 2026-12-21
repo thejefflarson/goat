@@ -249,7 +249,7 @@ done:
 
 define internal void @goat.release(ptr %inst, ptr %p, i32 %id) nounwind alwaysinline {
 entry:
-  %rc = load i32, ptr %p
+  %rc = load atomic i32, ptr %p monotonic, align 4
   %immortal = icmp eq i32 %rc, -1
   br i1 %immortal, label %done, label %live
 live:
@@ -265,11 +265,11 @@ twice:
   call void %trap.twice(ptr %ctx.twice, ptr @goat.text.3, i64 31) noreturn nounwind
   unreachable
 dec:
-  %n = sub i32 %rc, 1
-  store i32 %n, ptr %p
-  %dead = icmp eq i32 %n, 0
+  %n = atomicrmw sub ptr %p, i32 1 release
+  %dead = icmp eq i32 %n, 1
   br i1 %dead, label %drop, label %done
 drop:
+  fence acquire
   call void @goat.drop_loop(ptr %inst, ptr %p, i32 %id)
   br label %done
 done:

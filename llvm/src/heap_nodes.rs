@@ -44,6 +44,14 @@ impl<'a> FuncLower<'_, 'a> {
         }
     }
 
+    /// Whether the caller holds the only reference to `cell`: an acquire load
+    /// of the count, which sees every other holder's release, tested against 1.
+    fn is_unique(&mut self, cell: &str) -> String {
+        let load = self.module.count_load(cell, true);
+        let rc = self.emit(load);
+        self.emit(format!("icmp eq i32 {rc}, 1"))
+    }
+
     pub(crate) fn retain(&mut self, p: &str) {
         let retain = self.module.need(Runtime::Retain);
         self.line(format!("call void {retain}(ptr {p})"));
@@ -378,7 +386,8 @@ impl<'a> FuncLower<'_, 'a> {
             }
             Expr::Shared(x) => {
                 let (object, _) = self.pointer(*x)?;
-                let rc = self.emit(format!("load i32, ptr {object}"));
+                let load = self.module.count_load(&object, true);
+                let rc = self.emit(load);
                 // Counts 2 through `u32::MAX - 1`: not unique, not immortal, not freed.
                 let shifted = self.emit(format!("sub i32 {rc}, 2"));
                 let shared = self.emit(format!("icmp ult i32 {shifted}, -3"));
@@ -494,8 +503,7 @@ impl<'a> FuncLower<'_, 'a> {
         let Some(values) = self.values(fields, tys)? else {
             return Ok(None);
         };
-        let rc = self.emit(format!("load i32, ptr {cell}"));
-        let unique = self.emit(format!("icmp eq i32 {rc}, 1"));
+        let unique = self.is_unique(&cell);
         let (reuse, fresh, join) = (self.label("reuse"), self.label("fresh"), self.label("join"));
         self.line(format!("br i1 {unique}, label %{reuse}, label %{fresh}"));
         self.start(&reuse);
@@ -533,8 +541,7 @@ impl<'a> FuncLower<'_, 'a> {
             return Err(EmitError::Malformed("hollow of a non-record"));
         };
         let (ty, tys) = self.module.record_layout(l)?;
-        let rc = self.emit(format!("load i32, ptr {cell}"));
-        let unique = self.emit(format!("icmp eq i32 {rc}, 1"));
+        let unique = self.is_unique(&cell);
         let (empty, shared, join) = (
             self.label("empty"),
             self.label("shared"),
@@ -640,8 +647,7 @@ impl<'a> FuncLower<'_, 'a> {
         if tys.len() != binds.len() {
             return Err(EmitError::Malformed("unpack arity"));
         }
-        let rc = self.emit(format!("load i32, ptr {cell}"));
-        let unique = self.emit(format!("icmp eq i32 {rc}, 1"));
+        let unique = self.is_unique(&cell);
         let (hollow, shared, join) = (
             self.label("hollow"),
             self.label("shared"),

@@ -437,6 +437,39 @@ fn heap_programs_match_golden() {
     golden("field_replacement", &field_replacement());
 }
 
+fn reused_record() -> Program {
+    let body = let_(
+        0,
+        alloc_record(40),
+        let_(
+            1,
+            Expr::Hollow(Local(0)),
+            let_(
+                2,
+                Expr::RefillRecord(Local(1), RECORD, vec![int(41)]),
+                let_(3, Expr::Field(Local(2), 0), let_(4, drop_(2), local(3))),
+            ),
+        ),
+    );
+    program(vec![func(MTy::Int, body)])
+}
+
+#[test]
+fn counts_are_atomic_on_every_profile() {
+    for profile in [std::convert::identity, embedded] {
+        let ir = ll(&profile(reused_record()));
+        let retaining = ll(&profile(text_building()));
+        assert!(
+            retaining.contains("atomicrmw add ptr %p, i32 1 monotonic"),
+            "{retaining}"
+        );
+        assert!(ir.contains("atomicrmw sub ptr %p, i32 1 release"), "{ir}");
+        assert!(ir.contains("fence acquire"), "{ir}");
+        assert!(ir.contains(" acquire, align 4"), "{ir}");
+        assert!(!ir.contains("store i32 %n, ptr %p"), "{ir}");
+    }
+}
+
 #[test]
 fn poison_is_emitted_only_when_asked_for() {
     let p = heap();
