@@ -39,6 +39,7 @@ fn cramped() -> Abi {
         int_registers: 2,
         float_registers: 1,
         musttail: true,
+        ..Abi::DEFAULT
     }
 }
 

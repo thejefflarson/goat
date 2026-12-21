@@ -314,6 +314,7 @@ fn a_target_without_tail_calls_says_why() {
     let options = EmitOptions {
         abi: Abi {
             musttail: false,
+            bounded_tails: false,
             ..Abi::DEFAULT
         },
         ..EmitOptions::default()

@@ -43,6 +43,31 @@ whose largest free block limited the C3 to 2 pages in the ESP-IDF build. This
 firmware's pool is a static array, so the preset is bounded by RAM alone. The C3
 preset is unchanged; a board has since confirmed it (below).
 
+## Release build: machine code, no interpreter
+
+`firmware/esp32/build.sh --release c3|c6` compiles the program with `goat build
+--target embedded --board c3|c6` into a RISC-V object and links it with
+`goat_board::native` (the `native` feature, `--no-default-features`), producing
+`goat_esp32_release.bin`. There is no WAMR and no module: the image for blink is
+115 KB, of which the program is about 1 KB. It needs `llc` with the RISC-V target
+(`rustup component add llvm-tools`). The development build above is unchanged and
+still takes new wasm modules over serial.
+
+    firmware/esp32/qemu.sh --release              # c3 only
+
+    goat: native, heap 229376 bytes
+    goat: blinking
+    goat: first run Ok(0)
+    goat: heap used 0 of 229376; cycle 0 Ok(0), c-stack peak 1052 bytes
+
+`Ok(0)` is the live allocations the run left. The heap is a 224 KiB static array
+and the link fails if the stack left is under 64 KiB, which the call-depth bound
+of 1024 can fill (a 900-deep recursion peaked at 15 KB under QEMU). A program
+with a trap prints `goat: trap: ...` every second. `PROGRAM=file.goat` builds
+another program in place of `examples/blink.goat`. The program's own output
+starts without `goat:`, so `qemu.sh` shows only its report lines; read the raw
+console to see it.
+
 ## Why the sources are not Espressif's WAMR component
 
 The same WAMR as every other board (`wamr/vendor`, `firmware/wamr-sources.txt`,

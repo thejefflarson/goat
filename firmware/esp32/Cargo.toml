@@ -11,6 +11,12 @@ publish = false
 [workspace]
 
 [features]
+# How the goat program runs: `wamr` interprets a module (and is what takes new
+# modules over serial for development), `native` links the program's machine
+# code in (release). Enable exactly one; `build.sh` picks.
+default = ["wamr"]
+wamr = ["goat_board/wamr"]
+native = []
 # Exactly one chip, which also picks the Rust target (see build.sh).
 c3 = ["esp-hal/esp32c3", "esp-println/esp32c3", "esp-bootloader-esp-idf/esp32c3"]
 c6 = ["esp-hal/esp32c6", "esp-println/esp32c6", "esp-bootloader-esp-idf/esp32c6"]
@@ -29,7 +35,7 @@ probe-led = []
 esp-bootloader-esp-idf = "0.6.0"
 esp-hal = "1.2.3"
 esp-println = { version = "0.18.0", default-features = false, features = ["critical-section"] }
-goat_board = { version = "0.1.0", path = "../../board", features = ["wamr"] }
+goat_board = { version = "0.1.0", path = "../../board" }
 
 [build-dependencies]
 goat_wamr_build = { version = "0.1.0", path = "../wamr-build" }
