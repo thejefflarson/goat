@@ -149,3 +149,32 @@ view's `undoManager`, so all of them reach goat; when the program is down the vi
 manager. A selection is an `NSRange`, so a reversed goat selection is shown, and sent back, as its
 range. macOS does not wrap lines and iOS does. Syntax spans, the theme, the key commands for goat's
 other chords and completion are later Apple milestones.
+
+### Note (2026-12-21): key commands, colours and the Apple highlighter (M7b)
+
+The Apple editor shows the commands the document program binds, the syntax colours and the theme.
+
+- **Commands.** They come from the latest `Bind` list. On macOS they are a section of the Edit menu,
+  each item titled with its `Bind.label`; on iPad they are `UIKeyCommand`s with the label as the
+  discoverability title. Undo and redo are left out, because the text view's `undoManager` already
+  carries them. A plain Enter cannot be a menu key equivalent, since that would take Return from an
+  input method that is composing, so the macOS text view sends it from `keyDown`. A press goes to the
+  program as `Pressed`, and the program's answer speaks the label.
+- **Colours are rendering attributes.** Spans and the theme never touch the text storage and never
+  reach an undo manager: macOS sets TextKit 1 temporary attributes on the layout manager, and iOS,
+  which has only TextKit 2, sets rendering attributes on the text layout manager. The host checks what
+  the programs say: it drops a span that is out of range, out of order, of an unknown kind or inside a
+  character, and refuses a whole theme with a colour below 4.5 to 1 on the panel or the selection.
+- **Problems.** A "Problems" rotor lists the checker's problems in reading order, and each row of the
+  problems panel moves the caret.
+- **The highlighter is the Rust lexer on Apple.** `examples/highlight_bench.rs` in `hosts/apple/engine`
+  (`cargo run --release -p goat_apple --example highlight_bench`) times one round trip on a 5 KB,
+  152-line file: the call into the style engine, the scan, and the message back, 300 samples after 30
+  warm-up. `editor/highlight.goat` on Pulley took a median of 42 to 44 ms and a 95th percentile of 50
+  to 79 ms, against a 16 ms budget. The parser crate's lexer, which `highlight.goat` is tested against
+  token for token, took a median of 0.9 ms and a 95th percentile of 1.1 ms. The runs were on an Apple
+  silicon Mac under a load average of 20 to 37, so the absolute numbers are inflated, but the median
+  alone is 2.7 times the budget. Apple therefore uses the Rust lexer (`Highlighter::Rust`, the
+  default); `Highlighter::Goat` stays selectable so the benchmark can be rerun, and a test holds the two
+  to the same spans. The theme is still a goat program, because it runs once. Nothing gates on these
+  numbers, since a wall-clock gate has been flaky in CI.
