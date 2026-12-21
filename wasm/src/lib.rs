@@ -66,6 +66,11 @@ const DATA_BASE_GLOBAL: u32 = 7;
 /// Where a reloadable module expects the host's heap to begin: the free-list
 /// table sits at `DATA_BASE`, the heap right after it.
 pub const HOSTED_HEAP_START: u32 = DATA_BASE + allocator::TABLE_BYTES;
+/// Bytes of one instance's free-list heads, which a threaded module's host gives each thread.
+pub const TABLE_BYTES: u32 = allocator::TABLE_BYTES;
+/// The most pages a threaded module's shared memory may grow to: all of wasm32's 4 GiB, of
+/// which a host reserves address space and commits only what the program uses.
+pub const SHARED_MAX_PAGES: u64 = 65536;
 
 /// wasm32 object layout (`docs/mir.md`); every offset below derives from these.
 mod layout {
@@ -194,6 +199,11 @@ pub struct EmitOptions {
     /// of an update's time and needs `memory.fill`, so it defaults to debug
     /// builds (which includes the test and fuzz profiles).
     pub poison_freed: bool,
+    /// Counts references with atomic instructions, imports a shared memory instead of owning
+    /// one, and keeps each instance's free lists apart, so several instances (one per thread)
+    /// can run over the memory (ADR 0048). A desktop run-once program only. The host needs
+    /// wasm threads, which the Pulley runtime lacks.
+    pub threads: bool,
 }
 
 impl Default for EmitOptions {
@@ -201,6 +211,7 @@ impl Default for EmitOptions {
         EmitOptions {
             limits: EmbeddedLimits::default(),
             poison_freed: cfg!(debug_assertions),
+            threads: false,
         }
     }
 }
@@ -223,6 +234,18 @@ pub fn emit_with_limits(program: &Program, limits: EmbeddedLimits) -> Result<Vec
 
 pub fn emit_with_options(program: &Program, options: EmitOptions) -> Result<Vec<u8>, EmitError> {
     emit_module(program, false, options)
+}
+
+/// Like [`emit`] for a module that several threads run over one shared memory, with atomic
+/// reference counts. Lower the program with `Tasks::Threads` to give `spawn` a thread.
+pub fn emit_threaded(program: &Program) -> Result<Vec<u8>, EmitError> {
+    emit_with_options(
+        program,
+        EmitOptions {
+            threads: true,
+            ..EmitOptions::default()
+        },
+    )
 }
 
 /// Like [`emit`] for an interactive program, but the module imports its

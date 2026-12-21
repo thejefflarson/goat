@@ -664,3 +664,90 @@ fn wit_prints_the_foreign_declarations_of_a_world() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("skipped blob"), "{stderr}");
 }
+
+fn stdout(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+fn stderr(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+fn run_with_env(source: &str, key: &str, value: &str) -> Output {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("p.goat");
+    fs::write(&path, source).unwrap();
+    Command::new(env!("CARGO_BIN_EXE_goat"))
+        .args(["run", path.to_str().unwrap()])
+        .env(key, value)
+        .output()
+        .expect("run goat")
+}
+
+const TASKS_THAT_PRINT: &str = "a = spawn(program() do print(\"task a\") done);
+b = spawn(program() do print(\"task b\") done);
+print(\"root\");
+a.receive();
+b.receive();
+print(\"root again\")";
+
+#[test]
+fn a_task_runs_on_a_thread_under_goat_run() {
+    let out = run_source(
+        "tasks.goat",
+        "job = spawn(program() do 6 * 7 done);\nprint(job.receive())",
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "42\n");
+}
+
+#[test]
+fn goat_run_reports_a_receive_nobody_can_answer() {
+    let out = run_source("stuck.goat", "talk = channel();\ntalk.receive()");
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("waiting for a message nobody can send"),
+        "{}",
+        stderr(&out)
+    );
+}
+
+#[test]
+fn goat_run_reports_the_trap_of_a_task_nobody_holds() {
+    let out = run_source(
+        "trap.goat",
+        "spawn(program() do trap(\"boom\") done);\ntalk = channel();\ntalk.receive()",
+    );
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("boom"), "{}", stderr(&out));
+}
+
+#[test]
+fn a_spinning_task_is_stopped_by_the_timeout_while_the_root_waits() {
+    let source = "spin = program(n) do if n < 0 then n else spin(n + 1) done done
+job = spawn(program() do spin(0) done);
+job.receive()";
+    let out = run_with_args(source, &["--timeout", "300"]);
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("looks stuck"), "{}", stderr(&out));
+}
+
+#[test]
+fn goat_deterministic_prints_the_tasks_in_a_fixed_order() {
+    for _ in 0..5 {
+        let out = run_with_env(TASKS_THAT_PRINT, "GOAT_DETERMINISTIC", "1");
+        assert!(out.status.success(), "{}", stderr(&out));
+        assert_eq!(stdout(&out), "root\ntask a\ntask b\nroot again\n");
+    }
+}
+
+#[test]
+fn the_pulley_runtime_runs_each_task_at_spawn() {
+    let out = run_with_env(
+        "job = spawn(program() do print(\"working\");\n6 * 7 done);\nprint(\"spawned\");\nprint(job.receive())",
+        "GOAT_RUNTIME",
+        "pulley",
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "working\nspawned\n42\n");
+}

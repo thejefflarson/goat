@@ -29,6 +29,8 @@ use crate::{layout, memarg, rc_load};
 
 const HEAP_GLOBAL: u32 = 0;
 pub const LIVE_GLOBAL: u32 = 1;
+/// Where a threaded module keeps the address of this instance's free-list heads.
+pub const TABLE_GLOBAL: u32 = 3;
 pub const FUNCTIONS: u32 = 4;
 /// `refill`'s offset from `alloc` in the runtime's function indices.
 const REFILL_OFFSET: u32 = 3;
@@ -52,6 +54,14 @@ pub struct FreeList {
     /// A fixed arena that ends at `end` and never grows, for the embedded
     /// profile; `None` grows memory a page at a time.
     pub budget: Option<Budget>,
+    /// Several instances over one memory: each keeps its free-list heads at the address in
+    /// `TABLE_GLOBAL` and gets fresh blocks from the host's `goat.refill` import, which takes
+    /// them under a lock.
+    pub threads: Option<Threads>,
+}
+
+pub struct Threads {
+    pub refill_import: u32,
 }
 
 /// Where the arena ends, and how `alloc` reports running past it: a call to
@@ -102,13 +112,30 @@ fn class_bytes(class: u32) -> Code {
     ]
 }
 
-/// Leaves the address of the head slot for the class held in `class`.
-fn head_slot(class: u32) -> Code {
-    use Instruction::*;
-    vec![LocalGet(class), I32Const(2), I32Shl]
-}
-
 impl FreeList {
+    /// Leaves the address of the head slot for the class held in `class`, to which the
+    /// memory access adds [`FreeList::head_offset`].
+    fn head_slot(&self, class: u32) -> Code {
+        use Instruction::*;
+        let mut code = Code::new();
+        if self.threads.is_some() {
+            code.push(GlobalGet(TABLE_GLOBAL));
+        }
+        code.extend([LocalGet(class), I32Const(2), I32Shl]);
+        if self.threads.is_some() {
+            code.push(I32Add);
+        }
+        code
+    }
+
+    fn head_offset(&self) -> u32 {
+        if self.threads.is_some() {
+            0
+        } else {
+            self.table
+        }
+    }
+
     /// `alloc(size: i32) -> i32`: a block with `rc = 1`, from the class's free
     /// list when it has one and from `refill` otherwise.
     pub fn alloc(&self) -> Function {
@@ -147,18 +174,18 @@ impl FreeList {
             End,
             LocalSet(class),
         ]);
-        code.extend(head_slot(class));
+        code.extend(self.head_slot(class));
         code.extend([
-            I32Load(memarg(self.table, 2)),
+            I32Load(memarg(self.head_offset(), 2)),
             LocalTee(block),
             If(BlockType::Empty),
         ]);
         code.extend(guard(vec![LocalGet(block), rc_load()]));
-        code.extend(head_slot(class));
+        code.extend(self.head_slot(class));
         code.extend([
             LocalGet(block),
             I32Load(memarg(layout::LINK, 2)),
-            I32Store(memarg(self.table, 2)),
+            I32Store(memarg(self.head_offset(), 2)),
             Else,
             LocalGet(class),
             Call(self.alloc_fn + REFILL_OFFSET),
@@ -185,6 +212,10 @@ impl FreeList {
         use Instruction::*;
         let (class, block, bytes, end) = (0, 1, 2, 3);
         let mut code = class_bytes(class);
+        if let Some(threads) = &self.threads {
+            code.push(Call(threads.refill_import));
+            return finish(&[], code);
+        }
         code.extend([
             LocalSet(bytes),
             GlobalGet(HEAP_GLOBAL),
@@ -264,15 +295,15 @@ impl FreeList {
             ]);
         }
         code.push(LocalGet(ptr));
-        code.extend(head_slot(class));
+        code.extend(self.head_slot(class));
         code.extend([
-            I32Load(memarg(self.table, 2)),
+            I32Load(memarg(self.head_offset(), 2)),
             I32Store(memarg(layout::LINK, 2)),
         ]);
-        code.extend(head_slot(class));
+        code.extend(self.head_slot(class));
         code.extend([
             LocalGet(ptr),
-            I32Store(memarg(self.table, 2)),
+            I32Store(memarg(self.head_offset(), 2)),
             GlobalGet(LIVE_GLOBAL),
             I32Const(1),
             I32Sub,

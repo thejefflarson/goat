@@ -1,0 +1,110 @@
+//! The module `Target::WasmThreads` emits is the one wasmtime's threaded engine runs: atomic
+//! reference counts, a shared imported memory, and a task entry (ADR 0048).
+
+use goat::{HostInterface, HostKind, Target};
+use wasmparser::{Operator, Parser, Payload, TypeRef};
+
+const SPAWNING: &str = "job = spawn(program() do 6 * 7 done);\nprint(job.receive())";
+
+fn module(target: Target, source: &str) -> Vec<u8> {
+    goat::compile(source, target, &HostInterface::of(HostKind::Turtle))
+        .expect("compiles")
+        .code
+}
+
+#[derive(Default)]
+struct Facts {
+    atomic_adds: usize,
+    atomic_subs: usize,
+    atomic_loads: usize,
+    shared_memory: Option<bool>,
+    exports: Vec<String>,
+}
+
+fn facts(wasm: &[u8]) -> Facts {
+    let mut facts = Facts::default();
+    for payload in Parser::new(0).parse_all(wasm) {
+        match payload.expect("parses") {
+            Payload::ImportSection(imports) => {
+                for import in imports.into_imports() {
+                    if let TypeRef::Memory(memory) = import.expect("import").ty {
+                        facts.shared_memory = Some(memory.shared);
+                    }
+                }
+            }
+            Payload::MemorySection(memories) => {
+                for memory in memories {
+                    facts.shared_memory = Some(memory.expect("memory").shared);
+                }
+            }
+            Payload::ExportSection(exports) => {
+                facts.exports.extend(
+                    exports
+                        .into_iter()
+                        .map(|e| e.expect("export").name.to_string()),
+                );
+            }
+            Payload::CodeSectionEntry(body) => {
+                let mut reader = body.get_operators_reader().expect("operators");
+                while !reader.eof() {
+                    match reader.read().expect("operator") {
+                        Operator::I32AtomicRmwAdd { .. } => facts.atomic_adds += 1,
+                        Operator::I32AtomicRmwSub { .. } => facts.atomic_subs += 1,
+                        Operator::I32AtomicLoad { .. } => facts.atomic_loads += 1,
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    facts
+}
+
+#[test]
+fn the_threaded_module_has_atomic_counts_and_a_shared_memory() {
+    let wasm = module(Target::WasmThreads, SPAWNING);
+    wasmparser::Validator::new_with_features(
+        wasmparser::WasmFeatures::default() | wasmparser::WasmFeatures::TAIL_CALL,
+    )
+    .validate_all(&wasm)
+    .expect("module validates with threads");
+    let facts = facts(&wasm);
+    assert_eq!(facts.shared_memory, Some(true), "memory is shared");
+    assert!(facts.atomic_adds > 0, "retains are atomic adds");
+    assert!(facts.atomic_subs > 0, "releases are atomic subtracts");
+    assert!(facts.atomic_loads > 0, "uniqueness tests are atomic loads");
+    for export in [
+        "goat_task_main",
+        "goat_table",
+        "goat_load_data",
+        "goat_entry",
+    ] {
+        assert!(
+            facts.exports.iter().any(|e| e == export),
+            "exports {export}"
+        );
+    }
+}
+
+#[test]
+fn the_plain_module_stays_unshared_and_non_atomic() {
+    let facts = facts(&module(Target::Wasm(goat::Profile::Desktop), SPAWNING));
+    assert_eq!(facts.shared_memory, Some(false));
+    assert_eq!(
+        facts.atomic_adds + facts.atomic_subs + facts.atomic_loads,
+        0
+    );
+    assert!(!facts.exports.iter().any(|e| e == "goat_task_main"));
+}
+
+#[test]
+fn an_interactive_program_gets_the_plain_module() {
+    let source = include_str!("../../examples/interactive.goat");
+    let facts = facts(&module(Target::WasmThreads, source));
+    assert_eq!(facts.shared_memory, Some(false));
+    assert_eq!(
+        facts.atomic_adds + facts.atomic_subs + facts.atomic_loads,
+        0
+    );
+}

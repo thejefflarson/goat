@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 goat_abi = { version = "0.1.0", path = "../abi", features = ["alloc"] }
+goat_tasks = { version = "0.1.0", path = "../tasks" }
 goat_turtle = { version = "0.1.0", path = "../turtle" }
 libc = "0.2.191"
 

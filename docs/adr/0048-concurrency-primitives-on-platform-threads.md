@@ -264,3 +264,39 @@ Ok(0)`.
    its state to what `update(state, message)` finds (`Found(next)`) until it answers `Missing`;
    the handle's result is the final state. Both are ordinary goat definitions over the five
    primitives: no typing rule, grammar or evaluation changes.
+
+**Amendment (2026-12-21, #1320): wasm threads on wasmtime (M5a).** `goat run` runs each `spawn` on an
+OS thread under wasmtime's Cranelift engine; Pulley, WAMR, the boards and the browser keep running a
+task to the end at `spawn`.
+
+1. **Target.** `goat::Target::WasmThreads` lowers with `Tasks::Threads` and emits through
+   `goat_wasm::emit_threaded` (`EmitOptions::threads`). An interactive program, whose window host has
+   no thread to give a task, gets the plain module. `goat run` picks it unless `GOAT_RUNTIME=pulley`;
+   `goat build --wasm` always writes the plain module, which every runtime loads.
+2. **Atomic counts.** A threaded module retains with `i32.atomic.rmw.add`, releases with
+   `i32.atomic.rmw.sub` and tests uniqueness (`reuse`, `hollow`, `unpack`, `shared`) and immortality with
+   `i32.atomic.load`. Wasm offers only sequentially consistent atomics, which are stronger than the LLVM
+   backend's `monotonic` retain and `release` decrement plus `acquire` fence, so the same guarantees hold.
+   A release takes "reached zero" from the value the decrement returned, never from a second load. A
+   count already at zero is not trapped on the release path (the plain module traps there): catching it
+   needs a scratch local, and `free`'s own check on the dead block remains.
+3. **Shared memory.** The module imports `goat.memory` as a shared memory of at most 65536 pages (address
+   space reserved, memory committed as it grows), rather than defining one. Its static data is a passive
+   segment that the first instance copies in with `goat_load_data`; later instances skip it.
+4. **One instance per thread.** Each instance keeps its free-list heads at the address in its own
+   `goat_table` global (the first at the end of the static data, each task's from the shared heap) and its
+   own `live` count. `goat.refill(bytes)` is a host import: wasmtime takes a block from the one bump
+   pointer under a mutex held for a comparison, a `grow` and a store, and never across a call into wasm.
+   A finished task's table and count are kept for the next task, so blocks other threads freed into it are
+   not lost; the leak check sums the root's count and the idle tasks'. The heap limit, which wasmtime's
+   store limiter does not apply to a shared memory, is checked there.
+5. **Scheduler.** `goat_tasks` holds what a channel and a task mean (the state machine that `goat_native`
+   had), so both hosts share waiting, stuck detection, the trap-holder rule, the 256-task limit and the
+   deterministic baton (`GOAT_DETERMINISTIC=1`). Each host starts its own threads. Every task thread holds
+   an `Arc` of the memory, module and scheduler, and a stopped, stuck or abandoned task unwinds out of its
+   wait with a wasm trap and returns, so a root that traps leaves no thread that touches freed state. A
+   task has no turtle or window; a host call from one traps ("a task can compute and print, but it can't
+   use ..."). The epoch deadline of `--timeout` is armed on every task's store.
+6. **Locks.** The scheduler's one mutex is held only around counters and never across a call into wasm;
+   the condition variable's wait is the only blocking call under it, always in a loop. The heap mutex is
+   a leaf, so there is no lock order to get wrong.

@@ -63,6 +63,7 @@ pub(crate) struct Shared<'a> {
     /// Static data sits wherever the module's start function copied it, so
     /// its addresses are offsets from a global.
     pub(crate) hosted: bool,
+    pub(crate) counting: Counting,
 }
 
 pub(crate) fn intern<T: PartialEq>(items: &mut Vec<T>, item: T) -> usize {
@@ -276,6 +277,7 @@ pub(crate) fn helper_body(shared: &mut Shared, helper: Helper) -> Result<Functio
             };
             let rt = slices::Runtime {
                 alloc: shared.alloc_fn,
+                counting: shared.counting,
                 slice_traps: SLICE_TRAPS.map(trap),
             };
             return Ok(match helper {
@@ -369,12 +371,8 @@ pub(crate) fn push_child(
         I32Load(memarg(offset, 2)),
         LocalSet(child),
     ]);
-    adjust_rc(child, I32Sub, true, out);
+    release_and_test(shared.counting, child, out);
     out.extend([
-        LocalGet(child),
-        rc_load(),
-        I32Eqz,
-        If(BlockType::Empty),
         LocalGet(child),
         LocalGet(pending),
         rc_store(),
@@ -543,17 +541,69 @@ pub(crate) fn rc_store() -> Instruction<'static> {
     Instruction::I32Store(memarg(layout::RC, 2))
 }
 
+/// How a module counts references. A module whose objects other threads can reach counts with
+/// wasm's atomic read-modify-write, which is sequentially consistent: a stronger order than the
+/// native backend's `monotonic` retain and `release` decrement followed by an `acquire` fence
+/// (ADR 0048), so the same guarantees hold, and each load of a count that another thread may be
+/// changing is an atomic load.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Counting {
+    Plain,
+    Atomic,
+}
+
+impl Counting {
+    /// Reads the count of the object on the stack.
+    pub(crate) fn load(self) -> Instruction<'static> {
+        match self {
+            Counting::Plain => rc_load(),
+            Counting::Atomic => Instruction::I32AtomicLoad(memarg(layout::RC, 2)),
+        }
+    }
+}
+
 /// Opens an `if` that adds `delta` to the count of the object in wasm local
 /// `p`, skipping immortal objects; the caller closes it. A decrement of a
 /// count already at zero traps: only a freed block has `rc == 0`.
-pub(crate) fn adjust_rc(p: u32, delta: Instruction<'static>, traps_at_zero: bool, out: &mut Code) {
+pub(crate) fn adjust_rc(
+    count: Counting,
+    p: u32,
+    delta: Instruction<'static>,
+    traps_at_zero: bool,
+    out: &mut Code,
+) {
     out.extend([
         Instruction::LocalGet(p),
-        rc_load(),
+        count.load(),
         Instruction::I32Const(IMMORTAL),
         Instruction::I32Ne,
         Instruction::If(BlockType::Empty),
     ]);
+    if count == Counting::Atomic {
+        let adding = matches!(delta, Instruction::I32Add);
+        out.extend([
+            Instruction::LocalGet(p),
+            Instruction::I32Const(1),
+            if adding {
+                Instruction::I32AtomicRmwAdd(memarg(layout::RC, 2))
+            } else {
+                Instruction::I32AtomicRmwSub(memarg(layout::RC, 2))
+            },
+        ]);
+        if adding {
+            out.push(Instruction::Drop);
+        } else if traps_at_zero {
+            out.extend([
+                Instruction::I32Eqz,
+                Instruction::If(BlockType::Empty),
+                Instruction::Unreachable,
+                Instruction::End,
+            ]);
+        } else {
+            out.push(Instruction::Drop);
+        }
+        return;
+    }
     if traps_at_zero {
         out.extend([
             Instruction::LocalGet(p),
@@ -574,8 +624,39 @@ pub(crate) fn adjust_rc(p: u32, delta: Instruction<'static>, traps_at_zero: bool
     ]);
 }
 
-pub(crate) fn retain(p: u32, out: &mut Code) {
-    adjust_rc(p, Instruction::I32Add, false, out);
+/// Opens two `if`s, which the caller closes: the object in local `p` is not immortal, and
+/// dropping this reference took its count to zero. An atomic module takes that from the value
+/// its decrement returned, since reading the count again could see another thread's release.
+/// It cannot also trap on a count already at zero without a scratch local, so a double release
+/// there wraps the count to immortal and `free`'s own check is the only catch.
+pub(crate) fn release_and_test(count: Counting, p: u32, out: &mut Code) {
+    if count == Counting::Atomic {
+        out.extend([
+            Instruction::LocalGet(p),
+            count.load(),
+            Instruction::I32Const(IMMORTAL),
+            Instruction::I32Ne,
+            Instruction::If(BlockType::Empty),
+            Instruction::LocalGet(p),
+            Instruction::I32Const(1),
+            Instruction::I32AtomicRmwSub(memarg(layout::RC, 2)),
+            Instruction::I32Const(1),
+            Instruction::I32Eq,
+            Instruction::If(BlockType::Empty),
+        ]);
+        return;
+    }
+    adjust_rc(count, p, Instruction::I32Sub, true, out);
+    out.extend([
+        Instruction::LocalGet(p),
+        rc_load(),
+        Instruction::I32Eqz,
+        Instruction::If(BlockType::Empty),
+    ]);
+}
+
+pub(crate) fn retain(count: Counting, p: u32, out: &mut Code) {
+    adjust_rc(count, p, Instruction::I32Add, false, out);
     out.push(Instruction::End);
 }
 
@@ -592,14 +673,8 @@ pub(crate) fn release(
         .drop_loop_fn
         .ok_or(EmitError::Malformed("drop without a drop runtime"))?;
     let slot = shared.dropper_slot(kind);
-    adjust_rc(p, Instruction::I32Sub, true, out);
-    out.extend([
-        Instruction::LocalGet(p),
-        rc_load(),
-        Instruction::I32Eqz,
-        Instruction::If(BlockType::Empty),
-        Instruction::LocalGet(p),
-    ]);
+    release_and_test(shared.counting, p, out);
+    out.push(Instruction::LocalGet(p));
     match slot {
         Some(slot) => out.push(Instruction::I32Const(slot as i32)),
         None => out.extend([

@@ -192,7 +192,7 @@ jobs:
         run: cargo build -p goat_native
 
       - name: Test with the native backend
-        run: cargo nextest run --profile ci -p goat -p goat_wasmtime -p goat_cli -p goat_conformance -p goat_llvm -p goat_native -p goat_native_driver
+        run: cargo nextest run --profile ci -p goat -p goat_wasmtime -p goat_cli -p goat_conformance -p goat_llvm -p goat_native -p goat_native_driver -p goat_tasks
 
       - name: sccache stats
         if: always()
@@ -252,11 +252,11 @@ jobs:
           "$RUNNER_TEMP/nextest/cargo-nextest" nextest --version
 
       - name: Test the llvm and native crates
-        run: cargo nextest run --profile ci -p goat_llvm -p goat_native -p goat_native_driver
+        run: cargo nextest run --profile ci -p goat_llvm -p goat_native -p goat_native_driver -p goat_tasks
 
       # nextest skips doctests.
       - name: Doctests of the llvm and native crates
-        run: cargo test --doc -p goat_llvm -p goat_native -p goat_native_driver
+        run: cargo test --doc -p goat_llvm -p goat_native -p goat_native_driver -p goat_tasks
 
       - name: Test goat build
         run: cargo nextest run --profile ci -p goat_cli --test native_build

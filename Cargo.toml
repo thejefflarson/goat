@@ -22,6 +22,7 @@ members = [
     "conformance",
     "hosts/apple/engine",
     "turtle",
+    "tasks",
 ]
 
 # Only lints that hold with zero violations today (ADR 0046).

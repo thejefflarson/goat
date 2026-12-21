@@ -10,7 +10,7 @@
 # read with include_str! or fs::read, and the scripts the check job runs.
 rust ^Cargo\.(toml|lock)$
 rust ^\.config/
-rust ^(parser|checker|mir|wasm|llvm|goat|wasmtime|interface|cli|wamr|board|web|native|native_driver|turtle|unify|cert|testkit|conformance|abi)/
+rust ^(parser|checker|mir|wasm|llvm|goat|wasmtime|interface|cli|wamr|board|web|native|native_driver|turtle|unify|cert|testkit|conformance|abi|tasks)/
 rust ^hosts/apple/engine/
 rust ^hosts/apple/GoatKit/Sources/GoatCanvas/
 rust ^(prelude|editor|examples|grammar)/
@@ -23,7 +23,7 @@ rust ^\.github/scripts/
 
 # ci.yml: native-macos. Only what Apple's clang, linker and swiftc see differently from Linux; the
 # rest of the crates it builds are covered by `rust` on Linux.
-native ^(llvm|native|native_driver|turtle|mir|abi)/
+native ^(llvm|native|native_driver|turtle|mir|abi|tasks)/
 native ^cli/src/native_build\.rs$
 native ^cli/src/ios_project\.rs$
 native ^cli/tests/native_build\.rs$
@@ -37,7 +37,7 @@ firmware ^\.github/workflows/ci\.yml$
 # ci.yml: firmware-qemu. Builds the goat CLI (every crate the compiler and `goat build` reach) and the
 # ESP32 firmware, then runs the programs the job names.
 qemu ^Cargo\.(toml|lock)$
-qemu ^(parser|checker|mir|wasm|llvm|goat|wasmtime|interface|cli|wamr|board|native|native_driver|turtle|unify|cert|abi)/
+qemu ^(parser|checker|mir|wasm|llvm|goat|wasmtime|interface|cli|wamr|board|native|native_driver|turtle|unify|cert|abi|tasks)/
 qemu ^(prelude|grammar)/
 qemu ^firmware/
 qemu ^examples/(blink|tasks_stress)\.goat$
@@ -61,7 +61,7 @@ verus ^\.github/workflows/verus\.yml$
 
 # docker-publish.yml: the build context web/Dockerfile.dockerignore allowlists.
 docker ^Cargo\.(toml|lock)$
-docker ^(parser|checker|unify|cert|testkit|conformance|mir|wasm|llvm|native|native_driver|turtle|goat|wasmtime|interface|cli|hosts|wamr|board|abi|grammar|web|editor|prelude|examples)/
+docker ^(parser|checker|unify|cert|testkit|conformance|mir|wasm|llvm|native|native_driver|turtle|goat|wasmtime|interface|cli|hosts|wamr|board|abi|tasks|grammar|web|editor|prelude|examples)/
 docker ^\.github/workflows/docker-publish\.yml$
 
 # apple.yml: the SwiftUI hosts. The engine's Rust crates are covered by `rust` on Linux.
