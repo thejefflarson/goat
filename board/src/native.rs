@@ -5,96 +5,28 @@
 //! `goat_main`. Single threaded, like the interpreter: a table function never
 //! re-enters itself.
 //!
-//! The structs mirror `native/src/abi.rs`, which the desktop host uses, and
-//! must agree with the layout `goat_llvm` emits; the assertions below pin the
-//! 32-bit layout that `goat_llvm::layout_probe` gives for riscv32.
+//! The structs are `goat_abi::host_abi`, shared with the desktop host, and must
+//! agree with the layout `goat_llvm` emits; the assertions below pin the 32-bit
+//! layout that `goat_llvm::layout_probe` gives for riscv32.
 
-use core::ffi::c_void;
 use core::fmt::{self, Write};
 
-use goat_abi::layout::{FREE_LISTS, HOST_VERSION, INSTANCE_VERSION};
+pub use goat_abi::host_abi::{Ctx, GoatHost, GoatInstance};
+use goat_abi::host_abi::{GoatValue, VALUE_BOOL, VALUE_INT, VALUE_STR, VALUE_UNIT};
+use goat_abi::layout::HOST_VERSION;
 
 use crate::Board;
-
-pub type Ctx = *mut c_void;
 
 /// The program's export: `(host, ctx, instance) -> status`, 0 when the table
 /// and the instance are as new as the code needs.
 pub type GoatMain = unsafe extern "C" fn(*const GoatHost, Ctx, *mut GoatInstance) -> i32;
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct GoatHost {
-    pub version: u32,
-    pub print_number: unsafe extern "C" fn(Ctx, f64),
-    pub print_bool: unsafe extern "C" fn(Ctx, i32),
-    pub print_int: unsafe extern "C" fn(Ctx, i64),
-    pub print_string: unsafe extern "C" fn(Ctx, *const u8, u64),
-    pub write_number: unsafe extern "C" fn(Ctx, f64),
-    pub write_string: unsafe extern "C" fn(Ctx, *const u8, u64),
-    pub write_end: unsafe extern "C" fn(Ctx),
-    pub write_int: unsafe extern "C" fn(Ctx, i64),
-    pub trap: unsafe extern "C" fn(Ctx, *const u8, u64) -> !,
-    pub scene_begin: unsafe extern "C" fn(Ctx),
-    pub scene_end: unsafe extern "C" fn(Ctx),
-    pub scene_frame: unsafe extern "C" fn(Ctx, *const u8, u64),
-    pub turtle_forward: unsafe extern "C" fn(Ctx, f64),
-    pub turtle_back: unsafe extern "C" fn(Ctx, f64),
-    pub turtle_left: unsafe extern "C" fn(Ctx, f64),
-    pub turtle_right: unsafe extern "C" fn(Ctx, f64),
-    pub turtle_pen_up: unsafe extern "C" fn(Ctx),
-    pub turtle_pen_down: unsafe extern "C" fn(Ctx),
-    pub turtle_color: unsafe extern "C" fn(Ctx, *const u8, u64),
-    pub foreign: unsafe extern "C" fn(
-        Ctx,
-        *const u8,
-        u64,
-        *const u8,
-        u64,
-        *const GoatValue,
-        u64,
-        *mut GoatValue,
-    ),
-}
-
-const VALUE_UNIT: u32 = 0;
-const VALUE_INT: u32 = 2;
-const VALUE_BOOL: u32 = 3;
-const VALUE_STR: u32 = 4;
-
-/// An argument or result of a `foreign` call: `a` holds the integer, the bool
-/// (0 or 1) or the string's address, and `b` the string's length.
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct GoatValue {
-    pub tag: u32,
-    pub a: u64,
-    pub b: u64,
-}
-
-/// What the generated code keeps for one running program instead of globals.
-#[repr(C)]
-pub struct GoatInstance {
-    pub version: u32,
-    pub live: u32,
-    pub depth: u32,
-    pub site_start: u32,
-    pub site_end: u32,
-    pub heap: *mut u8,
-    pub heap_size: u64,
-    pub host: *const GoatHost,
-    pub ctx: Ctx,
-    pub spill: [u64; 8],
-    pub heap_top: u64,
-    pub allocs: u64,
-    pub free: [*mut u8; FREE_LISTS],
-    pub update: *mut u8,
-    pub draw: *mut u8,
-    pub sites: *mut u8,
-    pub frame: *mut u8,
-    pub frame_len: u32,
-    pub frame_cap: u32,
-    pub stack_limit: *const u8,
+/// Zeroes the part of the heap the last run used and starts over, as a fresh
+/// instance would.
+fn reset(instance: &mut GoatInstance) {
+    // SAFETY: `heap_top` bytes at `heap` are inside the region the instance was given.
+    unsafe { core::ptr::write_bytes(instance.heap, 0, instance.heap_top as usize) };
+    *instance = GoatInstance::empty(instance.heap, instance.heap_size);
 }
 
 #[cfg(target_pointer_width = "32")]
@@ -112,43 +44,6 @@ const _: () = {
     assert!(offset_of!(GoatInstance, stack_limit) == 364);
     assert!(size_of::<GoatInstance>() == 368);
 };
-
-impl GoatInstance {
-    /// An instance whose heap is `heap_size` bytes at `heap`, 8-byte aligned
-    /// and zeroed, with nothing allocated.
-    fn new(heap: *mut u8, heap_size: usize) -> GoatInstance {
-        GoatInstance {
-            version: INSTANCE_VERSION,
-            live: 0,
-            depth: 0,
-            site_start: u32::MAX,
-            site_end: 0,
-            heap,
-            heap_size: heap_size as u64,
-            host: core::ptr::null(),
-            ctx: core::ptr::null_mut(),
-            spill: [0; 8],
-            heap_top: 0,
-            allocs: 0,
-            free: [core::ptr::null_mut(); FREE_LISTS],
-            update: core::ptr::null_mut(),
-            draw: core::ptr::null_mut(),
-            sites: core::ptr::null_mut(),
-            frame: core::ptr::null_mut(),
-            frame_len: 0,
-            frame_cap: 0,
-            stack_limit: core::ptr::null(),
-        }
-    }
-
-    /// Zeroes the part of the heap the last run used and starts over, as a
-    /// fresh instance would.
-    fn reset(&mut self) {
-        // SAFETY: `heap_top` bytes at `heap` are inside the region `new` was given.
-        unsafe { core::ptr::write_bytes(self.heap, 0, self.heap_top as usize) };
-        *self = GoatInstance::new(self.heap, self.heap_size as usize);
-    }
-}
 
 /// What the table functions reach through `ctx`.
 struct Host {
@@ -408,7 +303,7 @@ pub fn run(board: &'static mut dyn Board, layout: Layout, program: GoatMain) -> 
         Serial(&mut *host.board),
         "goat: native, heap {heap_bytes} bytes"
     );
-    let mut instance = GoatInstance::new(heap.as_mut_ptr(), heap_bytes);
+    let mut instance = GoatInstance::empty(heap.as_mut_ptr(), heap_bytes as u64);
     let mut cycle = 0u32;
     loop {
         let (outcome, used) = run_once(program, &mut host, &mut instance);
@@ -423,7 +318,7 @@ pub fn run(board: &'static mut dyn Board, layout: Layout, program: GoatMain) -> 
         );
         cycle = cycle.wrapping_add(1);
         board.delay_ms(2000);
-        instance.reset();
+        reset(&mut instance);
     }
 }
 
@@ -594,12 +489,12 @@ mod tests {
     fn a_run_reports_its_live_allocations_and_heap_use() {
         let mut rig = Rig::new();
         let heap = std::boxed::Box::leak(std::vec![0u64; 4].into_boxed_slice());
-        let mut instance = GoatInstance::new(heap.as_mut_ptr().cast(), 32);
+        let mut instance = GoatInstance::empty(heap.as_mut_ptr().cast(), 32);
         let (outcome, used) = run_once(counts_two_allocations, &mut rig.host, &mut instance);
         assert_eq!((outcome, used), (Ok(2), 16));
         assert_eq!(rig.serial(), "9\n");
 
-        instance.reset();
+        reset(&mut instance);
         assert_eq!(heap[0], 0);
         assert_eq!(
             (instance.live, instance.heap_top, instance.heap_size),

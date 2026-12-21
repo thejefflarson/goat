@@ -5,6 +5,10 @@
 #
 #   firmware/esp32/qemu.sh [--release]
 #
+# With PROGRAM_LL=tests/atomics.ll (and --release) it runs that IR in place of
+# blink and fails unless the program's own lines match what the file documents:
+# atomic operations on RV32IMC, which the board provides as `__atomic_*` calls.
+#
 # Needs qemu-system-riscv32 with the esp32c3 machine (idf_tools.py install
 # qemu-riscv32 puts it under ~/.espressif/tools/qemu-riscv32).
 set -euo pipefail
@@ -29,3 +33,8 @@ timeout "${QEMU_SECONDS:-20}" "$qemu" -M esp32c3 -nographic -m 4M \
   -nic none >"$log" 2>&1 || true
 grep '^goat:\|^blinking' "$log" | head -8
 grep -q '^goat: first run Ok(0)' "$log"
+if [ -n "${PROGRAM_LL:-}" ]; then
+  got="$(tr -d '\r' <"$log" | grep -E '^[0-9]+$' | head -9 | tr '\n' ' ')"
+  echo "atomics: $got"
+  [ "$got" = "3 3 2 1 0 10 7 0 1 " ]
+fi

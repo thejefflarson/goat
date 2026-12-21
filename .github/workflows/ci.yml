@@ -445,6 +445,19 @@ jobs:
           cargo build --release --locked --no-default-features --target riscv32imc-unknown-none-elf \
             --features c3,jtag,native
 
+      # tests/atomics.ll uses every atomic operation, which RV32IMC lowers to an
+      # `__atomic_*` call: the link fails unless the board provides them.
+      - name: Link a program that uses atomic operations
+        working-directory: firmware/esp32
+        env:
+          GOAT_OBJECT: ${{ runner.temp }}/atomics.o
+        run: |
+          llc=$(ls "$(rustc --print sysroot)"/lib/rustlib/*/bin/llc | head -1)
+          "$llc" -mtriple=riscv32-unknown-none-elf -mattr=+m,+c -target-abi=ilp32 \
+            -filetype=obj -o "$GOAT_OBJECT" tests/atomics.ll
+          cargo build --release --locked --no-default-features --target riscv32imc-unknown-none-elf \
+            --features c3,jtag,native
+
   # Type-checks and builds the TypeScript web runtime, then runs it against
   # modules compiled by goat_web itself. The runner image's Node 24 executes .ts tests natively.
   web-runtime:

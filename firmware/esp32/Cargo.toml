@@ -16,7 +16,7 @@ publish = false
 # code in (release). Enable exactly one; `build.sh` picks.
 default = ["wamr"]
 wamr = ["goat_board/wamr"]
-native = []
+native = ["goat_board/atomic-libcalls"]
 # Exactly one chip, which also picks the Rust target (see build.sh).
 c3 = ["esp-hal/esp32c3", "esp-println/esp32c3", "esp-bootloader-esp-idf/esp32c3"]
 c6 = ["esp-hal/esp32c6", "esp-println/esp32c6", "esp-bootloader-esp-idf/esp32c6"]

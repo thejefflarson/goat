@@ -14,6 +14,7 @@ extern crate alloc;
 pub mod frame;
 #[cfg(feature = "alloc")]
 mod host;
+pub mod host_abi;
 #[cfg(feature = "alloc")]
 mod host_value;
 pub mod imports;
