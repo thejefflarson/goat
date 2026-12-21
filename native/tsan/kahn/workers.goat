@@ -1,0 +1,59 @@
+# conformance/tests/threads.rs swaps this no-op for a host call that logs each answer.
+note = program(n) do done
+# Whether `n` has no divisor from `d` up to its square root.
+prime_from = program(n, d) do
+  if d * d > n then true
+  else if n % d == 0 then false
+  else prime_from(n, d + 1) done done
+done
+
+# How many primes there are up to `n`, counting up from `at`.
+primes_to = program(n, at, found) do
+  if at > n then found else
+    primes_to(n, at + 1, if at > 1 and prime_from(at, 2) then found + 1 else found done)
+  done
+done
+
+worker = program(inbox, outbox) do
+  n = inbox.receive();
+  if n == 0 then outbox.send(0) else
+    outbox.send(primes_to(n * 50, 2, 0));
+    worker(inbox, outbox)
+  done
+done
+lane = program() do {inbox: channel(), outbox: channel()} done
+deal = program(inbox, n) do
+  if n > 60 then inbox.send(0) else
+    inbox.send(n);
+    deal(inbox, n + 6)
+  done
+done
+feed = program(lanes, first) do
+  match lanes do
+    [one, ...rest] then deal(one.inbox, first); feed(rest, first + 1)
+    [] then 0
+  done
+done
+start = program(lanes) do
+  match lanes do
+    [one, ...rest] then spawn(program() do worker(one.inbox, one.outbox) done); start(rest)
+    [] then 0
+  done
+done
+collect = program(outbox, total) do
+  n = outbox.receive();
+  if n == 0 then total else
+    note(n);
+    collect(outbox, total + n)
+  done
+done
+collect_all = program(lanes, total) do
+  match lanes do
+    [one, ...rest] then collect_all(rest, collect(one.outbox, total))
+    [] then total
+  done
+done
+lanes = [lane(), lane(), lane(), lane(), lane(), lane()];
+feed(lanes, 1);
+start(lanes);
+print(collect_all(lanes, 0))

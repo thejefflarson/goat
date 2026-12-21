@@ -36,7 +36,7 @@ goat build game.goat -o Game.app # a signed macOS app bundle (interactive progra
 `goat build` emits LLVM IR and has clang link it with `libgoat_native.a`,
 which the `goat` binary carries (`cargo build -p goat_cli` builds it in; a copy
 beside the executable or at `$GOAT_NATIVE_LIB` takes precedence). `$GOAT_CLANG` picks the clang; otherwise
-it tries `clang-23`, `clang-17`, then `clang`. The executable prints to stdout,
+it tries `clang-23`, `clang-17`, then `clang`. `$GOAT_CLANG_EXTRA` adds clang flags to a run-once link; it exists for the ThreadSanitizer CI leg (`-fsanitize=thread`, with a runtime built to match via `$GOAT_NATIVE_LIB`) and is not a supported interface. The executable prints to stdout,
 reports a trap on stderr as `goat run` does and exits non-zero, and takes
 `-o OUT.svg` to save the turtle's drawing. An interactive program opens an
 AppKit window on macOS. When `-o` ends in `.app`, the build writes a macOS app

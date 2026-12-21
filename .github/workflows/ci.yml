@@ -39,6 +39,7 @@ jobs:
     outputs:
       rust: ${{ steps.paths.outputs.rust }}
       native: ${{ steps.paths.outputs.native }}
+      threads: ${{ steps.paths.outputs.threads }}
       firmware: ${{ steps.paths.outputs.firmware }}
       qemu: ${{ steps.paths.outputs.qemu }}
     steps:
@@ -52,7 +53,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          .github/scripts/changed.sh rust native firmware qemu >> "$GITHUB_OUTPUT"
+          .github/scripts/changed.sh rust native threads firmware qemu >> "$GITHUB_OUTPUT"
           cat "$GITHUB_OUTPUT"
 
   # Runs on every PR so the structure lints, which cover every tracked file,
@@ -302,6 +303,72 @@ jobs:
           case "${{ needs.native.result }}" in
             success|skipped) echo "native: ${{ needs.native.result }}" ;;
             *) echo "::error::native jobs ${{ needs.native.result }}"; exit 1 ;;
+          esac
+
+  # ThreadSanitizer on the native runtime's threads and the generated code (ADR 0048, decision 8),
+  # on stable Rust through the x86_64-unknown-linux-gnutsan target. Needs clang-23 with its
+  # compiler-rt TSan runtime in the runner image; the job fails, never skips, without it. A
+  # report stops the run (halt_on_error=1). Nightly runs come from the schedule trigger above.
+  tsan:
+    runs-on: goat-runners
+    needs: changes
+    if: needs.changes.outputs.threads == 'true'
+    env:
+      RUSTC_WRAPPER: sccache
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GOAT_CLANG: clang-23
+      TSAN_OPTIONS: halt_on_error=1 exitcode=66 suppressions=${{ github.workspace }}/native/tsan/tsan.supp
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Enable rust
+        run: echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Start sccache
+        run: bash .github/scripts/start-sccache.sh
+
+      - name: Add the ThreadSanitizer target
+        run: rustup target add x86_64-unknown-linux-gnutsan
+
+      - name: The planted race is reported and its fix is clean
+        run: .github/scripts/tsan-test.sh
+
+      - name: Test the runtime under ThreadSanitizer
+        run: cargo nextest run --profile ci -p goat_native --target x86_64-unknown-linux-gnutsan
+
+      - name: Build the compiler and a ThreadSanitizer runtime library
+        run: |
+          cargo build -p goat_cli
+          cargo build -p goat_native --target x86_64-unknown-linux-gnutsan
+
+      - name: Kahn programs under ThreadSanitizer at 2 and 8 threads
+        run: >
+          .github/scripts/tsan-kahn.sh
+          "$PWD/target/debug/goat"
+          "$PWD/target/x86_64-unknown-linux-gnutsan/debug/libgoat_native.a"
+
+      - name: sccache stats
+        if: always()
+        run: sccache --show-stats || true
+
+  # Like native-ok: a skipped tsan job satisfies this check, so the owner can require it
+  # without making docs-only PRs wait. The owner adds it to branch protection once it is green.
+  tsan-ok:
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'goat-runners' || 'ubuntu-latest' }}
+    needs: tsan
+    if: always()
+    steps:
+      - name: Refuse fork PR
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+        run: |
+          echo '::error::This PR comes from a fork, so its required tsan-ok check does not run on the self-hosted runners and fails here by design. Ask a maintainer to re-run it from a branch in this repository.'
+          exit 1
+
+      - name: The tsan job passed or was skipped
+        run: |
+          case "${{ needs.tsan.result }}" in
+            success|skipped) echo "tsan: ${{ needs.tsan.result }}" ;;
+            *) echo "::error::tsan job ${{ needs.tsan.result }}"; exit 1 ;;
           esac
 
   wasm32:

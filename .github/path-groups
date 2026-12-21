@@ -33,6 +33,16 @@ native ^\.github/scripts/hang-guard-test\.sh$
 native ^hosts/apple/GoatKit/Sources/GoatCanvas/
 native ^\.github/workflows/ci\.yml$
 
+# ci.yml: tsan. The runtime and the code generator whose threads ThreadSanitizer watches, the
+# conformance and driver tests that run them, and what the job's scripts read.
+threads ^Cargo\.(toml|lock)$
+threads ^(native|native_driver|llvm|mir|abi|turtle|checker|parser|goat|cli)/
+threads ^(prelude|grammar)/
+threads ^conformance/tests/threads\.rs$
+threads ^\.config/nextest\.toml$
+threads ^\.github/scripts/tsan-
+threads ^\.github/workflows/ci\.yml$
+
 # ci.yml: firmware. The firmware crates carry their own lockfiles under firmware/.
 firmware ^(firmware|board|wamr|abi)/
 firmware ^\.github/workflows/ci\.yml$

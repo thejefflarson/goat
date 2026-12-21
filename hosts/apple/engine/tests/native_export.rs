@@ -54,6 +54,7 @@ fn toolchain() -> Toolchain {
                 .with_file_name("libgoat_native.a"),
         ),
         target_lib: None,
+        clang_extra: Vec::new(),
     }
 }
 

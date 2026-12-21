@@ -5,7 +5,7 @@ cd "$(dirname "$0")/../.."
 unset BASE HEAD
 
 changed=.github/scripts/changed.sh
-groups=(rust native firmware qemu coq verus docker apple)
+groups=(rust native threads firmware qemu coq verus docker apple)
 status=0
 
 fail() {
@@ -32,6 +32,15 @@ expect conformance/tests/tasks.rs rust=true native=false
 expect .config/nextest.toml rust=true native=true
 expect .github/scripts/hang-guard-test.sh rust=true native=true
 expect cli/src/wit/mod.rs rust=true
+expect native/src/tasks.rs threads=true native=true
+expect native/tsan/tsan.supp threads=true rust=true
+expect native/tsan/kahn/sieve.goat threads=true rust=true native=true
+expect conformance/tests/threads.rs threads=true
+expect .github/scripts/tsan-test.sh threads=true rust=true native=false
+expect cli/src/native_build.rs threads=true
+expect conformance/tests/tasks.rs threads=false
+expect hosts/apple/App/GoatApp.swift threads=false
+expect docs/adr/0001-x.md threads=false
 expect board/src/lib.rs rust=true firmware=true
 expect firmware/rp2040/src/main.rs firmware=true rust=false
 expect firmware/wamr-defines.txt firmware=true rust=true
@@ -47,7 +56,7 @@ expect differential/lex_driver.ml coq=true rust=false
 expect proofs/Soundness/Sound.v coq=true rust=false verus=false
 expect proofs/verus/PINS verus=true coq=true
 expect docs/adr/0001-x.md rust=false native=false firmware=false qemu=false coq=false verus=false docker=false apple=false
-expect .github/path-groups rust=true native=true firmware=true qemu=true coq=true verus=true docker=true apple=true
+expect .github/path-groups rust=true native=true threads=true firmware=true qemu=true coq=true verus=true docker=true apple=true
 
 got=$(BASE=0000000000000000000000000000000000000000 "$changed" rust coq </dev/null)
 [ "$got" = $'rust=true\ncoq=true' ] || fail "an unusable BASE must run every group, got: $got"

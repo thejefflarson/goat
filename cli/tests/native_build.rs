@@ -1036,3 +1036,26 @@ print(\"root again\")";
         );
     }
 }
+
+#[test]
+fn goat_clang_extra_flags_reach_the_link() {
+    needs_clang!();
+    let dir = tempfile::tempdir().unwrap();
+    let program = dir.path().join("p.goat");
+    std::fs::write(&program, "print(1)").unwrap();
+    let build = |extra: &str| {
+        Command::new(GOAT)
+            .arg("build")
+            .arg(&program)
+            .arg("-o")
+            .arg(dir.path().join("p"))
+            .env("GOAT_CLANG_EXTRA", extra)
+            .env_remove("GOAT_NATIVE_LIB")
+            .output()
+            .unwrap()
+    };
+    assert!(build("-g").status.success());
+    let refused = build("-fno-such-goat-flag");
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("-fno-such-goat-flag"));
+}

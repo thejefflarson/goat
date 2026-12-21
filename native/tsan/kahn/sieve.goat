@@ -1,0 +1,39 @@
+# conformance/tests/threads.rs swaps this no-op for a host call that logs each answer.
+note = program(n) do done
+filter = program(prime, inbox, outbox) do
+  n = inbox.receive();
+  if n == 0 then outbox.send(0) else
+    if n % prime == 0 and n != prime then filter(prime, inbox, outbox) else
+      outbox.send(n);
+      filter(prime, inbox, outbox)
+    done
+  done
+done
+feed = program(outbox, n) do
+  if n > 150 then outbox.send(0) else
+    outbox.send(n);
+    feed(outbox, n + 1)
+  done
+done
+drain = program(inbox, kept) do
+  n = inbox.receive();
+  if n == 0 then kept else
+    note(n);
+    drain(inbox, kept + 1)
+  done
+done
+c0 = channel();
+c1 = channel();
+c2 = channel();
+c3 = channel();
+c4 = channel();
+c5 = channel();
+c6 = channel();
+feed(c0, 2);
+spawn(program() do filter(2, c0, c1) done);
+spawn(program() do filter(3, c1, c2) done);
+spawn(program() do filter(5, c2, c3) done);
+spawn(program() do filter(7, c3, c4) done);
+spawn(program() do filter(11, c4, c5) done);
+spawn(program() do filter(13, c5, c6) done);
+print(drain(c6, 0))
