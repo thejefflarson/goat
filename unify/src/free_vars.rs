@@ -236,6 +236,12 @@ pub open spec fn inner(stack: Seq<u32>, from: int) -> Set<u32> {
     stack.skip(from).to_set()
 }
 
+/// Counts a node of the depth walk in the debug stats.
+#[verifier::external_body]
+fn visit() {
+    crate::stats::walked_one();
+}
+
 /// Adds `v` to the set.
 #[verifier::external_body]
 fn add(out: &mut BTreeSet<u32>, v: u32)
@@ -1340,6 +1346,7 @@ pub fn free_through(
         ),
     decreases k, *t,
 {
+    visit();
     match t {
         Ty::Var(v) => {
             proof {
@@ -1531,6 +1538,7 @@ pub fn free_through_row(
         ),
     decreases k, *r,
 {
+    visit();
     match r {
         Row::Empty => {
             proof {
