@@ -43,7 +43,20 @@
   select { font: inherit; padding: 8px; margin-left: 8px; }
   canvas { aspect-ratio: 1; height: auto; display: block; background: #fff; }
   pre { overflow-x: auto; white-space: pre; }
-  #problems { color: var(--error); border-color: var(--error); }
+  #problems { border: 1px solid var(--error); border-radius: 6px; padding: 8px; background: var(--panel); }
+  #problems:has(#problem-list:empty):has(#problem-text[hidden]) { display: none; }
+  #problems h2 { margin: 0 0 4px; font-size: 1rem; color: var(--error); }
+  #problems pre { border: 0; padding: 0; color: var(--error); }
+  #problem-list { margin: 0; padding-left: 1.5rem; }
+  #problem-list ul { padding-left: 1.25rem; }
+  #problem-list button {
+    margin: 0; padding: 0; background: none; color: var(--accent); text-decoration: underline;
+  }
+  #problem-bar { margin-top: 8px; white-space: pre-wrap; color: var(--error); }
+  #problem-bar:empty { display: none; }
+  .visually-hidden {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
   #output { white-space: pre-wrap; overflow-wrap: anywhere; }
   [hidden] { display: none; }
   button {
@@ -60,6 +73,7 @@
   <header><h1>goat</h1></header>
   <section>
     <div id="source"></div>
+    <div id="problem-bar"></div>
     <button id="run" disabled>Run</button>
     <button id="format" type="button" disabled title="Format (Shift-Alt-F)">Format</button>
     <select id="example" aria-label="example program">
@@ -76,7 +90,13 @@
     <button id="reset-theme" type="button" hidden>Reset theme</button>
   </section>
   <div id="stage"><canvas id="canvas" width="600" height="600" aria-label="drawing" tabindex="0"></canvas></div>
-  <pre id="problems" role="status" hidden></pre>
+  <p id="problem-announce" class="visually-hidden" role="status"></p>
+  <section id="problems" aria-labelledby="problems-heading">
+    <h2 id="problems-heading">Problems</h2>
+    <p id="problem-summary" role="status"></p>
+    <ol id="problem-list"></ol>
+    <pre id="problem-text" hidden></pre>
+  </section>
   <pre id="output" aria-label="printed output" hidden></pre>
 </main>
 <script type="module">
@@ -95,7 +115,7 @@
 
   const $ = (id) => document.getElementById(id);
   const [sourceHost, button, canvas, problems, output, example, live, status, themeButton, resetTheme, formatButton] =
-    ["source", "run", "canvas", "problems", "output", "example", "live", "status", "theme", "reset-theme", "format"].map($);
+    ["source", "run", "canvas", "problem-text", "output", "example", "live", "status", "theme", "reset-theme", "format"].map($);
   const RELOAD_DELAY_MS = 400;
 
   // An example names its vocabulary: the turtle's, or the canvas host's.
@@ -377,7 +397,12 @@ print("done")
   }
 
   // Without the compiler the editor still edits; it just neither colors nor checks.
-  const editor = mountEditor(sourceHost, EXAMPLES.arrow_draw, compiler, () => host, highlighter, formatter);
+  const editor = mountEditor(sourceHost, EXAMPLES.arrow_draw, compiler, () => host, highlighter, formatter, {
+    summary: $("problem-summary"),
+    announce: $("problem-announce"),
+    list: $("problem-list"),
+    bar: $("problem-bar"),
+  });
   formatButton.addEventListener("click", async () => {
     await editor.format();
     sourceHost.querySelector(".cm-content")?.focus();

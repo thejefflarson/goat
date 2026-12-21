@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { AA, SURFACES, contrast } from "./contrast.ts";
+import { AA, NON_TEXT, SURFACES, contrast } from "./contrast.ts";
 
 const roles = ["keyword", "literal", "number", "string", "comment", "tag"];
 
@@ -54,6 +54,25 @@ test("the theme check's surfaces are the ones the page paints", () => {
   assert.equal(SURFACES.dark.selection, modes.dark.get("selection"));
 });
 
-test("problems is a polite status region, not an alert", () => {
-  assert.match(html, /<pre id="problems" role="status"/);
+
+for (const [mode, colors] of Object.entries(modes)) {
+  test(`${mode}: --error underlines meet WCAG 1.4.11 on the panel`, () => {
+    const fg = colors.get("error");
+    const bg = colors.get("panel");
+    assert.ok(fg && bg, "missing --error or --panel");
+    const ratio = contrast(fg, bg);
+    assert.ok(ratio >= NON_TEXT, `${fg} on ${bg} is ${ratio.toFixed(2)}:1, need ${NON_TEXT}:1`);
+  });
+}
+
+test("problems is a section with a heading, and its summary is a polite status region", () => {
+  assert.match(html, /<section id="problems" aria-labelledby="problems-heading">/);
+  assert.match(html, /<h2 id="problems-heading">Problems<\/h2>/);
+  assert.match(html, /<p id="problem-summary" role="status">/);
+});
+
+test("the announcement region sits outside the section that hides when there are no problems", () => {
+  const section = html.slice(html.indexOf('<section id="problems"'), html.indexOf("</section>", html.indexOf('<section id="problems"')));
+  assert.ok(!section.includes("problem-announce"));
+  assert.match(html, /<p id="problem-announce" class="visually-hidden" role="status">/);
 });
