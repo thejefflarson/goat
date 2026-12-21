@@ -26,6 +26,7 @@ pub mod pacing;
 #[cfg(feature = "alloc")]
 pub mod render;
 pub mod sites;
+pub mod tasks;
 
 #[cfg(feature = "alloc")]
 pub use host::{

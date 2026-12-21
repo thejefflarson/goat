@@ -33,6 +33,7 @@ mod heap_nodes;
 mod host_calls;
 mod interactive;
 mod tail;
+mod threads;
 
 use heap::{Heap, Runtime};
 
@@ -231,6 +232,9 @@ pub fn emit_with_options(program: &Program, options: EmitOptions) -> Result<Stri
         Some(interactive) => module.interactive_exports(interactive)?,
         None => module.main_export()?,
     });
+    if let Some(main) = program.task_main {
+        functions.push_str(&module.task_export(main)?);
+    }
     let (definitions, runtime) = module.heap_text()?;
     functions.push_str(&runtime);
     Ok(module.finish(&definitions, &functions))

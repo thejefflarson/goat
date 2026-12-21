@@ -976,3 +976,39 @@ mod ios_simulator {
         );
     }
 }
+
+#[test]
+fn a_binary_runs_its_tasks_on_threads_and_reports_a_stuck_root() {
+    needs_clang!();
+    let dir = tempfile::tempdir().unwrap();
+    let source =
+        "talk = channel();\nspawn(program() do talk.send(6 * 7) done);\nprint(talk.receive())";
+    let exe = build_native(dir.path(), "tasks", source).unwrap_or_else(|e| panic!("{e}"));
+    let ran = Command::new(&exe).output().unwrap();
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "42\n");
+
+    let stuck = build_native(dir.path(), "stuck", "talk = channel();\ntalk.receive()")
+        .unwrap_or_else(|e| panic!("{e}"));
+    let ran = Command::new(&stuck).output().unwrap();
+    assert!(!ran.status.success());
+    assert!(
+        String::from_utf8_lossy(&ran.stderr).contains("waiting for a message nobody can send"),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+
+    let trapped = build_native(
+        dir.path(),
+        "trapped",
+        "spawn(program() do trap(\"boom\") done);\ntalk = channel();\ntalk.receive()",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let ran = Command::new(&trapped).output().unwrap();
+    assert!(!ran.status.success());
+    assert!(String::from_utf8_lossy(&ran.stderr).contains("boom"));
+}

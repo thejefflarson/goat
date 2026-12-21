@@ -6,11 +6,13 @@
 
 use crate::abi::{Ctx, DEFAULT_HEAP_BYTES, GoatHost, GoatInstance, Instance};
 use crate::adapter::Adapter;
+use crate::tasks::{Role, TaskLink, Tasks};
+use crate::thread::Thunk;
 use crate::turtle::TurtleHost;
 use std::ffi::{CStr, c_char, c_int};
 use std::path::PathBuf;
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::{Arc, OnceLock};
 
 type GoatMain = unsafe extern "C" fn(*const GoatHost, Ctx, *mut GoatInstance) -> i32;
 
@@ -24,12 +26,14 @@ static INSTANCE: AtomicPtr<GoatInstance> = AtomicPtr::new(std::ptr::null_mut());
 
 /// # Safety
 ///
-/// `argv` holds `argc` C strings, and `source` points at `source_len` bytes.
+/// `argv` holds `argc` C strings, `task_main` is null or the program's `goat_task_main`, and
+/// `source` points at `source_len` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn goat_standalone_main(
     argc: c_int,
     argv: *const *const c_char,
     goat_main: GoatMain,
+    task_main: Option<Thunk>,
     source: *const u8,
     source_len: u64,
 ) -> c_int {
@@ -58,7 +62,7 @@ pub unsafe extern "C" fn goat_standalone_main(
     };
     let worker = std::thread::Builder::new()
         .stack_size(STACK_BYTES)
-        .spawn(move || run(goat_main, out));
+        .spawn(move || run(goat_main, task_main, out));
     match worker.map(|worker| worker.join()) {
         Ok(Ok(true)) => 0,
         _ => 1,
@@ -76,20 +80,38 @@ fn parse_args(args: &[String]) -> Result<Option<PathBuf>, String> {
 }
 
 /// Runs the program; true when the process should exit zero.
-fn run(goat_main: GoatMain, out: Option<PathBuf>) -> bool {
+fn run(goat_main: GoatMain, task_main: Option<Thunk>, out: Option<PathBuf>) -> bool {
     let mut instance = Instance::new(DEFAULT_HEAP_BYTES);
     instance.set_stack_limit(crate::stack::limit());
     let raw = instance.as_ptr();
     INSTANCE.store(raw, Ordering::Release);
-    let mut adapter = Adapter::new(TurtleHost::default(), trap).echoing();
+    // A task nobody holds that traps ends the process, as the root's trap does.
+    let tasks = Arc::new(
+        Tasks::new(&instance, task_main)
+            .echoing()
+            .on_stop(|message| report(message, None)),
+    );
+    let mut adapter = Adapter::new(TurtleHost::default(), trap)
+        .echoing()
+        .with_tasks(TaskLink {
+            shared: tasks.clone(),
+            role: Role::Root,
+        });
     let table = adapter.table();
     let ctx = adapter.ctx();
+    tasks.enter_root();
     // SAFETY: the table, the context and the instance outlive the call, and a
     // trap exits the process instead of returning into the program.
     let status = unsafe { goat_main(&table, ctx, raw) };
     if status != 0 {
         eprintln!("goat: the program's runtime is out of step with its code (status {status})");
         return false;
+    }
+    // The tasks the root left running finish, or end stuck on each other, before the process
+    // exits; one nobody held that trapped has already ended it.
+    tasks.leave_root();
+    if let Some(message) = tasks.settle() {
+        report(&message, None);
     }
     crate::turtle::finish(&adapter.host, out.as_deref())
 }
@@ -102,10 +124,15 @@ unsafe extern "C" fn trap(_: Ctx, message: *const u8, len: u64) -> ! {
     };
     // SAFETY: the instance `run` stored lives until the process exits.
     let site = unsafe { INSTANCE.load(Ordering::Acquire).as_ref() }.and_then(GoatInstance::site);
+    report(&message, site)
+}
+
+/// Prints a trap the way `goat run` does and exits non-zero.
+fn report(message: &str, site: Option<(usize, usize)>) -> ! {
     let source = SOURCE.get().map_or("", String::as_str);
     eprintln!(
         "goat: {}",
-        goat_abi::render::render_trap(source, &message, site)
+        goat_abi::render::render_trap(source, message, site)
     );
     std::process::exit(1)
 }

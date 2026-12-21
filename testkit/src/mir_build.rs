@@ -44,6 +44,7 @@ pub fn program(funcs: Vec<Func>) -> Program {
         foreign: vec![],
         interactive: None,
         method_sites: vec![],
+        task_main: None,
     }
 }
 

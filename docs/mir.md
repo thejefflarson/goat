@@ -354,3 +354,10 @@ a capturing closure, a self-recursive local closure, `length` over
 `Empty | Link`, `map` with `rc == 1` reuse, a record of functions called as
 `r.f(x)` — are hand-written, verified, and run in the interpreter before any
 backend builds on MIR. Anything awkward changes MIR now, while it is cheap.
+
+## Tasks on threads (ADR 0048)
+
+`mono_with(checked, profile, Tasks::Threads)` lowers `spawn`, `channel` and `bounded_channel` to
+`goat.*` foreign calls (`task-*`, `channel-*`) for a run-once desktop program, and sets
+`Program::task_main` to the function `(job) -> Unit` that the `goat_task_main` export calls on a new
+thread. Any other program is lowered as `Tasks::AtSpawn`.

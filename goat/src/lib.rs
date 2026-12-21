@@ -35,7 +35,8 @@ pub enum Target {
     Live,
     /// Textual LLVM IR for the native backend (ADR 0042). A construct the
     /// backend does not cover yet is a compiler error, never a diagnostic about
-    /// the program.
+    /// the program. A run-once desktop program runs each `spawn` on a thread of its own
+    /// (ADR 0048); the host serves the `goat.*` calls that start it.
     Llvm(Profile),
     /// LLVM IR for a board's native build: the embedded profile with a call
     /// depth from `limits` and the argument-passing budget of the board's
@@ -78,7 +79,11 @@ pub fn compile(
         Target::Embedded(_) | Target::LlvmEmbedded(..) => Profile::Embedded,
         Target::Reloadable | Target::Live => Profile::Desktop,
     };
-    let program = goat_mir::mono_for(&checked, profile)?;
+    let tasks = match target {
+        Target::Llvm(_) => goat_mir::Tasks::Threads,
+        _ => goat_mir::Tasks::AtSpawn,
+    };
+    let program = goat_mir::mono_with(&checked, profile, tasks)?;
     verify_mir(&program)?;
     let interactive = program.interactive.is_some();
     let wasm_error = |e: goat_wasm::EmitError| vec![GoatError::new(Span::new(0, 0), e.to_string())];
