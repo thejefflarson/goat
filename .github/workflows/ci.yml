@@ -128,7 +128,7 @@ jobs:
       # not hide the others.
       - name: Test
         if: env.RUST == 'true'
-        run: cargo nextest run --profile ci --test-threads 2
+        run: cargo nextest run --profile ci
 
       - name: Doctests
         if: env.RUST == 'true'
@@ -142,7 +142,7 @@ jobs:
         if: env.RUST == 'true'
         env:
           GOAT_RUNTIME: pulley
-        run: cargo nextest run --profile ci --test-threads 2 -p goat_wasmtime -p goat_cli -p goat_conformance
+        run: cargo nextest run --profile ci -p goat_wasmtime -p goat_cli -p goat_conformance
 
       - name: sccache stats
         if: always() && env.RUST == 'true'
@@ -189,7 +189,7 @@ jobs:
         run: cargo build -p goat_native
 
       - name: Test with the native backend
-        run: cargo nextest run --profile ci --test-threads 2 -p goat -p goat_wasmtime -p goat_cli -p goat_conformance -p goat_llvm -p goat_native -p goat_native_driver
+        run: cargo nextest run --profile ci -p goat -p goat_wasmtime -p goat_cli -p goat_conformance -p goat_llvm -p goat_native -p goat_native_driver
 
       - name: sccache stats
         if: always()
