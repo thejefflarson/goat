@@ -462,12 +462,20 @@ fn allocator_runtime_is_exported_and_records_allocate_and_free_through_it() {
         "allocates through goat_alloc\n{root}"
     );
     assert!(
-        root.contains("call 9"),
+        root.contains("call 10"),
         "releases through drop_loop\n{root}"
     );
     assert!(
-        func_body(&text, 9).contains("call 7"),
+        func_body(&text, 10).contains("call 7"),
         "drop_loop frees the block\n{text}"
+    );
+    assert!(
+        func_body(&text, 6).contains("call 9"),
+        "alloc takes fresh blocks from refill\n{text}"
+    );
+    assert!(
+        func_body(&text, 9).contains("global.get 0"),
+        "refill carves from the bump region\n{text}"
     );
 }
 
@@ -656,8 +664,8 @@ fn string_programs_index_closure_bodies_past_four_imports() {
         "apply is func 2 + 5 imports (the fourth is print_string, the fifth trap)\n{text}"
     );
     assert!(
-        text.contains("(i32.const 0) func 13 6"),
-        "table holds the noop helper (func 13) and double (func 1 + 5 imports)\n{text}"
+        text.contains("(i32.const 0) func 14 6"),
+        "table holds the noop helper (func 14) and double (func 1 + 5 imports)\n{text}"
     );
 }
 

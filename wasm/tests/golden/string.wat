@@ -26,7 +26,7 @@
     call 3
   )
   (func (;6;) (type 4) (param i32) (result i32)
-    (local i32 i32 i32 i32)
+    (local i32 i32 i32)
     local.get 0
     i32.const 1073741824
     i32.gt_u
@@ -63,21 +63,6 @@
     end
     local.set 1
     local.get 1
-    i32.const 32
-    i32.le_u
-    if (result i32) ;; label = @1
-      local.get 1
-      i32.const 3
-      i32.shl
-    else
-      i32.const 1
-      local.get 1
-      i32.const 24
-      i32.sub
-      i32.shl
-    end
-    local.set 3
-    local.get 1
     i32.const 2
     i32.shl
     i32.load offset=24
@@ -95,34 +80,9 @@
       i32.load offset=8
       i32.store offset=24
     else
-      global.get 0
-      local.tee 2
-      local.get 3
-      i32.add
-      local.tee 4
-      memory.size
-      i32.const 16
-      i32.shl
-      i32.gt_u
-      if ;; label = @2
-        local.get 4
-        memory.size
-        i32.const 16
-        i32.shl
-        i32.sub
-        i32.const 65535
-        i32.add
-        i32.const 16
-        i32.shr_u
-        memory.grow
-        i32.const -1
-        i32.eq
-        if ;; label = @3
-          unreachable
-        end
-      end
-      local.get 4
-      global.set 0
+      local.get 1
+      call 9
+      local.set 2
     end
     local.get 2
     i32.const 1
@@ -187,6 +147,53 @@
   )
   (func (;8;) (type 3) (result i32)
     global.get 1
+  )
+  (func (;9;) (type 4) (param i32) (result i32)
+    (local i32 i32 i32)
+    local.get 0
+    i32.const 32
+    i32.le_u
+    if (result i32) ;; label = @1
+      local.get 0
+      i32.const 3
+      i32.shl
+    else
+      i32.const 1
+      local.get 0
+      i32.const 24
+      i32.sub
+      i32.shl
+    end
+    local.set 2
+    global.get 0
+    local.tee 1
+    local.get 2
+    i32.add
+    local.tee 3
+    memory.size
+    i32.const 16
+    i32.shl
+    i32.gt_u
+    if ;; label = @1
+      local.get 3
+      memory.size
+      i32.const 16
+      i32.shl
+      i32.sub
+      i32.const 65535
+      i32.add
+      i32.const 16
+      i32.shr_u
+      memory.grow
+      i32.const -1
+      i32.eq
+      if ;; label = @2
+        unreachable
+      end
+    end
+    local.get 3
+    global.set 0
+    local.get 1
   )
   (data (;0;) (i32.const 8) "\ff\ff\ff\ff\00\00\00\00\02\00\00\00hi\00\00")
 )

@@ -1034,3 +1034,19 @@ fn long_chains_of_lets_and_operators_emit_without_nesting() {
         .fold(local(4_999), |body, n| let_(n, int(n as i64), body));
     emit(&program(vec![func(MTy::Int, lets)])).expect("a long block of lets emits");
 }
+
+#[test]
+fn alloc_takes_fresh_blocks_through_the_refill_function() {
+    let text = ll(&capturing_a_record());
+    let alloc = text
+        .split("define internal ptr @goat.alloc")
+        .nth(1)
+        .and_then(|rest| rest.split("\n}").next())
+        .expect("alloc is defined");
+    assert!(alloc.contains("call ptr @goat.refill"), "{alloc}");
+    assert!(
+        !alloc.contains("%top"),
+        "alloc leaves the bump pointer to refill"
+    );
+    assert!(text.contains("define internal ptr @goat.refill"), "{text}");
+}

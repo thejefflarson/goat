@@ -124,7 +124,9 @@ The wasm backend implements the free-list strategy (`wasm/src/allocator.rs`).
 needs no size from the caller; a freed block has `rc == 0`, which turns a second
 release into a trap, and debug, test and fuzz builds also poison its payload. The live-allocation count
 (`goat_live_allocs`) moves only on a real `alloc` and `free`, never for
-immortal objects.
+immortal objects. `alloc` takes a fresh block from `refill(class)` when the
+class's free list is empty, on both backends; `refill` is the only code that
+touches the bump region, so a shared heap replaces it (ADR 0048).
 
 ## Ownership convention
 

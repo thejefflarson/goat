@@ -1,7 +1,9 @@
 //! The wasm allocator: size-class free lists over a bump region.
 //!
-//! The three functions are `alloc(size) -> ptr`, `free(ptr)`, and the live-allocation
-//! count. On the embedded profile the bump region is a fixed arena that traps
+//! The functions are `alloc(size) -> ptr`, `free(ptr)`, the live-allocation count, and
+//! `refill(class) -> block`. `alloc` calls `refill` whenever a class's free list is
+//! empty; it is the only code that touches the bump region, so a shared heap swaps in
+//! a refill that takes blocks from shared lists under a lock without changing `alloc`. On the embedded profile the bump region is a fixed arena that traps
 //! when full instead of growing memory (ADR 0026).
 //!
 //! Invariants:
@@ -27,7 +29,9 @@ use crate::{layout, memarg, rc_load};
 
 const HEAP_GLOBAL: u32 = 0;
 pub const LIVE_GLOBAL: u32 = 1;
-pub const FUNCTIONS: u32 = 3;
+pub const FUNCTIONS: u32 = 4;
+/// `refill`'s offset from `alloc` in the runtime's function indices.
+const REFILL_OFFSET: u32 = 3;
 
 use goat_abi::layout::{CLASSES, LARGE_BASE, MAX_REQUEST, MIN_BLOCK, SMALL_CLASSES, SMALL_MAX};
 
@@ -41,6 +45,8 @@ type Code = Vec<Instruction<'static>>;
 /// Free-list heads, one word per size class, at `table` in linear memory.
 pub struct FreeList {
     pub table: u32,
+    /// The function index of `alloc`; `refill` follows `live_allocs`.
+    pub alloc_fn: u32,
     /// Fill a freed block with `POISON`; off in release modules.
     pub poison_freed: bool,
     /// A fixed arena that ends at `end` and never grows, for the embedded
@@ -104,10 +110,10 @@ fn head_slot(class: u32) -> Code {
 
 impl FreeList {
     /// `alloc(size: i32) -> i32`: a block with `rc = 1`, from the class's free
-    /// list when it has one and from the bump region otherwise.
+    /// list when it has one and from `refill` otherwise.
     pub fn alloc(&self) -> Function {
         use Instruction::*;
-        let (size, class, block, bytes, end) = (0, 1, 2, 3, 4);
+        let (size, class, block, bytes) = (0, 1, 2, 3);
         let mut code = guard(vec![LocalGet(size), I32Const(MAX_REQUEST as i32), I32GtU]);
         code.extend([
             LocalGet(size),
@@ -141,9 +147,6 @@ impl FreeList {
             End,
             LocalSet(class),
         ]);
-        code.extend(class_bytes(class));
-        code.push(LocalSet(bytes));
-
         code.extend(head_slot(class));
         code.extend([
             I32Load(memarg(self.table, 2)),
@@ -157,16 +160,9 @@ impl FreeList {
             I32Load(memarg(layout::LINK, 2)),
             I32Store(memarg(self.table, 2)),
             Else,
-            GlobalGet(HEAP_GLOBAL),
-            LocalTee(block),
-            LocalGet(bytes),
-            I32Add,
-            LocalTee(end),
-        ]);
-        code.extend(self.fit(end));
-        code.extend([
-            LocalGet(end),
-            GlobalSet(HEAP_GLOBAL),
+            LocalGet(class),
+            Call(self.alloc_fn + REFILL_OFFSET),
+            LocalSet(block),
             End,
             LocalGet(block),
             I32Const(1),
@@ -180,7 +176,26 @@ impl FreeList {
             GlobalSet(LIVE_GLOBAL),
             LocalGet(block),
         ]);
-        finish(&[(4, ValType::I32)], code)
+        finish(&[(3, ValType::I32)], code)
+    }
+
+    /// `refill(class: i32) -> i32`: a fresh block of `class` carved from the
+    /// bump region, called when the class's free list is empty.
+    pub fn refill(&self) -> Function {
+        use Instruction::*;
+        let (class, block, bytes, end) = (0, 1, 2, 3);
+        let mut code = class_bytes(class);
+        code.extend([
+            LocalSet(bytes),
+            GlobalGet(HEAP_GLOBAL),
+            LocalTee(block),
+            LocalGet(bytes),
+            I32Add,
+            LocalTee(end),
+        ]);
+        code.extend(self.fit(end));
+        code.extend([LocalGet(end), GlobalSet(HEAP_GLOBAL), LocalGet(block)]);
+        finish(&[(3, ValType::I32)], code)
     }
 
     /// Makes room for a block ending at `end`, which is also on the stack:

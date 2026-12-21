@@ -16,7 +16,7 @@
 //!
 //! The allocator keeps its state in the `goat_instance`: the bump offset, the
 //! free-list heads and the live and total allocation counts. A free block has
-//! `rc == 0` and its link in the first payload word. A block's size class sits
+//! `rc == 0` and its link in the first payload word. `alloc` takes a block from `refill` when a class's free list is empty. A block's size class sits
 //! in the low byte of `pad`. While a dying object waits on the drop loop's
 //! pending list, its `rc` word holds the list link (a heap offset divided by 8)
 //! and the high 24 bits of `pad` hold its drop function's id.
@@ -47,6 +47,7 @@ const STALE_WRITE: &str = "a freed heap block was written to";
 pub(crate) enum Runtime {
     ClassBytes,
     Alloc,
+    Refill,
     Free,
     DropLoop,
     Retain,
@@ -86,6 +87,7 @@ impl Runtime {
         match self {
             Runtime::ClassBytes => "@goat.class_bytes",
             Runtime::Alloc => "@goat.alloc",
+            Runtime::Refill => "@goat.refill",
             Runtime::Free => "@goat.free",
             Runtime::DropLoop => "@goat.drop_loop",
             Runtime::Retain => "@goat.retain",
@@ -104,7 +106,8 @@ impl Runtime {
 
     fn needs(self) -> &'static [Runtime] {
         match self {
-            Runtime::Alloc => &[Runtime::ClassBytes],
+            Runtime::Alloc => &[Runtime::Refill],
+            Runtime::Refill => &[Runtime::ClassBytes],
             Runtime::Free => &[Runtime::ClassBytes],
             Runtime::DropLoop => &[Runtime::Free],
             Runtime::Release => &[Runtime::DropLoop],
@@ -391,6 +394,7 @@ impl<'a> Module<'a> {
             let text = match runtime {
                 Runtime::ClassBytes => self.class_bytes_function(),
                 Runtime::Alloc => self.alloc_function(),
+                Runtime::Refill => self.refill_function(),
                 Runtime::Free => self.free_function(),
                 Runtime::DropLoop => self.drop_loop_function(),
                 Runtime::Retain => self.retain_function(),
@@ -461,16 +465,12 @@ impl<'a> Module<'a> {
     }
 
     /// `alloc(inst, size) -> ptr`: a block with `rc = 1`, from its class's free
-    /// list when it has one and from the bump region otherwise.
+    /// list when it has one and from `refill` otherwise.
     fn alloc_function(&mut self) -> String {
         let ctlz = self.intrinsic("ctlz.i32", "i32", "i32, i1");
         let exhausted = self.trap_lines(HEAP_BUDGET_EXHAUSTED, "full");
         let stale = self.trap_lines(STALE_WRITE, "stale");
-        let over = self.trap_lines(HEAP_BUDGET_EXHAUSTED, "over");
         let free = instance_slot("free");
-        let top_at = Self::instance_at("top", "heap_top");
-        let limit_at = Self::instance_at("limit", "heap_size");
-        let heap_at = Self::instance_at("heap", "heap");
         let live_at = Self::instance_at("live", "live");
         let count_at = Self::instance_at("count", "allocs");
         format!(
@@ -505,7 +505,37 @@ impl<'a> Module<'a> {
              %next = load ptr, ptr %link.at\n  \
              store ptr %next, ptr %head.at\n  \
              br label %ready\n\
-             bump:\n{top_at}  \
+             bump:\n  \
+             %fresh_block = call ptr @goat.refill(ptr %inst, i32 %class)\n  \
+             br label %ready\n\
+             ready:\n  \
+             %block = phi ptr [ %head, %unlink ], [ %fresh_block, %bump ]\n  \
+             store i32 1, ptr %block\n  \
+             %class.at = getelementptr inbounds i8, ptr %block, i64 4\n  \
+             store i32 %class, ptr %class.at\n{live_at}  \
+             %live = load i32, ptr %live.at\n  \
+             %live1 = add i32 %live, 1\n  \
+             store i32 %live1, ptr %live.at\n{count_at}  \
+             %count = load i64, ptr %count.at\n  \
+             %count1 = add i64 %count, 1\n  \
+             store i64 %count1, ptr %count.at\n  \
+             ret ptr %block\n}}\n",
+            large = LARGE_BASE + 32,
+        )
+    }
+
+    /// `refill(inst, class) -> ptr`: a fresh block of `class`, called when the
+    /// class's free list is empty. It carves the block from the instance's
+    /// bump region and traps when the region is full.
+    fn refill_function(&mut self) -> String {
+        let over = self.trap_lines(HEAP_BUDGET_EXHAUSTED, "over");
+        let top_at = Self::instance_at("top", "heap_top");
+        let limit_at = Self::instance_at("limit", "heap_size");
+        let heap_at = Self::instance_at("heap", "heap");
+        format!(
+            "define internal ptr @goat.refill(ptr %inst, i32 %class) nounwind {{\n\
+             entry:\n  \
+             %block_bytes = call i32 @goat.class_bytes(i32 %class)\n{top_at}  \
              %top0 = load i64, ptr %top.at\n  \
              %fresh = icmp ult i64 %top0, 16\n  \
              %top = select i1 %fresh, i64 16, i64 %top0\n  \
@@ -518,21 +548,8 @@ impl<'a> Module<'a> {
              take:\n  \
              store i64 %end, ptr %top.at\n{heap_at}  \
              %heap = load ptr, ptr %heap.at\n  \
-             %fresh_block = getelementptr inbounds i8, ptr %heap, i64 %top\n  \
-             br label %ready\n\
-             ready:\n  \
-             %block = phi ptr [ %head, %unlink ], [ %fresh_block, %take ]\n  \
-             store i32 1, ptr %block\n  \
-             %class.at = getelementptr inbounds i8, ptr %block, i64 4\n  \
-             store i32 %class, ptr %class.at\n{live_at}  \
-             %live = load i32, ptr %live.at\n  \
-             %live1 = add i32 %live, 1\n  \
-             store i32 %live1, ptr %live.at\n{count_at}  \
-             %count = load i64, ptr %count.at\n  \
-             %count1 = add i64 %count, 1\n  \
-             store i64 %count1, ptr %count.at\n  \
-             ret ptr %block\n}}\n",
-            large = LARGE_BASE + 32,
+             %block = getelementptr inbounds i8, ptr %heap, i64 %top\n  \
+             ret ptr %block\n}}\n"
         )
     }
 

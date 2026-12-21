@@ -259,6 +259,27 @@ unlink:
   store ptr %next, ptr %head.at
   br label %ready
 bump:
+  %fresh_block = call ptr @goat.refill(ptr %inst, i32 %class)
+  br label %ready
+ready:
+  %block = phi ptr [ %head, %unlink ], [ %fresh_block, %bump ]
+  store i32 1, ptr %block
+  %class.at = getelementptr inbounds i8, ptr %block, i64 4
+  store i32 %class, ptr %class.at
+  %live.at = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 1
+  %live = load i32, ptr %live.at
+  %live1 = add i32 %live, 1
+  store i32 %live1, ptr %live.at
+  %count.at = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 11
+  %count = load i64, ptr %count.at
+  %count1 = add i64 %count, 1
+  store i64 %count1, ptr %count.at
+  ret ptr %block
+}
+
+define internal ptr @goat.refill(ptr %inst, i32 %class) nounwind {
+entry:
+  %block_bytes = call i32 @goat.class_bytes(i32 %class)
   %top.at = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 10
   %top0 = load i64, ptr %top.at
   %fresh = icmp ult i64 %top0, 16
@@ -282,21 +303,7 @@ take:
   store i64 %end, ptr %top.at
   %heap.at = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 5
   %heap = load ptr, ptr %heap.at
-  %fresh_block = getelementptr inbounds i8, ptr %heap, i64 %top
-  br label %ready
-ready:
-  %block = phi ptr [ %head, %unlink ], [ %fresh_block, %take ]
-  store i32 1, ptr %block
-  %class.at = getelementptr inbounds i8, ptr %block, i64 4
-  store i32 %class, ptr %class.at
-  %live.at = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 1
-  %live = load i32, ptr %live.at
-  %live1 = add i32 %live, 1
-  store i32 %live1, ptr %live.at
-  %count.at = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 11
-  %count = load i64, ptr %count.at
-  %count1 = add i64 %count, 1
-  store i64 %count1, ptr %count.at
+  %block = getelementptr inbounds i8, ptr %heap, i64 %top
   ret ptr %block
 }
 
