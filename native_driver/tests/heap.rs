@@ -609,6 +609,49 @@ fn freed_blocks_are_reused_across_runs_of_an_instance() {
     assert_eq!(instance.allocations(), 24);
 }
 
+#[test]
+fn two_threads_allocate_and_free_over_one_heap() {
+    need_clang!();
+    const RUNS: u64 = 300;
+    let p = with_lists(vec![
+        func(
+            MTy::Int,
+            call(2, vec![call(1, vec![list_of(&[1, 2, 3, 4])])]),
+        ),
+        incr(),
+        fold_list(2, add),
+    ]);
+    let lib = Library::build(&emit(&p).unwrap()).unwrap();
+    let mut main = Instance::new(1 << 16);
+    let first = lib.run_in(&mut main, NoHost, HOST_VERSION).unwrap();
+    let one_run = main.heap_used();
+    let (left, right) = (main.sibling(), main.sibling());
+    let lib = &lib;
+    let work = |mut instance: Instance| {
+        for _ in 0..RUNS {
+            let run = lib.run_in(&mut instance, NoHost, HOST_VERSION).unwrap();
+            assert_eq!(run.printed, first.printed);
+            assert_eq!(run.live_allocs, 0, "a run frees what it allocates");
+        }
+        instance
+    };
+    let (left, right) = std::thread::scope(|scope| {
+        let (l, r) = (scope.spawn(|| work(left)), scope.spawn(|| work(right)));
+        (l.join().unwrap(), r.join().unwrap())
+    });
+    assert_eq!(Instance::live_across(&[&main, &left, &right]), 0);
+    assert_eq!(
+        (left.allocations(), right.allocations()),
+        (4 * RUNS, 4 * RUNS)
+    );
+    assert!(
+        main.heap_used() <= 3 * one_run,
+        "each thread reuses its own freed blocks: {} bytes after {} runs",
+        main.heap_used(),
+        2 * RUNS,
+    );
+}
+
 /// `r = {1, 2}; drop r; r.1`: a read through a dangling pointer, which the
 /// verifier would refuse.
 fn dangling_read() -> Program {

@@ -16,6 +16,7 @@
 //!   goat's stack-overflow trap.
 //! - [`standalone`] is the `main` of a binary built by `goat build`,
 //!   linked from this crate's staticlib.
+//! - [`thread`] runs a goat closure on a new thread over the shared heap.
 //! - [`turtle`] is the headless turtle host that binary and `goat run` share.
 
 pub mod abi;
@@ -24,5 +25,6 @@ pub mod appkit;
 pub mod session;
 pub mod stack;
 pub mod standalone;
+pub mod thread;
 pub mod turtle;
 pub mod uikit;

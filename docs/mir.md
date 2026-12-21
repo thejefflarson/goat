@@ -126,7 +126,8 @@ release into a trap, and debug, test and fuzz builds also poison its payload. Th
 (`goat_live_allocs`) moves only on a real `alloc` and `free`, never for
 immortal objects. `alloc` takes a fresh block from `refill(class)` when the
 class's free list is empty, on both backends; `refill` is the only code that
-touches the bump region, so a shared heap replaces it (ADR 0048).
+touches the bump region. On the native backend it calls the host's `refill`, which
+takes the block under a lock when several threads share a heap (ADR 0048).
 
 ## Ownership convention
 
