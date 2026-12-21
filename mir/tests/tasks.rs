@@ -271,6 +271,44 @@ fn a_send_that_would_wait_stops_the_program() {
     );
 }
 
+fn board_trap_of(src: &str) -> String {
+    let checked = check_with_prelude(PRELUDE, src).expect("checks");
+    let p = mono_for(&checked, Profile::Embedded).expect("lowers");
+    assert_eq!(verify(&p), Ok(()), "{src}");
+    match run(&p) {
+        Err(InterpError::Trap(message)) => message,
+        other => panic!("expected a trap, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_task_that_would_wait_says_the_device_cannot_yet_on_the_embedded_profile() {
+    let board = "tasks can't wait for messages on this device yet";
+    assert_eq!(board_trap_of("talk = channel();\ntalk.receive()"), board);
+    assert_eq!(
+        board_trap_of("full = bounded_channel(1);\nfull.send(1);\nfull.send(2)"),
+        board
+    );
+    assert_eq!(
+        board_trap_of("talk = channel();\nspawn(program() do talk.receive() done)"),
+        board
+    );
+}
+
+#[test]
+fn a_task_that_does_not_wait_runs_on_the_embedded_profile() {
+    let checked = check_with_prelude(
+        PRELUDE,
+        "talk = channel();\nspawn(program() do talk.send(7) done);\ntalk.receive()",
+    )
+    .expect("checks");
+    let p = mono_for(&checked, Profile::Embedded).expect("lowers");
+    assert_eq!(verify(&p), Ok(()));
+    let out = run(&p).expect("runs");
+    assert_eq!(out.value, Value::Int(7));
+    assert_eq!(out.live_allocations, 0);
+}
+
 #[test]
 fn a_receive_in_a_task_stops_the_program_too() {
     assert_eq!(

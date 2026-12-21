@@ -6,8 +6,9 @@ edition = "2024"
 
 [features]
 # The native implementations, which call into a linked WAMR runtime. A host
-# test that only reads the table leaves this off.
-wamr = []
+# test that only reads the table leaves this off. Their mutexes are a critical
+# section the firmware supplies.
+wamr = ["dep:critical-section"]
 # The `__atomic_*` libcalls LLVM emits for atomic operations on a target without
 # atomic instructions (RV32IMC, thumbv6m), over the firmware's critical section.
 atomic-libcalls = ["dep:critical-section"]

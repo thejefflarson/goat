@@ -181,4 +181,12 @@ fn the_channels_example_prints_what_it_says(runtime: Runtime) {
     );
 }
 
-conformance::suite!(Wasmtime Wamr Native; messages_come_out_oldest_first try_receive_never_waits a_task_runs_at_spawn_and_its_handle_holds_the_result a_receive_that_would_wait_stops_the_program a_task_sends_on_a_channel_it_is_handed tasks_pass_messages_along_a_pipeline a_bounded_channel_takes_its_capacity_and_no_more channels_of_every_kind_of_message_leave_nothing_allocated a_channel_may_carry_a_channel the_built_ins_work_as_values many_channels_and_tasks_are_freed the_channels_example_prints_what_it_says);
+fn the_tasks_stress_example_prints_its_total(runtime: Runtime) {
+    let path = format!(
+        "{}/../examples/tasks_stress.goat",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    assert_eq!(run(runtime, &fs::read_to_string(path).unwrap()), "900");
+}
+
+conformance::suite!(Wasmtime Wamr Native; messages_come_out_oldest_first try_receive_never_waits a_task_runs_at_spawn_and_its_handle_holds_the_result a_task_sends_on_a_channel_it_is_handed tasks_pass_messages_along_a_pipeline a_bounded_channel_takes_its_capacity_and_no_more a_receive_that_would_wait_stops_the_program channels_of_every_kind_of_message_leave_nothing_allocated a_channel_may_carry_a_channel the_built_ins_work_as_values many_channels_and_tasks_are_freed the_channels_example_prints_what_it_says the_tasks_stress_example_prints_its_total);

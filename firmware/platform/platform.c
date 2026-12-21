@@ -77,10 +77,17 @@ os_thread_jit_write_protect_np(bool enabled)
     (void)enabled;
 }
 
+/* A lock is a critical section, held from lock to unlock: WAMR takes one only
+   around an atomic access to a shared memory, so it is short, and it excludes
+   interrupt handlers and, on the RP2040, the other core. The firmware's
+   critical-section implementation (goat_board's lock.rs) supplies it. */
+extern void goat_critical_enter(uint32_t *restore);
+extern void goat_critical_exit(const uint32_t *restore);
+
 int
 os_mutex_init(korp_mutex *mutex)
 {
-    (void)mutex;
+    mutex->restore = 0;
     return 0;
 }
 
@@ -94,14 +101,14 @@ os_mutex_destroy(korp_mutex *mutex)
 int
 os_mutex_lock(korp_mutex *mutex)
 {
-    (void)mutex;
+    goat_critical_enter(&mutex->restore);
     return 0;
 }
 
 int
 os_mutex_unlock(korp_mutex *mutex)
 {
-    (void)mutex;
+    goat_critical_exit(&mutex->restore);
     return 0;
 }
 
