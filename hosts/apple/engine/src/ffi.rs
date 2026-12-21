@@ -179,6 +179,7 @@ pub unsafe extern "C" fn goat_native_export(
             swiftc: optional_string(swiftc),
             sdk: optional_string(sdk).map(Into::into),
             native_lib: optional_string(runtime).map(Into::into),
+            target_lib: None,
         }
     };
     let (code, message) = match export_native(&source, &app, &toolchain) {

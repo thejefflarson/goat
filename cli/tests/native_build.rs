@@ -572,3 +572,219 @@ fn a_missing_library_override_is_named() {
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("GOAT_NATIVE_LIB is"));
 }
+
+#[test]
+fn an_ios_target_builds_an_app_and_nothing_else() {
+    let dir = tempfile::tempdir().unwrap();
+    let program = dir.path().join("catch.goat");
+    std::fs::write(&program, include_str!("../../examples/canvas/catch.goat")).unwrap();
+    for (flags, wanted) in [
+        (&["--target", "tvos"][..], "--target ios-sim"),
+        (&["--target", "ios-sim", "-o", "catch"][..], "Name.app"),
+    ] {
+        let out = Command::new(GOAT)
+            .arg("build")
+            .arg(&program)
+            .args(flags)
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains(wanted), "{stderr}");
+    }
+}
+
+/// An iOS simulator app (ADR 0043), cross-built on a Mac with Xcode's iOS
+/// simulator SDK and the runtime built for `aarch64-apple-ios-sim`
+/// (`rustup target add aarch64-apple-ios-sim`). Without them the tests skip.
+/// Running the app needs a simulator, so that test is opt-in:
+/// `GOAT_IOS_SIMULATOR_TEST=1`.
+#[cfg(target_os = "macos")]
+mod ios_simulator {
+    use super::*;
+
+    const TARGET: &str = "aarch64-apple-ios-sim";
+    const CATCH: &str = "../examples/canvas/catch.goat";
+
+    fn tool(args: &[&str]) -> Option<String> {
+        let out = Command::new(args[0]).args(&args[1..]).output().ok()?;
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+    }
+
+    /// The runtime library for the simulator, built into the workspace's
+    /// target directory, or why this machine cannot build one.
+    fn runtime() -> Result<PathBuf, String> {
+        tool(&["xcrun", "--sdk", "iphonesimulator", "--show-sdk-path"])
+            .ok_or("the iOS simulator SDK is not installed")?;
+        tool(&["rustc", "--print", "target-libdir", "--target", TARGET])
+            .filter(|dir| Path::new(dir).is_dir())
+            .ok_or(format!("rustup target {TARGET} is not installed"))?;
+        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
+        let built = Command::new(cargo)
+            .args(["build", "-p", "goat_native", "--target", TARGET])
+            .output()
+            .map_err(|e| e.to_string())?;
+        assert!(
+            built.status.success(),
+            "{}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        let target_dir = std::env::var_os("CARGO_TARGET_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../target"));
+        let profile = if cfg!(debug_assertions) {
+            "debug"
+        } else {
+            "release"
+        };
+        Ok(target_dir
+            .join(TARGET)
+            .join(profile)
+            .join("libgoat_native.a"))
+    }
+
+    fn build_ios_app(dir: &Path, source_file: &str, lib: &Path) -> PathBuf {
+        let app = dir.join("Catch.app");
+        let out = Command::new(GOAT)
+            .args(["build", "--target", "ios-sim", source_file, "-o"])
+            .arg(&app)
+            .env("GOAT_TARGET_NATIVE_LIB", lib)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        app
+    }
+
+    #[test]
+    fn the_app_is_an_ios_simulator_bundle_with_a_signature() {
+        needs_clang!();
+        let lib = match runtime() {
+            Ok(lib) => lib,
+            Err(why) => return eprintln!("skipped: {why}"),
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let app = build_ios_app(dir.path(), CATCH, &lib);
+        let plist = std::fs::read_to_string(app.join("Info.plist")).unwrap();
+        assert!(
+            plist.contains("<string>local.goat.catch</string>"),
+            "{plist}"
+        );
+        assert!(
+            plist.contains("<string>iPhoneSimulator</string>"),
+            "{plist}"
+        );
+        let platform = tool(&["vtool", "-show-build", app.join("Catch").to_str().unwrap()])
+            .expect("vtool reads the executable");
+        assert!(platform.contains("platform IOSSIMULATOR"), "{platform}");
+        let verified = Command::new("/usr/bin/codesign")
+            .args(["--verify", "--strict"])
+            .arg(&app)
+            .output()
+            .unwrap();
+        assert!(
+            verified.status.success(),
+            "{}",
+            String::from_utf8_lossy(&verified.stderr)
+        );
+    }
+
+    /// The picture as `--headless` prints it, with the numbers that depend on
+    /// the frame clock's wall time dropped from the falling shape.
+    fn stable(picture: &str) -> Vec<String> {
+        picture
+            .lines()
+            .map(|line| match line.starts_with("circle") {
+                true => "circle".to_string(),
+                false => line.to_string(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_app_draws_what_the_mac_binary_draws() {
+        needs_clang!();
+        if std::env::var_os("GOAT_IOS_SIMULATOR_TEST").is_none() {
+            return eprintln!("skipped: set GOAT_IOS_SIMULATOR_TEST=1 to run in the simulator");
+        }
+        let lib = runtime().expect("the iOS runtime builds");
+        let dir = tempfile::tempdir().unwrap();
+        let app = build_ios_app(dir.path(), CATCH, &lib);
+        let mac = build_native(
+            dir.path(),
+            "catch",
+            &std::fs::read_to_string(CATCH).unwrap(),
+        )
+        .unwrap();
+        let args = [
+            "--headless",
+            "2",
+            "--key",
+            "ArrowLeft",
+            "--key",
+            "ArrowLeft",
+        ];
+        let expected = Command::new(&mac).args(args).output().unwrap();
+        assert!(expected.status.success());
+
+        let devices = tool(&["xcrun", "simctl", "list", "devices", "available"]).unwrap();
+        let device = devices
+            .lines()
+            .find(|line| line.contains("iPhone"))
+            .and_then(|line| line.split(['(', ')']).nth(1))
+            .expect("an available iPhone simulator")
+            .to_string();
+        let simctl = |args: &[&str]| {
+            Command::new("xcrun")
+                .arg("simctl")
+                .args(args)
+                .output()
+                .unwrap()
+        };
+        let booted = tool(&["xcrun", "simctl", "list", "devices", "booted"])
+            .is_some_and(|list| list.contains(&device));
+        assert!(simctl(&["bootstatus", &device, "-b"]).status.success());
+        assert!(
+            simctl(&["install", &device, app.to_str().unwrap()])
+                .status
+                .success()
+        );
+        let ran = simctl(
+            &[
+                &[
+                    "launch",
+                    "--console",
+                    "--terminate-running-process",
+                    &device,
+                    "local.goat.catch",
+                ][..],
+                &args[..],
+            ]
+            .concat(),
+        );
+        if !booted {
+            simctl(&["shutdown", &device]);
+        }
+        assert!(
+            ran.status.success(),
+            "{}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
+        let on_ios = String::from_utf8_lossy(&ran.stdout);
+        let picture: String = on_ios
+            .lines()
+            .filter(|line| !line.starts_with("local.goat."))
+            .map(|line| format!("{line}\n"))
+            .collect();
+        assert_eq!(
+            stable(&picture),
+            stable(&String::from_utf8_lossy(&expected.stdout))
+        );
+    }
+}

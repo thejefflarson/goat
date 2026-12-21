@@ -53,6 +53,7 @@ fn toolchain() -> Toolchain {
                 .unwrap()
                 .with_file_name("libgoat_native.a"),
         ),
+        target_lib: None,
     }
 }
 
