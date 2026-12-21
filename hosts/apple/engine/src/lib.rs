@@ -10,6 +10,7 @@ mod ffi;
 #[cfg(target_os = "macos")]
 mod native_export;
 mod protocol;
+mod style;
 mod turtle;
 mod worker;
 
@@ -19,3 +20,4 @@ pub use events::Pointer;
 pub use ffi::*;
 #[cfg(target_os = "macos")]
 pub use native_export::{NativeExportError, Toolchain, export_native};
+pub use style::{Highlighter, StyleEngine};

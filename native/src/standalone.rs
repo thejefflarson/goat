@@ -91,6 +91,8 @@ fn run(goat_main: GoatMain, task_main: Option<Thunk>, out: Option<PathBuf>) -> b
         .on_stop(|message| report(message, None));
     if Tasks::deterministic_requested() {
         tasks = tasks.deterministic();
+    } else if let Some(limit) = Tasks::threads_requested() {
+        tasks = tasks.thread_limit(limit);
     }
     let tasks = Arc::new(tasks);
     let mut adapter = Adapter::new(TurtleHost::default(), trap)

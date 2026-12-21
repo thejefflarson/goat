@@ -153,6 +153,7 @@ pub(crate) type Trap = unsafe extern "C" fn(Ctx, *const u8, u64) -> !;
 pub struct Library {
     dylib: Dylib,
     deterministic: bool,
+    threads: Option<usize>,
 }
 
 /// A call to run under the shim's guard, and what it returned.
@@ -227,12 +228,20 @@ impl Library {
         Ok(Library {
             dylib,
             deterministic: Tasks::deterministic_requested(),
+            threads: Tasks::threads_requested(),
         })
     }
 
     /// Runs the program's tasks one at a time in a fixed order, as `GOAT_DETERMINISTIC=1` does.
     pub fn deterministic(mut self) -> Library {
         self.deterministic = true;
+        self
+    }
+
+    /// Lets at most `limit` of the program's threads compute at once, as `GOAT_THREADS=limit`
+    /// does. The deterministic scheduler, which runs one at a time, takes precedence.
+    pub fn threads(mut self, limit: usize) -> Library {
+        self.threads = Some(limit);
         self
     }
 
@@ -279,6 +288,8 @@ impl Library {
         let mut tasks = Tasks::new(instance, thunk);
         if self.deterministic {
             tasks = tasks.deterministic();
+        } else if let Some(limit) = self.threads {
+            tasks = tasks.thread_limit(limit);
         }
         let tasks = Arc::new(tasks);
         let mut adapter = Adapter::new(host, trap).with_tasks(TaskLink {

@@ -3,6 +3,7 @@
 use crate::editor::EditorEngine;
 use crate::engine::{Engine, Sink};
 use crate::events::Pointer;
+use crate::style::StyleEngine;
 use std::ffi::c_void;
 
 /// The host's three callbacks and the pointer they are handed back. Each runs
@@ -316,5 +317,47 @@ pub unsafe extern "C" fn goat_editor_free(editor: *mut EditorEngine) {
     if !editor.is_null() {
         // SAFETY: the caller guarantees the pointer is live and unique.
         drop(unsafe { Box::from_raw(editor) });
+    }
+}
+
+/// Start the style engine: the theme program, which runs once, and the
+/// highlighter, on a thread of their own. Its `control` callback gets `theme`
+/// (or `theme_failed`), `ready`, `spans` and `failed` messages as JSON, and its
+/// `frame` callback is never called. Free it with `goat_style_free`.
+#[unsafe(no_mangle)]
+pub extern "C" fn goat_style_new(callbacks: GoatEngineCallbacks) -> *mut StyleEngine {
+    Box::into_raw(Box::new(StyleEngine::new(callbacks)))
+}
+
+/// The widget's text is now `text`; the `spans` message that answers carries
+/// `ticket`. A text a newer one replaces before the highlighter reaches it is
+/// not answered.
+///
+/// # Safety
+/// `style` came from `goat_style_new` and is not freed; `text` is valid for
+/// `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn goat_style_edited(
+    style: *const StyleEngine,
+    ticket: u64,
+    text_: *const u8,
+    len: usize,
+) {
+    // SAFETY: the caller guarantees both pointers.
+    if let Some(style) = unsafe { style.as_ref() } {
+        style.edited(ticket, &unsafe { text(text_, len) });
+    }
+}
+
+/// Stop the style engine and free it. `closed` is called once before this
+/// returns, and no callback runs after. Do not call this from a callback.
+///
+/// # Safety
+/// `style` came from `goat_style_new` and has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn goat_style_free(style: *mut StyleEngine) {
+    if !style.is_null() {
+        // SAFETY: the caller guarantees the pointer is live and unique.
+        drop(unsafe { Box::from_raw(style) });
     }
 }
