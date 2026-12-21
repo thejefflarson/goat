@@ -102,4 +102,4 @@ fn the_examples_certify_by_count() {
 }
 
 /// accepted, certified, no rule or recursive type, and any other failure.
-const PINNED_EXAMPLES: (usize, usize, usize, usize) = (37, 30, 7, 0);
+const PINNED_EXAMPLES: (usize, usize, usize, usize) = (38, 30, 8, 0);

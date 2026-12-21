@@ -181,6 +181,7 @@ fn emitted_ir_has_no_undefined_behavior_flags_or_triple() {
         heap(),
         strings(),
         text_building(),
+        field_replacement(),
         apply_double(),
         record_of_functions(),
         capturing_a_record(),
@@ -433,6 +434,7 @@ fn heap_programs_match_golden() {
     golden("heap", &heap());
     golden("strings", &strings());
     golden("text_building", &text_building());
+    golden("field_replacement", &field_replacement());
 }
 
 fn reused_record() -> Program {

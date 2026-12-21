@@ -1,0 +1,173 @@
+//! `channel`, `bounded_channel` and `spawn` (ADR 0048) on a host that runs a task to the end when
+//! it is spawned. Every program runs on the MIR interpreter and as wasm, and the backends must
+//! agree and leave nothing allocated.
+
+use conformance::{Runtime, compiled_on, interpret_on, trap_text};
+use goat::Profile::{self, Desktop, Embedded};
+use std::fs;
+
+fn run_on(runtime: Runtime, profile: Profile, src: &str) -> String {
+    let (expected, live) = interpret_on(
+        profile,
+        goat::hosts::turtle::PRELUDE,
+        src,
+        &mut goat::NoHost,
+    );
+    assert_eq!(live, 0, "interpreter leaked on {profile:?}: {src}");
+    let (printed, wasm_live) = compiled_on(runtime, profile, goat::hosts::turtle::PRELUDE, src);
+    assert_eq!(wasm_live, 0, "compiled code leaked on {profile:?}: {src}");
+    assert_eq!(
+        printed, expected,
+        "compiled code differs from interp on {profile:?}: {src}"
+    );
+    expected.join("\n")
+}
+
+/// Runs `src` on the interpreter and on `runtime`, on both profiles, which must print the same.
+fn run(runtime: Runtime, src: &str) -> String {
+    let desktop = run_on(runtime, Desktop, src);
+    assert_eq!(
+        run_on(runtime, Embedded, src),
+        desktop,
+        "profiles differ: {src}"
+    );
+    desktop
+}
+
+const STUCK: &str = "trap: waiting for a message nobody can send";
+
+fn messages_come_out_oldest_first(runtime: Runtime) {
+    let src = "talk = channel();
+talk.send(1);
+talk.send(2);
+talk.send(3);
+print(talk.receive());
+print(talk.receive());
+print(talk.receive())";
+    assert_eq!(run(runtime, src), "1\n2\n3");
+}
+
+fn try_receive_never_waits(runtime: Runtime) {
+    let src = "talk = channel();
+print(talk.try_receive());
+talk.send(\"hi\");
+print(talk.try_receive());
+print(talk.try_receive())";
+    assert_eq!(run(runtime, src), "Missing\nFound(\"hi\")\nMissing");
+}
+
+fn a_task_runs_at_spawn_and_its_handle_holds_the_result(runtime: Runtime) {
+    let src = "job = spawn(program() do print(\"working\");\n6 * 7 done);
+print(\"spawned\");
+print(job.receive());
+print(job.try_receive())";
+    assert_eq!(run(runtime, src), "working\nspawned\n42\nFound(42)");
+}
+
+fn a_task_sends_on_a_channel_it_is_handed(runtime: Runtime) {
+    let src = "answer = program(outbox, n) do outbox.send(n * 2) done;
+talk = channel();
+spawn(program() do answer(talk, 21) done);
+print(talk.receive())";
+    assert_eq!(run(runtime, src), "42");
+}
+
+fn tasks_pass_messages_along_a_pipeline(runtime: Runtime) {
+    let src = "stage = program(inbox, outbox) do outbox.send(inbox.receive() + 1) done;
+a = channel();
+b = channel();
+c = channel();
+a.send(1);
+spawn(program() do stage(a, b) done);
+spawn(program() do stage(b, c) done);
+print(c.receive())";
+    assert_eq!(run(runtime, src), "3");
+}
+
+fn a_bounded_channel_takes_its_capacity_and_no_more(runtime: Runtime) {
+    let src = "small = bounded_channel(2);
+small.send(1);
+small.send(2);
+print(small.receive());
+small.send(3);
+print(small.receive());
+print(small.receive())";
+    assert_eq!(run(runtime, src), "1\n2\n3");
+    assert_eq!(
+        trap_text(
+            runtime,
+            "full = bounded_channel(1);\nfull.send(1);\nfull.send(2)"
+        ),
+        STUCK
+    );
+}
+
+fn a_receive_that_would_wait_stops_the_program(runtime: Runtime) {
+    assert_eq!(
+        trap_text(runtime, "talk = channel();\ntalk.receive()"),
+        STUCK
+    );
+    assert_eq!(
+        trap_text(
+            runtime,
+            "talk = channel();\nspawn(program() do talk.receive() done)"
+        ),
+        STUCK
+    );
+}
+
+fn channels_of_every_kind_of_message_leave_nothing_allocated(runtime: Runtime) {
+    let src = "texts = channel();
+records = channel();
+lists = channel();
+texts.send(\"one\");
+records.send({x: 1, y: [2, 3]});
+lists.send([\"a\", \"b\"]);
+texts.send(\"two\");
+print(texts.receive());
+print(records.receive());
+print(lists.receive())";
+    assert_eq!(run(runtime, src), "one\n{x: 1, y: [2, 3]}\n[\"a\", \"b\"]");
+}
+
+fn a_channel_may_carry_a_channel(runtime: Runtime) {
+    let src = "requests = channel();
+reply = channel();
+requests.send(reply);
+requests.receive().send(\"answered\");
+print(reply.receive())";
+    assert_eq!(run(runtime, src), "answered");
+}
+
+fn the_built_ins_work_as_values(runtime: Runtime) {
+    let src = "make = channel;
+talk = make();
+talk.send(5);
+start = spawn;
+job = start(program() do talk.receive() * 2 done);
+print(job.receive())";
+    assert_eq!(run(runtime, src), "10");
+}
+
+fn many_channels_and_tasks_are_freed(runtime: Runtime) {
+    let src = "total = program(n, sum) do
+  if n == 0 then sum else
+    talk = channel();
+    talk.send(n);
+    job = spawn(program() do talk.receive() done);
+    total(n - 1, sum + job.receive())
+  done
+done
+print(total(200, 0))";
+    assert_eq!(run(runtime, src), "20100");
+}
+
+fn the_channels_example_prints_what_it_says(runtime: Runtime) {
+    let path = format!("{}/../examples/channels.goat", env!("CARGO_MANIFEST_DIR"));
+    assert_eq!(
+        run(runtime, &fs::read_to_string(path).unwrap()),
+        "25\nhello\ngoat\nMissing\nfrom a task\n3"
+    );
+}
+
+conformance::suite!(Wasmtime Wamr Native; messages_come_out_oldest_first try_receive_never_waits a_task_runs_at_spawn_and_its_handle_holds_the_result a_task_sends_on_a_channel_it_is_handed tasks_pass_messages_along_a_pipeline a_bounded_channel_takes_its_capacity_and_no_more a_receive_that_would_wait_stops_the_program channels_of_every_kind_of_message_leave_nothing_allocated a_channel_may_carry_a_channel the_built_ins_work_as_values many_channels_and_tasks_are_freed the_channels_example_prints_what_it_says);

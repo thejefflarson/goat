@@ -801,7 +801,11 @@ impl Deriver<'_> {
                 Expr::Write(Write::Number(Box::new(args.remove(0))))
             }
             Builtin::EndLine => Expr::Write(Write::End),
-            Builtin::Describe | Builtin::Trap => unreachable!("not a write builtin"),
+            Builtin::Describe
+            | Builtin::Trap
+            | Builtin::Channel
+            | Builtin::BoundedChannel
+            | Builtin::Spawn => unreachable!("not a write builtin"),
         }
     }
 

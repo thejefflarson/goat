@@ -39,20 +39,45 @@ pub enum Builtin {
     /// `trap("message")`: stops the program. Only valid called with a
     /// string literal, which lowering turns into `ExprKind::Trap`.
     Trap,
+    /// `channel()`: a new unbounded channel (ADR 0048).
+    Channel,
+    /// `bounded_channel(n)`: a channel that holds at most `n` messages.
+    BoundedChannel,
+    /// `spawn(f)`: runs `f` as a task; its result arrives on the handle.
+    Spawn,
 }
 
 impl Builtin {
-    pub const ALL: [Builtin; 6] = [
+    pub const ALL: [Builtin; 9] = [
         Builtin::Describe,
         Builtin::WriteText,
         Builtin::WriteNumber,
         Builtin::WriteWhole,
         Builtin::EndLine,
         Builtin::Trap,
+        Builtin::Channel,
+        Builtin::BoundedChannel,
+        Builtin::Spawn,
     ];
 
     pub fn named(name: &str) -> Option<Builtin> {
         Self::ALL.into_iter().find(|b| b.name() == name)
+    }
+
+    /// The prelude definitions mono calls to implement the builtin, which pruning keeps with it.
+    pub fn helpers(self) -> &'static [&'static str] {
+        match self {
+            Builtin::Channel | Builtin::BoundedChannel => &[
+                "queue_new",
+                "queue_put",
+                "queue_is_empty",
+                "queue_first",
+                "queue_rest",
+                "queue_peek",
+            ],
+            Builtin::Spawn => &["task_peek"],
+            _ => &[],
+        }
     }
 
     pub fn name(self) -> &'static str {
@@ -63,6 +88,9 @@ impl Builtin {
             Builtin::WriteWhole => "write_whole",
             Builtin::EndLine => "end_line",
             Builtin::Trap => "trap",
+            Builtin::Channel => "channel",
+            Builtin::BoundedChannel => "bounded_channel",
+            Builtin::Spawn => "spawn",
         }
     }
 }

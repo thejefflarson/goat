@@ -29,6 +29,7 @@ mod held;
 mod numbers;
 mod records;
 mod scheme;
+mod tasks;
 
 use crate::error::GoatError;
 use crate::hir::{Expr, ExprId, Interactive, Span, Symbol};

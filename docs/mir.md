@@ -164,6 +164,13 @@ is `Hollow`, the verifier requires exactly one `RefillRecord` to consume it,
 and the fields the new record takes are loaded before `Hollow` so they hold
 their own references.
 
+`SetField(x, i, value)` is the one node that mutates a heap object (ADR 0048). It borrows the
+record `x`, overwrites field `i` with `value`, releases the value the field held, and yields
+`Unit`. Mono emits it for a channel's queue, a field of a cell its handle's functions share, so a
+record is no longer immutable once a channel holds it. The node is an effect (`Effect::Store`)
+that no pass may drop, duplicate or reorder, and `hoist_fields` leaves any record a `SetField`
+names where it is, since moving a read of it earlier would change what the read sees.
+
 Implicit-dup loads alone cannot express `rc == 1` reuse: loading a child bumps
 its count, so the child of a unique cell is never unique and the recursion in
 `map` always copies. `Unpack` is Perceus's `drop-reuse`. At runtime, if the cell

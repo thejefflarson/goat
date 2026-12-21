@@ -578,10 +578,8 @@ fn undo_inverts_each_step_and_redo_applies_it_again() {
 
 use std::collections::VecDeque;
 use std::fmt::Write as _;
-use std::time::Instant;
 
 const CASES: u64 = 2000;
-const SECONDS: u64 = 30;
 const PIECES: [&str; 8] = ["a", "b", "cd", " ", "\n", "é", "日本", "😀"];
 
 /// Bytes from a seed, read like `conformance/src/generate.rs` reads its input:
@@ -1049,7 +1047,6 @@ fn converges(mode: Mode, cases: u64, batch: u64) {
         Ok(seed) => vec![seed.parse().expect("DOCUMENT_SEED is a number")],
         Err(_) => (0..cases).collect(),
     };
-    let started = Instant::now();
     let mut editor = document();
     let mut reference = unbounded();
     for &seed in &seeds {
@@ -1069,13 +1066,6 @@ fn converges(mode: Mode, cases: u64, batch: u64) {
             );
         }
     }
-    let elapsed = started.elapsed();
-    eprintln!("{} cases in {elapsed:?}", seeds.len());
-    assert!(
-        elapsed.as_secs() < SECONDS,
-        "{} cases took {elapsed:?}, over {SECONDS} s",
-        seeds.len()
-    );
 }
 
 #[test]

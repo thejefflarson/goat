@@ -1,10 +1,10 @@
 //! The certificate of ADR 0045: the core term typed in the calculus and checked by `goat_cert`.
 
-use super::read::Reader;
+use super::read::{HostSig, Reader};
 use super::sexp::{Core, GroupDecl};
 use super::slots::{group_slots, read_params, tags_before_tail, uncoded_slots};
 use crate::Checked;
-use crate::hir::{BinOp, Boundary, ExprId, Symbol};
+use crate::hir::{BinOp, Boundary, Builtin, ExprId, Symbol};
 use crate::infer::Typed;
 use crate::kinds::{Kind, Kinds};
 use crate::ty::{Group, Row, Ty, TypeVar};
@@ -74,7 +74,7 @@ struct Exporter<'a> {
     /// Whether `groups[0]` is the group of the host's tags.
     has_host_group: bool,
     foreign: Vec<String>,
-    hosts: Vec<(Atom, CTyp)>,
+    hosts: Vec<(Atom, CScheme)>,
     next: Atom,
     scope: Vec<Entry>,
     /// How many schemes of `scope` each type and row variable is free in.
@@ -252,6 +252,11 @@ impl Matcher<'_> {
             }
             (CTyp::Record(p), CTyp::Record(a)) => self.row(p, a),
             (CTyp::Mu(p), CTyp::Mu(a)) | (CTyp::Grp(_, p), CTyp::Grp(_, a)) => self.typ(p, a),
+            (_, CTyp::Mu(body)) => {
+                if let Some(unrolled) = open_typ(0, actual, body) {
+                    self.typ(pattern, &unrolled);
+                }
+            }
             _ => {}
         }
     }
@@ -401,6 +406,53 @@ impl<'a> Exporter<'a> {
                 }
             },
             Ty::Foreign(name) => self.foreign_typ(name),
+        })
+    }
+
+    /// The scheme of `channel`, `bounded_channel` or `spawn`: `forall a h.` over the record of
+    /// methods that each take the handle's type `h` first (ADR 0048; `host_poly` in the
+    /// calculus, which `goat_cert` checks the host entry against).
+    fn task_scheme(&mut self, task: Builtin) -> R<CScheme> {
+        let (a, h) = (self.fresh(), self.fresh());
+        let (message, handle) = (CTyp::Var(a), CTyp::Var(h));
+        let at = self
+            .group_index(&[("Missing", &Ty::Unit), ("Found", &Ty::Unit)])
+            .ok_or(Failure::Gap(
+                "a channel without the prelude's `Lookup` group",
+            ))?;
+        let lookup = CTyp::grp(&self.gdecl(at)?, cx::spine(std::slice::from_ref(&message)));
+        let [send, receive, try_receive] =
+            ["send", "receive", "try_receive"].map(|l| self.label(l));
+        let tasks = CRow::ext(
+            receive,
+            CTyp::arrow(handle.clone(), message.clone()),
+            CRow::ext(
+                try_receive,
+                CTyp::arrow(handle.clone(), lookup),
+                CRow::Empty,
+            ),
+        );
+        let channel = |tasks| {
+            CRow::ext(
+                send,
+                CTyp::arrow(handle.clone(), CTyp::arrow(message.clone(), CTyp::Unit)),
+                tasks,
+            )
+        };
+        let body = match task {
+            Builtin::Spawn => CTyp::arrow(
+                CTyp::arrow(CTyp::Unit, message.clone()),
+                CTyp::record(tasks),
+            ),
+            Builtin::BoundedChannel => CTyp::arrow(CTyp::Int, CTyp::record(channel(tasks))),
+            _ => CTyp::arrow(CTyp::Unit, CTyp::record(channel(tasks))),
+        };
+        Ok(CScheme {
+            tq: BTreeSet::from([a, h]),
+            rq: BTreeSet::new(),
+            body,
+            sk: Vec::new(),
+            rk: Vec::new(),
         })
     }
 
@@ -620,6 +672,14 @@ impl<'a> Exporter<'a> {
 
     fn fit((e, dv, t): Out, want: Option<&CTyp>) -> Out {
         match want {
+            Some(mu @ CTyp::Mu(body)) if open_typ(0, mu, body).as_ref() == Some(&t) => (
+                Exp::Fold(bx(e)),
+                Deriv::Fold {
+                    mu_body: (**body).clone(),
+                    inner: bx(dv),
+                },
+                mu.clone(),
+            ),
             Some(w) if *w != t => (
                 e,
                 Deriv::Conv {
@@ -673,7 +733,17 @@ impl<'a> Exporter<'a> {
             return Ok(Self::fit(out, want));
         }
         let out = self.rule(d, core, want)?;
+        if self.is_task_host(core) {
+            return Ok(out);
+        }
         Ok(Self::fit(out, want))
+    }
+
+    /// Whether `core` is a use of `channel`, `bounded_channel` or `spawn`, whose instance is
+    /// chosen to fit the type its node has, and whose result is that type's unrolling: a call
+    /// folds it (`fit`).
+    fn is_task_host(&self, core: &Core) -> bool {
+        matches!(core, Core::Host(k) if !self.hosts[*k].1.tq.is_empty())
     }
 
     /// The type of `core` at its own node when it has one, else `want`.
@@ -689,15 +759,14 @@ impl<'a> Exporter<'a> {
             Core::Node(..) => self.go(d, core, want),
             Core::Var(i) => self.var_use(*i as u32, None, want),
             Core::Host(k) => {
-                let (atom, t) = self.hosts[*k].clone();
-                Ok((
-                    Exp::Fvar(atom),
-                    Deriv::Var {
-                        cs: vec![],
-                        cr: vec![],
-                    },
-                    t,
-                ))
+                let (atom, scheme) = self.hosts[*k].clone();
+                let (cs, cr) = self.instance(&scheme, &scheme.body, want);
+                let t = ap_typ(&cs, &cr, &scheme.body);
+                let deriv = Deriv::Var {
+                    cs: cs.into_iter().collect(),
+                    cr: cr.into_iter().collect(),
+                };
+                Ok((Exp::Fvar(atom), deriv, t))
             }
             Core::Num(n) => {
                 let t = want.cloned().unwrap_or(CTyp::Int);
@@ -799,7 +868,21 @@ impl<'a> Exporter<'a> {
             }
             _ => self.go(d, e, None)?,
         };
-        let CTyp::Record(row) = &et else {
+        let (ee, ed, et) = match &et {
+            CTyp::Mu(body) => {
+                let Some(unrolled) = open_typ(0, &et, body) else {
+                    return internal("a recursive type is nested too deeply");
+                };
+                let deriv = Deriv::Unfold {
+                    mu_body: (**body).clone(),
+                    inner: bx(ed),
+                };
+                (Exp::Unfold(bx(ee)), deriv, unrolled)
+            }
+            _ => (ee, ed, et),
+        };
+        let record = et.clone();
+        let CTyp::Record(row) = &record else {
             return internal("a projection of a non-record");
         };
         let Some((field, rest)) = rm(label, row) else {
@@ -1252,17 +1335,23 @@ fn run(
         saw_mu: false,
     };
     let mut host = Vec::new();
-    for (params, ret) in &reader.host_sigs {
-        let mut t = ex.boundary_typ(ret);
-        if params.is_empty() {
-            t = CTyp::arrow(CTyp::Unit, t);
-        }
-        for p in params.iter().rev() {
-            t = CTyp::arrow(ex.boundary_typ(p), t);
-        }
+    for sig in &reader.host_sigs {
+        let scheme = match sig {
+            HostSig::Foreign(params, ret) => {
+                let mut t = ex.boundary_typ(ret);
+                if params.is_empty() {
+                    t = CTyp::arrow(CTyp::Unit, t);
+                }
+                for p in params.iter().rev() {
+                    t = CTyp::arrow(ex.boundary_typ(p), t);
+                }
+                CScheme::mono(t)
+            }
+            HostSig::Task(task) => ex.task_scheme(*task)?,
+        };
         let atom = ex.fresh();
-        ex.hosts.push((atom, t.clone()));
-        host.push((atom, CScheme::mono(t)));
+        ex.hosts.push((atom, scheme.clone()));
+        host.push((atom, scheme));
     }
     let built = ex
         .typ(&typed.root_ty)

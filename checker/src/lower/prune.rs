@@ -70,15 +70,31 @@ pub fn prune_unreached_prelude(
             _ => None,
         })
         .collect();
+    let by_name: HashMap<&str, usize> = shells
+        .iter()
+        .enumerate()
+        .filter_map(|(i, shell)| match &shell.kind {
+            ExprKind::Let { name, .. } => Some((name.as_str(), i)),
+            _ => None,
+        })
+        .collect();
     let mut kept = vec![false; shells.len()];
     let mut pending = Vec::new();
     let reach = |expr: &Expr, kept: &mut Vec<bool>, pending: &mut Vec<usize>| {
         for_each_node(expr, &mut |e| {
-            if let ExprKind::Var { symbol, .. } = &e.kind
-                && let Some(&i) = index.get(symbol)
-                && !std::mem::replace(&mut kept[i], true)
-            {
-                pending.push(i);
+            let reached = match &e.kind {
+                ExprKind::Var { symbol, .. } => index.get(symbol).into_iter().copied().collect(),
+                ExprKind::Builtin(builtin) => builtin
+                    .helpers()
+                    .iter()
+                    .filter_map(|name| by_name.get(name).copied())
+                    .collect(),
+                _ => Vec::new(),
+            };
+            for i in reached {
+                if !std::mem::replace(&mut kept[i], true) {
+                    pending.push(i);
+                }
             }
         });
     };

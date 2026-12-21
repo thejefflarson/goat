@@ -208,8 +208,10 @@ impl Analysis {
                     Builtin::Describe => vec!["value".into()],
                     Builtin::WriteText => vec!["text".into()],
                     Builtin::WriteNumber | Builtin::WriteWhole => vec!["number".into()],
-                    Builtin::EndLine => Vec::new(),
+                    Builtin::EndLine | Builtin::Channel => Vec::new(),
                     Builtin::Trap => vec!["message".into()],
+                    Builtin::BoundedChannel => vec!["capacity".into()],
+                    Builtin::Spawn => vec!["task".into()],
                 }),
             });
         let rest: Vec<Binding> = prelude.chain(builtins).collect();

@@ -9,6 +9,6 @@ mod slots;
 
 pub(crate) use cert::shadow;
 pub use cert::{Failure, certify, export, shadow_counts};
-pub use read::Reader;
+pub use read::{HostSig, Reader};
 pub use sexp::{Core, GroupDecl, Meta};
 pub use slots::read_params;
