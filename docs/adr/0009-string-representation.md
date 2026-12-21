@@ -57,9 +57,11 @@ The owner approved string building on 2026-12-20, for the goat-owned editor (#26
 
 - `join_text(a, b)` returns `a`'s bytes followed by `b`'s. If either string is empty, it returns
   the other without allocating.
-- `byte_slice(s, start, count)` returns `count` bytes starting at the 1-based byte position
-  `start`, matching `byte_at`.
-  - It requires `1 ≤ start` and `start + count - 1 ≤ byte_length(s)`.
+- `byte_slice(s, start, count)` returns `count` bytes starting at byte position `start`. Positions
+  count from 0, and a negative `start` counts from the end (−1 is the last byte), as in Python. The
+  owner decided on 2026-12-20 that goat counts from 0; `byte_at`, `char_at` and `item` move to 0 in
+  the same change.
+  - It requires `count ≥ 0` and the range `start .. start + count` to lie within the string.
   - It traps outside that range, and when a cut falls inside a code point, so slicing valid UTF-8
     always gives valid UTF-8.
 

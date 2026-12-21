@@ -65,3 +65,14 @@ text.
 - A new risk is that goat's document and the widget drift apart. A property test over random
   interleavings of host changes and goat commands guards against it.
 - Revisions make the scheme single-writer, so collaborative editing would need a different design.
+
+## Amendment (2026-12-20): planning review
+
+The owner approved these refinements from the sprint panel:
+
+- The change log is compacted, not capped at 64 entries. Old changes fold into one combined
+  position mapping, so a late widget change can always be rebased and a kid's typing is never
+  dropped.
+- The host intercepts only chords goat has bound, and each `Bind` carries a `label`.
+- The completion popup uses `aria-autocomplete="list"`, `aria-controls` and
+  `aria-activedescendant` on the textarea. ARIA does not allow `role="combobox"` on a `<textarea>`.
