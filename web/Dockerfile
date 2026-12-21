@@ -18,7 +18,9 @@ RUN npm ci --ignore-scripts
 COPY web/ ./
 COPY editor/ ../editor/
 COPY --from=compiler /src/target/wasm32-unknown-unknown/release/goat_web.wasm ../target/wasm32-unknown-unknown/release/goat_web.wasm
-RUN npm run build && npm run bundle
+# The commit names the asset directory so the arm64 and amd64 images agree on it.
+ARG GOAT_BUILD_COMMIT
+RUN npm run build && GOAT_BUILD_COMMIT="$GOAT_BUILD_COMMIT" npm run bundle
 
 # Runs as the image's built-in uid 101 on 8080; nginx writes only under /tmp.
 FROM nginxinc/nginx-unprivileged:1-alpine@sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e
