@@ -314,7 +314,7 @@ fn a_target_without_tail_calls_says_why() {
     let options = EmitOptions {
         abi: Abi {
             musttail: false,
-            bounded_tails: false,
+            trampoline: false,
             ..Abi::DEFAULT
         },
         ..EmitOptions::default()
@@ -325,4 +325,44 @@ fn a_target_without_tail_calls_says_why() {
         "{error}"
     );
     assert!(emit(&program).is_ok());
+}
+
+/// A tail call that is not a loop, a million deep: through a closure that
+/// captures nothing, and through one that captures `k`.
+const BOUNCE_DEEP: &[&str] = &[
+    "bounce = program(f, n) do if n < 1 then 7 else f(n - 1) done done\n\
+     go = program(n) do bounce(program(m) do go(m) done, n) done\n\
+     r = go(1000000)\nprint(r);\nr + 0",
+    "bounce = program(f, n) do if n < 1 then 7 else f(n - 1) done done\n\
+     go = program(n, k) do bounce(program(m) do go(m, k) done, n) done\n\
+     r = go(1000000, 5)\nprint(r);\nr + 0",
+];
+
+/// The trampoline on a host that has `tailcc`, so a native run exercises what a
+/// board build emits (the board's pointers are 4 bytes, this host's are 8).
+const TRAMPOLINE: Abi = Abi {
+    musttail: false,
+    trampoline: true,
+    convention: "fastcc",
+    ..Abi::DEFAULT
+};
+
+#[test]
+fn a_tail_call_that_is_not_a_loop_runs_in_constant_stack_on_the_trampoline() {
+    need_clang!();
+    for source in BOUNCE_DEEP {
+        let checked = goat_testkit::turtle::check(source).expect("type-checks");
+        let program = goat_mir::mono_for(&checked, Profile::Embedded).expect("monomorphizes");
+        let options = EmitOptions {
+            abi: TRAMPOLINE,
+            ..EmitOptions::default()
+        };
+        let ll = emit_with_options(&program, options).expect("emits");
+        let run = Library::build(&ll)
+            .expect("clang builds it")
+            .run(NoHost)
+            .expect("it runs");
+        assert_eq!(run.printed, ["7", "7"], "{source}");
+        assert_eq!(run.result, Ok(()), "{source}");
+    }
 }
