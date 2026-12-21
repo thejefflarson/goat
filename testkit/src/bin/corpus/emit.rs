@@ -251,10 +251,8 @@ impl Canon<'_> {
 /// or `[x, y]` without declaring the tags itself.
 const LIST_PRELUDE: &str = "tag List = Empty | Link(_, List)\n";
 
-/// The line for `source`, or why it is not a program of the fragment, and
-/// how many entries the checker cut because a record would have to contain
-/// itself (`E` when it rejects the program).
-fn cycle_line(source: &str, stats: &mut Stats) -> Result<(String, String), Skip> {
+/// The line for `source`, or why it is not a program of the fragment.
+fn corpus_line(source: &str, stats: &mut Stats) -> Result<String, Skip> {
     let (lowered, prelude) = match lower_with_prelude("", source) {
         Ok(lowered) if lowered.errors.is_empty() => (lowered, ""),
         _ => (
@@ -353,15 +351,12 @@ fn cycle_line(source: &str, stats: &mut Stats) -> Result<(String, String), Skip>
         .replace('\\', "\\\\")
         .replace('\n', "\\n")
         .replace('\t', "\\t");
-    let cuts = checked
-        .as_ref()
-        .map_or("E".to_string(), |c| c.typed.cycle_cuts.to_string());
-    Ok((format!("{mode}{guard}\t{sexp}\t{verdict}\t{text}"), cuts))
+    Ok(format!("{mode}{guard}\t{sexp}\t{verdict}\t{text}"))
 }
 
 /// Writes one line per distinct program of the fragment to stdout, and counts on
 /// stderr what it wrote and what it skipped.
-pub fn write(sources: &[String], cycles: bool, maybe_calls: bool) {
+pub fn write(sources: &[String], maybe_calls: bool) {
     let mut seen = HashSet::new();
     let mut skipped: BTreeMap<Skip, usize> = BTreeMap::new();
     let mut kept = 0;
@@ -373,12 +368,12 @@ pub fn write(sources: &[String], cycles: bool, maybe_calls: bool) {
     let (mut reaching, mut kept_reaching, mut kept_rec, mut accepted_reaching) = (0, 0, 0, 0);
     for source in sources {
         let before = (stats.calls(CallClass::Maybe), stats.calls(CallClass::Rec));
-        let line = cycle_line(source, &mut stats);
+        let line = corpus_line(source, &mut stats);
         let reached = stats.calls(CallClass::Maybe) > before.0;
         let rec_only = !reached && stats.calls(CallClass::Rec) > before.1;
         reaching += usize::from(reached);
         match line {
-            Ok((line, cuts)) => {
+            Ok(line) => {
                 if seen.insert(
                     line.rsplit_once('\t')
                         .expect("a source column")
@@ -389,11 +384,7 @@ pub fn write(sources: &[String], cycles: bool, maybe_calls: bool) {
                     kept_reaching += usize::from(reached);
                     accepted_reaching += usize::from(reached && line.contains("\tOK "));
                     kept_rec += usize::from(rec_only);
-                    if cycles {
-                        println!("{cuts}\t{line}");
-                    } else {
-                        println!("{line}");
-                    }
+                    println!("{line}");
                 }
             }
             Err(skip) => *skipped.entry(skip).or_default() += 1,
