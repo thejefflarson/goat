@@ -48,3 +48,30 @@ functionality Phase 5 commits to, and what a string's bytes mean.
   not provided.
 - Because `len` counts bytes, a string with multi-byte characters has a `len`
   larger than its character count; user-facing length, if added, must say so.
+
+## Amendment (2026-12-20): string building
+
+The owner approved string building on 2026-12-20, for the goat-owned editor (#265,
+[ADR 0047](0047-goat-owns-the-editor-document.md)). It arrives as two `text` built-ins, declared in
+`prelude/prelude.goat` and listed in `goat_abi::INTRINSICS`:
+
+- `join_text(a, b)` returns `a`'s bytes followed by `b`'s. If either string is empty, it returns
+  the other without allocating.
+- `byte_slice(s, start, count)` returns `count` bytes starting at the 1-based byte position
+  `start`, matching `byte_at`.
+  - It requires `1 ≤ start` and `start + count - 1 ≤ byte_length(s)`.
+  - It traps outside that range, and when a cut falls inside a code point, so slicing valid UTF-8
+    always gives valid UTF-8.
+
+Both results are fresh heap strings with a reference count of 1, built with one allocation each.
+Their cost is linear in the output length, so appending in a loop is quadratic; appending in place
+is deferred. The grammar, the type system and the calculus are unchanged: foreign declarations are
+already covered by `T_Var` and `st_host`/`tr_host`. The proof gate is met by a worked example,
+`proofs/Examples/Strings.v`.
+
+Rejected alternatives:
+
+- `+` on strings, which changes the `Numeric` sort (ADR 0012) and confuses `"1" + 2`;
+- interpolation, which changes the grammar and needs to-text for every type;
+- a polymorphic `join` over `appendable`, which has no model in the calculus (deferred);
+- strings as lists of characters.
