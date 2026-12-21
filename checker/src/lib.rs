@@ -194,6 +194,18 @@ fn root_is_certainly_shown(root: &Expr) -> bool {
     /// function from sending the search around forever.
     const DEPTH: u32 = 8;
 
+    fn resolve<'a>(mut expr: &'a Expr, bound: &HashMap<Symbol, &'a Expr>) -> &'a Expr {
+        let mut steps = DEPTH;
+        while let ExprKind::Var { symbol, .. } = &expr.kind
+            && let Some(&value) = bound.get(symbol)
+            && let Some(left) = steps.checked_sub(1)
+        {
+            expr = value;
+            steps = left;
+        }
+        expr
+    }
+
     fn shown<'a>(expr: &'a Expr, bound: &mut HashMap<Symbol, &'a Expr>, depth: u32) -> bool {
         let Some(depth) = depth.checked_sub(1) else {
             return false;
@@ -212,27 +224,39 @@ fn root_is_certainly_shown(root: &Expr) -> bool {
                 .get(symbol)
                 .copied()
                 .is_some_and(|value| shown(value, bound, depth)),
-            ExprKind::App { callee, .. } => {
-                let mut callee = &**callee;
-                while let ExprKind::Var { symbol, .. } = &callee.kind {
-                    let Some(&value) = bound.get(symbol) else {
-                        return false;
-                    };
-                    callee = value;
+            ExprKind::App { callee, args } => {
+                let ExprKind::Func { params, body } = &resolve(callee, bound).kind else {
+                    return false;
+                };
+                for (param, arg) in params.iter().zip(args) {
+                    bound.insert(param.symbol, arg);
                 }
-                matches!(&callee.kind, ExprKind::Func { body, .. } if shown(body, bound, depth))
+                shown(body, bound, depth)
+            }
+            ExprKind::Field { record, label } => {
+                let ExprKind::Record { fields } = &resolve(record, bound).kind else {
+                    return false;
+                };
+                fields
+                    .iter()
+                    .any(|(name, value)| name == label && shown(value, bound, depth))
             }
             ExprKind::If {
                 then_branch,
                 else_branch: Some(else_branch),
                 ..
             } => shown(then_branch, bound, depth) && shown(else_branch, bound, depth),
+            ExprKind::Bin { op, lhs, rhs } => {
+                op.is_arithmetic() && (shown(lhs, bound, depth) || shown(rhs, bound, depth))
+            }
             kind => matches!(
                 kind,
                 ExprKind::Record { .. }
                     | ExprKind::Spread { .. }
+                    | ExprKind::Restrict { .. }
                     | ExprKind::Tag { .. }
                     | ExprKind::Func { .. }
+                    | ExprKind::Foreign { .. }
             ),
         }
     }
