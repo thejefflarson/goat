@@ -4,7 +4,7 @@
 //! - `goat build [--turtle|--canvas] FILE [-o OUT]`  compile to a native
 //!   executable: LLVM IR linked by clang with `libgoat_native.a`, which this
 //!   executable carries; `$GOAT_NATIVE_LIB` or a copy beside it takes
-//!   precedence. `$GOAT_CLANG` names the clang to use. The
+//!   precedence. `$GOAT_CLANG` names the clang to use; the test-only `$GOAT_CLANG_EXTRA` adds clang flags. The
 //!   executable takes `-o OUT.svg`. With `-o NAME.app` an interactive program
 //!   becomes a signed macOS app bundle (ADR 0043). An interactive program (`init`, `update`,
 //!   `draw`) opens a window on macOS, where `swiftc` (`$GOAT_SWIFTC`) builds

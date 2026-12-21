@@ -182,6 +182,7 @@ pub unsafe extern "C" fn goat_native_export(
             sdk: optional_string(sdk).map(Into::into),
             native_lib: optional_string(runtime).map(Into::into),
             target_lib: None,
+            clang_extra: Vec::new(),
         }
     };
     let (code, message) = match export_native(&source, &app, &toolchain) {

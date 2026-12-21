@@ -181,11 +181,15 @@ pub struct Toolchain {
     pub native_lib: Option<PathBuf>,
     /// The runtime built for the cross-compiled platform being targeted.
     pub target_lib: Option<PathBuf>,
+    /// Extra flags for the clang that links a run-once program. Test-only: the ThreadSanitizer
+    /// CI leg passes `-fsanitize=thread` here, beside a runtime built with the same sanitizer.
+    pub clang_extra: Vec<String>,
 }
 
 impl Toolchain {
-    /// `$GOAT_CLANG`, `$GOAT_SWIFTC`, `$SDKROOT`, `$GOAT_NATIVE_LIB` and
-    /// `$GOAT_TARGET_NATIVE_LIB`.
+    /// `$GOAT_CLANG`, `$GOAT_SWIFTC`, `$SDKROOT`, `$GOAT_NATIVE_LIB`,
+    /// `$GOAT_TARGET_NATIVE_LIB` and the test-only `$GOAT_CLANG_EXTRA`, whose
+    /// whitespace-separated words are extra clang flags.
     pub fn from_env() -> Self {
         Toolchain {
             clang: std::env::var("GOAT_CLANG").ok(),
@@ -193,6 +197,7 @@ impl Toolchain {
             sdk: std::env::var_os("SDKROOT").map(PathBuf::from),
             native_lib: std::env::var_os("GOAT_NATIVE_LIB").map(PathBuf::from),
             target_lib: std::env::var_os("GOAT_TARGET_NATIVE_LIB").map(PathBuf::from),
+            clang_extra: split_flags(&std::env::var("GOAT_CLANG_EXTRA").unwrap_or_default()),
         }
     }
 
@@ -305,6 +310,10 @@ impl Toolchain {
             ))
         }
     }
+}
+
+fn split_flags(flags: &str) -> Vec<String> {
+    flags.split_whitespace().map(str::to_string).collect()
 }
 
 fn runs(clang: &str) -> bool {
@@ -666,7 +675,9 @@ pub fn link(ll: &str, source: &str, out: &Path, toolchain: &Toolchain) -> Result
     }
     let output = toolchain
         .command(&clang)
-        .args(["-O2", "-x", "ir"])
+        .arg("-O2")
+        .args(&toolchain.clang_extra)
+        .args(["-x", "ir"])
         .arg(&ll_path)
         .args(["-x", "c"])
         .arg(&c_path)
@@ -1009,6 +1020,15 @@ mod toolchain_tests {
             std::env::var_os("SDKROOT"),
             Some(std::ffi::OsString::from("/some/sdk"))
         );
+    }
+
+    #[test]
+    fn extra_clang_flags_split_on_whitespace() {
+        assert_eq!(
+            split_flags(" -fsanitize=thread  -g\n"),
+            ["-fsanitize=thread", "-g"]
+        );
+        assert!(split_flags("").is_empty());
     }
 
     #[test]
