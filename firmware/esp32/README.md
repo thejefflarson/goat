@@ -68,6 +68,17 @@ another program in place of `examples/blink.goat`. The program's own output
 starts without `goat:`, so `qemu.sh` shows only its report lines; read the raw
 console to see it.
 
+### Atomic operations on the C3
+
+RV32IMC has no atomic instructions, so `llc` lowers an `atomicrmw`, `cmpxchg` or atomic load or
+store to an `__atomic_*_4` call. `goat_board` provides them over `critical-section` (the `native`
+feature turns on `atomic-libcalls`; the C6 has the A extension and calls none). `tests/atomics.ll`
+is IR that uses every one of them, and links without the feature only if they exist:
+
+    PROGRAM_LL=firmware/esp32/tests/atomics.ll firmware/esp32/qemu.sh --release
+
+    atomics: 3 3 2 1 0 10 7 0 1
+
 ## Why the sources are not Espressif's WAMR component
 
 The same WAMR as every other board (`wamr/vendor`, `firmware/wamr-sources.txt`,

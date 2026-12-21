@@ -10,6 +10,8 @@ extern crate std;
 
 use goat_abi::imports::{MODULE, RuntimeImport, Val};
 
+#[cfg(any(test, all(feature = "atomic-libcalls", not(target_has_atomic = "32"))))]
+mod atomics;
 #[cfg(feature = "wamr")]
 pub mod driver;
 pub mod native;
