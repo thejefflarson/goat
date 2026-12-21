@@ -15,15 +15,13 @@ import {
   keymap,
   lineNumbers,
 } from "@codemirror/view";
-import { linter, lintGutter } from "@codemirror/lint";
 import { autocompletion } from "@codemirror/autocomplete";
 import { check, createCompleter, createTokenizer, type Host, type Token } from "./compile.ts";
 import { goatCompletions } from "./completion.ts";
 import type { Formatter, TextEdit } from "./formatter.ts";
 import type { TokenSource } from "./highlighter.ts";
 import { lintDiagnostics } from "./lint.ts";
-
-const CHECK_DELAY_MS = 200;
+import { type ProblemsUi, diagnosing } from "./problems-view.ts";
 
 export function tokenDecorations(tokens: Token[]): DecorationSet {
   const builder = new RangeSetBuilder<Decoration>();
@@ -115,25 +113,24 @@ function formatting(formatter: Formatter): Extension {
   ]);
 }
 
-function liveChecking(compiler: WebAssembly.Module, host: () => Host): Extension {
-  const source = async (view: EditorView) => {
-    const text = view.state.doc.toString();
+function liveChecking(compiler: WebAssembly.Module, host: () => Host, ui?: ProblemsUi): Extension {
+  const source = async (text: string) => {
     try {
       return lintDiagnostics(await check(compiler, text, host()), text.length);
     } catch {
       return [];
     }
   };
-  return [linter(source, { delay: CHECK_DELAY_MS }), lintGutter()];
+  return diagnosing(source, ui);
 }
 
 function completing(compiler: WebAssembly.Module, host: () => Host): Extension {
   return autocompletion({ override: [goatCompletions(createCompleter(compiler, host))] });
 }
 
-function withCompiler(compiler: WebAssembly.Module, host: () => Host, tokens?: TokenSource): Extension[] {
+function withCompiler(compiler: WebAssembly.Module, host: () => Host, tokens?: TokenSource, ui?: ProblemsUi): Extension[] {
   const colors = tokens ? sourcedHighlighting(tokens) : highlighting(createTokenizer(compiler, host));
-  return [colors, liveChecking(compiler, host), completing(compiler, host)];
+  return [colors, liveChecking(compiler, host, ui), completing(compiler, host)];
 }
 
 // Colors come from the page's custom properties, so light and dark follow the
@@ -153,6 +150,9 @@ const theme = EditorView.theme({
   ".cm-cursor": { borderLeftColor: "var(--fg)" },
   ".cm-gutters": { backgroundColor: "var(--panel)", color: "var(--tok-comment, #505058)", border: "none" },
   "&.cm-focused .cm-selectionBackground, .cm-selectionBackground": { backgroundColor: "var(--selection, #c9c9ce)" },
+  ".cm-problem-error": { textDecoration: "underline wavy var(--error)", textUnderlineOffset: "3px" },
+  ".cm-problem-note": { textDecoration: "underline dotted var(--fg)", textUnderlineOffset: "3px" },
+  ".cm-gutterElement.cm-problem-line": { fontWeight: "bold", color: "var(--error)" },
   ".tok-keyword": { color: "var(--tok-keyword, #4a2fb8)" },
   ".tok-literal": { color: "var(--tok-literal, #095a80)" },
   ".tok-number": { color: "var(--tok-number, #095a80)" },
@@ -174,6 +174,8 @@ export interface GoatEditor {
 // `host` names the vocabulary the buffer is colored, checked and completed against, asked each time.
 // `tokens` replaces the built-in tokenizer as the source of the colors.
 // `formatter` answers the Format command and its shortcut, Shift-Alt-F.
+// `problems` names the page's elements for the problems list; the editor's
+// `aria-describedby` points at its bar.
 export function mountEditor(
   parent: HTMLElement,
   doc: string,
@@ -181,6 +183,7 @@ export function mountEditor(
   host: () => Host = () => "turtle",
   tokens?: TokenSource,
   formatter?: Formatter,
+  problems?: ProblemsUi,
 ): GoatEditor {
   const scheme = matchMedia("(prefers-color-scheme: dark)");
   const darkness = new Compartment();
@@ -204,9 +207,10 @@ export function mountEditor(
         spellcheck: "false",
         autocorrect: "off",
         autocapitalize: "off",
+        ...(problems?.bar.id ? { "aria-describedby": problems.bar.id } : {}),
       }),
       ...(formatter ? [formatting(formatter)] : []),
-      ...(compiler ? withCompiler(compiler, host, tokens) : []),
+      ...(compiler ? withCompiler(compiler, host, tokens, problems) : []),
     ],
   });
   scheme.addEventListener("change", () =>

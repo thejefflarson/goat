@@ -2,6 +2,8 @@
 // the editor shows text in has to be readable on every surface the text sits on.
 
 export const AA = 4.5;
+// WCAG 1.4.11: the least contrast for a graphic that carries meaning, such as an underline.
+export const NON_TEXT = 3;
 
 export type Surfaces = Record<"panel" | "selection", string>;
 

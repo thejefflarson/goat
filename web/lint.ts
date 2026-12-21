@@ -1,6 +1,6 @@
 import type { Diagnostic } from "./compile.ts";
 
-// The shape @codemirror/lint draws, which `Diagnostic` already positions.
+// A checker diagnostic fitted to the document, as the editor underlines it.
 export interface LintDiagnostic {
   from: number;
   to: number;
