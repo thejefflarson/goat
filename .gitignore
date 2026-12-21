@@ -11,3 +11,4 @@
 /verus-toolchain/
 .verus-solver-log/
 /pico-toolchain/
+__pycache__/
