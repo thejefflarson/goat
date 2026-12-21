@@ -152,6 +152,7 @@ pub(crate) type Trap = unsafe extern "C" fn(Ctx, *const u8, u64) -> !;
 /// A compiled program, loaded.
 pub struct Library {
     dylib: Dylib,
+    deterministic: bool,
 }
 
 /// A call to run under the shim's guard, and what it returned.
@@ -223,7 +224,16 @@ impl Library {
         // SAFETY: the library is the code this crate just built: it runs no
         // constructor beyond the C runtime's.
         let dylib = unsafe { Dylib::new(path) }.map_err(|e| NativeError::Load(e.to_string()))?;
-        Ok(Library { dylib })
+        Ok(Library {
+            dylib,
+            deterministic: Tasks::deterministic_requested(),
+        })
+    }
+
+    /// Runs the program's tasks one at a time in a fixed order, as `GOAT_DETERMINISTIC=1` does.
+    pub fn deterministic(mut self) -> Library {
+        self.deterministic = true;
+        self
     }
 
     /// Runs `goat_main` against `host`.
@@ -266,7 +276,11 @@ impl Library {
         // A program that spawns exports the entry a thread starts a task at.
         // SAFETY: the emitter defines `goat_task_main` as a `Thunk`.
         let thunk = unsafe { self.symbol::<Thunk>("goat_task_main") }.ok();
-        let tasks = Arc::new(Tasks::new(instance, thunk));
+        let mut tasks = Tasks::new(instance, thunk);
+        if self.deterministic {
+            tasks = tasks.deterministic();
+        }
+        let tasks = Arc::new(tasks);
         let mut adapter = Adapter::new(host, trap).with_tasks(TaskLink {
             shared: tasks.clone(),
             role: Role::Root,

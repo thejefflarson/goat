@@ -1,0 +1,39 @@
+# Creatures are actors: each one is a task that owns its own state and changes
+# it only when a message arrives on its inbox. A message can carry a reply
+# channel, and the creature answers on that. Here every creature's inbox is
+# filled before it starts, so the program prints the same lines on every host;
+# on a host with threads a creature could just as well start first and be
+# talked to later. Only the main program prints, and each channel has one
+# sender, so the order never depends on which task runs first.
+tag Message = Feed(_) | Ask(_) | Bedtime
+
+listen = program(creature, message) do
+  match message do
+    Feed(food) then Found({name: creature.name, energy: creature.energy + food})
+    Ask(reply) then
+      reply.send(creature);
+      Found(creature)
+    Bedtime then Missing
+  done
+done
+
+# Starts a creature that is fed, asked how it is, fed again, asked again, and
+# then sent to bed. Its state is what `listen` makes of each message in order.
+adopt = program(name, energy, meal) do
+  inbox = channel();
+  replies = channel();
+  inbox.send(Ask(replies));
+  inbox.send(Feed(meal));
+  inbox.send(Ask(replies));
+  inbox.send(Bedtime);
+  {job: agent(inbox, {name: name, energy: energy}, listen), replies: replies}
+done
+
+fido = adopt("Fido", 3, 4)
+tilly = adopt("Tilly", 10, 1)
+print(fido.replies.receive());
+print(fido.replies.receive());
+print(tilly.replies.receive());
+print(tilly.replies.receive());
+print(fido.job.receive());
+print(tilly.job.receive())

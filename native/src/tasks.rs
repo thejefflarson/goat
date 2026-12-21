@@ -13,6 +13,12 @@
 //! go (a message, a lock handed back, a task ending) bumps `version` and zeroes `waiting`, so a
 //! registration always means "blocked, and nothing has changed since". When the last live thread
 //! registers, no wakeup is coming and the program is stuck.
+//!
+//! The deterministic scheduler ([`Tasks::deterministic`], `GOAT_DETERMINISTIC=1`) runs one thread
+//! at a time. A baton names the thread that may run; it moves to the next live thread in spawn
+//! order (the root first) only when the holder waits, polls with `try_receive`, or ends, so a
+//! program's output and traps repeat run for run. A new task starts when the baton first reaches
+//! it, and `spawn` itself never hands the baton over.
 
 use crate::abi::{Ctx, GoatValue, Heap, Instance, VALUE_BOOL, VALUE_FOREIGN};
 use crate::adapter::Adapter;
@@ -125,7 +131,45 @@ struct Task {
     cell: usize,
 }
 
+/// Which thread may run, in the deterministic scheduler.
+struct Turns {
+    holder: Option<Role>,
+    /// The live threads in spawn order, the root first.
+    order: Vec<Role>,
+}
+
+impl Turns {
+    fn position(&self, role: Role) -> Option<usize> {
+        self.order.iter().position(|&r| r == role)
+    }
+
+    /// Hands the baton from `role` to the next live thread, wrapping round.
+    fn pass(&mut self, role: Role) {
+        if let Some(at) = self.position(role) {
+            self.holder = self.order.get((at + 1) % self.order.len()).copied();
+        }
+    }
+
+    /// `role` ends; the baton goes to the thread after it if `role` held it.
+    fn leave(&mut self, role: Role) {
+        let Some(at) = self.position(role) else {
+            return;
+        };
+        let held = self.holder == Some(role);
+        self.order.remove(at);
+        if held {
+            self.holder = if self.order.is_empty() {
+                None
+            } else {
+                Some(self.order[at % self.order.len()])
+            };
+        }
+    }
+}
+
 struct World {
+    /// The baton, when the program runs deterministically.
+    turns: Option<Turns>,
     /// The threads that can still make progress or are waiting: the root, until it ends, and
     /// every task that has started and not ended.
     live: usize,
@@ -172,6 +216,7 @@ impl Tasks {
     pub fn new(root: &Instance, thunk: Option<Thunk>) -> Tasks {
         Tasks {
             world: Mutex::new(World {
+                turns: None,
                 live: 0,
                 waiting: 0,
                 version: 0,
@@ -206,6 +251,22 @@ impl Tasks {
         self
     }
 
+    /// Runs one thread at a time, in a fixed order, so the program's output and traps repeat.
+    pub fn deterministic(self) -> Tasks {
+        self.lock().turns = Some(Turns {
+            holder: None,
+            order: Vec::new(),
+        });
+        self
+    }
+
+    /// Whether `GOAT_DETERMINISTIC` asks for the deterministic scheduler: set to anything but
+    /// empty or `0`.
+    pub fn deterministic_requested() -> bool {
+        std::env::var_os("GOAT_DETERMINISTIC")
+            .is_some_and(|value| !value.is_empty() && value != "0")
+    }
+
     pub(crate) fn echoes(&self) -> bool {
         self.echo
     }
@@ -238,13 +299,21 @@ impl Tasks {
 
     /// The root starts running.
     pub fn enter_root(&self) {
-        self.lock().live += 1;
+        let mut world = self.lock();
+        world.live += 1;
+        if let Some(turns) = &mut world.turns {
+            turns.order.push(Role::Root);
+            turns.holder = Some(Role::Root);
+        }
     }
 
     /// The root has finished: what is left is tasks, which may be waiting on each other.
     pub fn leave_root(&self) {
         let mut world = self.lock();
         world.live = world.live.saturating_sub(1);
+        if let Some(turns) = &mut world.turns {
+            turns.leave(Role::Root);
+        }
         self.changed(&mut world);
     }
 
@@ -298,6 +367,7 @@ impl Tasks {
     /// Blocks until `poll` says ready, counting the caller as waiting while it is blocked.
     fn wait_for<T>(
         &self,
+        role: Role,
         mut poll: impl FnMut(&mut World) -> Result<Poll<T>, Halt>,
     ) -> Result<T, Halt> {
         let mut world = self.lock();
@@ -316,21 +386,31 @@ impl Tasks {
                 unregister(&mut world, registered);
                 return Err(Halt::Stuck);
             }
-            match poll(&mut world)? {
-                Poll::Ready(value) => {
-                    unregister(&mut world, registered);
-                    return Ok(value);
-                }
-                Poll::Busy => {}
-                Poll::Blocked if registered == Some(world.version) => {}
-                Poll::Blocked => {
-                    world.waiting += 1;
-                    registered = Some(world.version);
-                    if world.waiting >= world.live {
-                        world.stuck = true;
-                        self.wake.notify_all();
-                        return Err(Halt::Stuck);
+            let my_turn = world
+                .turns
+                .as_ref()
+                .is_none_or(|turns| turns.holder == Some(role));
+            if my_turn {
+                match poll(&mut world)? {
+                    Poll::Ready(value) => {
+                        unregister(&mut world, registered);
+                        return Ok(value);
                     }
+                    Poll::Busy => {}
+                    Poll::Blocked if registered == Some(world.version) => {}
+                    Poll::Blocked => {
+                        world.waiting += 1;
+                        registered = Some(world.version);
+                        if world.waiting >= world.live {
+                            world.stuck = true;
+                            self.wake.notify_all();
+                            return Err(Halt::Stuck);
+                        }
+                    }
+                }
+                if let Some(turns) = &mut world.turns {
+                    turns.pass(role);
+                    self.wake.notify_all();
                 }
             }
             world = self
@@ -340,8 +420,48 @@ impl Tasks {
         }
     }
 
+    /// Waits until the baton is `role`'s, or the program is over. Without the deterministic
+    /// scheduler every thread may always run.
+    fn await_turn(&self, role: Role) -> Result<(), Halt> {
+        let mut world = self.lock();
+        loop {
+            if let Some(message) = world.stopped.clone() {
+                return Err(Halt::Stopped(message));
+            }
+            if world.stuck {
+                return Err(Halt::Stuck);
+            }
+            if world.turns.as_ref().is_none_or(|t| t.holder == Some(role)) {
+                return Ok(());
+            }
+            world = self
+                .wake
+                .wait(world)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    /// Hands the baton to the next thread and waits for it to come back: how a thread that only
+    /// polls lets the others run.
+    fn yield_turn(&self, role: Role) -> Result<(), Halt> {
+        {
+            let mut world = self.lock();
+            let Some(turns) = &mut world.turns else {
+                return Ok(());
+            };
+            turns.pass(role);
+            self.wake.notify_all();
+        }
+        self.await_turn(role)
+    }
+
     /// One `goat.<name>` foreign call.
-    pub fn call(self: &Arc<Self>, name: &[u8], args: &[GoatValue]) -> Result<GoatValue, Halt> {
+    pub fn call(
+        self: &Arc<Self>,
+        role: Role,
+        name: &[u8],
+        args: &[GoatValue],
+    ) -> Result<GoatValue, Halt> {
         let word = |i: usize| args.get(i).map_or(0, |value| value.a);
         let handle = word(0) as u32;
         let gone = || Halt::Trap("this channel or task is gone".to_string());
@@ -361,11 +481,12 @@ impl Tasks {
                 Ok(foreign(id))
             }
             b"channel-send" => self
-                .hold(handle, |c| c.limit < 0 || c.len < c.limit)
+                .hold(role, handle, |c| c.limit < 0 || c.len < c.limit)
                 .map(|()| unit),
-            b"channel-receive" => self.hold(handle, |c| c.len > 0).map(|()| unit),
-            b"channel-poll" => self
-                .wait_for(|world| {
+            b"channel-receive" => self.hold(role, handle, |c| c.len > 0).map(|()| unit),
+            b"channel-poll" => {
+                self.yield_turn(role)?;
+                self.wait_for(role, |world| {
                     let channel = world.channels.get(handle).ok_or_else(gone)?;
                     if channel.held {
                         return Ok(Poll::Busy);
@@ -373,7 +494,8 @@ impl Tasks {
                     channel.held = true;
                     Ok(Poll::Ready(channel.len > 0))
                 })
-                .map(flag),
+                .map(flag)
+            }
             b"channel-done" => {
                 let mut world = self.lock();
                 let channel = world.channels.get(handle).ok_or_else(gone)?;
@@ -400,7 +522,7 @@ impl Tasks {
                 .start(handle, word(1) as usize, word(2) as usize)
                 .map(|()| unit),
             b"task-wait" => {
-                let trapped = self.wait_for(|world| {
+                let trapped = self.wait_for(role, |world| {
                     let task = world.tasks.get(handle).ok_or_else(gone)?;
                     Ok(if task.done {
                         task.heard = true;
@@ -412,6 +534,7 @@ impl Tasks {
                 trapped.map_or(Ok(unit), |message| Err(Halt::Trap(message)))
             }
             b"task-ready" => {
+                self.yield_turn(role)?;
                 let mut world = self.lock();
                 let task = world.tasks.get(handle).ok_or_else(gone)?;
                 if task.done && task.trapped.is_some() {
@@ -447,8 +570,8 @@ impl Tasks {
     }
 
     /// Waits until channel `id` is free and `ready`, then takes its lock.
-    fn hold(&self, id: u32, ready: impl Fn(&Channel) -> bool) -> Result<(), Halt> {
-        self.wait_for(|world| {
+    fn hold(&self, role: Role, id: u32, ready: impl Fn(&Channel) -> bool) -> Result<(), Halt> {
+        self.wait_for(role, |world| {
             let channel = world
                 .channels
                 .get(id)
@@ -465,6 +588,7 @@ impl Tasks {
     }
 
     /// Starts task `id` on a thread of its own, running `job`, a closure the caller still holds.
+    /// Under the deterministic scheduler the thread waits for the baton before it runs.
     fn start(self: &Arc<Self>, id: u32, job: usize, cell: usize) -> Result<(), Halt> {
         let (job, cell) = (self.heap.address(job), self.heap.address(cell));
         let Some(thunk) = self.thunk else {
@@ -482,6 +606,9 @@ impl Tasks {
             }
             world.running += 1;
             world.live += 1;
+            if let Some(turns) = &mut world.turns {
+                turns.order.push(Role::Task(id));
+            }
             if let Some(task) = world.tasks.get(id) {
                 task.cell = cell;
             }
@@ -498,13 +625,18 @@ impl Tasks {
         if self.echo {
             adapter = adapter.echoing();
         }
-        let tasks = self.clone();
+        let (before, after) = (self.clone(), self.clone());
         let started = spawn_with(
             TASK_STACK_BYTES,
             (instance, adapter),
             thunk,
             Handoff(job as *mut u8),
-            move |finished| tasks.finish(id, finished),
+            move || {
+                if before.await_turn(Role::Task(id)).is_err() {
+                    Tasks::park_forever();
+                }
+            },
+            move |finished| after.finish(id, finished),
         );
         match started {
             Ok(thread) => {
@@ -520,6 +652,9 @@ impl Tasks {
                 let mut world = self.lock();
                 world.running -= 1;
                 world.live -= 1;
+                if let Some(turns) = &mut world.turns {
+                    turns.leave(Role::Task(id));
+                }
                 Err(Halt::Trap(format!(
                     "the computer wouldn't start a task: {error}"
                 )))
@@ -533,6 +668,9 @@ impl Tasks {
         world.running -= 1;
         world.live -= 1;
         world.threads.retain(|&(task, _)| task != id);
+        if let Some(turns) = &mut world.turns {
+            turns.leave(Role::Task(id));
+        }
         match world.tasks.get(id) {
             Some(task) if task.dropped => world.tasks.remove(id),
             Some(task) => task.done = true,
@@ -552,6 +690,9 @@ impl Tasks {
             world.running -= 1;
             world.live -= 1;
             world.threads.retain(|&(task, _)| task != id);
+            if let Some(turns) = &mut world.turns {
+                turns.leave(Role::Task(id));
+            }
             let held = world
                 .tasks
                 .get(id)
@@ -661,7 +802,7 @@ mod tests {
 
     fn call(tasks: &Arc<Tasks>, name: &str, args: &[u64]) -> Result<GoatValue, Halt> {
         let args: Vec<GoatValue> = args.iter().map(|&a| value(a)).collect();
-        tasks.call(name.as_bytes(), &args)
+        tasks.call(Role::Root, name.as_bytes(), &args)
     }
 
     fn new_channel(tasks: &Arc<Tasks>, limit: i64) -> u64 {
@@ -669,6 +810,36 @@ mod tests {
             Ok(handle) => handle.a,
             Err(_) => panic!("a channel is made"),
         }
+    }
+
+    #[test]
+    fn the_baton_goes_round_the_live_threads_in_order_and_skips_one_that_ends() {
+        let mut turns = Turns {
+            holder: Some(Role::Root),
+            order: vec![Role::Root, Role::Task(1), Role::Task(2)],
+        };
+        turns.pass(Role::Root);
+        assert_eq!(turns.holder, Some(Role::Task(1)));
+        turns.pass(Role::Task(1));
+        turns.pass(Role::Task(2));
+        assert_eq!(turns.holder, Some(Role::Root));
+        turns.pass(Role::Root);
+        turns.leave(Role::Task(1));
+        assert_eq!(turns.holder, Some(Role::Task(2)));
+        turns.leave(Role::Task(2));
+        assert_eq!(turns.holder, Some(Role::Root));
+        turns.leave(Role::Root);
+        assert_eq!(turns.holder, None);
+    }
+
+    #[test]
+    fn a_thread_that_is_not_the_holder_ending_leaves_the_baton_where_it_is() {
+        let mut turns = Turns {
+            holder: Some(Role::Root),
+            order: vec![Role::Root, Role::Task(1)],
+        };
+        turns.leave(Role::Task(1));
+        assert_eq!(turns.holder, Some(Role::Root));
     }
 
     #[test]

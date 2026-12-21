@@ -42,23 +42,26 @@ pub fn spawn<H: Host + Send + 'static>(
         (instance, adapter),
         thunk,
         closure,
+        || {},
         |finished| finished,
     )
 }
 
-/// Like [`spawn`] on a stack of `stack_bytes`, handing what the thread leaves behind to
-/// `after`, which runs on the thread itself.
+/// Like [`spawn`] on a stack of `stack_bytes`, running `before` on the new thread ahead of the
+/// program, and handing what the thread leaves behind to `after`, also on the thread.
 pub fn spawn_with<H: Host + Send + 'static, R: Send + 'static>(
     stack_bytes: usize,
     (mut instance, adapter): (Instance, Adapter<H>),
     thunk: Thunk,
     closure: Handoff,
+    before: impl FnOnce() + Send + 'static,
     after: impl FnOnce(Finished<H>) -> R + Send + 'static,
 ) -> io::Result<JoinHandle<R>> {
     std::thread::Builder::new()
         .stack_size(stack_bytes)
         .spawn(move || {
             let closure = closure;
+            before();
             // The context's address must stay put while the program runs.
             let mut adapter = Box::new(adapter);
             instance.set_stack_limit(crate::stack::limit());

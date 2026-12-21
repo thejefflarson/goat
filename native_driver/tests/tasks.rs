@@ -344,3 +344,113 @@ print(drain(400, \"\"))");
     assert_eq!(run.printed, ["a message that lives on the heap, number"]);
     assert_eq!(run.live_allocs, 0);
 }
+
+/// Like `run`, with the deterministic scheduler on.
+fn run_deterministically(source: &str) -> Run<NoHost> {
+    let host = HostInterface::new(goat::hosts::turtle::PRELUDE);
+    let library = build(Profile::Desktop, source, &host)
+        .unwrap_or_else(|e| panic!("{source}: {e}"))
+        .deterministic();
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(1 << 28)
+            .spawn_scoped(scope, || library.run(NoHost).unwrap())
+            .unwrap()
+            .join()
+            .unwrap()
+    })
+}
+
+/// Two tasks that print and then poll, so the baton passes at every poll. Their lines interleave,
+/// which free-running threads would do in any order.
+const INTERLEAVED: &str = "idle = channel();
+count = program(name, n) do
+  if n == 0 then 0 else
+    print({task: name, step: n});
+    idle.try_receive();
+    count(name, n - 1)
+  done
+done
+a = spawn(program() do count(\"a\", 3) done);
+b = spawn(program() do count(\"b\", 3) done);
+print(\"root\");
+a.receive();
+b.receive()";
+
+#[test]
+fn the_deterministic_scheduler_runs_tasks_in_spawn_order_and_hands_over_at_a_wait() {
+    need_clang!();
+    let run = run_deterministically(
+        "a = spawn(program() do print(\"task a\") done);
+b = spawn(program() do print(\"task b\") done);
+print(\"root\");
+a.receive();
+b.receive();
+print(\"root again\")",
+    );
+    assert_eq!(run.result, Ok(()));
+    assert_eq!(run.printed, ["root", "task a", "task b", "root again"]);
+    assert_eq!(run.live_allocs, 0);
+}
+
+#[test]
+fn deterministic_runs_of_a_program_with_several_printing_tasks_repeat_exactly() {
+    need_clang!();
+    let first = run_deterministically(INTERLEAVED);
+    assert_eq!(first.result, Ok(()));
+    assert_eq!(first.live_allocs, 0);
+    for _ in 0..10 {
+        let again = run_deterministically(INTERLEAVED);
+        assert_eq!(again.printed, first.printed);
+    }
+    assert_eq!(
+        first.printed,
+        [
+            "root",
+            "{step: 3, task: \"a\"}",
+            "{step: 3, task: \"b\"}",
+            "{step: 2, task: \"a\"}",
+            "{step: 2, task: \"b\"}",
+            "{step: 1, task: \"a\"}",
+            "{step: 1, task: \"b\"}",
+            "0",
+        ]
+    );
+}
+
+#[test]
+fn the_deterministic_scheduler_lets_a_polling_root_see_a_task_finish() {
+    need_clang!();
+    let run = run_deterministically(
+        "job = spawn(program() do 6 * 7 done);
+wait = program(job) do
+  match job.try_receive() do
+    Found(answer) then answer
+    Missing then wait(job)
+  done
+done
+print(wait(job))",
+    );
+    assert_eq!(run.result, Ok(()));
+    assert_eq!(run.printed, ["42"]);
+}
+
+#[test]
+fn the_deterministic_scheduler_still_finds_a_stuck_program_and_a_trap() {
+    need_clang!();
+    let run = run_deterministically(
+        "talk = channel();\nspawn(program() do talk.receive() done);\ntalk.receive()",
+    );
+    match run.result {
+        Err(stopped) => assert_eq!(stopped.message, STUCK),
+        Ok(()) => panic!("a receive nobody can answer stops the program"),
+    }
+    let run = run_deterministically(
+        "job = spawn(program() do trap(\"boom\") done);\nprint(\"before\");\njob.receive()",
+    );
+    assert_eq!(run.printed, ["before"]);
+    match run.result {
+        Err(stopped) => assert_eq!(stopped.message, "boom"),
+        Ok(()) => panic!("the task's trap is raised again in the receiver"),
+    }
+}

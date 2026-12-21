@@ -267,7 +267,7 @@ unsafe extern "C" fn foreign<H: Host>(
         let tasks = link.shared.clone();
         // SAFETY: the generated code passes a name of `name_len` bytes.
         let name = unsafe { std::slice::from_raw_parts(name, name_len as usize) };
-        match tasks.call(name, raw) {
+        match tasks.call(link.role, name, raw) {
             Ok(value) => unsafe { *result = value },
             Err(halt) => a.halt(halt),
         }
