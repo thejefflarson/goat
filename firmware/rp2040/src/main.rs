@@ -1,11 +1,15 @@
-//! Runs a compiled goat module under WAMR's fast interpreter on an Adafruit
-//! Feather RP2040. The board's gpio, timer and serial are `goat_board` natives;
+//! Runs a goat program on an Adafruit Feather RP2040: with the `wamr` feature a
+//! compiled module under WAMR's fast interpreter, with `native` the program's own
+//! machine code. The board's gpio, timer and serial are `goat_board` natives;
 //! every cycle reports the measured memory budget over USB serial.
 #![no_std]
 #![no_main]
 
 use goat_board::Board;
+#[cfg(feature = "wamr")]
 use goat_board::driver::{self, Layout};
+#[cfg(feature = "native")]
+use goat_board::native::{self, GoatHost, GoatInstance, Layout};
 use hal::clocks::init_clocks_and_plls;
 use hal::pac;
 use hal::usb::UsbBus;
@@ -21,19 +25,46 @@ use usbd_serial::{SerialPort, USB_CLASS_CDC};
 pub static BOOT2_FIRMWARE: [u8; 256] = rp2040_boot2::BOOT_LOADER_W25Q080;
 
 const XTAL_HZ: u32 = 12_000_000;
+#[cfg(feature = "wamr")]
 const POOL_BYTES: usize = 160 * 1024;
+#[cfg(feature = "wamr")]
 const OPERAND_STACK_BYTES: u32 = 4096;
+/// The 2-page RP2040 preset's heap (`EmbeddedLimits::RP2040`) and a half more,
+/// which leaves the stack the call-depth bound needs: the link asserts 32 KiB.
+#[cfg(feature = "native")]
+const HEAP_BYTES: usize = 160 * 1024;
 const STACK_PAINT: u8 = 0x5a;
 
+#[cfg(feature = "wamr")]
 static MODULE: &[u8] = include_bytes!(env!("GOAT_WASM_PATH"));
 
+#[cfg(feature = "wamr")]
 #[repr(align(8))]
 struct Pool([u8; POOL_BYTES]);
 
+#[cfg(feature = "wamr")]
 static mut POOL: Pool = Pool([0; POOL_BYTES]);
+#[cfg(feature = "wamr")]
 static mut MODULE_RAM: [u8; MODULE.len()] = [0; MODULE.len()];
+
+#[cfg(feature = "native")]
+#[repr(align(8))]
+struct Heap([u8; HEAP_BYTES]);
+
+#[cfg(feature = "native")]
+static mut HEAP: Heap = Heap([0; HEAP_BYTES]);
 static mut USB_BUS: Option<UsbBusAllocator<UsbBus>> = None;
 static mut FEATHER: Option<Feather> = None;
+
+#[cfg(feature = "native")]
+unsafe extern "C" {
+    /// The program's export, from the object `goat build` wrote.
+    fn goat_main(
+        host: *const GoatHost,
+        ctx: *mut core::ffi::c_void,
+        instance: *mut GoatInstance,
+    ) -> i32;
+}
 
 unsafe extern "C" {
     static __sheap: u8;
@@ -153,21 +184,16 @@ fn main() -> ! {
     );
     let timer = Timer::new(pac.TIMER, &mut pac.RESETS, &clocks);
 
-    // SAFETY: the only references to these statics, taken once before use.
-    let (bus, pool, module_ram) = unsafe {
+    // SAFETY: the only reference to this static, taken once before use.
+    let bus = unsafe {
         let slot = &mut *core::ptr::addr_of_mut!(USB_BUS);
-        let bus = slot.insert(UsbBusAllocator::new(UsbBus::new(
+        slot.insert(UsbBusAllocator::new(UsbBus::new(
             pac.USBCTRL_REGS,
             pac.USBCTRL_DPRAM,
             clocks.usb_clock,
             true,
             &mut pac.RESETS,
-        )));
-        (
-            bus,
-            core::slice::from_raw_parts_mut((&raw mut POOL).cast::<u8>(), POOL_BYTES),
-            core::slice::from_raw_parts_mut((&raw mut MODULE_RAM).cast::<u8>(), MODULE.len()),
-        )
+        )))
     };
     let serial = SerialPort::new(bus);
     let usb = UsbDeviceBuilder::new(bus, UsbVidPid(0x2e8a, 0x000a))
@@ -184,14 +210,31 @@ fn main() -> ! {
 
     feather.wait_for_terminal(8000);
     paint_stack();
-    driver::run(
-        feather,
-        Layout {
-            module: MODULE,
-            module_ram,
-            pool,
-            stack_peak,
-            operand_stack: OPERAND_STACK_BYTES,
-        },
-    )
+    #[cfg(feature = "wamr")]
+    {
+        // SAFETY: the only references to these statics, taken once before use.
+        let (pool, module_ram) = unsafe {
+            (
+                core::slice::from_raw_parts_mut((&raw mut POOL).cast::<u8>(), POOL_BYTES),
+                core::slice::from_raw_parts_mut((&raw mut MODULE_RAM).cast::<u8>(), MODULE.len()),
+            )
+        };
+        driver::run(
+            feather,
+            Layout {
+                module: MODULE,
+                module_ram,
+                pool,
+                stack_peak,
+                operand_stack: OPERAND_STACK_BYTES,
+            },
+        )
+    }
+    #[cfg(feature = "native")]
+    {
+        // SAFETY: as above.
+        let heap =
+            unsafe { core::slice::from_raw_parts_mut((&raw mut HEAP.0).cast::<u8>(), HEAP_BYTES) };
+        native::run(feather, Layout { heap, stack_peak }, goat_main)
+    }
 }

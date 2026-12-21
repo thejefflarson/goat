@@ -166,8 +166,7 @@ checks. Where it differs:
   it after, and traps with the stack-overflow message past
   `EmitOptions::call_depth` (default 1024), at the same call and with the same
   blamed site as the embedded wasm build. The desktop profile keeps no count.
-- **Not yet.** Method sites (`MethodKey`) and the thumbv6m trampoline still
-  fall back with a reason.
+- **Not yet.** Method sites (`MethodKey`) still fall back with a reason.
 
 ### Amendment 2026-11-22: tail calls
 
@@ -379,7 +378,7 @@ feature, which links it with `goat_board::native`: the `goat_host` table backed 
 `Board` (gpio, timer, serial) and a `goat_instance` over a static heap. The default build is
 unchanged: WAMR over the wasm module, for hot-swap development. The C3 runs under Espressif's
 QEMU (`firmware/esp32/qemu.sh --release`); the C6 builds and links but has no machine to run on.
-`--board rp2040` without `--wasm` is refused until Thumb-1 builds.
+`--board rp2040` without `--wasm` was refused until Thumb-1 built (see the 2026-12-21 amendment on the RP2040 below).
 
 What the embedded profile does in the backend, which this change reuses: `Int` is `i32` and `Float`
 is `f32` in every function, field and instance counter; the host boundary widens them to `i64` and
@@ -408,8 +407,7 @@ ADR 0048 still holds: once threads land, a native board build needs `__atomic_*`
 
 ### Amendment 2026-12-21: tail calls on 32-bit boards
 
-A target whose `Abi` has `musttail: false` and `trampoline: true` (riscv32 today, thumbv6m when
-its `Abi` is wired) gives decision 4's trampoline, so every tail call runs in constant stack, as
+A target whose `Abi` has `musttail: false` and `trampoline: true` (riscv32 and thumbv6m) gives decision 4's trampoline, so every tail call runs in constant stack, as
 it does on wasm. This lifts the interim limit the board amendment above recorded: a chain of
 tail calls is no longer bounded by the call-depth bound.
 
@@ -432,3 +430,26 @@ tail calls is no longer bounded by the call-depth bound.
 - **For anything that calls goat code.** A host entry that calls a goat function or closure
   directly, as `goat_main` does, must pass the result through the runner too. Interactive
   programs are not built for boards, so the interactive exports are unaffected.
+
+### Amendment 2026-12-21: the RP2040 builds natively
+
+`goat build --target embedded --board rp2040 FILE [-o OUT.o]` writes a Thumb-1 object (`llc
+-mtriple=thumbv6m-none-eabi -mcpu=cortex-m0plus -float-abi=soft`) that defines `goat_main`, and
+`firmware/rp2040/build.sh --release` links it with the `native` feature, as the ESP32 build does
+(`goat_rp2040_release.uf2`). The default build is unchanged: WAMR over the wasm module.
+
+- **`Abi::THUMBV6M`.** 32-bit pointers, no `tailcc` and no `musttail` (LLVM's Thumb-1 backend cannot
+  tail call), so every tail call that is not a loop uses decision 4's trampoline, exactly as on
+  riscv32. With no FPU, AAPCS passes the first four words in r0-r3 whatever their type, so the
+  budget is three integer plus one float argument; the rest go through the spill area. `fastcc`
+  is the AAPCS convention here.
+- **Atomics.** `llc` lowers each reference-count operation to an `__atomic_*_4` call, which
+  `goat_board`'s `atomic-libcalls` feature provides over `critical-section`; `__aeabi_memset` and
+  the soft-float and division helpers come from `compiler_builtins`. The firmware links exactly
+  one critical section, `rp2040-hal`'s (interrupts masked plus hardware spinlock 31, so the other
+  core is excluded too).
+- **Memory.** The heap is a 160 KiB static array (the 2-page preset and a half more); the link
+  asserts 32 KiB of stack, which covers the 256-deep call bound with room for the USB stack.
+- **Proof.** CI links the object into the firmware (a stub `goat_main`, then
+  `firmware/esp32/tests/atomics.ll`). No emulator runs it: the owner flashes the board, with the
+  checklist in `firmware/rp2040/README.md`.

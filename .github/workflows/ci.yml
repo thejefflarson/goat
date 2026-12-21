@@ -399,6 +399,25 @@ jobs:
           printf '\0asm\1\0\0\0' > "$GOAT_WASM"
           cargo build --release --locked
 
+      # The release firmware links the machine code `goat build --target embedded
+      # --board rp2040` writes. A stub that defines `goat_main` stands in for the
+      # program, then tests/atomics.ll (every atomic operation, which Thumb-1
+      # lowers to an `__atomic_*` call) must link too, over the one critical
+      # section rp2040-hal supplies.
+      - name: Link the RP2040 native (release) firmware
+        working-directory: firmware/rp2040
+        env:
+          GOAT_OBJECT: ${{ runner.temp }}/rp2040_program.o
+        run: |
+          rustup component add llvm-tools
+          llc=$(ls "$(rustc --print sysroot)"/lib/rustlib/*/bin/llc | head -1)
+          flags="-mtriple=thumbv6m-none-eabi -mcpu=cortex-m0plus -float-abi=soft"
+          printf 'define i32 @goat_main(ptr %%h, ptr %%c, ptr %%i) {\n  ret i32 0\n}\n' |
+            "$llc" $flags -filetype=obj -o "$GOAT_OBJECT"
+          cargo build --release --locked --no-default-features --features native
+          "$llc" $flags -filetype=obj -o "$GOAT_OBJECT" ../esp32/tests/atomics.ll
+          cargo build --release --locked --no-default-features --features native
+
       # The ESP32 firmware compiles WAMR with Espressif's riscv32-esp-elf
       # toolchain, which supplies the newlib it links, so the Debian riscv64
       # package above does not stand in for it.
