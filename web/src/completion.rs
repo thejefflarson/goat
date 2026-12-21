@@ -24,7 +24,10 @@ fn kind(kind: ItemKind) -> u8 {
 /// best first: `kind: u8`, then the label and the detail, each a
 /// little-endian `u32` byte length followed by UTF-8.
 pub fn complete(host: &goat::HostInterface, source: &str, cursor: usize) -> Vec<u8> {
-    let Some(found) = query::complete(host.prelude(), host.vocab(), source, cursor) else {
+    let Ok(lowered) = host.lowered() else {
+        return Vec::new();
+    };
+    let Some(found) = query::complete(host.prelude(), lowered, source, cursor) else {
         return Vec::new();
     };
     let mut out = u32::try_from(found.from)

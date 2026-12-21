@@ -1,7 +1,10 @@
 //! The interpreter, the oracle every other runtime is compared against.
 
 use goat::{Host, NoHost, Profile};
+use goat_checker::lower::PreludeLowered;
+use goat_checker::{CheckOptions, Checked, GoatError};
 use goat_mir::interp::{self, Piece, Value};
+use std::sync::LazyLock;
 
 /// The profile the differential suites run on: `GOAT_PROFILE=embedded` runs
 /// them all on the embedded profile, where the tests that pin 64-bit `Int` or
@@ -14,20 +17,22 @@ pub fn default_profile() -> Profile {
 }
 
 /// `src` checked under the turtle's prelude and vocabulary.
-pub fn check_turtle(src: &str) -> Result<goat_checker::Checked, Vec<goat_checker::GoatError>> {
+pub fn check_turtle(src: &str) -> Result<Checked, Vec<GoatError>> {
     check_with_prelude(goat::hosts::turtle::PRELUDE, src)
 }
 
-fn check_with_prelude(
-    prelude: &str,
-    src: &str,
-) -> Result<goat_checker::Checked, Vec<goat_checker::GoatError>> {
+/// The turtle's own prelude, lowered once for every program checked under it.
+static TURTLE_LOWERED: LazyLock<Result<PreludeLowered, Vec<GoatError>>> = LazyLock::new(|| {
+    goat_checker::lower_prelude(goat::hosts::turtle::PRELUDE, &goat::hosts::turtle::vocab())
+});
+
+fn check_with_prelude(prelude: &str, src: &str) -> Result<Checked, Vec<GoatError>> {
+    if prelude == goat::hosts::turtle::PRELUDE {
+        let lowered = TURTLE_LOWERED.as_ref().map_err(Clone::clone)?;
+        return goat_checker::check(src, &CheckOptions::new(lowered), &mut Default::default());
+    }
     let lowered = goat_checker::lower_prelude(prelude, &goat::hosts::turtle::vocab())?;
-    goat_checker::check(
-        src,
-        &goat_checker::CheckOptions::new(&lowered),
-        &mut Default::default(),
-    )
+    goat_checker::check(src, &CheckOptions::new(&lowered), &mut Default::default())
 }
 
 /// What the interpreter says the program prints, and its live allocations.

@@ -102,16 +102,19 @@ impl HostInterface {
     /// Check `source` under this host's prelude and vocabulary, lowering the
     /// prelude on the first call only.
     pub fn check(&self, source: &str) -> Result<Checked, Vec<GoatError>> {
-        let lowered = self
-            .lowered
-            .get_or_init(|| goat_checker::lower_prelude(&self.prelude, &self.vocab))
-            .as_ref()
-            .map_err(Clone::clone)?;
         goat_checker::check(
             source,
-            &goat_checker::CheckOptions::new(lowered),
+            &goat_checker::CheckOptions::new(self.lowered()?),
             &mut Default::default(),
         )
+    }
+
+    /// The prelude lowered against the vocabulary, on the first call only.
+    pub fn lowered(&self) -> Result<&PreludeLowered, Vec<GoatError>> {
+        self.lowered
+            .get_or_init(|| goat_checker::lower_prelude(&self.prelude, &self.vocab))
+            .as_ref()
+            .map_err(Clone::clone)
     }
 }
 
