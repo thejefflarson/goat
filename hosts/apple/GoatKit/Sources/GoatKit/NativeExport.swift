@@ -23,14 +23,6 @@ public struct NativeToolchain: Equatable, Sendable {
         else { return nil }
         return toolchain
     }
-
-    /// What `goat build` reads to find the tools.
-    func environment(runtime: URL) -> [String: String] {
-        [
-            "GOAT_CLANG": clang, "GOAT_SWIFTC": swiftc, "SDKROOT": sdk,
-            "GOAT_NATIVE_LIB": runtime.path,
-        ]
-    }
 }
 
 /// How Export App… builds the program: as machine code through the LLVM path, as
@@ -89,8 +81,8 @@ public enum NativeBuild {
         try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: staging) }
         let built = staging.appendingPathComponent(destination.lastPathComponent)
-        for (name, value) in toolchain.environment(runtime: runtime) { setenv(name, value, 1) }
-        let outcome = EngineExport.build(program: program, to: built)
+        let outcome = EngineExport.build(
+            program: program, toolchain: toolchain, runtime: runtime, to: built)
         if outcome == .built { try exportBundle(template: built, to: destination) }
         return outcome
         #else

@@ -3,7 +3,7 @@
 //! fall back to the player. Skips where there is no clang or `swiftc`.
 #![cfg(target_os = "macos")]
 
-use goat_apple::{NativeExportError, export_native};
+use goat_apple::{NativeExportError, Toolchain, export_native};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Once;
@@ -19,7 +19,7 @@ fn runs(tool: &str) -> bool {
 }
 
 /// Builds `libgoat_native.a` once and puts it beside the test executable, where
-/// `goat_cli` looks for it.
+/// `toolchain()` names it.
 fn stage_runtime() {
     static STAGED: Once = Once::new();
     STAGED.call_once(|| {
@@ -42,6 +42,20 @@ fn toolchain_present() -> bool {
     runs("clang") && runs("swiftc")
 }
 
+/// The toolchain named outright, as the sandboxed editor passes it.
+fn toolchain() -> Toolchain {
+    Toolchain {
+        clang: Some("clang".into()),
+        swiftc: Some("swiftc".into()),
+        sdk: None,
+        native_lib: Some(
+            std::env::current_exe()
+                .unwrap()
+                .with_file_name("libgoat_native.a"),
+        ),
+    }
+}
+
 fn headless(exe: &Path) -> std::process::Output {
     Command::new(exe)
         .args(["--headless", "3"])
@@ -58,7 +72,7 @@ fn an_interactive_program_exports_as_a_signed_app_that_runs() {
     stage_runtime();
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path().join("Bounce Ball.app");
-    export_native(BOUNCE, &app).unwrap_or_else(|e| panic!("{e:?}"));
+    export_native(BOUNCE, &app, &toolchain()).unwrap_or_else(|e| panic!("{e:?}"));
     let exe = app.join("Contents/MacOS/Bounce Ball");
     assert!(exe.is_file());
     let verified = Command::new("/usr/bin/codesign")
@@ -85,7 +99,7 @@ fn a_run_once_program_is_refused_for_the_player_to_take() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path().join("Spiral.app");
     assert_eq!(
-        export_native(SPIRAL, &app),
+        export_native(SPIRAL, &app, &toolchain()),
         Err(NativeExportError::NotInteractive)
     );
     assert!(!app.exists());
@@ -95,7 +109,8 @@ fn a_run_once_program_is_refused_for_the_player_to_take() {
 fn a_program_with_errors_fails_with_the_checker_message() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path().join("Broken.app");
-    let Err(NativeExportError::Failed(message)) = export_native("forward(", &app) else {
+    let Err(NativeExportError::Failed(message)) = export_native("forward(", &app, &toolchain())
+    else {
         panic!("a program that does not compile cannot export");
     };
     assert!(!message.is_empty());

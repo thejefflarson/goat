@@ -164,10 +164,11 @@ object from the app container's `Library/Caches/goat`).
 The sandbox does not get in the way: a sandboxed app may spawn the Command Line Tools directly,
 with no extra entitlement. It cannot resolve them through `xcrun` or `PATH`, so `NativeToolchain`
 names `/Library/Developer/CommandLineTools/usr/bin/{clang,swiftc}` and the SDK
-(`SDKs/MacOSX.sdk`) by full path, passed as `GOAT_CLANG`, `GOAT_SWIFTC` and `SDKROOT`. The
+(`SDKs/MacOSX.sdk`) by full path, passed to `goat_native_export` as arguments (the process environment is
+never touched). The
 runtime library `libgoat_native.a` (both Mac architectures, staged by
 `scripts/stage-engine.sh` into `Frameworks/`) sits in Goat's `Contents/Resources`
-and is passed as `GOAT_NATIVE_LIB`.
+and is passed the same way.
 
 **Player (fallback).** `GoatPlayer.app` is built beside Goat and embedded in Goat's
 `Contents/Resources`; the export copies it, writes `program.goat` to its Resources, sets

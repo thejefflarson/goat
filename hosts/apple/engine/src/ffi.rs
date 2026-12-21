@@ -131,13 +131,30 @@ pub unsafe extern "C" fn goat_engine_free(engine: *mut Engine) {
     }
 }
 
-/// Export `source` as the native app bundle at `app` (a NUL-terminated path).
+/// The string at `pointer`, or `None` when it is null.
+///
+/// # Safety
+/// `pointer` is null or a NUL-terminated string.
+#[cfg(target_os = "macos")]
+unsafe fn optional_string(pointer: *const std::ffi::c_char) -> Option<String> {
+    // SAFETY: the caller guarantees a NUL-terminated string when not null.
+    (!pointer.is_null()).then(|| {
+        unsafe { std::ffi::CStr::from_ptr(pointer) }
+            .to_string_lossy()
+            .into_owned()
+    })
+}
+
+/// Export `source` as the native app bundle at `app` (a NUL-terminated path),
+/// with the tools named by `clang`, `swiftc`, `sdk` and `runtime` (NUL-terminated
+/// paths, each null to search for a default).
 /// Returns 0 on success, 1 when the program is run-once and so has no window to
 /// put in an app, and 2 for any other failure. On a nonzero return `*error` is
 /// a NUL-terminated message the caller frees with `goat_string_free`.
 ///
 /// # Safety
-/// `source` is valid for `len` bytes, `app` is a NUL-terminated string, and
+/// `source` is valid for `len` bytes, `app`, `clang`, `swiftc`, `sdk` and
+/// `runtime` are each null or a NUL-terminated string, `app` is not null, and
 /// `error` is valid for a pointer write.
 #[cfg(target_os = "macos")]
 #[unsafe(no_mangle)]
@@ -145,13 +162,26 @@ pub unsafe extern "C" fn goat_native_export(
     source: *const u8,
     len: usize,
     app: *const std::ffi::c_char,
+    clang: *const std::ffi::c_char,
+    swiftc: *const std::ffi::c_char,
+    sdk: *const std::ffi::c_char,
+    runtime: *const std::ffi::c_char,
     error: *mut *mut std::ffi::c_char,
 ) -> i32 {
-    use crate::native_export::{NativeExportError, export_native};
+    use crate::native_export::{NativeExportError, Toolchain, export_native};
     // SAFETY: the caller guarantees the pointers.
     let (source, app) = unsafe { (text(source, len), std::ffi::CStr::from_ptr(app)) };
     let app = std::path::Path::new(&*app.to_string_lossy()).to_path_buf();
-    let (code, message) = match export_native(&source, &app) {
+    // SAFETY: the caller guarantees each pointer is null or a NUL-terminated string.
+    let toolchain = unsafe {
+        Toolchain {
+            clang: optional_string(clang),
+            swiftc: optional_string(swiftc),
+            sdk: optional_string(sdk).map(Into::into),
+            native_lib: optional_string(runtime).map(Into::into),
+        }
+    };
+    let (code, message) = match export_native(&source, &app, &toolchain) {
         Ok(()) => return 0,
         Err(NativeExportError::NotInteractive) => (1, "this program has no window".to_string()),
         Err(NativeExportError::Failed(message)) => (2, message),
