@@ -317,7 +317,7 @@ impl Checker {
                 }
                 Ok(Typ::record(row))
             },
-            (Exp::Fold(e1), Deriv::Fold { body, inner }) => {
+            (Exp::Fold(e1), Deriv::Fold { mu_body: body, inner }) => {
                 let mu = Typ::mu(body.clone());
                 ensure(
                     lct(0, &mu) && guarded(body),
@@ -334,7 +334,7 @@ impl Checker {
                 }
                 Ok(mu)
             },
-            (Exp::Unfold(e1), Deriv::Unfold { body, inner }) => {
+            (Exp::Unfold(e1), Deriv::Unfold { mu_body: body, inner }) => {
                 let mu = Typ::mu(body.clone());
                 ensure(
                     lct(0, &mu) && guarded(body),

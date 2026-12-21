@@ -87,11 +87,11 @@ pub enum Deriv {
     Restrict(Box<Deriv>),
     /// `V_Fold` and `V_Unfold`: the body of the recursive type.
     Fold {
-        body: Typ,
+        mu_body: Typ,
         inner: Box<Deriv>,
     },
     Unfold {
-        body: Typ,
+        mu_body: Typ,
         inner: Box<Deriv>,
     },
     /// `V_Con`: the group's parameters.
