@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { LintDiagnostic } from "./lint.ts";
-import { diagnosticAt, groupProblems, place, stepProblem, summary } from "./problems.ts";
+import { cleared, diagnosticAt, groupProblems, place, stepProblem, summary } from "./problems.ts";
 
 const error = (from: number, to = from + 1): LintDiagnostic => ({ from, to, severity: "error", message: `e${from}` });
 const note = (from: number, to = from + 1): LintDiagnostic => ({ from, to, severity: "info", message: `n${from}` });
@@ -59,4 +59,12 @@ test("the problem at the caret is the one whose underline holds it", () => {
   assert.equal(diagnosticAt(problems, 14)?.message, "e10");
   assert.equal(diagnosticAt(problems, 3)?.message, "n2");
   assert.equal(diagnosticAt(problems, 7), undefined);
+});
+
+test("fixing the last problem says so, and nothing else does", () => {
+  assert.equal(cleared(1, 0), "No problems now");
+  assert.equal(cleared(3, 0), "No problems now");
+  assert.equal(cleared(0, 0), null);
+  assert.equal(cleared(2, 1), null);
+  assert.equal(cleared(0, 2), null);
 });

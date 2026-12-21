@@ -5,7 +5,7 @@
 import { type Extension, RangeSet, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, EditorView, GutterMarker, ViewPlugin, type ViewUpdate, keymap, lineNumberMarkers } from "@codemirror/view";
 import type { LintDiagnostic } from "./lint.ts";
-import { type Problem, diagnosticAt, groupProblems, place, stepProblem, summary } from "./problems.ts";
+import { type Problem, cleared, diagnosticAt, groupProblems, place, stepProblem, summary } from "./problems.ts";
 
 const CHECK_DELAY_MS = 200;
 const ANNOUNCE_GAP_MS = 50;
@@ -143,7 +143,11 @@ export function diagnosing(check: (text: string) => Promise<LintDiagnostic[]>, u
       #renderProblems({ list, summary: region }: ProblemsUi) {
         renderList(this.view, list);
         const count = problemsOf(this.view).length;
-        if (count !== this.#count) region.textContent = summary(count);
+        if (count !== this.#count) {
+          region.textContent = summary(count);
+          const message = cleared(this.#count, count);
+          if (message) announce(message);
+        }
         this.#count = count;
       }
     },

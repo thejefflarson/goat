@@ -70,3 +70,9 @@ test("problems is a section with a heading, and its summary is a polite status r
   assert.match(html, /<h2 id="problems-heading">Problems<\/h2>/);
   assert.match(html, /<p id="problem-summary" role="status">/);
 });
+
+test("the announcement region sits outside the section that hides when there are no problems", () => {
+  const section = html.slice(html.indexOf('<section id="problems"'), html.indexOf("</section>", html.indexOf('<section id="problems"')));
+  assert.ok(!section.includes("problem-announce"));
+  assert.match(html, /<p id="problem-announce" class="visually-hidden" role="status">/);
+});

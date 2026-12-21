@@ -29,6 +29,12 @@ export function summary(count: number): string {
   return count === 1 ? "1 problem. F8 goes to it." : `${count} problems. F8 goes to the next one.`;
 }
 
+// What to say when the count falls to zero; the section hides then, so its own
+// summary cannot be heard.
+export function cleared(before: number, after: number): string | null {
+  return before > 0 && after === 0 ? "No problems now" : null;
+}
+
 // The diagnostic whose underline holds the caret, error or note.
 export function diagnosticAt(problems: Problem[], caret: number): LintDiagnostic | undefined {
   return problems
