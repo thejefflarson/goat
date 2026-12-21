@@ -48,10 +48,10 @@ byte_slice = foreign "text" "byte_slice" (String, Int, Int) -> String
 
 - `join_text(a, b)` returns `a`'s bytes followed by `b`'s. If either argument is empty it
   returns the other without allocating.
-- `byte_slice(s, start, count)` returns `count` bytes starting at the 0-based byte position
-  `start`, matching `byte_at`. It requires `0 ≤ start` and `start + count ≤ byte_length(s)`.
-  It traps outside that range, and it traps when a cut falls inside a code point, so slicing
-  valid UTF-8 always gives valid UTF-8.
+- `byte_slice(s, start, count)` returns `count` bytes starting at byte position `start`, counting
+  from 0; a negative `start` counts from the end (−1 is the last byte). It requires `count ≥ 0`
+  and the range to lie within the string. It traps outside that range, and when a cut falls inside
+  a code point, so slicing valid UTF-8 always gives valid UTF-8.
 - **Cost.** Both are linear in the output length. Each makes one allocation with a reference
   count of 1, borrows its arguments, and is freed on the normal drop path. Building a string by
   appending in a loop is quadratic. `docs/llm.md` documents this, and appending in place is
@@ -80,7 +80,8 @@ byte_slice = foreign "text" "byte_slice" (String, Int, Int) -> String
 - **Model:** `{rev, text, anchor, head, log, undone, redone}`.
   - Offsets are 0-based UTF-8 bytes.
   - The document is capped at 1 MiB.
-  - `log` keeps goat's last 64 changes, so the program can rebase late input onto them.
+  - `log` maps any older revision to the current one. Old changes are compacted into one combined
+    position mapping, so the log stays small and no change is ever too old to rebase.
 - **Undo** stores edit steps `{from, removed, inserted, before, after, time, group}`, not copies
   of the text.
   - Typing merges into one step while it is adjacent, in one group, and less than 1 s apart.
@@ -98,7 +99,6 @@ byte_slice = foreign "text" "byte_slice" (String, Int, Int) -> String
   offset arithmetic.
   - When goat and the user insert at the same point, goat's text goes first.
   - A change that overlaps one of goat's replacements is clamped to that replacement's end.
-  - A change older than the log is dropped, and `Doc` then overwrites the widget.
 - **Commands:**
   - Enter with auto-indent;
   - toggle comment (`Mod-/`);
@@ -108,8 +108,11 @@ byte_slice = foreign "text" "byte_slice" (String, Int, Int) -> String
   - delete a line (`Mod-Shift-k`);
   - insert a line (`Mod-Enter`);
   - select a line (`Mod-l`).
-- **Chord allowlist.** The host gives goat only Enter, or chords that include `Mod` or `Alt`. goat
-  never receives plain typing, Tab, Shift-Tab or Escape.
+- **Chord allowlist.** The host intercepts only chords in goat's latest `Bind` list, and only Enter
+  or chords that include `Mod` or `Alt`. goat never receives plain typing, Tab, Shift-Tab or
+  Escape, and an unbound `Alt` chord (é, @ on many layouts) reaches the widget untouched. Each
+  `Bind` carries a `label`, used for the shortcut list, screen-reader announcements and Apple
+  menu titles.
 
 ## Keeping the widget in step
 
