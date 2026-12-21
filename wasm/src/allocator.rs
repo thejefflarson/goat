@@ -110,7 +110,7 @@ fn head_slot(class: u32) -> Code {
 
 impl FreeList {
     /// `alloc(size: i32) -> i32`: a block with `rc = 1`, from the class's free
-    /// list when it has one and from the bump region otherwise.
+    /// list when it has one and from `refill` otherwise.
     pub fn alloc(&self) -> Function {
         use Instruction::*;
         let (size, class, block, bytes) = (0, 1, 2, 3);
