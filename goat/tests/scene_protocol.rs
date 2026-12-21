@@ -32,7 +32,12 @@ fn wires(leaves: &[Leaf]) -> Vec<String> {
 /// The scene calls the vocabularies imply, plus the
 /// frame brackets every interactive program streams inside.
 fn from_vocab() -> Table {
-    calls_of(&[turtle::vocab(), editor::vocab(), editor::theme()])
+    calls_of(&[
+        turtle::vocab(),
+        editor::vocab(),
+        editor::theme(),
+        editor::document(),
+    ])
 }
 
 fn calls_of(vocabs: &[Vocab]) -> Table {
@@ -100,8 +105,6 @@ fn the_scene_host_agrees_with_the_vocabularies() {
     assert_eq!(from_host(vocab.keys().cloned()), vocab);
 }
 
-/// The document vocabulary is not in the web golden yet: the page does not draw
-/// it until the surface is connected to the document program.
 #[test]
 fn the_scene_host_agrees_with_the_document_vocabulary() {
     let vocab = calls_of(&[editor::document()]);

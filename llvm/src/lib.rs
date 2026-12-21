@@ -109,6 +109,7 @@ pub const HOST_FUNCTIONS: &[&str] = &[
     "turtle_pen_down",
     "turtle_color",
     "foreign",
+    "refill",
 ];
 
 /// The `goat_instance` fields and their LLVM types, in order. `host` and `ctx`
@@ -116,7 +117,9 @@ pub const HOST_FUNCTIONS: &[&str] = &[
 /// site is current. `heap` and `heap_size` are the region the host gives the
 /// allocator, 8-byte aligned; `heap_top` is the bump offset into it, `allocs`
 /// counts every allocation, and `free` holds the head of each size class's free
-/// list. The host starts `heap_top`, `allocs` and `free` at zero.
+/// list. The host starts `heap_top`, `allocs` and `free` at zero. `heap_share`
+/// belongs to the host's `refill`, which takes each fresh block (see
+/// `goat.refill`); generated code never reads it.
 ///
 /// An interactive program keeps its stored closures (`update`, `draw`,
 /// `sites`) in the instance, and the frame buffer in `frame`, `frame_len` and
@@ -143,6 +146,7 @@ pub const INSTANCE_FIELDS: &[(&str, &str)] = &[
     ("frame_len", "i32"),
     ("frame_cap", "i32"),
     ("stack_limit", "ptr"),
+    ("heap_share", "ptr"),
 ];
 
 /// The index of `name` among the fields of the `goat_host` type, where

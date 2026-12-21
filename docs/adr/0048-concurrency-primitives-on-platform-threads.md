@@ -168,6 +168,18 @@ Cost: about 10 KB of flash and 8 bytes of static RAM on RV32IMC and thumbv6m, pl
 WAMR heap at init (#1323). thumbv6m also needs `WASM_UINT16_IS_ATOMIC=0`, so WAMR counts a shared
 memory's users under its lock rather than calling `__atomic_fetch_add_2`.
 
+**Amendment (2026-12-21, #1312): one `goat_instance` per thread over a shared heap (M2b).** The
+native host gives each thread its own instance (free lists, `live`, `allocs`, `stack_limit`) over one
+heap. `goat.refill` is now a call to a new `goat_host` entry, `refill(ctx, inst, bytes)`, so the
+host decides how a fresh block is carved: `goat_native` takes it under a mutex that guards the heap's
+bump pointer (held for one comparison and one store, never across a call), and the board host bumps
+the instance's own region as before. The instance gains `heap_share`, which only the host's `refill`
+reads. `HOST_VERSION` is 2 and `INSTANCE_VERSION` is 5. A block freed by another thread's instance
+joins that instance's free list, so one instance's `live` can wrap below zero; the leak check sums
+`live` across the instances (`Instance::live_across`), which is exact. `goat_native::thread::spawn`
+runs a program export that calls a closure on a new thread with a sibling instance, setting that
+thread's stack limit; `spawn` in goat still runs at the call until #1316.
+
 **Amendment (2026-12-21, #1324): board locks are critical sections, and a board's task cannot wait.**
 `os_mutex_lock` and `os_mutex_unlock` in `firmware/platform/platform.c` enter and leave a critical
 section through `goat_board`'s `lock.rs` (`critical_section::acquire` and `release`; the restore

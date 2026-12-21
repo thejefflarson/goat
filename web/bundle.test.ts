@@ -173,6 +173,12 @@ test("the default theme is served, and the page fetches it from a relative path"
   assert.equal(served, readFileSync(new URL("../editor/theme.goat", import.meta.url), "utf8"));
 });
 
+test("the document program is served, and the page fetches it from a relative path", async () => {
+  assert.ok(html.includes(`fetch("${versionDir}document.goat")`));
+  const served = await (await fetch(new URL(`${versionDir}document.goat`, page))).text();
+  assert.equal(served, readFileSync(new URL("../editor/document.goat", import.meta.url), "utf8"));
+});
+
 test("the compiler loads from the page's relative URL and compiles", async () => {
   const compiler = await loadCompiler(new URL(compilerUrl, page));
   const result = await compile(compiler, "forward(10)");

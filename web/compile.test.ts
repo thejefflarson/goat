@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { check, compile, createCompleter, createTokenizer, decodeDiagnostics } from "./compile.ts";
+import { check, compile, compileDocument, compileEditor, createCompleter, createTokenizer, decodeDiagnostics } from "./compile.ts";
 
 const compiler = await WebAssembly.compile(
   readFileSync(new URL("../target/wasm32-unknown-unknown/release/goat_web.wasm", import.meta.url)),
@@ -24,6 +24,15 @@ test("the compiler module is reusable across compiles", async () => {
   for (const source of ["forward(1)", "1 + true", "forward(2)"]) {
     assert.equal((await compile(compiler, source)).ok, !source.includes("true"));
   }
+});
+
+test("the document program compiles against the document vocabulary and no other", async () => {
+  const source = readFileSync(new URL("../editor/document.goat", import.meta.url), "utf8");
+  const result = await compileDocument(compiler, source);
+  assert.ok(result.ok);
+  assert.deepEqual([...result.module.slice(0, 4)], [0, 0x61, 0x73, 0x6d]);
+  assert.ok(!(await compileEditor(compiler, source)).ok);
+  assert.ok(!(await compileDocument(compiler, readFileSync(new URL("../editor/highlight.goat", import.meta.url), "utf8"))).ok);
 });
 
 // Where the first rendered diagnostic (`line:col: message`, then a caret line)

@@ -18,7 +18,7 @@
 //!
 //! `gw_compile`, `gw_check`, `gw_host_tags`, `gw_tokenize` and `gw_complete`
 //! take `host` first: `HOST_TURTLE`,
-//! `HOST_CANVAS`, `HOST_EDITOR` or `HOST_THEME`, the vocabulary to check
+//! `HOST_CANVAS`, `HOST_EDITOR`, `HOST_THEME` or `HOST_DOCUMENT`, the vocabulary to check
 //! against. A code outside these is a `TAG_ERR` record.
 //! - `gw_compile` takes `target` next: `TARGET_PLAIN` for a desktop module, or
 //!   `TARGET_LIVE`, which emits an interactive program as a reloadable module
@@ -64,6 +64,7 @@ pub const HOST_TURTLE: u32 = 0;
 pub const HOST_CANVAS: u32 = 1;
 pub const HOST_EDITOR: u32 = 2;
 pub const HOST_THEME: u32 = 3;
+pub const HOST_DOCUMENT: u32 = 4;
 
 pub const TARGET_PLAIN: u32 = 0;
 pub const TARGET_LIVE: u32 = 1;
@@ -157,6 +158,7 @@ fn host_kind(code: u32) -> Result<HostKind, String> {
         HOST_CANVAS => Ok(HostKind::Canvas),
         HOST_EDITOR => Ok(HostKind::Editor),
         HOST_THEME => Ok(HostKind::Theme),
+        HOST_DOCUMENT => Ok(HostKind::Document),
         _ => Err(format!("unknown host {code}")),
     }
 }
@@ -483,11 +485,13 @@ fn host_of(kind: HostKind) -> &'static Host {
     static CANVAS: OnceLock<Host> = OnceLock::new();
     static EDITOR: OnceLock<Host> = OnceLock::new();
     static THEME: OnceLock<Host> = OnceLock::new();
+    static DOCUMENT: OnceLock<Host> = OnceLock::new();
     let cell = match kind {
         HostKind::Turtle => &TURTLE,
         HostKind::Canvas => &CANVAS,
         HostKind::Editor => &EDITOR,
         HostKind::Theme => &THEME,
+        HostKind::Document => &DOCUMENT,
     };
     cell.get_or_init(|| Host::new(HostInterface::of(kind)))
 }
@@ -615,6 +619,11 @@ mod tests {
     unsafe fn compile_theme_at(ptr: *const u8, len: usize) -> *mut u8 {
         // SAFETY: forwarded from the caller's contract.
         unsafe { compile_record(HostKind::Theme, PLAIN, ptr, len) }
+    }
+
+    unsafe fn compile_document_at(ptr: *const u8, len: usize) -> *mut u8 {
+        // SAFETY: forwarded from the caller's contract.
+        unsafe { compile_record(HostKind::Document, PLAIN, ptr, len) }
     }
 
     unsafe fn check_theme_at(ptr: *const u8, len: usize) -> *mut u8 {
@@ -932,7 +941,7 @@ mod tests {
         assert_eq!(unsafe { *record }, TAG_OK);
         // SAFETY: `record` came from `compile_record` and is freed once.
         unsafe { free_record(record) };
-        assert_eq!(host_kind(4), Err("unknown host 4".to_string()));
+        assert_eq!(host_kind(5), Err("unknown host 5".to_string()));
         assert_eq!(target(2), Err("unknown target 2".to_string()));
     }
 
@@ -949,6 +958,17 @@ mod tests {
         let (tag, payload) = record_of(check_theme_at, b"1 + true");
         assert_eq!(tag, TAG_ERR);
         assert!(!diagnostics(&payload).is_empty());
+    }
+
+    #[test]
+    fn the_document_entry_takes_the_document_program_and_the_other_hosts_do_not() {
+        const DOCUMENT: &[u8] = include_bytes!("../../editor/document.goat");
+        let (tag, module) = record_of(compile_document_at, DOCUMENT);
+        assert_eq!(tag, TAG_OK);
+        assert!(module.starts_with(b"\0asm"));
+        assert_eq!(record_of(compile_editor_at, DOCUMENT).0, TAG_ERR);
+        assert_eq!(record_of(compile_document_at, HIGHLIGHTER).0, TAG_ERR);
+        assert_eq!(host_kind(HOST_DOCUMENT), Ok(HostKind::Document));
     }
 
     #[test]

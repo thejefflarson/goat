@@ -26,6 +26,7 @@
     "worker.ts",
     "input.ts",
     "highlighter.ts",
+    "document.ts",
     "formatter.ts",
     "surface.ts",
     "theme.ts",

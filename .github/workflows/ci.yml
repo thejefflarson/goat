@@ -601,6 +601,12 @@ jobs:
       - name: Test the browser runtime
         run: node --test web/*.test.ts
 
+      # The document program's round trip, on a real thread: 50 warm-up and 500 timed
+      # keystrokes into a 5 KB file and into a 1 MiB file, failing if either 95th percentile
+      # passes 16 ms (ADR 0047). A wall-clock bound belongs here, never in a cargo test.
+      - name: Gate the document round trip
+        run: node web/document.bench.ts --gate 16
+
       - name: sccache stats
         if: always()
         run: sccache --show-stats || true

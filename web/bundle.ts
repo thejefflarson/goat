@@ -7,6 +7,7 @@ const wasmSource = new URL("../target/wasm32-unknown-unknown/release/goat_web.wa
 const highlighterSource = new URL("../editor/highlight.goat", here);
 const formatterSource = new URL("../editor/format.goat", here);
 const themeSource = new URL("../editor/theme.goat", here);
+const documentSource = new URL("../editor/document.goat", here);
 
 export const BUILD_PLACEHOLDER = "__BUILD__";
 
@@ -45,6 +46,7 @@ export function assemble(
   copyFileSync(highlighterSource, `${assetDir}/highlight.goat`);
   copyFileSync(formatterSource, `${assetDir}/format.goat`);
   copyFileSync(themeSource, `${assetDir}/theme.goat`);
+  copyFileSync(documentSource, `${assetDir}/document.goat`);
   let build = "";
   if (versioned) {
     build = buildId ?? contentHash(assetDir);

@@ -55,6 +55,7 @@ host_table! {
     turtle_pen_down: fn(),
     turtle_color: fn(*const u8, u64),
     foreign: fn(*const u8, u64, *const u8, u64, *const GoatValue, u64, *mut GoatValue),
+    refill: fn(*mut GoatInstance, u64) -> *mut u8,
 }
 
 pub const VALUE_UNIT: u32 = 0;
@@ -78,7 +79,10 @@ pub struct GoatValue {
 /// The host allocates it, sets `version`, `heap` (8-byte aligned) and
 /// `heap_size`, and leaves the rest as [`GoatInstance::empty`] does. `heap_top` is the
 /// allocator's bump offset into the heap, `allocs` the count of every allocation
-/// so far, and `free` the head of each size class's free list.
+/// so far, and `free` the head of each size class's free list. `heap_share` is
+/// null while the instance carves blocks from its own region (see
+/// [`GoatInstance::bump`]); a host that gives several instances one heap points
+/// it at the state they share, which only that host's `refill` reads.
 #[repr(C)]
 pub struct GoatInstance {
     pub version: u32,
@@ -101,6 +105,7 @@ pub struct GoatInstance {
     pub frame_len: u32,
     pub frame_cap: u32,
     pub stack_limit: *const u8,
+    pub heap_share: *mut c_void,
 }
 
 /// Each field's name and offset, `version` first.
@@ -125,6 +130,7 @@ pub const INSTANCE_OFFSETS: &[(&str, usize)] = &[
     ("frame_len", offset_of!(GoatInstance, frame_len)),
     ("frame_cap", offset_of!(GoatInstance, frame_cap)),
     ("stack_limit", offset_of!(GoatInstance, stack_limit)),
+    ("heap_share", offset_of!(GoatInstance, heap_share)),
 ];
 
 impl GoatInstance {
@@ -157,6 +163,21 @@ impl GoatInstance {
             frame_len: 0,
             frame_cap: 0,
             stack_limit: core::ptr::null(),
+            heap_share: core::ptr::null_mut(),
+        }
+    }
+
+    /// A fresh block of `bytes` carved from this instance's own region, or null
+    /// when the region is full: the `refill` of a host whose instances do not
+    /// share a heap. The first 16 bytes stay unused so no block sits at offset 0.
+    pub fn bump(&mut self, bytes: u64) -> *mut u8 {
+        let at = self.heap_top.max(16);
+        match at.checked_add(bytes) {
+            Some(end) if end <= self.heap_size => {
+                self.heap_top = end;
+                self.heap.wrapping_add(at as usize)
+            }
+            _ => core::ptr::null_mut(),
         }
     }
 }

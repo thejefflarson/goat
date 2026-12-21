@@ -28,7 +28,9 @@ export type SceneCommand =
   | { kind: "text"; x: number; y: number; text: string; color: string }
   | { kind: "span"; from: number; to: number; role: string }
   | { kind: "edit"; from: number; to: number; newlines: number; indent: number }
-  | { kind: "swatch"; role: string; light: string; dark: string };
+  | { kind: "swatch"; role: string; light: string; dark: string }
+  | { kind: "doc"; rev: number; text: string; anchor: number; head: number; canUndo: boolean; canRedo: boolean }
+  | { kind: "bind"; chord: string; label: string };
 
 // A style span the editor vocabulary draws: byte offsets into the edited text
 // and a role name the goat program chose, which the page must not trust.
@@ -56,6 +58,24 @@ export interface RawSwatch {
   dark: string;
 }
 
+// The document the document program drew: its revision, its text and the selection as
+// byte offsets, and whether undo and redo have a step. The program's own words, which
+// the page must not trust.
+export interface RawDoc {
+  rev: number;
+  text: string;
+  anchor: number;
+  head: number;
+  canUndo: boolean;
+  canRedo: boolean;
+}
+
+// A chord the document program handles and the words that name it.
+export interface RawBind {
+  chord: string;
+  label: string;
+}
+
 // What a renderer implements; `sceneImports` validates and forwards to it.
 export interface Scene {
   begin(): void;
@@ -69,6 +89,8 @@ export interface Scene {
   span(from: number, to: number, role: string): void;
   edit(from: number, to: number, newlines: number, indent: number): void;
   swatch(role: string, light: string, dark: string): void;
+  doc(rev: number, text: string, anchor: number, head: number, canUndo: boolean, canRedo: boolean): void;
+  bind(chord: string, label: string): void;
   end(): void;
 }
 
@@ -87,6 +109,8 @@ export interface SceneImports {
     span(from: bigint, to: bigint, role: number): void;
     edit(from: bigint, to: bigint, newlines: bigint, indent: bigint): void;
     swatch(role: number, light: number, dark: number): void;
+    doc(rev: bigint, text: number, anchor: bigint, head: bigint, canUndo: number, canRedo: number): void;
+    bind(chord: number, label: number): void;
   };
 }
 
@@ -115,6 +139,8 @@ function sceneCalls(scene: Scene): Record<string, FrameHandler> {
     span: (a) => scene.span(a[0] as number, a[1] as number, a[2] as string),
     edit: (a) => scene.edit(a[0] as number, a[1] as number, a[2] as number, a[3] as number),
     swatch: (a) => scene.swatch(a[0] as string, a[1] as string, a[2] as string),
+    doc: (a) => scene.doc(a[0] as number, a[1] as string, a[2] as number, a[3] as number, a[4] as boolean, a[5] as boolean),
+    bind: (a) => scene.bind(a[0] as string, a[1] as string),
   };
 }
 
@@ -146,6 +172,9 @@ export function sceneImports(memory: () => WebAssembly.Memory, scene: Scene): Sc
       span: (from, to, ptr) => calls.span!([Number(from), Number(to), str(ptr)]),
       edit: (from, to, newlines, indent) => calls.edit!([Number(from), Number(to), Number(newlines), Number(indent)]),
       swatch: (role, light, dark) => calls.swatch!([str(role), str(light), str(dark)]),
+      doc: (rev, text, anchor, head, canUndo, canRedo) =>
+        calls.doc!([Number(rev), str(text), Number(anchor), Number(head), canUndo !== 0, canRedo !== 0]),
+      bind: (chord, label) => calls.bind!([str(chord), str(label)]),
     },
   };
 }
@@ -187,6 +216,12 @@ export class RecordingScene implements Scene {
   swatch(role: string, light: string, dark: string) {
     this.commands.push({ kind: "swatch", role, light, dark });
   }
+  doc(rev: number, text: string, anchor: number, head: number, canUndo: boolean, canRedo: boolean) {
+    this.commands.push({ kind: "doc", rev, text, anchor, head, canUndo, canRedo });
+  }
+  bind(chord: string, label: string) {
+    this.commands.push({ kind: "bind", chord, label });
+  }
   end() {
     this.commands.push({ kind: "end" });
   }
@@ -223,6 +258,8 @@ export class SpanScene implements Scene {
     return spans;
   }
   swatch() {}
+  doc() {}
+  bind() {}
   line() {}
   polylineBegin() {}
   vertex() {}
@@ -253,6 +290,48 @@ export class SwatchScene implements Scene {
   }
   span() {}
   edit() {}
+  doc() {}
+  bind() {}
+  line() {}
+  polylineBegin() {}
+  vertex() {}
+  polylineEnd() {}
+  circle() {}
+  rect() {}
+  text() {}
+  end() {}
+}
+
+// The document and the chords of the frame being drawn, for the document host:
+// `begin` starts a frame over. More than `MAX_BINDS` chords in one frame traps the
+// program instead of growing without bound.
+export const MAX_BINDS = 1000;
+
+export class DocScene implements Scene {
+  #doc: RawDoc | undefined;
+  #binds: RawBind[] = [];
+  begin() {
+    this.#doc = undefined;
+    this.#binds = [];
+  }
+  doc(rev: number, text: string, anchor: number, head: number, canUndo: boolean, canRedo: boolean) {
+    this.#doc = { rev, text, anchor, head, canUndo, canRedo };
+  }
+  bind(chord: string, label: string) {
+    if (this.#binds.length >= MAX_BINDS) throw new Error(`the document drew more than ${MAX_BINDS} chords`);
+    this.#binds.push({ chord, label });
+  }
+  // The frame just drawn, or undefined if it drew no document.
+  take(): { doc: RawDoc; binds: RawBind[] } | undefined {
+    const doc = this.#doc;
+    const binds = this.#binds;
+    this.#doc = undefined;
+    this.#binds = [];
+    return doc && { doc, binds };
+  }
+  span() {}
+  edit() {}
+  swatch() {}
   line() {}
   polylineBegin() {}
   vertex() {}
@@ -358,6 +437,8 @@ export class CanvasScene implements Scene {
   span() {}
   edit() {}
   swatch() {}
+  doc() {}
+  bind() {}
 
   end() {
     this.#ctx.restore();
@@ -369,7 +450,11 @@ export type HostEvent =
   | { kind: "KeyDown" | "KeyUp"; key: string }
   | { kind: "PointerMove" | "PointerDown" | "PointerUp"; x: number; y: number }
   | { kind: "Edited"; text: string; cursor: number }
-  | { kind: "HostTags"; names: string };
+  | { kind: "HostTags"; names: string }
+  | { kind: "Loaded"; text: string }
+  | { kind: "Changed"; base: number; from: number; to: number; text: string; group: string; time: number }
+  | { kind: "Selected"; base: number; anchor: number; head: number }
+  | { kind: "Pressed"; base: number; chord: string; time: number };
 
 export type EventKind = HostEvent["kind"];
 
@@ -386,6 +471,10 @@ const EVENT_NAMES: Record<EventKind, readonly [string, string]> = {
   PointerUp: ["PointerUp", "MouseRelease"],
   Edited: ["Edited", "Edited"],
   HostTags: ["HostTags", "HostTags"],
+  Loaded: ["Loaded", "Loaded"],
+  Changed: ["Changed", "Changed"],
+  Selected: ["Selected", "Selected"],
+  Pressed: ["Pressed", "Pressed"],
 };
 
 function constructorFor(exports: WebAssembly.Exports, kind: EventKind): Function | undefined {
@@ -430,6 +519,21 @@ export function constructEvent(exports: WebAssembly.Exports, event: HostEvent): 
       return make(newString(exports, event.text), BigInt(event.cursor));
     case "HostTags":
       return make(newString(exports, event.names));
+    case "Loaded":
+      return make(newString(exports, event.text));
+    case "Changed":
+      return make(
+        BigInt(event.base),
+        BigInt(event.from),
+        BigInt(event.to),
+        newString(exports, event.text),
+        newString(exports, event.group),
+        BigInt(event.time),
+      );
+    case "Selected":
+      return make(BigInt(event.base), BigInt(event.anchor), BigInt(event.head));
+    case "Pressed":
+      return make(BigInt(event.base), newString(exports, event.chord), BigInt(event.time));
     default:
       return make(event.x, event.y);
   }

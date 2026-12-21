@@ -1,7 +1,7 @@
 ; goat native backend: textual LLVM IR
 
-%goat_host = type { i32, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr }
-%goat_instance = type { i32, i32, i32, i32, i32, ptr, i64, ptr, ptr, [8 x i64], i64, i64, [55 x ptr], ptr, ptr, ptr, ptr, i32, i32, ptr }
+%goat_host = type { i32, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr }
+%goat_instance = type { i32, i32, i32, i32, i32, ptr, i64, ptr, ptr, [8 x i64], i64, i64, [55 x ptr], ptr, ptr, ptr, ptr, i32, i32, ptr, ptr }
 %goat_value = type { i32, i64, i64 }
 
 declare i32 @llvm.ctlz.i32(i32, i1)
@@ -137,13 +137,13 @@ go11:
 define i32 @goat_main(ptr %host, ptr %ctx, ptr %inst) nounwind {
 entry:
   %host_version = load i32, ptr %host
-  %host_old = icmp ult i32 %host_version, 1
+  %host_old = icmp ult i32 %host_version, 2
   br i1 %host_old, label %bad_host, label %check_instance
 bad_host:
   ret i32 1
 check_instance:
   %instance_version = load i32, ptr %inst
-  %instance_old = icmp ult i32 %instance_version, 4
+  %instance_old = icmp ult i32 %instance_version, 5
   br i1 %instance_old, label %bad_instance, label %run
 bad_instance:
   ret i32 2
@@ -280,16 +280,16 @@ ready:
 define internal ptr @goat.refill(ptr %inst, i32 %class) nounwind {
 entry:
   %block_bytes = call i32 @goat.class_bytes(i32 %class)
-  %top.at = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 10
-  %top0 = load i64, ptr %top.at
-  %fresh = icmp ult i64 %top0, 16
-  %top = select i1 %fresh, i64 16, i64 %top0
   %span = zext i32 %block_bytes to i64
-  %end = add i64 %top, %span
-  %limit.at = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 6
-  %limit = load i64, ptr %limit.at
-  %past = icmp ugt i64 %end, %limit
-  br i1 %past, label %full, label %take
+  %host.at = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 7
+  %host = load ptr, ptr %host.at
+  %ctx.at = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 8
+  %ctx = load ptr, ptr %ctx.at
+  %refill.at = getelementptr inbounds %goat_host, ptr %host, i32 0, i32 21
+  %refill = load ptr, ptr %refill.at
+  %block = call ptr %refill(ptr %ctx, ptr %inst, i64 %span) nounwind
+  %none = icmp eq ptr %block, null
+  br i1 %none, label %full, label %take
 full:
   %host.over.at = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 7
   %host.over = load ptr, ptr %host.over.at
@@ -300,10 +300,6 @@ full:
   call void %trap.over(ptr %ctx.over, ptr @goat.text.3, i64 29) noreturn nounwind
   unreachable
 take:
-  store i64 %end, ptr %top.at
-  %heap.at = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 5
-  %heap = load ptr, ptr %heap.at
-  %block = getelementptr inbounds i8, ptr %heap, i64 %top
   ret ptr %block
 }
 

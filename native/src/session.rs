@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 
 /// Stack for the worker: address space, not memory, so a deep recursion reaches
 /// goat's stack-overflow trap instead of a guard page.
-const STACK_BYTES: usize = 256 << 20;
+pub(crate) const STACK_BYTES: usize = 256 << 20;
 
 /// The gap between frame events, about sixty a second.
 const TICK: Duration = Duration::from_millis(16);
