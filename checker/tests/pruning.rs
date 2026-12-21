@@ -193,8 +193,10 @@ fn a_program_whose_shape_shows_its_root_is_checked_once() {
         assert!(kept_print(&checked), "{source}");
         turtle::unify_work_of(&stats)
     };
-    // Each reads as a record, variant or function before inference. `id` hides
-    // the shape, so that program is checked once without `print` and again with it.
+    // Each reads as a record, variant or function before inference, looking
+    // through names, calls, field access, rest patterns and arithmetic. Calling a
+    // call's result hides the shape, so that program is checked once without
+    // `print` and again with it.
     let once = [
         "{a: 1}",
         "tag Box = Wrap(_)\nWrap(1)",
@@ -202,8 +204,14 @@ fn a_program_whose_shape_shows_its_root_is_checked_once() {
         "r = {a: 1}\nr",
         "make = program(n) do {a: n} done\nmake(1)",
         "if true then {a: 1} else {a: 2} done",
+        "id = program(x) do x done\nid({a: 1})",
+        "r = {a: {b: 1}}\nr.a",
+        "f = program(p) do\n  {a, ...r} = p\n  r\ndone\nf({a: 1, b: 2})",
+        "{x: 1, y: 2} + {x: 3, y: 4}",
+        "f = foreign \"m\" \"f\" (Int) -> Int\nf",
     ];
-    let twice = work("id = program(x) do x done\nid({a: 1})");
+    let twice =
+        work("f = program(r) do\n  g = program(x) do {...r, id: x} done\n  g\ndone\nf({k: 1})(1)");
     if cfg!(debug_assertions) {
         for source in once {
             let one = work(source);
