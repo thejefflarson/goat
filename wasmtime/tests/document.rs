@@ -22,9 +22,26 @@ fn interface() -> HostInterface {
 }
 
 fn document() -> Interactive<SceneHost> {
+    program(DOCUMENT)
+}
+
+/// The same program with its log never pruned and never folded: the log a
+/// change at any base can be rebased over without losing anything.
+fn unbounded() -> Interactive<SceneHost> {
+    let source = DOCUMENT
+        .replace("prune = true", "prune = false")
+        .replace("log_limit = 4096", "log_limit = 1000000000");
+    assert_ne!(
+        source, DOCUMENT,
+        "the knobs are where the test expects them"
+    );
+    program(&source)
+}
+
+fn program(source: &str) -> Interactive<SceneHost> {
     let interface = interface();
     let wasm = goat::compile(
-        DOCUMENT,
+        source,
         goat::Target::Wasm(goat::Profile::Desktop),
         &interface,
     )
@@ -32,7 +49,7 @@ fn document() -> Interactive<SceneHost> {
     .unwrap_or_else(|errors| {
         let rendered: Vec<_> = errors
             .iter()
-            .map(|e| e.render(DOCUMENT, interface.prelude()))
+            .map(|e| e.render(source, interface.prelude()))
             .collect();
         panic!("the document does not compile:\n{}", rendered.join("\n"));
     });
@@ -260,13 +277,13 @@ fn the_document_stops_at_one_mebibyte() {
 fn an_old_base_still_rebases_after_the_log_has_folded() {
     let (mut editor, old) = with("");
     let mut doc = old.clone();
-    for n in 0..200 {
+    for n in 0..5000 {
         doc = send(&mut editor, &loaded(&format!("text {n}")));
     }
-    assert_eq!(doc.text, "text 199");
+    assert_eq!(doc.text, "text 4999");
     let doc = send(&mut editor, &changed(old.rev, 0, 0, "kid"));
     assert_eq!(
-        doc.text, "text 199kid",
+        doc.text, "text 4999kid",
         "the change lands, after what goat loaded"
     );
 }
@@ -432,6 +449,7 @@ struct Widget {
     outbox: VecDeque<(usize, Doc)>,
     composing: Option<Composition>,
     rewrites: usize,
+    divergence: Option<String>,
 }
 
 struct Composition {
@@ -549,9 +567,20 @@ struct Outcome {
     failure: Option<String>,
 }
 
-fn process(editor: &mut Interactive<SceneHost>, widget: &mut Widget, steps: &mut Vec<Step>) {
+fn process(
+    editor: &mut Interactive<SceneHost>,
+    reference: &mut Interactive<SceneHost>,
+    widget: &mut Widget,
+    steps: &mut Vec<Step>,
+) {
     if let Some((id, event)) = widget.inbox.pop_front() {
         let doc = send(editor, &event);
+        let expected = send(reference, &event);
+        if doc != expected && widget.divergence.is_none() {
+            widget.divergence = Some(format!(
+                "after event {id} the Doc is {doc:?} but the unbounded log gives {expected:?}"
+            ));
+        }
         widget.outbox.push_back((id, doc));
         steps.push(Step::Process { event: id });
     }
@@ -564,12 +593,29 @@ fn deliver(widget: &mut Widget, steps: &mut Vec<Step>) {
     }
 }
 
-/// One random session. `loads` lets the host replace the document under the
-/// widget's in-flight edits, which goat then has to rebase around.
-fn run_case(editor: &mut Interactive<SceneHost>, seed: u64, loads: bool) -> Outcome {
+/// What a session may do. `loads` lets the host replace the document under
+/// the widget's in-flight edits, which goat then has to rebase around. `long`
+/// runs hundreds of events and rarely applies a Doc, so changes keep arriving
+/// at bases that are hundreds of entries old.
+#[derive(Clone, Copy)]
+struct Mode {
+    loads: bool,
+    long: bool,
+}
+
+/// One random session, checked against the same events sent to `reference`,
+/// whose log is never pruned or folded.
+fn run_case(
+    editor: &mut Interactive<SceneHost>,
+    reference: &mut Interactive<SceneHost>,
+    seed: u64,
+    mode: Mode,
+) -> Outcome {
+    let Mode { loads, long } = mode;
     let mut bytes = Gen::from_seed(seed);
     let initial = bytes.text(6);
     let start = send(editor, &loaded(&initial));
+    send(reference, &loaded(&initial));
     let mut widget = Widget {
         text: initial.clone(),
         selection: (0, 0),
@@ -579,11 +625,31 @@ fn run_case(editor: &mut Interactive<SceneHost>, seed: u64, loads: bool) -> Outc
         outbox: VecDeque::new(),
         composing: None,
         rewrites: 0,
+        divergence: None,
     };
     let mut steps = Vec::new();
-    let length = 8 + bytes.below(40);
+    let length = if long {
+        220 + bytes.below(60)
+    } else {
+        8 + bytes.below(40)
+    };
     for _ in 0..length {
-        match bytes.below(if loads { 14 } else { 12 }) {
+        let choice = bytes.below(if loads { 14 } else { 12 });
+        let choice = if long {
+            // Mostly typing and processing; a Doc is rarely applied.
+            match bytes.below(24) {
+                0..=8 => 0,
+                9 => 4,
+                10 => 5,
+                11..=17 => 6,
+                18 if loads => 12,
+                19 => 9,
+                _ => 0,
+            }
+        } else {
+            choice
+        };
+        match choice {
             0..=3 if widget.composing.is_none() => {
                 let (from, to) = range(&mut bytes, &widget.text);
                 let text = bytes.text(3);
@@ -610,7 +676,7 @@ fn run_case(editor: &mut Interactive<SceneHost>, seed: u64, loads: bool) -> Outc
                     widget.compose(&mut bytes, &mut steps);
                 }
             }
-            6..=8 => process(editor, &mut widget, &mut steps),
+            6..=8 => process(editor, reference, &mut widget, &mut steps),
             9..=11 => deliver(&mut widget, &mut steps),
             12 | 13 => {
                 let text = bytes.text(6);
@@ -624,13 +690,16 @@ fn run_case(editor: &mut Interactive<SceneHost>, seed: u64, loads: bool) -> Outc
     }
     widget.commit(&mut steps);
     while !widget.inbox.is_empty() {
-        process(editor, &mut widget, &mut steps);
+        process(editor, reference, &mut widget, &mut steps);
     }
     while !widget.outbox.is_empty() {
         deliver(&mut widget, &mut steps);
     }
 
-    let failure = quiescent_failure(&widget, editor, loads);
+    let failure = widget
+        .divergence
+        .clone()
+        .or_else(|| quiescent_failure(&widget, editor, loads));
     Outcome {
         steps,
         initial,
@@ -672,11 +741,13 @@ fn quiescent_failure(
     None
 }
 
-fn write_trace(seed: u64, loads: bool, outcome: &Outcome) -> String {
+fn write_trace(seed: u64, mode: Mode, outcome: &Outcome) -> String {
     let path = format!("{}/document-trace-{seed}.json", env!("CARGO_TARGET_TMPDIR"));
     let steps: Vec<String> = outcome.steps.iter().map(Step::json).collect();
     let json = format!(
-        r#"{{"seed":{seed},"loads":{loads},"initial":{},"failure":{},"steps":[{}]}}"#,
+        r#"{{"seed":{seed},"loads":{},"long":{},"initial":{},"failure":{},"steps":[{}]}}"#,
+        mode.loads,
+        mode.long,
         json_text(&outcome.initial),
         json_text(outcome.failure.as_deref().unwrap_or("")),
         steps.join(",")
@@ -685,21 +756,28 @@ fn write_trace(seed: u64, loads: bool, outcome: &Outcome) -> String {
     path
 }
 
-fn converges(loads: bool) {
+fn converges(mode: Mode, cases: u64, batch: u64) {
     let seeds: Vec<u64> = match std::env::var("DOCUMENT_SEED") {
         Ok(seed) => vec![seed.parse().expect("DOCUMENT_SEED is a number")],
-        Err(_) => (0..CASES).collect(),
+        Err(_) => (0..cases).collect(),
     };
     let started = Instant::now();
     let mut editor = document();
+    let mut reference = unbounded();
     for &seed in &seeds {
-        let outcome = run_case(&mut editor, seed, loads);
+        // The reference keeps every entry, so both start over now and then.
+        if seed % batch == 0 && seed != 0 {
+            editor = document();
+            reference = unbounded();
+        }
+        let outcome = run_case(&mut editor, &mut reference, seed, mode);
         if let Some(failure) = &outcome.failure {
-            let path = write_trace(seed, loads, &outcome);
+            let path = write_trace(seed, mode, &outcome);
             panic!(
-                "seed {seed} (loads: {loads}) did not converge: {failure}\n\
+                "seed {seed} (loads: {}, long: {}) did not converge: {failure}\n\
                  replay: DOCUMENT_SEED={seed} cargo nextest run -p goat_wasmtime --test document\n\
-                 trace: {path}"
+                 trace: {path}",
+                mode.loads, mode.long
             );
         }
     }
@@ -714,10 +792,48 @@ fn converges(loads: bool) {
 
 #[test]
 fn the_widget_equals_the_doc_once_nothing_is_in_flight() {
-    converges(false);
+    converges(
+        Mode {
+            loads: false,
+            long: false,
+        },
+        CASES,
+        100,
+    );
 }
 
 #[test]
 fn the_widget_equals_the_doc_when_the_document_is_also_reloaded_under_it() {
-    converges(true);
+    converges(
+        Mode {
+            loads: true,
+            long: false,
+        },
+        CASES,
+        100,
+    );
+}
+
+#[test]
+fn hundreds_of_entries_at_old_bases_rebase_as_an_unbounded_log_would() {
+    converges(
+        Mode {
+            loads: true,
+            long: true,
+        },
+        60,
+        6,
+    );
+}
+
+#[test]
+fn hundreds_of_widget_edits_at_one_old_base_rebase_as_an_unbounded_log_would() {
+    converges(
+        Mode {
+            loads: false,
+            long: true,
+        },
+        60,
+        6,
+    );
 }

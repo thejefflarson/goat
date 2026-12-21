@@ -136,10 +136,10 @@ let go: ({stop: Bool, …}) -> a
 type Number
 
 == editor/document.goat
-error user:8463..8469 Other: unknown tag `Loaded`
-error user:8499..8506 Other: unknown tag `Changed`
-error user:8537..8545 Other: unknown tag `Selected`
-error user:8634..8637 Other: unknown name `Doc`
+error user:9239..9245 Other: unknown tag `Loaded`
+error user:9275..9282 Other: unknown tag `Changed`
+error user:9313..9321 Other: unknown tag `Selected`
+error user:9410..9413 Other: unknown name `Doc`
 
 == editor/format.goat
 error user:9115..9119 Other: unknown name `Edit`

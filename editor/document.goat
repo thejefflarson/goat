@@ -9,16 +9,27 @@
 # differs from the widget's at that `base`, and moves the change across the
 # difference. Where goat and the widget insert at the same point, goat's text
 # goes first. A change that lands inside text goat replaced moves to the end of
-# that text. The log is bounded: past `log_limit` entries the two oldest merge
-# into one entry that covers both, so any older `base` still rebases, with
-# less precision, and no change is dropped.
+# that text.
+#
+# The log keeps only what a later change can still ask for, exactly:
+#
+# - The host's `base` never goes back, so an entry at or below the latest
+#   `base` is dropped.
+# - Entries that are all the widget's own change nothing in how the texts
+#   differ, so a log with no goat entry is empty.
+#
+# `log_limit` is a memory backstop and the one lossy step: past it the two
+# oldest entries merge into one that covers both, so a `base` older than that
+# rebases with less precision and no change is dropped. `prune` turns the exact
+# drops off, which a test uses to get the unbounded log to compare against.
 #
 # A "span" below says how goat's text differs from the widget's: the `cut`
 # bytes at `at` in the widget's text are `put` bytes in goat's. Spans are in
 # order of `at` and do not overlap.
 
 cap = 1048576
-log_limit = 64
+log_limit = 4096
+prune = true
 
 smaller = program(a, b) do if a < b then a else b done done
 
@@ -204,19 +215,30 @@ compact = program(log) do
   done
 done
 
+has_goat = program(log) do count(log, program(e) do e.goat done) > 0 done
+
+# The model once no entry at or below `base` can be asked for again.
+trimmed = program(model, base) do
+  if prune then {
+    ...model,
+    log: keep(model.log, program(e) do e.rev > base done)
+  } else model done
+done
+
 push = program(model, entry, text, anchor, head) do
-  log = Link(entry, model.log)
+  longer = Link(entry, model.log)
+  bounded = if length(longer) > log_limit then compact(longer) else longer done
   {
     rev: entry.rev,
     text: text,
     anchor: anchor,
     head: head,
-    log: if model.logged >= log_limit then compact(log) else log done,
-    logged: if model.logged >= log_limit then model.logged else model.logged + 1 done
+    log: if prune and not has_goat(bounded) then [] else bounded done
   }
 done
 
-changed = program(model, e) do
+changed = program(held, e) do
+  model = trimmed(held, e.base)
   spans = replay(since(model.log, e.base, []), [])
   text = model.text
   size = byte_length(text)
@@ -238,7 +260,8 @@ changed = program(model, e) do
   done
 done
 
-selected = program(model, s) do
+selected = program(held, s) do
+  model = trimmed(held, s.base)
   spans = replay(since(model.log, s.base, []), [])
   text = model.text
   size = byte_length(text)
@@ -260,7 +283,7 @@ loaded = program(model, l) do
   done
 done
 
-init = {rev: 0, text: "", anchor: 0, head: 0, log: [], logged: 0}
+init = {rev: 0, text: "", anchor: 0, head: 0, log: []}
 
 update = program(model, event) do
   match event do
