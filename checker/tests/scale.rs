@@ -3,22 +3,23 @@
 //!
 //! Growth is measured in unifier work (top-level unifications plus the record pairs they
 //! unified), which does not depend on machine load; wall-clock ratios failed under parallel
-//! tests. Two shapes do their work outside what the unifier counts (generalizing against the
-//! environment index, and failing on depth), so they get a coarse wall-clock ceiling instead.
+//! tests. Two shapes do their work outside those counts (generalizing against the environment
+//! index, and failing on depth), so they assert a budget of unifier steps instead
+//! ([`goat_unify::stats::Stats::steps`], which counts index lookups too).
 
-use goat_testkit::turtle::unify_work;
-use std::time::{Duration, Instant};
+use goat_testkit::turtle::{PRELUDE, check_with_stats, unify_work_of};
+use goat_unify::stats::Stats;
 
 const SMALL: usize = 2_000;
 const LARGE: usize = 8_000;
 
-/// A coarse ceiling for the shapes the work count cannot see, a few hundred times what the
-/// slowest takes unloaded.
-const CEILING: Duration = Duration::from_secs(5);
+/// Unifier steps one binding may cost the two shapes the work count cannot see. Linear runs
+/// take one to two; a pass over the environment per binding takes thousands.
+const STEPS_PER_BINDING: u64 = 4;
 
 struct Run {
     work: u64,
-    time: Duration,
+    steps: u64,
     result: Result<(), usize>,
 }
 
@@ -27,11 +28,15 @@ fn run(source: String) -> Run {
     std::thread::Builder::new()
         .stack_size(256 << 20)
         .spawn(move || {
-            let start = Instant::now();
-            let (checked, work) = unify_work(goat_testkit::turtle::PRELUDE, &source);
-            let time = start.elapsed();
+            let mut stats = Stats::classing_calls();
+            let checked = check_with_stats(PRELUDE, &source, &mut stats);
+            let (work, steps) = (unify_work_of(&stats), stats.steps());
             let result = checked.map(|_| ()).map_err(|errors| errors.len());
-            Run { work, time, result }
+            Run {
+                work,
+                steps,
+                result,
+            }
         })
         .unwrap()
         .join()
@@ -52,6 +57,18 @@ fn assert_work_grows_linearly(small: &Run, large: &Run) {
             "{} unifications for the small run, {} for the large",
             small.work,
             large.work
+        );
+    }
+}
+
+fn assert_steps_within_budget(run: &Run, bindings: usize) {
+    if cfg!(debug_assertions) {
+        assert!(run.steps > 0, "the unifier counted no steps");
+        let budget = STEPS_PER_BINDING * bindings as u64;
+        assert!(
+            run.steps <= budget,
+            "{} unifier steps for {bindings} bindings, more than the budget of {budget}",
+            run.steps
         );
     }
 }
@@ -124,7 +141,7 @@ fn nested_bindings(count: usize) -> String {
 fn bindings_that_keep_failing_scale_linearly() {
     let run = run(nested_bindings(SMALL));
     assert!(matches!(run.result, Err(n) if n > 0));
-    assert!(run.time < CEILING, "{SMALL} bindings took {:?}", run.time);
+    assert_steps_within_budget(&run, SMALL);
 }
 
 #[test]
@@ -213,7 +230,7 @@ fn many_bindings_that_share_one_variable_scale_linearly() {
     let bindings = repeated(LARGE, |i| format!("  a{i} = {{v: x}}"));
     let run = run(format!("f = fn(x) do\n{bindings}\n  x\ndone\nf(1)"));
     assert_eq!(run.result, Ok(()));
-    assert!(run.time < CEILING, "{LARGE} bindings took {:?}", run.time);
+    assert_steps_within_budget(&run, LARGE);
 }
 
 /// Each function spreads onto its parameter, so each `let` that generalizes frees a held

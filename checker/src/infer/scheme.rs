@@ -21,16 +21,18 @@ use std::collections::{BTreeSet, HashMap};
 
 /// The environment as the index sees it: a symbol counts for a variable when it is bound and
 /// does not quantify the variable itself.
-pub(super) struct Environment<'a>(&'a HashMap<Symbol, Scheme>);
+pub(super) struct Environment<'a>(&'a HashMap<Symbol, Scheme>, &'a Stats);
 
 impl Env for Environment<'_> {
     fn counts_exec(&self, symbol: u32, var: u32) -> bool {
+        self.1.step();
         self.0.get(&symbol).is_some_and(|s| !s.vars.contains(&var))
     }
 }
 
 impl Schemes for Environment<'_> {
     fn ty_of(&self, symbol: u32) -> Option<&Ty> {
+        self.1.step();
         self.0.get(&symbol).map(|scheme| &scheme.ty)
     }
 
@@ -231,7 +233,7 @@ impl Scope {
     /// variable of its own, mentions `var`. Exact after [`Self::sync`].
     pub(super) fn mentions(&self, u: &Unifier, var: TypeVar) -> bool {
         self.tracker
-            .mentioned(&u.store, &Environment(&self.env), var)
+            .mentioned(&u.store, &Environment(&self.env, &u.stats), var)
     }
 
     /// Bring the index up to date: read again the symbols that became open and those mentioning
@@ -240,9 +242,11 @@ impl Scope {
     /// Panics on a type bound more than a million levels deep, or on a presence variable bound
     /// to anything but a presence, as resolving did.
     pub(super) fn sync(&mut self, u: &mut Unifier) {
-        let done = self
-            .tracker
-            .sync(&mut u.store, &Environment(&self.env), &RESOLVE_DEPTHS);
+        let done = self.tracker.sync(
+            &mut u.store,
+            &Environment(&self.env, &u.stats),
+            &RESOLVE_DEPTHS,
+        );
         assert!(
             done,
             "a type is bound more than a million levels deep, or a presence is not a presence"
