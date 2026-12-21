@@ -109,7 +109,7 @@ private struct DocumentEditor: View {
                         Button("Done", action: close)
                     }
                 }
-                .onChange(of: model.text) { text in
+                .onChange(of: model.text) { _, text in
                     document.text = text
                     document.updateChangeCount(.done)
                 }

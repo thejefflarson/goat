@@ -19,6 +19,11 @@ hosts/apple/
     FrameSlot.swift        the latest picture, handed from the engine's thread to the canvas view
     CanvasHostView.swift   NSView / UIView that draws the frames and forwards keys and pointer
     CodeEditor.swift       NSTextView / UITextView with smart quotes off, error highlights
+    DocumentLink.swift     the text view's link to the document program (ADR 0047): tickets, prefix/suffix apply, restart
+    DocumentOffsets.swift  UTF-16 <-> UTF-8 offsets and the smallest edit between two texts
+    DocumentMessage.swift  the editor engine -> app messages (JSON): ready, doc, failed
+    EditorEngine.swift     owns the C editor engine; the link's runner
+    GoatUndoManager.swift  the UndoManager a text view hands the system while goat owns the document
     EditorScreen.swift     editor + canvas + problems panel + toolbar
   Player/PlayerApp.swift  GoatPlayer-macOS: the engine and canvas without the editor, for exported apps
                          (also carries AppIcon.icns from native/appkit, the goat head)
@@ -131,6 +136,25 @@ editor.
 The canvas draws the 400 by 300 picture centered at its own proportions; the keyboard goes to it
 after a click or tap, with key names as `KeyboardEvent.key` has them. The canvas reports the
 engine's phase as its accessibility value (`finished` once a run-once program drew).
+
+## The editor's document
+
+The text in the editor belongs to a goat program, `editor/document.goat` (ADR 0047), which the
+engine embeds and runs on an editor engine thread of its own (`goat_editor_*`, separate from the
+thread that runs the user's program). The text view types natively and `DocumentLink` reports every
+change to the program; it shows the program's answer only when it answers the last event sent, by
+replacing just the stretch between the text they share (`textStorage.replaceCharacters`, undo
+registration off), and never while `hasMarkedText()` is true. While goat answers, the text view's
+`undoManager` is `GoatUndoManager`, so the Edit menu, shake, the three-finger gestures and the iPad
+shortcut bar undo and redo goat's history. If the program dies the view keeps its text and its own
+undo, the program restarts from the view's text, and the problems panel says "Undo history reset"
+(three deaths in a minute: "Editor shortcuts are off"). macOS does not wrap lines; iOS does.
+
+`DocumentLinkTests`, `EditorViewTests` and `DocumentOffsetsTests` run under `swift test` against a
+fake runner and view. `NativeEditorTests` runs the real engine under `xcodebuild test`.
+`EditorUndoTests` (UI tests, iOS simulator) types, shakes and undoes; launched with
+`-goat-ui-smoke` the problems panel shows an element `history` that reads `none`, `undo`, `redo` or
+`undo redo`, goat's own history.
 
 ## Running on a device
 

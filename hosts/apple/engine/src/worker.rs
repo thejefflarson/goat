@@ -67,14 +67,14 @@ struct Worker {
     showing_problems: bool,
 }
 
-fn engine() -> Result<wasmtime::Engine, String> {
+pub(crate) fn wasm_engine() -> Result<wasmtime::Engine, String> {
     let mut config = engine_config();
     pulley(&mut config).map_err(|e| format!("pulley: {e}"))?;
     build_engine(&config)
 }
 
 pub(crate) fn work(commands: Receiver<Command>, outbox: Arc<Outbox>, budgets: Budgets) {
-    let wasm = match engine() {
+    let wasm = match wasm_engine() {
         Ok(wasm) => wasm,
         Err(message) => {
             outbox.control(protocol::state(State::Failed, Some(&message)));

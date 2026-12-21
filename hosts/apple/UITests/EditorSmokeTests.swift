@@ -107,3 +107,60 @@ final class CreateDocumentTests: XCTestCase {
         print("ELEMENT TREE (\(name)):\n\(app.debugDescription)")
     }
 }
+
+/// Types into the real editor and undoes it. Goat owns the document and its history, so the
+/// editor's "history" element (shown under `-goat-ui-smoke`) reports what goat can undo and
+/// redo. XCUITest cannot shake a device, so the Undo and Redo buttons shown under the same
+/// argument ask the text view's `undoManager`, which is what shake, the Edit menu, the
+/// three-finger gestures and the shortcut bar ask.
+final class EditorUndoTests: XCTestCase {
+    private var app = XCUIApplication()
+
+    private func launch() -> (editor: XCUIElement, history: XCUIElement) {
+        app = XCUIApplication()
+        app.launchArguments = ["-goat-ui-smoke"]
+        app.launch()
+        let editor = app.textViews["goat code"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 30), "editor did not open")
+        let history = app.staticTexts["history"]
+        XCTAssertTrue(history.waitForExistence(timeout: 30), "goat is not answering")
+        return (editor, history)
+    }
+
+    private func wait(_ element: XCUIElement, value: String, _ message: String) {
+        wait(
+            for: [expectation(for: NSPredicate(format: "value == %@", value), evaluatedWith: element)], timeout: 30)
+        XCTAssertEqual(element.value as? String, value, message)
+    }
+
+    private func text(_ editor: XCUIElement) -> String { editor.value as? String ?? "" }
+
+    func testTypingIsAStepInGoatsHistoryAndUndoTakesItBack() {
+        let (editor, history) = launch()
+        wait(history, value: "none", "a fresh document has no history")
+
+        editor.tap()
+        editor.typeText("zzz")
+        wait(history, value: "undo", "typing is goat's undo step")
+        XCTAssertTrue(text(editor).contains("zzz"))
+
+        app.buttons["undoLikeShake"].tap()
+        wait(history, value: "redo", "goat's history moved to redo")
+        XCTAssertFalse(text(editor).contains("zzz"), "the undo reached the text")
+
+        app.buttons["redoLikeShake"].tap()
+        wait(history, value: "undo", "goat's history moved back")
+        XCTAssertTrue(text(editor).contains("zzz"), "the redo reached the text")
+    }
+
+    func testTypingAfterAnUndoEndsTheRedo() {
+        let (editor, history) = launch()
+        editor.tap()
+        editor.typeText("q")
+        wait(history, value: "undo", "typing is goat's undo step")
+        app.buttons["undoLikeShake"].tap()
+        wait(history, value: "redo", "goat's history moved to redo")
+        editor.typeText("r")
+        wait(history, value: "undo", "new typing ends the redo")
+    }
+}

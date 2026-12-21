@@ -70,7 +70,7 @@ pub(crate) struct Outbox {
     ready: Condvar,
 }
 
-fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -94,7 +94,7 @@ impl Outbox {
         self.ready.notify_one();
     }
 
-    fn close(&self) {
+    pub fn close(&self) {
         locked(&self.queue).closed = true;
         self.ready.notify_all();
     }
@@ -116,9 +116,9 @@ impl Outbox {
     }
 }
 
-type SharedSink = Arc<Mutex<Option<Box<dyn Sink>>>>;
+pub(crate) type SharedSink = Arc<Mutex<Option<Box<dyn Sink>>>>;
 
-fn deliver(outbox: &Outbox, sink: &Mutex<Option<Box<dyn Sink>>>) {
+pub(crate) fn deliver(outbox: &Outbox, sink: &Mutex<Option<Box<dyn Sink>>>) {
     while let Some(item) = outbox.next() {
         let mut held = locked(sink);
         let Some(sink) = held.as_mut() else { return };

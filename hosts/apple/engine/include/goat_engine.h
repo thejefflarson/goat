@@ -86,6 +86,53 @@ void goat_engine_pointer(const goat_engine *engine, uint32_t kind, double x, dou
 void goat_engine_free(goat_engine *engine);
 
 /*
+ * The editor engine: the document program (editor/document.goat, ADR 0047) on a
+ * thread of its own, apart from the user program's. Its callbacks are
+ * goat_engine_callbacks; `frame` is never called. Control messages are JSON:
+ *
+ *   {"type":"ready"}
+ *   {"type":"doc","ticket":7,"rev":3,"text":"...","anchor":0,"head":0,
+ *    "can_undo":true,"can_redo":false,"binds":[{"chord":"Mod-z","label":"Undo"}]}
+ *   {"type":"failed","message":"..."}
+ *
+ * Every event takes a `ticket`, and the `doc` that answers it carries the same
+ * one. Positions are 0-based UTF-8 byte offsets, and `base` is the revision of
+ * the last `doc` the widget showed. After `failed` the engine answers nothing
+ * more: free it and start another from the widget's text. Each call into goat
+ * has a one second epoch budget and a 128 MiB heap.
+ */
+typedef struct goat_editor goat_editor;
+
+typedef struct {
+    int64_t base;
+    int64_t from;
+    int64_t to;
+    int64_t time;
+    const uint8_t *text;
+    size_t text_len;
+    /* One of type, paste, drop, ime, format, complete. */
+    const uint8_t *group;
+    size_t group_len;
+} goat_editor_change;
+
+goat_editor *goat_editor_new(goat_engine_callbacks callbacks);
+
+/* The widget's text was replaced wholesale. */
+void goat_editor_loaded(const goat_editor *editor, uint64_t ticket, const uint8_t *text, size_t len);
+
+/* The widget replaced bytes from..to of revision base with text. */
+void goat_editor_changed(const goat_editor *editor, uint64_t ticket, const goat_editor_change *change);
+
+void goat_editor_selected(const goat_editor *editor, uint64_t ticket, int64_t base, int64_t anchor, int64_t head);
+
+/* A chord from the latest doc's binds. `time` is in milliseconds. */
+void goat_editor_pressed(const goat_editor *editor, uint64_t ticket, int64_t base,
+                         const uint8_t *chord, size_t len, int64_t time);
+
+/* Frees the editor engine; `closed` is called once before this returns. Never call it from a callback. */
+void goat_editor_free(goat_editor *editor);
+
+/*
  * macOS only. Compiles UTF-8 `source` to machine code and writes the signed app
  * bundle at the NUL-terminated path `app`, as `goat build -o Name.app` does. The
  * caller names the tools: the `clang` and `swiftc` executables, the `sdk` folder
