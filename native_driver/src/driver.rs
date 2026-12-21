@@ -335,6 +335,9 @@ impl Library {
         } else {
             result
         };
+        // The caller may unload the library once this returns, so no task may still be running
+        // its code.
+        tasks.quiesce();
         Ok(Run {
             printed: adapter.take_lines(),
             live_allocs: tasks.live_blocks(instance),

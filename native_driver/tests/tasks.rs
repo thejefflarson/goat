@@ -263,6 +263,24 @@ start(300)";
     );
 }
 
+/// Tasks still running the program's code when the root traps must be parked before the run
+/// returns, since the caller may unload the library the moment it does.
+#[test]
+fn a_root_trap_waits_for_tasks_still_running_program_code_to_park() {
+    need_clang!();
+    let source = "gate = channel();
+spin = program(n) do if n == 0 then gate.receive() else spin(n - 1) done done;
+start = program(n) do
+  if n == 0 then 0 else
+    spawn(program() do spin(30000000) done);
+    start(n - 1)
+  done
+done
+start(4);
+trap(\"root gave up\")";
+    assert_eq!(stopped(source), "root gave up");
+}
+
 #[test]
 fn many_tasks_one_after_another_reuse_the_instances_and_free_everything() {
     need_clang!();

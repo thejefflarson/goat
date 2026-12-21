@@ -180,6 +180,9 @@ struct World {
     channels: Slab<Channel>,
     tasks: Slab<Task>,
     running: usize,
+    /// How many of the running tasks have parked for good, because the program stopped or got
+    /// stuck. A parked thread never runs the program's code again.
+    parked: usize,
     /// The instances of finished tasks, ready for the next one: their free lists keep the blocks
     /// other threads released into them.
     idle: Vec<Instance>,
@@ -225,6 +228,7 @@ impl Tasks {
                 channels: Slab::new(),
                 tasks: Slab::new(),
                 running: 0,
+                parked: 0,
                 idle: Vec::new(),
                 threads: Vec::new(),
             }),
@@ -345,6 +349,21 @@ impl Tasks {
     /// How many tasks have started and not ended.
     pub fn running(&self) -> usize {
         self.lock().running
+    }
+
+    /// Waits until every task still running has parked, so none is executing the program's code.
+    /// A host that unloads the program's library must call this first once the program has
+    /// stopped (the root trapped, or the tasks got stuck): a thread still between two waits
+    /// would otherwise run on into unmapped code. It waits only for the running threads to
+    /// reach their next wait or host call, where they park.
+    pub fn quiesce(&self) {
+        let mut world = self.lock();
+        while world.parked < world.running {
+            world = self
+                .wake
+                .wait(world)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
     }
 
     /// The heap blocks still allocated across the root's instance and every idle task's, once the
@@ -633,7 +652,7 @@ impl Tasks {
             Handoff(job as *mut u8),
             move || {
                 if before.await_turn(Role::Task(id)).is_err() {
-                    Tasks::park_forever();
+                    before.park_counted();
                 }
             },
             move |finished| after.finish(id, finished),
@@ -715,7 +734,17 @@ impl Tasks {
         }
     }
 
-    /// A task found itself stuck or the program over: it ends here, for good.
+    /// A running task found itself stuck or the program over: it counts itself parked, which
+    /// [`Tasks::quiesce`] waits for, and ends here for good.
+    fn park_counted(&self) -> ! {
+        let mut world = self.lock();
+        world.parked += 1;
+        self.wake.notify_all();
+        drop(world);
+        Tasks::park_forever()
+    }
+
+    /// Ends this thread for good.
     fn park_forever() -> ! {
         loop {
             std::thread::park();
@@ -729,7 +758,7 @@ impl Tasks {
             (_, Halt::Trap(message)) => message,
             (Role::Root, Halt::Stuck) => WAITING_FOR_A_MESSAGE.to_string(),
             (Role::Root, Halt::Stopped(message)) => message,
-            (Role::Task(_), Halt::Stuck | Halt::Stopped(_)) => Tasks::park_forever(),
+            (Role::Task(_), Halt::Stuck | Halt::Stopped(_)) => self.park_counted(),
         }
     }
 }
@@ -1000,5 +1029,23 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
         panic!("the thread kept running after the watchdog parked it");
+    }
+
+    #[test]
+    fn quiesce_waits_for_every_running_task_to_park() {
+        let tasks = tasks();
+        tasks.lock().running = 2;
+        let threads: Vec<_> = (0..2)
+            .map(|_| {
+                let tasks = tasks.clone();
+                // Never joined: a parked thread ends here for good.
+                std::thread::spawn(move || {
+                    let _ = tasks.halted(Role::Task(0), Halt::Stopped(String::new()));
+                })
+            })
+            .collect();
+        tasks.quiesce();
+        assert_eq!(tasks.lock().parked, 2);
+        drop(threads);
     }
 }
