@@ -68,6 +68,18 @@ another program in place of `examples/blink.goat`. The program's own output
 starts without `goat:`, so `qemu.sh` shows only its report lines; read the raw
 console to see it.
 
+### Tail calls on the C3
+
+LLVM's RISC-V backend has no `tailcc`, so a tail call that is not a loop (through a closure, say)
+runs through the trampoline of ADR 0042: it leaves its target and arguments in the instance and
+returns to the call site that is waiting, so a chain of them runs in constant stack. A tail call
+carrying more than 7 words (the closure counts as one) is an ordinary call instead, and a chain
+of those traps at the call-depth bound.
+`tests/tail_deep.goat` makes one 100000 deep and prints `blinking deep ok`; `qemu.sh` shows
+`goat:` lines only, and the program's lines carry that prefix here:
+
+    PROGRAM=firmware/esp32/tests/tail_deep.goat firmware/esp32/qemu.sh --release
+
 ### Atomic operations on the C3
 
 RV32IMC has no atomic instructions, so `llc` lowers an `atomicrmw`, `cmpxchg` or atomic load or

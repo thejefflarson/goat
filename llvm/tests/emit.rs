@@ -904,14 +904,62 @@ fn a_tail_call_through_a_closure_is_musttail() {
     assert!(ir.contains("musttail call tailcc i64 %"), "{ir}");
 }
 
-#[test]
-fn riscv32_has_no_tailcc_so_a_closure_tail_call_is_a_counted_call() {
-    let options = EmitOptions {
+const BOUNCE_SMALL: &str = "bounce = program(f, n) do if n < 1 then 7 else f(n - 1) done done\n\
+                            go = program(n) do bounce(program(m) do go(m) done, n) done\n\
+                            go(10) + 0";
+
+fn riscv32() -> EmitOptions {
+    EmitOptions {
         abi: goat_llvm::Abi::RISCV32,
         ..CHECKED
-    };
-    let ir = emit_with_options(&compiled(Profile::Embedded, BOUNCE), options).unwrap();
+    }
+}
+
+#[test]
+fn riscv32_has_no_tailcc_so_a_closure_tail_call_bounces_through_the_trampoline() {
+    let program = compiled(Profile::Embedded, BOUNCE_SMALL);
+    let ir = emit_with_options(&program, riscv32()).unwrap();
     assert!(!ir.contains("tailcc") && !ir.contains("musttail"), "{ir}");
+    assert!(
+        ir.contains("define internal fastcc i32 @goat.tail.c"),
+        "{ir}"
+    );
+    assert!(
+        ir.contains("define internal fastcc i32 @goat.run_tail.i32"),
+        "{ir}"
+    );
+    assert!(
+        ir.contains("call fastcc i32 @goat.run_tail.i32(ptr %inst, i32 %"),
+        "{ir}"
+    );
+    golden_with("tail_trampoline", &program, riscv32());
+}
+
+#[test]
+fn a_program_with_only_loops_has_no_trampoline() {
+    let program = compiled(Profile::Embedded, COUNT);
+    let ir = emit_with_options(&program, riscv32()).unwrap();
+    assert!(
+        !ir.contains("goat.run_tail") && !ir.contains("goat.tail."),
+        "{ir}"
+    );
+}
+
+#[test]
+fn the_desktop_abi_keeps_musttail_and_has_no_trampoline() {
+    let ir = emit_with_options(&compiled(Profile::Embedded, BOUNCE_SMALL), CHECKED).unwrap();
+    assert!(ir.contains("musttail call tailcc i32 %"), "{ir}");
+    assert!(
+        !ir.contains("goat.run_tail") && !ir.contains("goat.tail."),
+        "{ir}"
+    );
+}
+
+#[test]
+fn a_tail_call_too_wide_to_bounce_is_a_counted_call() {
+    let program = compiled(Profile::Embedded, BOUNCE);
+    let ir = emit_with_options(&program, riscv32()).unwrap();
+    assert!(!ir.contains("goat.tail.c"), "{ir}");
     assert!(ir.contains("call fastcc i32 %"), "{ir}");
     assert!(ir.contains("icmp ugt i32 %"), "{ir}");
 }
