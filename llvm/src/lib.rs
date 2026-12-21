@@ -119,9 +119,8 @@ pub const HOST_FUNCTIONS: &[&str] = &[
 /// list. The host starts `heap_top`, `allocs` and `free` at zero.
 ///
 /// An interactive program keeps its stored closures (`update`, `draw`,
-/// `sites`) and the last failed refresh's `reason` in the instance, and the
-/// frame buffer in `frame`, `frame_len` and `frame_cap`; all start null or
-/// zero. `stack_limit` is the lowest address the desktop profile may run its
+/// `sites`) in the instance, and the frame buffer in `frame`, `frame_len` and
+/// `frame_cap`; all start null or zero. `stack_limit` is the lowest address the desktop profile may run its
 /// stack down to, or null for no check.
 pub const INSTANCE_FIELDS: &[(&str, &str)] = &[
     ("version", "i32"),
@@ -140,7 +139,6 @@ pub const INSTANCE_FIELDS: &[(&str, &str)] = &[
     ("update", "ptr"),
     ("draw", "ptr"),
     ("sites", "ptr"),
-    ("reason", "ptr"),
     ("frame", "ptr"),
     ("frame_len", "i32"),
     ("frame_cap", "i32"),

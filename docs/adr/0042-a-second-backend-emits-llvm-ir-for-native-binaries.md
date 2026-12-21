@@ -219,8 +219,7 @@ checks. Where it differs:
   exports ADR 0015's names, each taking `(host, ctx, instance)` first and
   returning a zero value without running when either struct is older than the
   code: `goat_setup`, `goat_update`, `goat_draw`, `goat_release_model`,
-  `goat_shutdown`, `goat_snapshot`, `goat_refresh`, `goat_reason_part`,
-  `goat_free_static` (a no-op: static data lives in the library) and
+  `goat_shutdown`, `goat_free_static` (a no-op: static data lives in the library) and
   `goat_event_<Tag>`, plus `goat_alloc` for the host's strings, `goat_attach`
   (the version checks alone, returning a status) and `goat_subscriptions` (the
   event labels, NUL-separated and closed by an empty one). The embedded profile
@@ -364,7 +363,7 @@ The owner decided: "wasm is dev, and release is machine code", the same on every
   (wasmtime on the desktop, Pulley on iOS, the browser). The `Interactive` reload loop in
   `goat_native_driver`, its per-module `ModuleState` in the runtime (the "Reload" paragraph of the
   traps amendment above) and the native lane of the reload conformance tests are removed. The
-  loaded-program driver `Guest` stays, for the conformance and native tests. The `goat_snapshot`,
-  `goat_refresh` and `goat_reason_part` exports the emitter writes are unused by any host now;
-  removing them is a follow-up.
+  loaded-program driver `Guest` stays, for the conformance and native tests. The emitter no longer writes the
+  `goat_snapshot`, `goat_refresh` and `goat_reason_part` exports, and the instance drops its
+  `reason` field, so `INSTANCE_VERSION` is 4.
 - Distribution is deferred.

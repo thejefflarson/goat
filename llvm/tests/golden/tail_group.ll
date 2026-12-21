@@ -1,7 +1,7 @@
 ; goat native backend: textual LLVM IR
 
 %goat_host = type { i32, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr }
-%goat_instance = type { i32, i32, i32, i32, i32, ptr, i64, ptr, ptr, [8 x i64], i64, i64, [55 x ptr], ptr, ptr, ptr, ptr, ptr, i32, i32, ptr }
+%goat_instance = type { i32, i32, i32, i32, i32, ptr, i64, ptr, ptr, [8 x i64], i64, i64, [55 x ptr], ptr, ptr, ptr, ptr, i32, i32, ptr }
 %goat_value = type { i32, i64, i64 }
 
 declare ptr @llvm.frameaddress.p0(i32 immarg)
@@ -15,7 +15,7 @@ define tailcc i64 @goat_entry(ptr %inst) nounwind {
 entry:
   %v1 = call ptr @llvm.frameaddress.p0(i32 0)
   %v2 = ptrtoint ptr %v1 to i64
-  %v3 = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 20
+  %v3 = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 19
   %v4 = load ptr, ptr %v3
   %v5 = ptrtoint ptr %v4 to i64
   %v6 = icmp ult i64 %v2, %v5
@@ -116,7 +116,7 @@ bad_host:
   ret i32 1
 check_instance:
   %instance_version = load i32, ptr %inst
-  %instance_old = icmp ult i32 %instance_version, 3
+  %instance_old = icmp ult i32 %instance_version, 4
   br i1 %instance_old, label %bad_instance, label %run
 bad_instance:
   ret i32 2

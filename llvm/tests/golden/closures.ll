@@ -1,7 +1,7 @@
 ; goat native backend: textual LLVM IR
 
 %goat_host = type { i32, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr }
-%goat_instance = type { i32, i32, i32, i32, i32, ptr, i64, ptr, ptr, [8 x i64], i64, i64, [55 x ptr], ptr, ptr, ptr, ptr, ptr, i32, i32, ptr }
+%goat_instance = type { i32, i32, i32, i32, i32, ptr, i64, ptr, ptr, [8 x i64], i64, i64, [55 x ptr], ptr, ptr, ptr, ptr, i32, i32, ptr }
 %goat_value = type { i32, i64, i64 }
 
 declare i32 @llvm.ctlz.i32(i32, i1)
@@ -45,7 +45,7 @@ entry:
   %v15 = inttoptr i64 %v14 to ptr
   %v16 = call ptr @llvm.frameaddress.p0(i32 0)
   %v17 = ptrtoint ptr %v16 to i64
-  %v18 = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 20
+  %v18 = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 19
   %v19 = load ptr, ptr %v18
   %v20 = ptrtoint ptr %v19 to i64
   %v21 = icmp ult i64 %v17, %v20
@@ -70,7 +70,7 @@ go23:
   %v36 = inttoptr i64 %v35 to ptr
   %v37 = call ptr @llvm.frameaddress.p0(i32 0)
   %v38 = ptrtoint ptr %v37 to i64
-  %v39 = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 20
+  %v39 = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 19
   %v40 = load ptr, ptr %v39
   %v41 = ptrtoint ptr %v40 to i64
   %v42 = icmp ult i64 %v38, %v41
@@ -145,7 +145,7 @@ bad_host:
   ret i32 1
 check_instance:
   %instance_version = load i32, ptr %inst
-  %instance_old = icmp ult i32 %instance_version, 3
+  %instance_old = icmp ult i32 %instance_version, 4
   br i1 %instance_old, label %bad_instance, label %run
 bad_instance:
   ret i32 2
