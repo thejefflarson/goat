@@ -5,6 +5,7 @@
 
 import type { Completion, CompletionContext, CompletionResult, CompletionSource } from "@codemirror/autocomplete";
 import type { Completer, OptionKind } from "./compile.ts";
+import { opensOnTyping } from "./popup.ts";
 
 const TYPES: Record<OptionKind, string> = {
   variable: "variable",
@@ -21,9 +22,7 @@ export function goatCompletions(complete: Completer): CompletionSource {
     const source = context.state.doc.toString();
     const found = complete(source, context.pos);
     if (!found) return null;
-    const afterDot = source[found.from - 1] === "." && source[found.from - 2] !== ".";
-    const afterTake = source.slice(found.from - 2, found.from) === "::";
-    if (!context.explicit && found.from === context.pos && !afterDot && !afterTake) return null;
+    if (!context.explicit && !opensOnTyping(source, found.from, context.pos)) return null;
     const options: Completion[] = found.options.map(({ kind, label, detail }) => ({
       label,
       detail: detail || undefined,

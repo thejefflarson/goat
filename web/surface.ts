@@ -6,10 +6,25 @@
 // The overlay lies exactly on the textarea because both carry `.code-metrics`, the one
 // CSS rule that owns every metric that moves a glyph.
 
-import { type Host, type Token, type TokenKind, check, createTokenizer } from "./compile.ts";
+import { type Host, type Token, type TokenKind, check, createCompleter, createTokenizer } from "./compile.ts";
 import type { Formatter, TextEdit } from "./formatter.ts";
 import type { TokenSource } from "./highlighter.ts";
 import { type LintDiagnostic, lintDiagnostics } from "./lint.ts";
+import {
+  POPUP_CSS,
+  accepted,
+  afterAccept,
+  announcement,
+  arrive,
+  ask,
+  caretCell,
+  caretMoved,
+  closed,
+  placement,
+  press,
+  tokenClass,
+} from "./popup.ts";
+import type { Popup } from "./popup.ts";
 import { cleared, diagnosticAt, groupProblems, place, stepProblem, summary } from "./problems.ts";
 import type { ProblemsUi } from "./problems.ts";
 
@@ -24,6 +39,7 @@ export interface GoatEditor {
 
 const CHECK_DELAY_MS = 200;
 const ANNOUNCE_GAP_MS = 50;
+let popupCount = 0;
 
 export const CODE_METRICS = "code-metrics";
 
@@ -206,7 +222,7 @@ export function mountSurface(
   if (!document.getElementById("goat-surface-css")) {
     const style = document.createElement("style");
     style.id = "goat-surface-css";
-    style.textContent = SURFACE_CSS;
+    style.textContent = SURFACE_CSS + POPUP_CSS;
     document.head.append(style);
   }
 
@@ -217,6 +233,11 @@ export function mountSurface(
   const clip = element("div", "goat-clip");
   const overlay = element("pre", `goat-overlay ${CODE_METRICS}`);
   const input = element("textarea", CODE_METRICS);
+  const list = element("ul", "goat-options");
+  const note = element("p", "goat-popup-note");
+  const popover = element("div", "goat-popup");
+  const spoken = element("div", "goat-visually-hidden");
+  const listId = `goat-options-${++popupCount}`;
   gutter.setAttribute("aria-hidden", "true");
   clip.setAttribute("aria-hidden", "true");
   input.wrap = "off";
@@ -226,13 +247,23 @@ export function mountSurface(
   input.setAttribute("autocapitalize", "off");
   input.setAttribute("autocomplete", "off");
   if (problems?.bar.id) input.setAttribute("aria-describedby", problems.bar.id);
+  // The popup is a listbox the textarea points at, not a combobox: the textarea keeps its own role.
+  input.setAttribute("aria-autocomplete", "list");
+  input.setAttribute("aria-controls", listId);
+  list.id = listId;
+  list.setAttribute("role", "listbox");
+  list.setAttribute("aria-label", "suggestions");
+  popover.popover = "manual";
+  popover.append(list, note);
+  spoken.setAttribute("aria-live", "polite");
   gutter.append(gutterLinesBox);
   clip.append(overlay);
   code.append(input, clip);
-  root.append(gutter, code);
+  root.append(gutter, code, popover, spoken);
   parent.append(root);
 
   const listeners: Array<() => void> = [];
+  const completer = compiler && createCompleter(compiler, host);
   const tokenize = compiler && createTokenizer(compiler, host);
   const colourSource: TokenSource | undefined = tokens ?? (tokenize && { request: tokenize, onTokens: () => () => {} });
   let text = doc;
@@ -241,6 +272,8 @@ export function mountSurface(
   let gutterKey = "";
   let checkTimer: ReturnType<typeof setTimeout> | undefined;
   let shownCount = 0;
+  let popup: Popup = closed;
+  let probe: HTMLElement | undefined;
   input.value = doc;
 
   const head = () => (input.selectionDirection === "backward" ? input.selectionStart : input.selectionEnd);
@@ -264,6 +297,7 @@ export function mountSurface(
   function syncScroll() {
     overlay.style.transform = `translate(${-input.scrollLeft}px, ${-input.scrollTop}px)`;
     gutterLinesBox.style.transform = `translateY(${-input.scrollTop}px)`;
+    if (popup.phase !== "closed") placePopup();
   }
 
   function requestColours() {
@@ -289,6 +323,101 @@ export function mountSurface(
     if (top < input.scrollTop) input.scrollTop = top;
     else if (top + 2 * lineHeight > input.scrollTop + input.clientHeight) input.scrollTop = top + 2 * lineHeight - input.clientHeight;
     syncScroll();
+  }
+
+  function speak(message: string) {
+    spoken.textContent = "";
+    setTimeout(() => (spoken.textContent = message), ANNOUNCE_GAP_MS);
+  }
+
+  // The width of one glyph, measured on a probe that carries the surface's own metrics.
+  function glyphWidth(): number {
+    if (!probe) {
+      probe = element("pre", `${CODE_METRICS} goat-probe`);
+      probe.setAttribute("aria-hidden", "true");
+      probe.style.cssText = "position: absolute; visibility: hidden; padding: 0; width: auto;";
+      probe.textContent = "0".repeat(16);
+      root.append(probe);
+    }
+    return probe.getBoundingClientRect().width / 16;
+  }
+
+  function placePopup() {
+    const style = getComputedStyle(input);
+    const box = input.getBoundingClientRect();
+    const { line, column } = caretCell(text, popup.from, parseFloat(style.tabSize) || 4);
+    const lineHeight = parseFloat(style.lineHeight);
+    const anchor = {
+      left: box.left + parseFloat(style.paddingLeft) + column * glyphWidth() - input.scrollLeft,
+      top: box.top + parseFloat(style.paddingTop) + line * lineHeight - input.scrollTop,
+      lineHeight,
+    };
+    const size = { width: popover.offsetWidth, height: popover.offsetHeight };
+    const at = placement(anchor, size, { width: document.documentElement.clientWidth, height: window.innerHeight });
+    popover.style.left = `${at.left}px`;
+    popover.style.top = `${at.top}px`;
+  }
+
+  function optionNode(label: string, detail: string, kind: Parameters<typeof tokenClass>[0], index: number): HTMLElement {
+    const option = element("li", "goat-option");
+    option.id = `${listId}-${index}`;
+    option.setAttribute("role", "option");
+    option.dataset.index = String(index);
+    const name = element("span", ["goat-option-label", tokenClass(kind)].filter(Boolean).join(" "));
+    name.textContent = label;
+    const extra = element("span", "goat-option-detail");
+    extra.textContent = detail;
+    option.append(name, extra);
+    return option;
+  }
+
+  function renderPopup(before: Popup) {
+    const listed = popup.phase === "list";
+    if (popup.phase === "closed") {
+      input.removeAttribute("aria-activedescendant");
+      if (popover.matches(":popover-open")) popover.hidePopover();
+      return;
+    }
+    list.hidden = !listed;
+    note.hidden = listed;
+    note.textContent = popup.note;
+    if (listed) {
+      if (popup.options !== before.options) {
+        list.replaceChildren(...popup.options.map(({ label, detail, kind }, index) => optionNode(label, detail, kind, index)));
+      }
+      for (const option of list.children) option.setAttribute("aria-selected", String(option.id === `${listId}-${popup.active}`));
+      input.setAttribute("aria-activedescendant", `${listId}-${popup.active}`);
+    } else {
+      input.removeAttribute("aria-activedescendant");
+    }
+    if (!popover.matches(":popover-open")) popover.showPopover();
+    placePopup();
+    list.children[popup.active]?.scrollIntoView({ block: "nearest" });
+  }
+
+  function show(next: Popup) {
+    const before = popup;
+    popup = next;
+    const message = announcement(before, next);
+    if (message) speak(message);
+    renderPopup(before);
+  }
+
+  function requestCompletion(explicit: boolean) {
+    if (input.selectionStart !== input.selectionEnd) return;
+    const caret = input.selectionEnd;
+    const asked = ask(popup);
+    const found = completer?.(input.value, caret) ?? null;
+    show(arrive(asked, { ticket: asked.ticket, source: input.value, caret, explicit, ready: Boolean(completer), found }));
+  }
+
+  function acceptActive() {
+    const replacement = accepted(popup);
+    if (!replacement) return;
+    show(afterAccept(popup, replacement));
+    replace(text.slice(0, replacement.from) + replacement.insert + text.slice(replacement.to));
+    const end = replacement.from + replacement.insert.length;
+    input.setSelectionRange(end, end);
   }
 
   function entry({ from, message }: LintDiagnostic): HTMLLIElement {
@@ -404,7 +533,11 @@ export function mountSurface(
     if (next.wrapped) announce(next.wrapped);
   }
 
-  input.addEventListener("input", changed);
+  input.addEventListener("input", (event) => {
+    changed();
+    const typed = (event as InputEvent).inputType === "insertText";
+    if (typed || popup.phase !== "closed") requestCompletion(false);
+  });
   input.addEventListener("scroll", syncScroll);
   input.addEventListener("compositionstart", () => root.classList.add("composing"));
   input.addEventListener("compositionend", () => {
@@ -412,7 +545,16 @@ export function mountSurface(
     changed();
   });
   input.addEventListener("keydown", (event) => {
-    if (event.key === "F8") {
+    const plain = !event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing;
+    const pressed = plain ? press(popup, event.key) : undefined;
+    if (pressed?.handled) {
+      event.preventDefault();
+      if (pressed.accept) acceptActive();
+      else show(pressed.popup);
+    } else if ((event.ctrlKey && event.code === "Space") || (event.altKey && event.code === "Backquote")) {
+      event.preventDefault();
+      requestCompletion(true);
+    } else if (event.key === "F8") {
       event.preventDefault();
       step(!event.shiftKey);
     } else if (formatter && event.shiftKey && event.altKey && event.code === "KeyF") {
@@ -421,7 +563,19 @@ export function mountSurface(
     }
   });
   document.addEventListener("selectionchange", () => {
-    if (document.activeElement === input) renderBar();
+    if (document.activeElement !== input) return;
+    renderBar();
+    const moved = caretMoved(popup, input.selectionEnd, input.selectionStart === input.selectionEnd);
+    if (moved !== popup) show(moved);
+  });
+  input.addEventListener("blur", () => show(caretMoved(popup, -1, false)));
+  // mousedown, so the textarea keeps its focus; choosing a row accepts it.
+  popover.addEventListener("mousedown", (event) => {
+    event.preventDefault();
+    const row = (event.target as Element).closest<HTMLElement>("[data-index]");
+    if (!row) return;
+    popup = { ...popup, active: Number(row.dataset.index) };
+    acceptActive();
   });
   // mousedown, so the textarea keeps the focus the click would otherwise take.
   gutter.addEventListener("mousedown", (event) => {
