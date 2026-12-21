@@ -354,7 +354,7 @@ Unit-typed values are erased.
   builds; golden tests compare `wasmprinter` text for small programs.
 
 ### 2d. CLI + tests
-- [ ] `goat build FILE -o out.wasm`; `goat run FILE` runs it in `wasmtime`
+- [ ] `goat build --wasm FILE -o out.wasm`; `goat run FILE` runs it in `wasmtime`
       with Rust host functions. Traps print an error and exit non-zero.
 - [ ] Port `compiler/tests/run.rs` to compile → wasmtime → captured stdout.
 - [ ] **Differential testing:** every e2e program and fuzz case runs through
