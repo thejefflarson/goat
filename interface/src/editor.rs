@@ -81,6 +81,22 @@ pub fn theme() -> Vocab {
 ///
 /// `draw` answers with the whole `Doc` and one `Bind` per chord the program
 /// handles, each with a `label` for menus and screen readers.
+///
+/// A chord is its modifiers and then its key, joined by `-`. The modifiers come
+/// in the order `Mod`, `Ctrl`, `Alt`, `Shift`, and only those that are held
+/// appear. `Mod` is the platform's command key: Cmd on Apple, Ctrl elsewhere,
+/// and a host that reads `event.code` when `event.key` is changed by a held
+/// modifier (an Alt chord types a different character on a Mac) still reports
+/// the key the person pressed. `Ctrl` is the control key itself. The key is
+/// `Enter`, `Up` or `Down`, or one character: a letter in lower case (`z`, never
+/// `Z`; case carries no meaning, `Shift` does) or a punctuation mark as typed
+/// (`/`, `[`, `]`). Examples: `Enter`, `Mod-z`, `Mod-Shift-z`, `Alt-Shift-Up`.
+///
+/// A host intercepts a key press only when its chord matches a `Bind` in the
+/// latest `draw`, and never while an input method is composing; every other
+/// press, such as an unbound Alt chord that types `é`, goes through to the
+/// widget. Ctrl-y is bound for hosts where it redoes; a host on which Ctrl-y
+/// means something else (Emacs yank on a Mac) does not intercept it.
 pub fn document() -> Vocab {
     let event = |name: &str, payload: Ty| EventTag {
         name: name.to_string(),

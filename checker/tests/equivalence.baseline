@@ -136,11 +136,25 @@ let go: ({stop: Bool, …}) -> a
 type Number
 
 == editor/document.goat
-error user:14255..14261 Other: unknown tag `Loaded`
-error user:14291..14298 Other: unknown tag `Changed`
-error user:14329..14337 Other: unknown tag `Selected`
-error user:14369..14376 Other: unknown tag `Pressed`
-error user:14464..14467 Other: unknown name `Doc`
+error user:26679..26685 Other: unknown tag `Loaded`
+error user:26715..26722 Other: unknown tag `Changed`
+error user:26753..26761 Other: unknown tag `Selected`
+error user:26793..26800 Other: unknown tag `Pressed`
+error user:26867..26871 Other: unknown name `Bind`
+error user:26912..26916 Other: unknown name `Bind`
+error user:26967..26971 Other: unknown name `Bind`
+error user:27024..27028 Other: unknown name `Bind`
+error user:27067..27071 Other: unknown name `Bind`
+error user:27111..27115 Other: unknown name `Bind`
+error user:27152..27156 Other: unknown name `Bind`
+error user:27199..27203 Other: unknown name `Bind`
+error user:27241..27245 Other: unknown name `Bind`
+error user:27291..27295 Other: unknown name `Bind`
+error user:27345..27349 Other: unknown name `Bind`
+error user:27401..27405 Other: unknown name `Bind`
+error user:27461..27465 Other: unknown name `Bind`
+error user:27515..27519 Other: unknown name `Bind`
+error user:27600..27603 Other: unknown name `Doc`
 
 == editor/format.goat
 error user:9115..9119 Other: unknown name `Edit`
