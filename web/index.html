@@ -101,7 +101,7 @@
   <pre id="output" aria-label="printed output" hidden></pre>
 </main>
 <script type="module">
-  import { compileLive, loadCompiler } from "./v/__BUILD__/dist/compile.js";
+  import { compile, compileLive, loadCompiler } from "./v/__BUILD__/dist/compile.js";
   import { canSupervise, superviseCanvas, superviseHighlighter } from "./v/__BUILD__/dist/browser.js";
   import { GoatFormatter } from "./v/__BUILD__/dist/formatter.js";
   import { GoatHighlighter } from "./v/__BUILD__/dist/highlighter.js";
@@ -552,9 +552,13 @@ print("done")
     show(output, "");
     show(status, "");
     try {
-      const compiled = await compileLive(compiler, editor.text(), host);
+      let compiled = await compileLive(compiler, editor.text(), host);
       if (!compiled.ok) return show(problems, compiled.diagnostics);
       const interactive = isInteractiveModule(await WebAssembly.compile(compiled.module));
+      // The page is cross-origin isolated (it has a supervisor), so a run-once program's tasks
+      // get a worker each over one shared memory.
+      if (!interactive) compiled = await compile(compiler, editor.text(), host, false, "threads");
+      if (!compiled.ok) return show(problems, compiled.diagnostics);
       page.supervisor.start(
         { mode: interactive ? "interactive" : "once", module: compiled.module, compiler },
         {

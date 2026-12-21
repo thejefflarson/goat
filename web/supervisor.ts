@@ -5,6 +5,7 @@
 // deadline it calls `terminate()` and, for an interactive program, starts over
 // from `init`. The page never blocks, so it can always do this.
 
+import { WorkerGroup } from "./group.ts";
 import { FRAME_BUDGET_MS, type Reloaded } from "./loop.ts";
 import { createPolicy } from "./policy.ts";
 import {
@@ -16,6 +17,8 @@ import {
   missingCapability,
 } from "./protocol.ts";
 import type { EventKind, HostEvent, RawBind, RawDoc, RawEdit, RawSpan, RawSwatch } from "./scene.ts";
+import { isThreadedModule } from "./shared-memory.ts";
+import { FREE, type Schedule } from "./tasks.ts";
 
 export const RUN_ONCE_BUDGET_MS = 10_000;
 export const POLL_MS = 100;
@@ -44,6 +47,8 @@ export interface Job {
   module: Uint8Array<ArrayBuffer>;
   // The compiler, which holds the frame and stuck policy the worker follows.
   compiler: WebAssembly.Module;
+  // How a threaded module's workers take turns; they all run at once unless this says otherwise.
+  schedule?: Schedule;
 }
 
 export interface RunSink {
@@ -64,7 +69,8 @@ export interface RunSink {
   // A `document` program drew its document and chords for the input sent with
   // `ticket`: the program's own words, to be validated before use.
   onDoc?(ticket: number, doc: RawDoc, binds: RawBind[]): void;
-  onFinished?(): void;
+  // `liveAllocs` is what a threaded program left allocated, which is none unless it leaked.
+  onFinished?(liveAllocs?: number): void;
   // A trap, a worker error, or a stuck program the supervisor stopped.
   onFailed(message: string): void;
 }
@@ -80,14 +86,21 @@ export interface Runner {
   stop(): void;
 }
 
+// A worker's heartbeat as the supervisor last saw it.
+interface Watch {
+  heartbeat: Heartbeat;
+  lastSeen: number;
+  since: number;
+}
+
 interface Session {
   job: Job;
   sink: RunSink;
   worker: WorkerLike;
-  heartbeat: Heartbeat;
+  // A threaded program has a worker per task as well; they are watched, and killed, together.
+  group: WorkerGroup | undefined;
+  watches: Watch[];
   stopTimer: () => void;
-  lastSeen: number;
-  since: number;
   ready: boolean;
   subscriptions: ReadonlySet<EventKind>;
   restarts: number;
@@ -117,6 +130,7 @@ export class Supervisor implements Runner {
     if (!session) return;
     this.#session = undefined;
     session.stopTimer();
+    session.group?.kill();
     session.worker.terminate();
   }
 
@@ -147,6 +161,10 @@ export class Supervisor implements Runner {
     }
   }
 
+  #watch(heartbeat: Heartbeat): Watch {
+    return { heartbeat, lastSeen: heartbeat.read(), since: this.#env.now() };
+  }
+
   #launch(job: Job, sink: RunSink, restarts: number): void {
     const worker = this.#env.spawn();
     const heartbeat = new Heartbeat();
@@ -154,27 +172,47 @@ export class Supervisor implements Runner {
       job,
       sink,
       worker,
-      heartbeat,
+      group: undefined,
+      watches: [this.#watch(heartbeat)],
       stopTimer: this.#env.every(this.#limits.pollMs, () => this.#check(session)),
-      lastSeen: heartbeat.read(),
-      since: this.#env.now(),
       ready: false,
       subscriptions: new Set(),
       restarts,
       pending: [],
     };
     this.#session = session;
+    if (job.mode === "once" && isThreadedModule(job.module)) {
+      session.group = new WorkerGroup(
+        {
+          spawn: () => this.#env.spawn(),
+          watch: (beat) => session.watches.push(this.#watch(beat)),
+          fail: (message) => this.#fail(session, message),
+          output: (lines) => this.#session === session && sink.onOutput(lines),
+        },
+        job.module,
+        createPolicy(job.compiler).tasks,
+        job.schedule ?? FREE,
+      );
+    }
     worker.onmessage = (event) => this.#receive(session, event.data);
     worker.onerror = (event) => this.#fail(session, `your program stopped: ${event.message ?? "the worker failed"}`);
     const canvas = this.#env.surface();
     worker.postMessage(
-      { type: "run", mode: job.mode, module: job.module, compiler: job.compiler, canvas, heartbeat: heartbeat.buffer },
+      {
+        type: "run",
+        mode: job.mode,
+        module: job.module,
+        compiler: job.compiler,
+        canvas,
+        heartbeat: heartbeat.buffer,
+        group: session.group?.link,
+      },
       [canvas],
     );
   }
 
   #receive(session: Session, message: FromWorker): void {
-    if (this.#session !== session) return;
+    if (this.#session !== session || session.group?.fromRoot(message)) return;
     switch (message.type) {
       case "ready":
         session.ready = true;
@@ -205,7 +243,8 @@ export class Supervisor implements Runner {
         session.sink.onDoc?.(message.ticket, message.doc, message.binds);
         break;
       case "finished":
-        session.sink.onFinished?.();
+        session.group?.kill();
+        session.sink.onFinished?.(message.liveAllocs);
         break;
       case "failed":
         this.#fail(session, message.message);
@@ -215,20 +254,24 @@ export class Supervisor implements Runner {
 
   #fail(session: Session, message: string): void {
     if (this.#session !== session) return;
+    if (session.group) this.stop();
     session.sink.onFailed(message);
   }
 
   #check(session: Session): void {
     if (this.#session !== session) return;
-    const value = session.heartbeat.read();
     const now = this.#env.now();
-    if (value !== session.lastSeen) {
-      session.lastSeen = value;
-      session.since = now;
-      return;
-    }
     const deadline = session.job.mode === "once" ? this.#limits.onceMs : this.#limits.frameMs;
-    if (Heartbeat.busy(value) && now - session.since >= deadline) this.#kill(session);
+    const stuck = session.watches.filter((watch) => {
+      const value = watch.heartbeat.read();
+      if (value !== watch.lastSeen) {
+        watch.lastSeen = value;
+        watch.since = now;
+        return false;
+      }
+      return Heartbeat.busy(value) && now - watch.since >= deadline;
+    });
+    if (stuck.length > 0) this.#kill(session);
   }
 
   // An interactive program that got past `setup` starts over from `init`; one

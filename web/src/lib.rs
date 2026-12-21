@@ -23,7 +23,10 @@
 //! - `gw_compile` takes `target` next: `TARGET_PLAIN` for a desktop module, or
 //!   `TARGET_LIVE`, which emits an interactive program as a reloadable module
 //!   that imports `goat.memory`, `goat.heap` and `goat.live` (ADR 0015,
-//!   addendum), so a recompile can replace a running one.
+//!   addendum), so a recompile can replace a running one. `TARGET_THREADS` emits a run-once
+//!   program with threads, as a module that imports a shared `goat.memory` and `goat.refill`
+//!   (ADR 0048); `TARGET_PAGE` emits the plain module for a page that is not cross-origin
+//!   isolated, where a task that would wait says "tasks can't wait for messages here".
 //! - `gw_check` runs the same compile as `gw_compile` with `TARGET_PLAIN` but
 //!   reports structured diagnostics. `TAG_OK` has an empty payload; `TAG_ERR`
 //!   has one entry per error: `start: u32`, `end: u32` (byte offsets into the
@@ -41,6 +44,8 @@
 //!   returns `TAG_OK` with the sentence the editor shows (`goat::Reloaded::says`).
 //! - `gw_stuck_message` takes no input and returns `TAG_OK` with what a host says
 //!   when it stops a program that outlived its frame budget.
+//! - `gw_task_policy` takes no input and returns `TAG_OK` with the limits and words a host
+//!   that runs each task on a thread of its own shares with every other, one per line.
 //! - `gw_clamp_step` takes a frame's elapsed milliseconds and returns the step to
 //!   report in a `Tick`, as a plain `f64` (`goat::clamp_step`).
 //! - `gw_complete` takes the source and a byte offset for the cursor, and
@@ -68,6 +73,8 @@ pub const HOST_DOCUMENT: u32 = 4;
 
 pub const TARGET_PLAIN: u32 = 0;
 pub const TARGET_LIVE: u32 = 1;
+pub const TARGET_THREADS: u32 = 2;
+pub const TARGET_PAGE: u32 = 3;
 
 pub const TOKEN_COMMENT: u8 = 0;
 pub const TOKEN_KEYWORD: u8 = 1;
@@ -167,6 +174,8 @@ fn target(code: u32) -> Result<Target, String> {
     match code {
         TARGET_PLAIN => Ok(Target::Wasm(Profile::Desktop)),
         TARGET_LIVE => Ok(Target::Live),
+        TARGET_THREADS => Ok(Target::WasmThreads),
+        TARGET_PAGE => Ok(Target::WasmPage),
         _ => Err(format!("unknown target {code}")),
     }
 }
@@ -282,6 +291,28 @@ pub extern "C" fn gw_stuck_message() -> u32 {
 
 fn stuck_message_record() -> *mut u8 {
     make_record(TAG_OK, goat::STUCK_MESSAGE.as_bytes().to_vec())
+}
+
+/// What a host that runs each task on a thread of its own agrees on, as `TAG_OK` with one value
+/// per line: the most tasks running at once, what a spawn past it traps with, what a root that
+/// waits for nobody says, the bytes of an instance's free-list table, what a task's host
+/// call that it cannot use says up to the call's name, and what a heap that cannot grow says.
+#[unsafe(no_mangle)]
+pub extern "C" fn gw_task_policy() -> u32 {
+    task_policy_record() as usize as u32
+}
+
+fn task_policy_record() -> *mut u8 {
+    use goat::task_limits as tasks;
+    let lines = [
+        tasks::MAX_TASKS.to_string(),
+        tasks::TOO_MANY_TASKS.to_string(),
+        tasks::WAITING_FOR_A_MESSAGE.to_string(),
+        goat::TABLE_BYTES.to_string(),
+        tasks::CANNOT_USE.to_string(),
+        goat::HEAP_BUDGET_EXHAUSTED.to_string(),
+    ];
+    make_record(TAG_OK, lines.join("\n").into_bytes())
 }
 
 /// The step a frame event reports for `elapsed_ms` since the last one.
@@ -657,6 +688,24 @@ mod tests {
     }
 
     #[test]
+    fn the_task_policy_is_the_runtimes_limits_and_words() {
+        let (tag, payload) = record_of(|_, _| task_policy_record(), b"");
+        assert_eq!(tag, TAG_OK);
+        let text = String::from_utf8(payload).unwrap();
+        let lines: Vec<&str> = text.split('\n').collect();
+        assert_eq!(lines.len(), 6);
+        assert_eq!(lines[5], "the program ran out of memory");
+        assert_eq!(lines[0], "256");
+        assert!(lines[1].ends_with("(the most is 256)"));
+        assert_eq!(lines[2], "waiting for a message nobody can send");
+        assert_eq!(lines[3], goat::TABLE_BYTES.to_string());
+        assert_eq!(
+            format!("{}turtle.forward", lines[4]),
+            goat::task_limits::cannot_use("turtle", "forward")
+        );
+    }
+
+    #[test]
     fn the_frame_policy_is_goats() {
         assert_eq!(gw_clamp_step(16.0), 16.0);
         assert_eq!(gw_clamp_step(5_000.0), 250.0);
@@ -784,6 +833,25 @@ mod tests {
             "../../examples/arrow_draw.goat"
         )));
         assert_eq!(record_of(compile_live_at, b"1 + true").0, TAG_ERR);
+    }
+
+    #[test]
+    fn the_threaded_and_page_targets_differ_from_the_plain_module() {
+        let source = "talk = channel();\nspawn(program() do talk.send(1) done);\ntalk.receive()";
+        let compiled = |target: Target| compile(HostKind::Turtle, target, source).unwrap();
+        let plain = compiled(PLAIN);
+        let threaded = compiled(Target::WasmThreads);
+        assert_ne!(plain, threaded);
+        assert!(
+            threaded.windows(6).any(|w| w == b"refill"),
+            "a threaded module imports goat.refill"
+        );
+        let page = compiled(Target::WasmPage);
+        let says = |wasm: &[u8], message: &str| {
+            wasm.windows(message.len()).any(|w| w == message.as_bytes())
+        };
+        assert!(says(&page, "tasks can't wait for messages here"));
+        assert!(!says(&plain, "tasks can't wait for messages here"));
     }
 
     #[test]
@@ -942,7 +1010,7 @@ mod tests {
         // SAFETY: `record` came from `compile_record` and is freed once.
         unsafe { free_record(record) };
         assert_eq!(host_kind(5), Err("unknown host 5".to_string()));
-        assert_eq!(target(2), Err("unknown target 2".to_string()));
+        assert_eq!(target(4), Err("unknown target 4".to_string()));
     }
 
     #[test]

@@ -54,6 +54,10 @@ pub enum Tasks {
     /// [`Tasks::AtSpawn`], because an interactive program's window host has no thread to hand a
     /// task to yet and the embedded profile's `Int` cannot carry an address.
     Threads,
+    /// To the end, at the call, like [`Tasks::AtSpawn`], on a page that has no thread to give a
+    /// task (one that is not cross-origin isolated): a task that would wait says so in the
+    /// page's words.
+    InPage,
 }
 
 /// Like [`mono_for`], with `tasks` saying how `spawn` runs a task.
@@ -102,6 +106,10 @@ fn lower(
             write_value: prelude.get("write_value").copied(),
             prelude: prelude.clone(),
             profile,
+            waiting: match tasks {
+                Tasks::InPage => BROWSER_CANNOT_WAIT,
+                Tasks::AtSpawn | Tasks::Threads => profile.waiting_message(),
+            },
             threads: tasks == Tasks::Threads
                 && profile == Profile::Desktop
                 && checked.interactive.is_none(),
@@ -545,6 +553,8 @@ impl Mono<'_> {
 /// What the checker and the host fix before lowering starts; never written.
 struct Source<'a> {
     profile: Profile,
+    /// What a task that would wait stops the program with.
+    waiting: &'static str,
     /// Whether `spawn` and `channel` call the host's threads and locks instead of running at the
     /// call.
     threads: bool,

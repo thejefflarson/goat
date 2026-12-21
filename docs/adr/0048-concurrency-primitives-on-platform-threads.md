@@ -338,3 +338,31 @@ task to the end at `spawn`.
    a leaf, so there is no lock order to get wrong.
 7. **Differential tests.** `conformance/tests/threads.rs` (#1318) runs its programs as threaded modules
    under wasmtime too, under the same budgets of 1, 2 and 8 threads and the deterministic scheduler.
+
+**Amendment (2026-12-21, #1322): the browser (M6).** A run-once program on a cross-origin isolated page
+runs each `spawn` in a Worker of its own, over one shared memory.
+
+1. **Targets.** `gw_compile` takes `TARGET_THREADS` (`Target::WasmThreads`) for an isolated page and
+   `TARGET_PAGE` (`Target::WasmPage`) for one that is not, such as an embed. `WasmPage` is the plain
+   module with `Tasks::InPage`: a task runs to the end at `spawn`, and one that would wait stops the
+   program with "tasks can't wait for messages here". An interactive program compiles the same either way.
+2. **Shared memory.** The page makes one `WebAssembly.Memory` with `shared: true` and a maximum of 4096
+   pages (256 MiB), read from the module's import for its minimum. A shared memory reserves its maximum as
+   address space, so the page declares a ceiling a kid's tab can always get, not the module's own 4 GiB;
+   a program that needs more stops with "the program ran out of memory". `goat.refill` is a compare-and-swap
+   on one bump word in a `SharedArrayBuffer`, followed by `memory.grow`, so no lock is held.
+3. **The scheduler runs on the page.** A Worker's call blocks in `Atomics.wait` and cannot take a lock, so
+   `web/tasks.ts` ports `goat_tasks` to the page's thread, where a call that would wait is a generator that
+   yields where the Rust code waits on its condition variable. It keeps the Rust rules and names: stuck
+   detection by counting, the trap-holder rule, the 256-task limit, the deterministic baton and the thread
+   budget (`Job.schedule`). Limits and words that both hosts print or trap with come from the compiler
+   (`gw_task_policy`), so there is one definition of them. The page never blocks, so it can always kill the group.
+4. **Worker groups.** The root and each task have a Worker and a heartbeat. The supervisor watches every
+   heartbeat, and on a deadline, a trap or a worker error it terminates all of the group's Workers; a
+   finished run terminates the tasks' Workers. A waiting Worker counts as idle, so only a thread that
+   computes past the deadline is stuck.
+5. **Headers.** Shared memory needs the page cross-origin isolated, which `web/nginx.conf` already sets
+   at server level (`Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp`,
+   `Cross-Origin-Resource-Policy: same-origin`, each `always`). nginx drops every server-level `add_header`
+   from a block that declares one, so `.github/scripts/headers-check.sh` fails any `add_header` below the
+   server and checks the three at server level; `headers-test.sh` tests the check.

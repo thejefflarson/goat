@@ -14,10 +14,14 @@ pub const MAX_TASKS: usize = 256;
 /// The trap of a `spawn` made while [`MAX_TASKS`] tasks are running.
 pub const TOO_MANY_TASKS: &str = "too many tasks are running at once (the most is 256)";
 
+/// What a host call from a task, which has no turtle or window of its own, stops it with, up to
+/// the name of the call.
+pub const CANNOT_USE: &str = "a task can compute and print, but it can't use ";
+
 /// What a host call from a task, which has no turtle or window of its own, stops it with.
 #[cfg(feature = "alloc")]
 pub fn cannot_use(module: &str, name: &str) -> alloc::string::String {
-    alloc::format!("a task can compute and print, but it can't use {module}.{name}")
+    alloc::format!("{CANNOT_USE}{module}.{name}")
 }
 
 #[cfg(test)]

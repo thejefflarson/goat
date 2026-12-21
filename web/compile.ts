@@ -13,6 +13,8 @@ const HOST_THEME = 3;
 const HOST_DOCUMENT = 4;
 const TARGET_PLAIN = 0;
 const TARGET_LIVE = 1;
+const TARGET_THREADS = 2;
+const TARGET_PAGE = 3;
 
 // The vocabulary a program is written against: the turtle's, the canvas host's
 // (`Frame`, `MousePress`, `Dot`, ...), or the theme's (`Swatch`), which
@@ -35,6 +37,7 @@ export interface CompilerExports {
   gw_complete(host: number, ptr: number, len: number, cursor: number): number;
   gw_reload_says(ptr: number, len: number): number;
   gw_stuck_message(): number;
+  gw_task_policy(): number;
   gw_clamp_step(elapsedMs: number): number;
 }
 
@@ -115,13 +118,27 @@ async function compileFor(
     : { ok, diagnostics: new TextDecoder().decode(payload) };
 }
 
+// How a run-once program's tasks run (ADR 0048). `threads` is for a page that is cross-origin
+// isolated: each task gets a worker over one shared memory. `page` is for one that is not (an
+// embed): each task runs to the end at `spawn`, and one that would wait stops the program with
+// "tasks can't wait for messages here". An interactive program compiles the same either way.
+export type Tasking = "plain" | "threads" | "page";
+
+const TASKING: Record<Tasking, number> = { plain: TARGET_PLAIN, threads: TARGET_THREADS, page: TARGET_PAGE };
+
 export const compile = (
   compiler: WebAssembly.Module,
   source: string,
   host: Host = "turtle",
   live = false,
+  tasks: Tasking = "plain",
 ): Promise<CompileResult> =>
-  compileFor(compiler, source, CHECKED[host], live && host !== "theme" ? TARGET_LIVE : TARGET_PLAIN);
+  compileFor(
+    compiler,
+    source,
+    CHECKED[host],
+    live && host !== "theme" ? TARGET_LIVE : TASKING[tasks],
+  );
 
 // Like `compile`, but an interactive program comes out as a module that imports
 // its heap, so `Loop.reload` can swap it in over a running one.
