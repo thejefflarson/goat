@@ -1,7 +1,9 @@
 use super::specialize::variable_value;
 use super::{FnCx, Mono, field_index, payload_fields, positional_fields, widen};
 use crate::canon::{canonical, ground_fields};
-use crate::mir::{Callee, CmpOp, Const, Expr, FloatOp, HeapKind, INT_OVERFLOW, Local, MTy};
+use crate::mir::{
+    Callee, CmpOp, Const, Expr, FloatOp, HeapKind, INT_OVERFLOW, Local, MTy, WAITING_FOR_A_MESSAGE,
+};
 use goat_checker::Target;
 use goat_checker::hir::{self, BinOp, Builtin, ExprId, ExprKind, Param, PatternPayload, Span};
 use goat_checker::lower::payload;
@@ -156,7 +158,12 @@ impl Mono<'_> {
             ExprKind::Builtin(Builtin::Trap) => unreachable!("the checker rejects a bare `trap`"),
             ExprKind::Builtin(builtin) => self.builtin_value(cx, *builtin, e),
             ExprKind::Trap(message) => {
-                let trap = Expr::Trap(message.clone());
+                let message = if message == WAITING_FOR_A_MESSAGE {
+                    self.src.profile.waiting_message()
+                } else {
+                    message
+                };
+                let trap = Expr::Trap(message.to_string());
                 if e.span.in_prelude() {
                     trap
                 } else {

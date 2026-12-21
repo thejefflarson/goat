@@ -167,3 +167,18 @@ one core running the interpreter. Condition variables serve only `atomic.wait` a
 Cost: about 10 KB of flash and 8 bytes of static RAM on RV32IMC and thumbv6m, plus 160 bytes of
 WAMR heap at init (#1323). thumbv6m also needs `WASM_UINT16_IS_ATOMIC=0`, so WAMR counts a shared
 memory's users under its lock rather than calling `__atomic_fetch_add_2`.
+
+**Amendment (2026-12-21, #1324): board locks are critical sections, and a board's task cannot wait.**
+`os_mutex_lock` and `os_mutex_unlock` in `firmware/platform/platform.c` enter and leave a critical
+section through `goat_board`'s `lock.rs` (`critical_section::acquire` and `release`; the restore
+token lives in the `korp_mutex`, so locks nest), where WAMR's lock was a no-op. The firmware
+supplies the section: esp-hal's on the ESP32 chips, and on the RP2040 `rp2040-hal`'s
+`critical-section-impl` (interrupts masked, hardware spinlock 31 held), which replaces
+`cortex-m`'s `critical-section-single-core` so that exactly one implementation links. Striping
+objects across the other spinlocks stays later work. On the embedded profile, which every board
+build uses, the stuck-program trap says "tasks can't wait for messages on this device yet" instead
+of "waiting for a message nobody can send": the wait is a limit of the device, not a program with
+no sender. It is a runtime trap raised by mono (`Profile::waiting_message`), and the checker accepts
+the program. The `firmware-qemu` CI job runs the ESP32-C3 under Espressif's QEMU on `blink`,
+`examples/tasks_stress.goat` and `firmware/esp32/tests/atomics.wasm`, each to `goat: first run
+Ok(0)`.

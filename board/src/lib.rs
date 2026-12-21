@@ -14,6 +14,8 @@ use goat_abi::imports::{MODULE, RuntimeImport, Val};
 mod atomics;
 #[cfg(feature = "wamr")]
 pub mod driver;
+#[cfg(any(test, feature = "wamr"))]
+mod lock;
 pub mod native;
 #[cfg(feature = "wamr")]
 pub mod natives;

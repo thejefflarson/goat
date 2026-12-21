@@ -149,3 +149,33 @@ fn board_numbers_print_as_goat_numbers_do() {
         assert_eq!(board.0, goat::format_number(x), "{x:e}");
     }
 }
+
+fn run_for_board(src: &str) -> goat_wamr::Finished<goat_wamr::NoHost> {
+    let wasm = goat::compile(
+        src,
+        goat::Target::Wasm(Profile::Embedded),
+        &HostInterface::of(goat::HostKind::Turtle),
+    )
+    .expect("compiles for a board")
+    .code;
+    goat_wamr::run_to_end(&wasm, goat_wamr::NoHost).expect("runs")
+}
+
+#[test]
+fn a_task_runs_at_spawn_on_a_board() {
+    let finished = run_for_board(
+        "talk = channel();\nspawn(program() do talk.send(7) done);\nprint(talk.receive())",
+    );
+    assert_eq!(finished.result.map_err(|s| s.message), Ok(0));
+    assert_eq!(finished.printed, ["7"]);
+}
+
+#[test]
+fn a_task_that_would_wait_traps_on_a_board_and_is_not_a_checker_error() {
+    let finished = run_for_board("talk = channel();\ntalk.receive()");
+    let message = finished.result.expect_err("traps").message;
+    assert!(
+        message.contains("tasks can't wait for messages on this device yet"),
+        "{message}"
+    );
+}

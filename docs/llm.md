@@ -749,7 +749,8 @@ takes the program to run, `spawn(program() do work() done)`.
 
 On the hosts that exist today a task runs to the end when it is spawned. A `receive` that finds
 nothing waiting, or a `send` on a full bounded channel, would wait for a task that cannot run, so
-the program stops with "waiting for a message nobody can send", pointing at the call. See
+the program stops with "waiting for a message nobody can send", pointing at the call; on a board
+(`--target embedded`) the message is "tasks can't wait for messages on this device yet". See
 `examples/channels.goat` and [ADR 0048](adr/0048-concurrency-primitives-on-platform-threads.md).
 
 ### Comments

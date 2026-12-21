@@ -35,6 +35,29 @@ writes `target/firmware/rp2040/goat_rp2040.uf2`. Flash it by holding BOOTSEL
 while pressing RESET (or double-tapping RESET) and copying the file to the
 `RPI-RP2` drive.
 
+### Critical section
+
+WAMR's lock (taken on an atomic access to a shared memory) is a critical section: `goat_board`'s
+`lock.rs` calls `critical_section::acquire`, and `rp2040-hal`'s `critical-section-impl` supplies it
+with interrupts masked and hardware spinlock 31 held, so the other core is excluded too. The firmware
+links exactly one implementation (`cortex-m`'s `critical-section-single-core` is off). Striping
+objects across the other 31 spinlocks is later work (ADR 0048).
+
+### Owner flashing checklist
+
+Flashing needs the board and a USB cable, so the owner does it.
+
+1. `firmware/rp2040/build.sh`, then hold BOOTSEL, press RESET, and copy
+   `target/firmware/rp2040/goat_rp2040.uf2` to the `RPI-RP2` drive.
+2. Open the USB serial console. Expect `goat: first run Ok(0)` and `Ok(0)` on every `cycle`, and
+   the LED on GPIO 13 blinking.
+3. Run `firmware/rp2040/build.sh examples/tasks_stress.goat` and flash it. Expect `900` and
+   `Ok(0)` every cycle (the task and channel code runs at `spawn` and frees everything it makes).
+4. Run a program whose task waits (`talk = channel(); talk.receive()`). Expect the program to stop with
+   "tasks can't wait for messages on this device yet".
+5. Confirm the build links exactly one critical section: `arm-none-eabi-nm
+   target/firmware/rp2040/goat_rp2040.elf | grep -c _critical_section_1_0_acquire` prints `1`.
+
 ## What the firmware prints
 
 Over the USB serial console (USB CDC ignores the baud rate), after waiting up to
