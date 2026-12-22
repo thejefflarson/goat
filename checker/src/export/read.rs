@@ -509,6 +509,7 @@ impl Reader<'_> {
     /// its slot, in the arm's body; the `else` binds nothing.
     fn match_arms(
         &mut self,
+        expr: &Expr,
         scrutinee: &Expr,
         arms: &[MatchArm],
         else_branch: Option<&Expr>,
@@ -518,6 +519,7 @@ impl Reader<'_> {
             None => self.host_group.clone()?,
         };
         let group = &group;
+        let result = self.node_ty(expr) == Some(&Ty::Float);
         let decl = self.group_decl(group)?;
         let slots = &decl.1;
         let scrutinee = self.read(scrutinee)?;
@@ -540,7 +542,7 @@ impl Reader<'_> {
             self.scope.push(Binder::Bound(Symbol::MAX));
             self.scope
                 .extend(binders.iter().map(|p| Binder::Bound(p.symbol)));
-            let body = self.read(&arm.body);
+            let body = self.branch(&arm.body, result);
             self.scope.truncate(mark);
             let body = (0..binders.len()).rev().fold(body?, |body, i| {
                 let mut value = Core::Var(i);
@@ -559,7 +561,7 @@ impl Reader<'_> {
                 kind: ExprKind::Trap(_),
                 ..
             }) => Some(Box::new(self.diverge())),
-            Some(body) => Some(Box::new(self.read(body)?)),
+            Some(body) => Some(Box::new(self.branch(body, result)?)),
             None if self
                 .host_group
                 .as_ref()
@@ -571,6 +573,18 @@ impl Reader<'_> {
             None => None,
         };
         Some(Core::Match(decl, Box::new(scrutinee), read, otherwise))
+    }
+
+    /// One branch of an `if` or `match`: lowering widens an `Int` branch of a `Float` result.
+    fn branch(&mut self, branch: &Expr, result_is_float: bool) -> Option<Core> {
+        let value = self.read(branch)?;
+        Some(
+            if result_is_float && self.node_ty(branch) == Some(&Ty::Int) {
+                Core::ToFloat(Box::new(value))
+            } else {
+                value
+            },
+        )
     }
 
     pub fn read(&mut self, expr: &Expr) -> Option<Core> {
@@ -629,19 +643,10 @@ impl Reader<'_> {
                 else_branch: Some(else_branch),
             } => {
                 let result = self.node_ty(expr) == Some(&Ty::Float);
-                let branch = |this: &mut Self, branch: &Expr| {
-                    let value = this.read(branch)?;
-                    let widens = result && this.node_ty(branch) == Some(&Ty::Int);
-                    Some(if widens {
-                        Core::ToFloat(Box::new(value))
-                    } else {
-                        value
-                    })
-                };
                 Some(Core::If(
                     Box::new(self.read(cond)?),
-                    Box::new(branch(self, then_branch)?),
-                    Box::new(branch(self, else_branch)?),
+                    Box::new(self.branch(then_branch, result)?),
+                    Box::new(self.branch(else_branch, result)?),
                 ))
             }
             ExprKind::If {
@@ -861,7 +866,7 @@ impl Reader<'_> {
                 scrutinee,
                 arms,
                 else_branch,
-            } => self.match_arms(scrutinee, arms, else_branch.as_deref()),
+            } => self.match_arms(expr, scrutinee, arms, else_branch.as_deref()),
             ExprKind::Restrict { record, labels } => {
                 if labels.is_empty() && !self.certify {
                     self.empty_rest = true;

@@ -234,3 +234,19 @@ The 56 left (32,425 of 32,481 certify) need a rule `vtyping` does not have:
 | the same type written two ways under an arrow (a channel or `spawn` as a value, a function reading its receiver) | 6 | `V_Conv` over `geq` |
 | the same, under a record field or a group's argument (a function that takes a handle, objects with several methods) | 9 | `geq` congruent under records and groups |
 | a `letrec` member of a recursive type, which is also the third kind once written as a function | 1 | the same |
+
+### Re-measured, 2026-12-22: object literals, without a rule change
+
+Same command, over 32,738 distinct accepted programs: 32,682 certified before these exporter
+changes and 32,712 after, with no program newly failing.
+
+The "a method" row above does not need `meths_shared` read up to `geq` for an object literal. The
+exporter puts the `mu` around each method's arrow instead of around the record, so each method
+unrolls to a function of the receiver's record itself. A `match` that joins an `Int` arm with a
+`Float` arm now writes `ToFloat` in the arm, as lowering widens it; no program of the corpus had
+one.
+
+The types grow steeply with the number of distinct method types, so the exporter does this for up
+to three. A record with more keeps its `mu` and does not certify. The 26 programs still failing
+are those, channel and task handles used as values, objects nested in or built from a method, and
+one recursive `letrec` member.

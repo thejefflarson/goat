@@ -80,6 +80,54 @@ fn assert_certifies(sources: &[&str]) {
 }
 
 #[test]
+fn methods_certify() {
+    assert_certifies(&[
+        "o = {x: 1, get: program(self) do self.x done}\no.get()",
+        "o = {get: program(self) do 1 done}\no",
+        "{x: 1, add: program(self, n) do self.x + n done}.add(2)",
+        "o = {x: 1, down: program(self, n) do if n < 1 then self.x else self.down(n - 1) done done}\no.down(3)",
+        "o = {x: 1, get: program(self) do self.x done, twice: program(self) do self.get() * 2 done}\no.twice()",
+        "o = {x: 1, me: program(self) do self done}\no.me().me().x",
+        "o = {x: 1, moved: program(self) do {...self, x: self.x + 1} done}\no.moved().moved().x",
+        "xs = [{x: 1, get: program(self) do self.x done}, {x: 2, get: program(self) do self.x done}]\nitem(xs, 1).get()",
+        "o = {inner: {x: 4, get: program(self) do self.x done}}\no.inner.get()",
+        "o = {x: 1, get: program(self) do self.x done}\np = {...o, z: 5}\np.get() + p.z",
+        "o = {x: 1, get: program(self) do self.x done}\nread = program(b) do b.get() done\nread(o)",
+        "o = {x: 1, a: program(self) do self.x done, b: program(self) do true done, c: program(self) do \"s\" done}\no.a()",
+    ]);
+}
+
+#[test]
+fn methods_certify_beside_a_channel() {
+    assert_certifies(&[
+        "c = channel();\no = {x: 1, get: program(self) do self.x done};\nc.send(o.get());\nc.receive()",
+    ]);
+}
+
+#[test]
+fn a_record_with_too_many_method_types_is_left_uncertified() {
+    let source = "o = {a: program(self) do 1 done, b: program(self) do true done, c: program(self) do \"s\" done, d: program(self) do 1.5 done}\no.a()";
+    assert!(matches!(certified(source), Err(Failure::Recursive(_))));
+}
+
+#[test]
+fn a_match_that_joins_a_fraction_with_a_whole_number_certifies() {
+    for whole in ["w = round(2.5)", "w = truncate(2.5)"] {
+        for join in [
+            "match Found(1.5) do Found(q) then q Missing then w done",
+            "match Found(1.5) do Missing then w Found(q) then q done",
+            "match Found(1.5) do Found(q) then w Missing then 0.5 done",
+            "match Found(1.5) do Found(q) then q else w done",
+            "match Found(1.5) do Found(q) then w else 0.5 done",
+            "match Found(Found(1.5)) do Found(r) then match r do Found(q) then q Missing then w done Missing then w done",
+            "x = match Found(1.5) do Found(q) then q Missing then w done\n[x, w]",
+        ] {
+            assert_certifies(&[&format!("{whole}\n{join}")]);
+        }
+    }
+}
+
+#[test]
 fn a_rest_pattern_with_no_fields_certifies() {
     assert_certifies(&["{...rest} = {x: 1}\nrest.x"]);
 }
@@ -336,4 +384,4 @@ fn the_examples_certify_by_count() {
 }
 
 /// accepted, certified, no rule or recursive type, and any other failure.
-const PINNED_EXAMPLES: (usize, usize, usize, usize) = (40, 35, 5, 0);
+const PINNED_EXAMPLES: (usize, usize, usize, usize) = (40, 36, 4, 0);
