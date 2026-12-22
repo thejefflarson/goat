@@ -1479,8 +1479,7 @@ fn export_with(checked: &Checked, quot: Quot) -> R<(Cert, bool)> {
         e => e,
     };
     let (_, quantified, _) = run(checked, &core, &reader, None, quot).map_err(method_gap)?;
-    let (cert, _, mu) =
-        run(checked, &core, &reader, Some(quantified), quot).map_err(method_gap)?;
+    let (cert, _, mu) = run(checked, &core, &reader, Some(quantified), quot).map_err(method_gap)?;
     Ok((cert, mu))
 }
 
@@ -1508,7 +1507,12 @@ pub fn certify(checked: &Checked) -> Result<(), Failure> {
 fn certify_here(checked: &Checked) -> Result<(), Failure> {
     let (cert, mu) = export(checked)?;
     let verdict = check(&cert);
+    let has_quot = || {
+        let mut vars = checked.typed.var_kinds.values();
+        vars.any(|k| sort_of(Some(k)) == Sort::Quot)
+    };
     if verdict.is_err()
+        && has_quot()
         && export_with(checked, Quot::Var).is_ok_and(|(cert, _)| check(&cert).is_ok())
     {
         return Ok(());
