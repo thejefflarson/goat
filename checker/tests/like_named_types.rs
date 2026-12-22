@@ -94,7 +94,7 @@ fn two_open_fields_that_differ_only_in_the_kind_of_number() {
 #[test]
 fn a_parameter_compared_with_two_functions_that_differ_in_the_kind_of_number() {
     let source = "f = program(g) do\n  a = program(x) do floor(x) done == g;\n  \
-                  program(x) do x done == g\ndone";
+                  program(x) do 2.5 done == g\ndone";
     let errors = errors_of(PRELUDE, source);
     assert!(
         errors.iter().any(|e| e.message.starts_with(
