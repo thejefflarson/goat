@@ -6,6 +6,7 @@
 
 use crate::hir::walk::for_each_node;
 use crate::hir::{Expr, ExprKind, Symbol};
+use crate::invariant::required;
 use std::collections::{BTreeSet, HashMap, VecDeque};
 
 /// The strongly connected components of the graph in which `edges[n]` holds the
@@ -34,7 +35,7 @@ pub(crate) fn components(edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
                 open[node] = true;
             }
             if let Some(&used) = edges[node].get(edge) {
-                path.last_mut().expect("the node just read").1 += 1;
+                required(path.last_mut(), "the node just read").1 += 1;
                 if index[used] == UNSEEN {
                     path.push((used, 0));
                 } else if open[used] {
@@ -49,7 +50,7 @@ pub(crate) fn components(edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
             if low[node] == index[node] {
                 let mut component = Vec::new();
                 loop {
-                    let member = stack.pop().expect("the component's root is below it");
+                    let member = required(stack.pop(), "the component's root is below it");
                     open[member] = false;
                     component.push(member);
                     if member == node {
@@ -145,8 +146,8 @@ pub(crate) fn plan(bindings: &[(Symbol, &Expr)]) -> Plan {
         done: vec![false; bindings.len()],
         order: Vec::with_capacity(bindings.len()),
     };
-    for at in 0..bindings.len() {
-        if is_function[at] {
+    for (at, &function) in is_function.iter().enumerate() {
+        if function {
             if schedule.waiting[at] == 0 {
                 schedule.emit(at, at);
             }
