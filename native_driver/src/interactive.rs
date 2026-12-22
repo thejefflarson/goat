@@ -3,7 +3,7 @@
 //! conformance suite and the native tests drive. A trap kills the instance
 //! (ADR 0042): every call after one fails.
 
-use crate::driver::{Library, Trap};
+use crate::driver::{Library, QUIESCE_BOUND, Trap};
 use goat::{Host, Reloaded, ResetReason};
 use goat_native::abi::{
     Ctx, DEFAULT_HEAP_BYTES, GoatHost, GoatInstance, Instance, STR_BYTES, STR_LEN,
@@ -12,6 +12,7 @@ use goat_native::adapter::Adapter;
 use goat_native::tasks::{Role, TaskLink, Tasks};
 use goat_native::thread::Thunk;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const SUBSCRIPTIONS: &str = "goat_subscriptions";
 
@@ -134,13 +135,16 @@ impl Module {
 
 /// Ends a program's tasks before anything they run on goes away: their threads run the library's
 /// code over the instance's heap, so the tasks must have parked before either is freed. It is the
-/// first field of a [`Guest`], so it drops first.
-struct Teardown(Arc<Tasks>);
+/// first field of a [`Guest`], so it drops first. A task that does not park within the bound is
+/// spinning in the library's code, so the library stays mapped.
+struct Teardown(Arc<Tasks>, Arc<AtomicBool>);
 
 impl Drop for Teardown {
     fn drop(&mut self) {
         self.0.abandon(UNLOADED);
-        self.0.quiesce();
+        if !self.0.quiesce_for(QUIESCE_BOUND) {
+            self.1.store(true, Ordering::Release);
+        }
     }
 }
 
@@ -169,7 +173,7 @@ impl<H: Host> Guest<H> {
         }));
         let table = Box::new(adapter.table());
         let mut guest = Guest {
-            teardown: Teardown(tasks),
+            teardown: Teardown(tasks, library.pin()),
             core: Core {
                 instance,
                 adapter,

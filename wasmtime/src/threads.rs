@@ -9,7 +9,7 @@
 //! - Every thread holds an `Arc<Shared>`, which owns the memory, the module and the engine, so
 //!   nothing a blocked or late thread touches can be freed by the root finishing or trapping.
 
-use crate::{Deadline, Output, State, arm, link, link_runtime, stop, stopped_by};
+use crate::{Deadline, Output, State, link, link_runtime, stop, stopped_by};
 use goat::Host;
 use goat_abi as abi;
 use goat_abi::imports::threads as exports;
@@ -17,7 +17,8 @@ use goat_tasks::{Halt, Reply, Role, Schedule, Tasks, Word};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use wasmtime::{
-    Caller, Engine, Extern, ExternType, Instance, Linker, Module, SharedMemory, Store, Val,
+    Caller, Engine, Extern, ExternType, Instance, Linker, Module, SharedMemory, Store, Trap,
+    UpdateDeadline, Val,
 };
 
 use crate::{Finished, HeapLimit, Stopped};
@@ -52,6 +53,9 @@ pub(crate) struct Shared {
     /// What each thread's epoch deadline allows, and what a thread interrupted by it says.
     ticks: Option<u64>,
     stuck: Option<String>,
+    /// Ticks the epoch for as long as a task thread holds this, so a task still running when the
+    /// root stops sees the program is over at its next tick.
+    _epochs: Deadline,
 }
 
 /// What a store holds to reach the program's tasks.
@@ -179,13 +183,30 @@ impl Shared {
             },
         );
         store.limiter(|state| &mut state.heap);
-        store.set_epoch_deadline(self.ticks.unwrap_or(u64::MAX));
+        self.stop_at_each_tick(&mut store);
         let outcome = self.run_job(&mut store, job, seat);
         match outcome {
             Ok(seat) => self.tasks.finish(id, seat),
             Err(_) if store.data().silent => {}
             Err(stopped) => self.tasks.trapped(id, &stopped.message),
         }
+    }
+
+    /// Makes `store` check at every epoch tick whether the program is over, and trap once the
+    /// timeout's ticks have passed.
+    fn stop_at_each_tick(self: &Arc<Self>, store: &mut Store<State<TaskHost>>) {
+        let (shared, mut left) = (self.clone(), self.ticks.unwrap_or(u64::MAX));
+        store.set_epoch_deadline(1);
+        store.epoch_deadline_callback(move |_| {
+            if shared.tasks.stopped().is_some() {
+                return Err(wasmtime::Error::msg("the program is over"));
+            }
+            left -= 1;
+            if left == 0 {
+                return Err(Trap::Interrupt.into());
+            }
+            Ok(UpdateDeadline::Continue(1))
+        });
     }
 
     fn run_job(
@@ -384,7 +405,8 @@ pub(crate) fn run<H: Host + 'static>(
     .map_err(|e| e.to_string())?;
     let memory = SharedMemory::new(engine, shared_ty).map_err(|e| e.to_string())?;
     let tasks = Tasks::new().scheduled(schedule);
-    let deadline = timeout.map(|timeout| Deadline::start(engine, timeout));
+    let epochs = Deadline::start(engine, timeout.unwrap_or(Duration::MAX));
+    let (ticks, stuck) = timeout.map(|_| (epochs.ticks, epochs.stuck())).unzip();
     let shared = Arc::new(Shared {
         module: module.clone(),
         memory,
@@ -394,8 +416,9 @@ pub(crate) fn run<H: Host + 'static>(
             limit: heap_limit.map(|bytes| bytes as u64),
         }),
         sites: abi::sites::in_module(wasm),
-        ticks: deadline.as_ref().map(|deadline| deadline.ticks),
-        stuck: deadline.as_ref().map(Deadline::stuck),
+        ticks,
+        stuck,
+        _epochs: epochs,
     });
     let mut store = Store::new(
         engine,
@@ -413,7 +436,7 @@ pub(crate) fn run<H: Host + 'static>(
         },
     );
     store.limiter(|state| &mut state.heap);
-    arm(&mut store, deadline.as_ref());
+    store.set_epoch_deadline(ticks.unwrap_or(u64::MAX));
     let mut linker = link(engine, module, &store.data().host)?;
     shared.define_shared(&mut linker, &store, false)?;
     let instance = linker
@@ -450,7 +473,7 @@ pub(crate) fn run<H: Host + 'static>(
                     site: None,
                 }),
                 None => {
-                    arm(&mut store, deadline.as_ref());
+                    store.set_epoch_deadline(ticks.unwrap_or(u64::MAX));
                     let root = live_allocs(&mut store, &instance)?;
                     let tasks = shared.tasks.with_idle(|idle| {
                         idle.iter()
@@ -461,12 +484,7 @@ pub(crate) fn run<H: Host + 'static>(
             }
         }
         Err(error) => {
-            let stopped = stopped_by(
-                &mut store,
-                &instance,
-                &error,
-                deadline.as_ref().map(Deadline::stuck),
-            );
+            let stopped = stopped_by(&mut store, &instance, &error, shared.stuck.clone());
             shared.tasks.abandon(&stopped.message);
             Err(stopped)
         }
