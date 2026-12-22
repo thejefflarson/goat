@@ -1,7 +1,7 @@
 //! The reader: lowered HIR to a core term, or a statement that it is outside the fragment.
 
 use super::sexp::{Core, GroupDecl, Meta, boundary_sexp};
-use super::slots::group_slots;
+use super::slots::{group_slots, tags_before_tail};
 use crate::hir::walk::for_each_node;
 use crate::hir::{
     BinOp, Boundary, Builtin, Expr, ExprId, ExprKind, MatchArm, PatternPayload, Symbol,
@@ -469,7 +469,13 @@ impl Reader<'_> {
 
     /// `Tag(a, b)` is the tag with a record of its slots, an `Int` made a
     /// `Float` where the slot is one.
-    fn tag(&mut self, name: &str, payload: Option<&Expr>, group: &Arc<Group>) -> Option<Core> {
+    fn tag(
+        &mut self,
+        expr: &Expr,
+        name: &str,
+        payload: Option<&Expr>,
+        group: &Arc<Group>,
+    ) -> Option<Core> {
         let decl = self.group_decl(group)?;
         let slots = &decl.1;
         let tag = group.tags.iter().position(|(n, _)| n == name)?;
@@ -485,15 +491,46 @@ impl Reader<'_> {
             },
             _ => return None,
         };
+        let instance = if values.len() > 1 {
+            self.float_slots(expr, name)
+        } else {
+            HashSet::new()
+        };
         let mut read = Vec::new();
-        for (value, code) in values.into_iter().zip(&slots[tag]) {
+        for (i, (value, code)) in values.into_iter().zip(&slots[tag]).enumerate() {
             let mut core = self.read(value)?;
-            if *code == 2 && self.node_ty(value) == Some(&Ty::Int) {
+            let float = *code == 2 || instance.contains(&i);
+            if float && self.node_ty(value) == Some(&Ty::Int) {
                 core = Core::ToFloat(Box::new(core));
             }
             read.push(core);
         }
         Some(Core::Con(decl, tag, read))
+    }
+
+    /// The slots of the tag `name` that are `Float` at this use. The backend widens an `Int`
+    /// into one of several slots by that instance, not only by the declared type.
+    fn float_slots(&self, expr: &Expr, name: &str) -> HashSet<usize> {
+        let row = match self.node_ty(expr) {
+            Some(Ty::Variant(row)) => Some(row),
+            Some(Ty::Rec(_, body)) => match &**body {
+                Ty::Variant(row) => Some(row),
+                _ => None,
+            },
+            _ => None,
+        };
+        let payload = row
+            .into_iter()
+            .flat_map(|row| tags_before_tail(row))
+            .find_map(|(tag, payload)| (tag == name).then_some(payload));
+        let Some(Ty::Record(slots)) = payload else {
+            return HashSet::new();
+        };
+        tags_before_tail(slots)
+            .into_iter()
+            .filter(|(_, ty)| **ty == Ty::Float)
+            .filter_map(|(label, _)| index_of(label))
+            .collect()
     }
 
     /// `Tag(p)` for a tag of several slots, as `p`'s slots read off one binding of it.
@@ -876,7 +913,7 @@ impl Reader<'_> {
                 name,
                 payload,
                 group: Some(group),
-            } => self.tag(name, payload.as_deref(), group),
+            } => self.tag(expr, name, payload.as_deref(), group),
             ExprKind::Match {
                 scrutinee,
                 arms,
@@ -903,7 +940,7 @@ impl Reader<'_> {
                     self.stuck = Some("a host tag");
                     return None;
                 };
-                self.tag(name, payload.as_deref(), &host)
+                self.tag(expr, name, payload.as_deref(), &host)
             }
             _ => None,
         }
