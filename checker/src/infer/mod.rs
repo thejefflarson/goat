@@ -273,6 +273,8 @@ struct Flow {
 struct Carried {
     held: Vec<Held>,
     reheld: bool,
+    /// Variables of `held` that another scheme of the same recursive group quantifies.
+    siblings: Vec<TypeVar>,
 }
 
 /// The unifier and the diagnostics its failures become: the pair every unification writes to,

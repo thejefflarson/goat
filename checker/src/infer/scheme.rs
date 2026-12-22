@@ -275,25 +275,12 @@ impl Inferer {
     pub(super) fn instantiate(&mut self, scheme: &Scheme, symbol: Option<Symbol>) -> Ty {
         let mut binders = Vec::new();
         scheme.ty.rec_binders(&mut binders);
-        let carried = symbol.is_some_and(|symbol| self.scope.carried.contains_key(&symbol));
-        let fresh = inst::instantiate(&mut self.solver.u.store, &scheme.vars, &binders, carried);
-        let mapping: HashMap<TypeVar, TypeVar> = fresh
-            .quantified
-            .iter()
-            .copied()
-            .zip(fresh.minted.fresh.iter().copied())
-            .collect();
-        for new in &fresh.minted.fresh {
-            self.solver.u.note_origin(*new);
-        }
-        for (old, new) in &mapping {
-            match self.solver.u.origins.get(old).copied() {
-                Some(origin) => self.solver.u.origins.insert(*new, origin),
-                None => self.solver.u.origins.remove(new),
-            };
-        }
-        let Some(carried) = symbol.and_then(|symbol| self.scope.carried.get(&symbol)) else {
-            return inst::rename_ty(&scheme.ty, &fresh.minted.renaming);
+        let carried = symbol.and_then(|symbol| self.scope.carried.get(&symbol));
+        let mut vars = scheme.vars.clone();
+        vars.extend(carried.iter().flat_map(|c| &c.siblings));
+        let (mapping, fresh) = self.solver.copy_vars(&vars, &binders, carried.is_some());
+        let Some(carried) = carried else {
+            return inst::rename_ty(&scheme.ty, &fresh.renaming);
         };
         let reheld = carried.reheld;
         for h in carried.held.clone() {
@@ -305,9 +292,9 @@ impl Inferer {
             });
         }
         if reheld {
-            self.reheld_ty(&scheme.ty, &fresh.minted.renaming)
+            self.reheld_ty(&scheme.ty, &fresh.renaming)
         } else {
-            inst::rename_ty(&scheme.ty, &fresh.minted.renaming)
+            inst::rename_ty(&scheme.ty, &fresh.renaming)
         }
     }
 
@@ -333,36 +320,59 @@ impl Inferer {
         reheld
     }
 
-    /// Keep with `symbol`'s scheme what a use of it must hold again: the
+    /// Keep with each scheme what a use of it must hold again: the
     /// equations whose presence the environment owns and that mention its
-    /// quantified variables, and whether its type has entries to open.
-    pub(super) fn carry(&mut self, symbol: Symbol, scheme: &Scheme) {
-        if scheme.vars.is_empty() {
+    /// quantified variables, and whether its type has entries to open. The
+    /// solver then holds them on a copy of those variables.
+    pub(super) fn carry(&mut self, schemes: &[(Symbol, Scheme)]) {
+        let quantified: BTreeSet<TypeVar> = schemes
+            .iter()
+            .flat_map(|(_, scheme)| scheme.vars.iter().copied())
+            .collect();
+        if quantified.is_empty() {
             return;
         }
-        let quantified: BTreeSet<TypeVar> = scheme.vars.iter().copied().collect();
-        let mentions = |inf: &Inferer, ty: &Ty| {
-            let mut vars = BTreeSet::new();
-            inf.solver.u.resolve(ty).free_vars(&mut vars);
-            vars.iter().any(|v| quantified.contains(v))
-        };
-        let held: Vec<Held> = self
+        let mentioning: Vec<(Held, Vec<TypeVar>)> = self
             .solver
             .u
             .held
             .iter()
-            .filter(|h| mentions(self, &h.field) || mentions(self, &h.value))
-            .map(|h| Held {
-                field: self.solver.u.resolve(&h.field),
-                value: self.solver.u.resolve(&h.value),
-                rest: self.solver.u.resolve_row(&h.rest),
-                ..h.clone()
+            .filter_map(|h| {
+                let held = Held {
+                    field: self.solver.u.resolve(&h.field),
+                    value: self.solver.u.resolve(&h.value),
+                    rest: self.solver.u.resolve_row(&h.rest),
+                    ..h.clone()
+                };
+                let mut vars = BTreeSet::new();
+                held.field.free_vars(&mut vars);
+                held.value.free_vars(&mut vars);
+                held.rest.free_vars(&mut vars);
+                let vars: Vec<TypeVar> = vars.intersection(&quantified).copied().collect();
+                (!vars.is_empty()).then_some((held, vars))
             })
             .collect();
-        let reheld = has_open_entry(&scheme.ty, &quantified);
-        if !held.is_empty() || reheld {
-            self.scope.carried.insert(symbol, Carried { held, reheld });
+        for (symbol, scheme) in schemes {
+            let own: BTreeSet<TypeVar> = scheme.vars.iter().copied().collect();
+            let mut held = Vec::new();
+            let mut siblings = BTreeSet::new();
+            for (h, vars) in &mentioning {
+                if vars.iter().any(|v| own.contains(v)) {
+                    held.push(h.clone());
+                    siblings.extend(vars.iter().filter(|v| !own.contains(v)));
+                }
+            }
+            let reheld = has_open_entry(&scheme.ty, &own);
+            if !held.is_empty() || reheld {
+                let carried = Carried {
+                    held,
+                    reheld,
+                    siblings: siblings.into_iter().collect(),
+                };
+                self.scope.carried.insert(*symbol, carried);
+            }
         }
+        self.solver.detach_held(&mentioning);
     }
 
     /// A value that is neither a function nor a bare numeral keeps its
@@ -467,5 +477,70 @@ pub(super) fn has_open_entry(ty: &Ty, vars: &BTreeSet<TypeVar>) -> bool {
         Ty::Record(row) | Ty::Variant(row) => in_row(row, vars),
         Ty::Rec(_, body) => has_open_entry(body, vars),
         _ => false,
+    }
+}
+
+impl Solver {
+    /// A fresh variable for each of `vars` and `binders`, with the kinds, lacked labels and
+    /// origin of the one it stands for.
+    fn copy_vars(
+        &mut self,
+        vars: &[TypeVar],
+        binders: &[TypeVar],
+        skip_bound: bool,
+    ) -> (HashMap<TypeVar, TypeVar>, inst::Minted) {
+        let fresh = inst::instantiate(&mut self.u.store, vars, binders, skip_bound);
+        let mapping: HashMap<TypeVar, TypeVar> = fresh
+            .quantified
+            .iter()
+            .copied()
+            .zip(fresh.minted.fresh.iter().copied())
+            .collect();
+        for new in &fresh.minted.fresh {
+            self.u.note_origin(*new);
+        }
+        for (old, new) in &mapping {
+            match self.u.origins.get(old).copied() {
+                Some(origin) => self.u.origins.insert(*new, origin),
+                None => self.u.origins.remove(new),
+            };
+        }
+        (mapping, fresh.minted)
+    }
+
+    /// Rename the quantified variables in the solver's own held equations. A body must still
+    /// type at one instance for the presences the environment owns, but no later statement may
+    /// bind a variable a scheme quantifies.
+    fn detach_held(&mut self, mentioning: &[(Held, Vec<TypeVar>)]) {
+        if mentioning.is_empty() {
+            return;
+        }
+        let vars: BTreeSet<TypeVar> = mentioning
+            .iter()
+            .flat_map(|(_, vars)| vars.iter().copied())
+            .collect();
+        let mut binders = Vec::new();
+        for (h, _) in mentioning {
+            h.field.rec_binders(&mut binders);
+            h.value.rec_binders(&mut binders);
+        }
+        let vars: Vec<TypeVar> = vars.into_iter().collect();
+        let (mapping, _) = self.copy_vars(&vars, &binders, false);
+        let mut held = std::mem::take(&mut self.u.held);
+        for h in &mut held {
+            let field = self.u.resolve(&h.field);
+            let value = self.u.resolve(&h.value);
+            let rest = self.u.resolve_row(&h.rest);
+            let mut free = BTreeSet::new();
+            field.free_vars(&mut free);
+            value.free_vars(&mut free);
+            rest.free_vars(&mut free);
+            if free.iter().any(|v| mapping.contains_key(v)) {
+                h.field = subst_vars(&field, &mapping);
+                h.value = subst_vars(&value, &mapping);
+                h.rest = subst_row(&rest, &mapping);
+            }
+        }
+        self.u.held = held;
     }
 }
