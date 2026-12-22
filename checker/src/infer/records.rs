@@ -1,4 +1,5 @@
 use super::bindings::{inference_order, is_method};
+use super::diagnose::told_apart;
 use super::{Inferer, Solver};
 use crate::error::{ErrorKind, GoatError};
 use crate::hir::{Expr, ExprKind, Span};
@@ -383,7 +384,18 @@ impl Solver {
         };
         if self.diag.errors.len() > before && known(&shown_old) && known(&shown_new) {
             self.diag.errors.truncate(before);
-            let (shown_old, shown_new) = (self.diag.text(&shown_old), self.diag.text(&shown_new));
+            let remedy = match (&shown_old, &shown_new) {
+                (Ty::Int, Ty::Float) => "Make the new value whole with `round`, `floor` or `truncate`, or give it its own field.".to_string(),
+                (Ty::Float, Ty::Int) => "Multiply the new value by `1.0`, or give it its own field.".to_string(),
+                _ => format!("To keep the text too, give it its own field, like `{label}_text`."),
+            };
+            let (is, becomes) = told_apart(&shown_old, &shown_new, &self.diag.names)
+                .unwrap_or_else(|| {
+                    (
+                        format!("a `{}`", self.diag.text(&shown_old)),
+                        format!("a `{}`", self.diag.text(&shown_new)),
+                    )
+                });
             let (in_record, spread_of) = match copied {
                 Copied::Named(name) => (format!("`{name}`"), name.as_str()),
                 Copied::Anonymous | Copied::Instance => {
@@ -393,7 +405,7 @@ impl Solver {
             self.diag.errors.push(GoatError::new(
                 span,
                 format!(
-                    "`{label}` is a `{shown_old}` in {in_record}, and `{{...{spread_of}, {label}: …}}` keeps each field's type, so `{label}` can't become a `{shown_new}`. To keep the text too, give it its own field, like `{label}_text`."
+                    "`{label}` is {is} in {in_record}, and `{{...{spread_of}, {label}: …}}` keeps each field's type, so `{label}` can't become {becomes}. {remedy}"
                 ),
             ));
         }
