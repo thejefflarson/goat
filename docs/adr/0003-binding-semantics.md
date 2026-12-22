@@ -70,3 +70,29 @@ right of `score = …` is ambiguous. ML resolves this with an explicit
   group (`describe` reading `n`), the group cannot be typed first; that is the
   use-before-definition error above, now also what the checker reports when it
   cannot reorder.
+
+## Amendment (2026-12-22): generalize by call cycle
+
+Names are still one order-free group: every function sees every function of its
+scope. Generalization is finer. The checker generalizes together only the
+functions that call each other (the strongly connected components of the use
+graph), and infers a function after the groups it uses are generalized, wherever
+they are written.
+
+Joining every function that merely mentions a later one made verdicts depend on
+definition order: a caller that joined a waiting group fixed its monotype, so
+moving one definition could accept or reject the program.
+
+- A function outside a cycle may use a function at any number of types.
+- Within a cycle, each member has one type, as before.
+- Every use of a binding is a name in the source, so the groups and the order
+  are known before inference starts, and both are computed in linear time.
+- The calculus is unchanged: the program is a `letrec` per group, nested in the
+  order of use, which `T-Letrec` already types.
+- Value bindings are still inferred in source order. A value pulls up the
+  functions it uses, with what those read, and nothing else.
+
+The Rocq denotation (`proofs/Syntax/Denotation/`) still writes a run of
+functions linked by forward mentions as one `letrec`. It states which term a
+program denotes and evaluates alike; typing of accepted programs rests on the
+certificate (ADR 0045), which is read with the finer groups.

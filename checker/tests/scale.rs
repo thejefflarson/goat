@@ -291,3 +291,28 @@ fn many_functions_that_pass_a_whole_number_to_a_float_scale_linearly() {
     let run = run(shape(LARGE));
     assert_steps_within_budget(&run, LARGE, PASSING_STEPS_PER_BINDING);
 }
+
+/// Unifier steps one function may cost in the chains below, where every function waits for the
+/// one written after it. Measured at 9.0.
+const CHAIN_STEPS_PER_BINDING: u64 = 10;
+
+fn chain_of_functions(n: usize, after_the_first: &str) -> String {
+    let rest = repeated(n, |i| {
+        format!("f{} = program(x) do f{}(x) done", i + 1, i + 2)
+    });
+    format!(
+        "f0 = program(x) do f1(x) done\n{after_the_first}\n{rest}\n\
+         f{} = program(x) do x done\nf0(1)",
+        n + 1
+    )
+}
+
+#[test]
+fn a_chain_of_functions_defined_from_its_near_end_scales_linearly() {
+    for after_the_first in ["", "a = f0(2)"] {
+        let shape = |n| chain_of_functions(n, after_the_first);
+        assert_scales_linearly(shape, false);
+        let run = run(shape(LARGE));
+        assert_steps_within_budget(&run, LARGE, CHAIN_STEPS_PER_BINDING);
+    }
+}
