@@ -105,6 +105,8 @@ fn an_int_field_is_refused_where_a_quotient_type_is_needed() {
     assert_eq!(
         exact_type_or_error(PRELUDE, "f = program(a) do a / a done\nf({x: round(2.5)})")
             .unwrap_err(),
-        "arithmetic needs numbers or records of numbers, but this is `{x: Number}`"
+        "type mismatch: `/` needs a number that can have a fraction, but this one also has to be a \
+         whole number. Multiply a whole number by `1.0` before you divide it, or use `round`, \
+         `floor` or `truncate` where a whole number is needed"
     );
 }
