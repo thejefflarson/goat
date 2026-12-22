@@ -69,6 +69,60 @@ fn host_tags_certify() {
     }
 }
 
+fn assert_certifies(sources: &[&str]) {
+    for source in sources {
+        if let Err(failure) = certified(source) {
+            panic!("{source:?} does not certify: {failure}");
+        }
+    }
+}
+
+#[test]
+fn a_rest_pattern_with_no_fields_certifies() {
+    assert_certifies(&["{...rest} = {x: 1}\nrest.x"]);
+}
+
+#[test]
+fn a_function_called_before_its_binding_certifies() {
+    assert_certifies(&["g = program() do 0 done\nm = 5\nx = f()\nf = program() do m done\nx"]);
+}
+
+#[test]
+fn several_names_against_one_slot_certify() {
+    assert_certifies(&[
+        "tag Pair(_)\nmatch Pair(1, true) do Pair(a, b) then if b then a else 0 done done",
+    ]);
+}
+
+#[test]
+fn one_name_against_several_slots_is_the_whole_payload() {
+    assert_certifies(&[
+        "tag T = Pair(Number, Bool)\nmatch Pair(4, true) do Pair(p) then p == p done",
+    ]);
+}
+
+#[test]
+fn a_parameter_only_inside_a_compound_slot_certifies() {
+    assert_certifies(&["tag Bag([_])\nBag([1, 2])"]);
+}
+
+#[test]
+fn a_numeral_of_any_size_certifies() {
+    assert_certifies(&["9223372036854775807", "x = 1073741824\nx + x"]);
+}
+
+#[test]
+fn an_operator_on_records_tags_lists_and_foreign_values_certifies() {
+    assert_certifies(&[
+        "{x: 1, y: 2} + {x: 10, y: 20} * {x: 2, y: 2}",
+        "{x: 7} // {x: 2} % {x: 2}",
+        "[1, 2] == [1, 3]",
+        "{a: [\"goat\"], b: true} <= {a: [], b: false}",
+        "tag Size = Small | Large\nSmall < Large",
+        "image = foreign type \"canvas\" \"image\"\nload = foreign \"canvas\" \"load_image\" (String) -> image\nload(\"a\") == load(\"b\")",
+    ]);
+}
+
 #[test]
 fn an_open_variant_used_at_two_tag_sets_does_not_certify() {
     let source = "s = Tick(5)\nnarrow = program(v) do match v do Tick(r) then r done done\nwide = program(v) do match v do Tick(r) then r PointerUp(p) then p.x done done\nnarrow(s) + wide(s)";
@@ -102,4 +156,4 @@ fn the_examples_certify_by_count() {
 }
 
 /// accepted, certified, no rule or recursive type, and any other failure.
-const PINNED_EXAMPLES: (usize, usize, usize, usize) = (40, 31, 9, 0);
+const PINNED_EXAMPLES: (usize, usize, usize, usize) = (40, 34, 6, 0);

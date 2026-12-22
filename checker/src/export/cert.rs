@@ -321,6 +321,11 @@ impl<'a> Exporter<'a> {
     }
 
     fn label(&mut self, name: &str) -> Label {
+        // A positional label is its slot's index, as `tag_payload` numbers it. No source
+        // record can have one, so it shares no record with a named label.
+        if let Ok(slot) = name.parse() {
+            return slot;
+        }
         *self.label_ids.entry(name.to_string()).or_insert_with(|| {
             self.labels.push(name.to_string());
             self.labels.len() - 1
@@ -533,11 +538,14 @@ impl<'a> Exporter<'a> {
             coded.extend(uncoded_slots(&group, pattern, actual));
         }
         let unit = Ty::Unit;
-        let params = if host {
-            Some(params.into_iter().map(|p| p.unwrap_or(&unit)).collect())
-        } else {
-            params.into_iter().collect::<Option<Vec<_>>>()
-        };
+        let slots = group_slots(&group, true);
+        // A parameter that occurs only inside a compound slot is named by no slot code.
+        let unnamed = |j: usize| !slots.iter().flatten().flatten().any(|code| *code == 6 + j);
+        let params = params
+            .into_iter()
+            .enumerate()
+            .map(|(j, p)| p.or_else(|| (host || unnamed(j)).then_some(&unit)))
+            .collect::<Option<Vec<_>>>();
         let Some(mut params) = params else {
             return internal("a group parameter has no type");
         };

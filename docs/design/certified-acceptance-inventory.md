@@ -188,3 +188,26 @@ One program fails: a host tag value used at two different tag sets (a `match` on
 another on `[Tick | PointerUp]` of the same value), which needs subsumption or row polymorphism over
 variants, so a calculus rule. Of the 29 programs that failed on a host tag, 28 now certify; 9 of the 10 that failed on an
 unwritable `match` arm also certify, since they matched host tags.
+
+### Re-measured, 2026-12-21
+
+`cargo run --release -p goat_testkit --bin corpus -- --certify`, over 32,481 distinct accepted
+programs. "Before" is `main` at `28032630`; "after" adds the exporter changes below. No typing
+rule or verifier code changed.
+
+| outcome | before | after | what the exporter now writes |
+|---|---:|---:|---|
+| certified | 32,378 | 32,406 | |
+| recursive type (#1086) | 74 | 74 | |
+| operands with no signature: `==` and ordering on tags, lists, records that hold them, and foreign values | 18 | 0 | the operands as they are; the verifier judges the signature |
+| numeral of 2^30 or more | 4 | 0 | the numeral (the bound is the differential's) |
+| rest pattern with no fields | 2 | 0 | the record itself |
+| function used before its binding | 1 | 0 | a `letrec` of one, placed after what it mentions |
+| several names against one declared slot (`tag Pair(_)`) | 1 | 0 | each name as a projection of that slot's record |
+| whole payload of several values passed back to its tag | 1 | 0 | one `let` of the payload and a `Con` of its projections |
+| a group parameter only inside a compound slot (`tag Bag([_])`) | 1 | 0 | `Unit` for the parameter, which no slot names |
+| one host tag value used at two tag sets | 1 | 1 | |
+
+The one program left is rejected by the verifier (`V_Conv`). The exporter writes every open
+variant type as the closed host group and gives a tag the type does not name the parameter
+`Unit`, so one value used at `[Tick]` and at `[Tick | PointerUp]` would need two types.

@@ -228,10 +228,12 @@ impl Reader<'_> {
     /// The type of an operator's operand, which must be one the calculus has
     /// an operator signature for. A comparison or a division also takes `Unit`
     /// and a record, when both operands have one type, so no field needs a
-    /// coercion.
+    /// coercion. A certificate takes an operand of any type: its verifier judges
+    /// the signature.
     fn operand_ty(&self, expr: &Expr, other: &Expr, same_type: bool) -> Option<Ty> {
         match self.node_ty(expr)? {
             ty @ (Ty::Int | Ty::Float | Ty::Str | Ty::Bool) => Some(ty.clone()),
+            ty if self.certify => Some(ty.clone()),
             ty @ (Ty::Unit | Ty::Record(_)) if same_type && self.node_ty(other) == Some(ty) => {
                 Some(ty.clone())
             }
@@ -307,13 +309,25 @@ impl Reader<'_> {
                 mentioned
             })
             .collect();
-        let groups: Vec<Vec<usize>> = function_groups(&mentions)
+        let every: Vec<Vec<usize>> = function_groups(&mentions)
             .into_iter()
-            .filter(|group| group.len() > 1 || used[members[group[0]]].contains(&symbols[group[0]]))
             .map(|group| group.into_iter().map(|m| members[m]).collect())
             .collect();
-        let units = self.place_groups(&bindings, &used, &groups)?;
-        self.chain(&bindings, &groups, &units, tail)
+        let recursive: Vec<Vec<usize>> = every
+            .iter()
+            .filter(|group| group.len() > 1 || used[group[0]].contains(&bindings[group[0]].0))
+            .cloned()
+            .collect();
+        if let Some(units) = self.place_groups(&bindings, &used, &recursive) {
+            return self.chain(&bindings, &recursive, &units, tail);
+        }
+        if !self.certify {
+            return None;
+        }
+        // A function used before its binding is a group of one, which is placed as early
+        // as its own mentions allow.
+        let units = self.place_groups(&bindings, &used, &every)?;
+        self.chain(&bindings, &every, &units, tail)
     }
 
     /// The order of a block's bindings and groups: the value bindings in
@@ -448,6 +462,7 @@ impl Reader<'_> {
                 ExprKind::Record { fields } if fields.len() == n => {
                     fields.iter().map(|(_, value)| value).collect()
                 }
+                _ if self.certify => return self.tag_of_whole(decl, tag, record),
                 _ => return None,
             },
             _ => return None,
@@ -461,6 +476,18 @@ impl Reader<'_> {
             read.push(core);
         }
         Some(Core::Con(decl, tag, read))
+    }
+
+    /// `Tag(p)` for a tag of several slots, as `p`'s slots read off one binding of it.
+    fn tag_of_whole(&mut self, decl: GroupDecl, tag: usize, payload: &Expr) -> Option<Core> {
+        let payload = self.read(payload)?;
+        let slots = (0..decl.1[tag].len())
+            .map(|i| Core::Slot(Box::new(Core::Var(0)), i))
+            .collect();
+        Some(Core::Let(
+            Box::new(payload),
+            Box::new(Core::Con(decl, tag, slots)),
+        ))
     }
 
     /// What lowering's `Trap` is to the calculus: `letrec f = program(x) do f(x) done in f()`,
@@ -504,9 +531,13 @@ impl Reader<'_> {
             }
             let tag = group.tags.iter().position(|(n, _)| *n == arm.pattern.tag)?;
             let binders: Vec<_> = arm.pattern.payload.binders().collect();
-            if binders.len() > slots[tag].len() {
+            let arity = slots[tag].len();
+            // Several names against one declared slot take apart the record that slot holds.
+            let nested = self.certify && arity == 1 && binders.len() > 1;
+            if binders.len() > arity && !nested {
                 return None;
             }
+            let whole = matches!(arm.pattern.payload, PatternPayload::Whole(_)) && arity > 1;
             let mark = self.scope.len();
             self.scope.push(Binder::Bound(Symbol::MAX));
             self.scope
@@ -514,10 +545,14 @@ impl Reader<'_> {
             let body = self.read(&arm.body);
             self.scope.truncate(mark);
             let body = (0..binders.len()).rev().fold(body?, |body, i| {
-                Core::Let(
-                    Box::new(Core::Slot(Box::new(Core::Var(i)), i)),
-                    Box::new(body),
-                )
+                let mut value = Core::Var(i);
+                if nested {
+                    value = Core::Slot(Box::new(value), 0);
+                }
+                if !whole {
+                    value = Core::Slot(Box::new(value), i);
+                }
+                Core::Let(Box::new(value), Box::new(body))
             });
             read.push((tag, body));
         }
@@ -577,8 +612,9 @@ impl Reader<'_> {
     fn read_kind(&mut self, expr: &Expr) -> Option<Core> {
         match &expr.kind {
             ExprKind::Int(n) => {
+                // The differential's fragment stops at 2^30; a certificate holds any numeral.
                 let num = Some(*n)
-                    .filter(|n| n.unsigned_abs() < 1 << 30)
+                    .filter(|n| self.certify || n.unsigned_abs() < 1 << 30)
                     .map(Core::Num)?;
                 match self.node_ty(expr) {
                     Some(Ty::Float) if self.in_comparison > 0 => Some(Core::ToFloat(Box::new(num))),
@@ -829,7 +865,7 @@ impl Reader<'_> {
                 else_branch,
             } => self.match_arms(scrutinee, arms, else_branch.as_deref()),
             ExprKind::Restrict { record, labels } => {
-                if labels.is_empty() {
+                if labels.is_empty() && !self.certify {
                     self.empty_rest = true;
                     return None;
                 }
