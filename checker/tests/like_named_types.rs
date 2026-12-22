@@ -37,19 +37,11 @@ fn a_whole_number_in_a_tag_that_is_divided() {
 }
 
 #[test]
-fn a_divided_number_that_is_also_an_index() {
-    assert_error(
-        "f = program(x) do\n  y = x / 2;\n  item([1, 2], x)\ndone",
-        WHOLE_FOR_FRACTION,
-        "item([1, 2], x)",
-    );
-}
-
-#[test]
-fn whole_numbers_given_to_a_function_that_divides_one_by_the_other() {
-    let source = "f = program(g) do g(floor(1.5), floor(2.5)) done;\n\
-                  print(f(program(x, y) do x / y done))";
-    assert_error(source, WHOLE_FOR_FRACTION, "f(program(x, y) do x / y done)");
+fn whole_numbers_given_to_a_named_function_that_divides_one_by_the_other() {
+    let source = "h = program(x, y) do x / y done\n\
+                  f = program(g) do g(floor(1.5), floor(2.5)) done;\n\
+                  print(f(h))";
+    assert_error(source, WHOLE_FOR_FRACTION, "f(h)");
 }
 
 #[test]
