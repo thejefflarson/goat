@@ -34,6 +34,7 @@ use goat_abi::tasks::{MAX_TASKS, TOO_MANY_TASKS, WAITING_FOR_A_MESSAGE};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 /// Which thread of the program is calling.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -469,20 +470,30 @@ impl<I, T> Tasks<I, T> {
         self.lock().running
     }
 
-    /// Waits until every task still running has parked, so none is executing the program's code.
-    /// A host that unloads the program's code must call this first once the program has stopped
-    /// (the root trapped, or the tasks got stuck): a thread still between two waits would
-    /// otherwise run on into unmapped code. It waits only for the running threads to reach their
-    /// next wait or host call, where they park.
-    pub fn quiesce(&self) {
+    /// Waits up to `bound` for every task still running to park, so none is executing the
+    /// program's code, and says whether they all did. A host that unloads the program's code must
+    /// call this first once the program has stopped (the root trapped, or the tasks got stuck): a
+    /// thread still between two waits would otherwise run on into unmapped code. A task parks at
+    /// its next wait or host call, so one spinning in pure compute outlasts the bound; the host
+    /// then keeps the code mapped.
+    pub fn quiesce_for(&self, bound: Duration) -> bool {
+        let limit = Instant::now() + bound;
         let mut world = self.lock();
         while world.parked < world.running {
-            world = self.pause(world);
+            let Some(left) = limit.checked_duration_since(Instant::now()) else {
+                return false;
+            };
+            world = self
+                .wake
+                .wait_timeout(world, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
         }
+        true
     }
 
     /// A running task found itself stuck or the program over: it gives up any permit, counts
-    /// itself parked, which [`Tasks::quiesce`] waits for, and ends here for good.
+    /// itself parked, which [`Tasks::quiesce_for`] waits for, and ends here for good.
     pub fn park_counted(&self, role: Role) -> ! {
         let mut world = self.lock();
         world.parked += 1;
@@ -1149,7 +1160,7 @@ mod tests {
             std::thread::yield_now();
         }
         tasks.abandon("the root trapped");
-        tasks.quiesce();
+        assert!(tasks.quiesce_for(Duration::from_secs(60)));
         let world = tasks.lock();
         let permits = world.permits.as_ref().unwrap();
         assert!(permits.holders.is_empty() && permits.queue.is_empty());
@@ -1167,7 +1178,7 @@ mod tests {
             let tasks = tasks.clone();
             std::thread::spawn(move || tasks.park_counted(Role::Task(1)))
         };
-        tasks.quiesce();
+        assert!(tasks.quiesce_for(Duration::from_secs(60)));
         assert!(tasks.lock().permits.as_ref().unwrap().holders.is_empty());
         drop(parker);
     }
@@ -1183,9 +1194,18 @@ mod tests {
                 std::thread::spawn(move || tasks.park_counted(Role::Task(0)))
             })
             .collect();
-        tasks.quiesce();
+        assert!(tasks.quiesce_for(Duration::from_secs(60)));
         assert_eq!(tasks.lock().parked, 2);
         drop(threads);
+    }
+
+    #[test]
+    fn quiesce_gives_up_on_a_task_that_never_parks() {
+        let tasks = tasks();
+        tasks.lock().running = 1;
+        let started = Instant::now();
+        assert!(!tasks.quiesce_for(Duration::from_millis(50)));
+        assert!(started.elapsed() >= Duration::from_millis(50));
     }
 
     #[test]

@@ -18,9 +18,12 @@ use goat_native::thread::Thunk;
 use libloading::Library as Dylib;
 use std::ffi::c_void;
 use std::fmt;
+use std::mem::ManuallyDrop;
 use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 use tempfile::TempDir;
 
 const SHIM: &str = r#"
@@ -151,9 +154,29 @@ pub(crate) type Trap = unsafe extern "C" fn(Ctx, *const u8, u64) -> !;
 
 /// A compiled program, loaded.
 pub struct Library {
-    dylib: Dylib,
+    dylib: ManuallyDrop<Dylib>,
+    pinned: Arc<AtomicBool>,
     deterministic: bool,
     threads: Option<usize>,
+}
+
+/// How long a stopped program's tasks get to park before the library stays mapped for them.
+pub(crate) const QUIESCE_BOUND: Duration = Duration::from_secs(2);
+
+impl Library {
+    /// A handle that keeps this library mapped once set, for a task thread still running its code.
+    pub(crate) fn pin(&self) -> Arc<AtomicBool> {
+        self.pinned.clone()
+    }
+}
+
+impl Drop for Library {
+    fn drop(&mut self) {
+        if !self.pinned.load(Ordering::Acquire) {
+            // SAFETY: the field is dropped here and nowhere else.
+            unsafe { ManuallyDrop::drop(&mut self.dylib) };
+        }
+    }
 }
 
 /// A call to run under the shim's guard, and what it returned.
@@ -226,7 +249,8 @@ impl Library {
         // constructor beyond the C runtime's.
         let dylib = unsafe { Dylib::new(path) }.map_err(|e| NativeError::Load(e.to_string()))?;
         Ok(Library {
-            dylib,
+            dylib: ManuallyDrop::new(dylib),
+            pinned: Arc::new(AtomicBool::new(false)),
             deterministic: Tasks::deterministic_requested(),
             threads: Tasks::threads_requested(),
         })
@@ -347,8 +371,10 @@ impl Library {
             result
         };
         // The caller may unload the library once this returns, so no task may still be running
-        // its code.
-        tasks.quiesce();
+        // its code; one that will not park in time keeps the library mapped for good.
+        if !tasks.quiesce_for(QUIESCE_BOUND) {
+            self.pinned.store(true, Ordering::Release);
+        }
         Ok(Run {
             printed: adapter.take_lines(),
             live_allocs: tasks.live_blocks(instance),

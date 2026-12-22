@@ -415,3 +415,15 @@ starts over.**
 6. **ABI.** `GoatProgram` is not part of `HOST_VERSION`, which versions the `goat_host` table the
    program calls; the entry code and the runtime library come from one `goat build`. The table did not
    change, so `HOST_VERSION` stays 2.
+
+**Amendment (2026-12-21, #1371): a stopped program's task threads are bounded, not waited for.**
+
+1. **Native.** `Tasks::quiesce` becomes `quiesce_for(bound)`, which says whether every running task parked.
+   `Library::run` and a `Guest`'s teardown wait 2 seconds (`QUIESCE_BOUND`). If a task is still running
+   then, it is spinning in generated code with no wait or host call, so the library handle is leaked: the
+   library stays mapped for the life of the process and no thread runs unmapped code. The instance's heap
+   is already shared by `Arc`, so a task keeps it alive. There is no codegen change and no back-edge poll.
+2. **Wasmtime threads.** The epoch ticker belongs to the run's shared state, so it lives as long as any
+   task thread, and every task store takes an epoch callback that traps at its next tick once
+   `Tasks::stopped` is set. A task that traps that way reports nothing new: the program's stop reason was
+   recorded first. The ticker runs without `--timeout` too; the timeout still counts its own ticks.

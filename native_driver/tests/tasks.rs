@@ -540,3 +540,26 @@ fn a_thread_budget_still_finds_a_stuck_program() {
         Ok(()) => panic!("a receive nobody can answer stops the program"),
     }
 }
+
+#[test]
+fn a_stopped_program_with_a_spinning_task_returns_and_keeps_its_library_mapped() {
+    need_clang!();
+    let source = "talk = channel();
+spin = program(n) do spin(n + 1) done;
+spawn(program() do talk.send(1); spin(0) done);
+talk.receive();
+trap(\"boom\")";
+    let (done, finished) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let started = std::time::Instant::now();
+        let message = stopped(source);
+        done.send((message, started.elapsed())).unwrap();
+    });
+    let (message, took) = finished
+        .recv_timeout(std::time::Duration::from_secs(60))
+        .expect("the run returns although a task is still spinning");
+    assert_eq!(message, "boom");
+    assert!(took < std::time::Duration::from_secs(30), "{took:?}");
+    // The spinner runs on in the library's code: unmapping it would crash the process here.
+    std::thread::sleep(std::time::Duration::from_millis(300));
+}
