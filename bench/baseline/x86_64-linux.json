@@ -1,0 +1,6 @@
+{
+  "schema": 1,
+  "platform": "x86_64-linux",
+  "note": "Placeholder with no results. The first nightly run of .github/workflows/bench.yml uploads bench-result.json as an artifact; a deliberate PR replaces this file with it (bench/README.md, Updating a baseline). Until then bench/compare.py reports that there is nothing to compare and exits 0.",
+  "results": []
+}

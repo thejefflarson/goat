@@ -95,6 +95,7 @@ jobs:
           .github/scripts/structure-test.sh
           .github/scripts/fork-gate-test.sh
           .github/scripts/require-on-main-test.sh
+          python3 -m unittest discover bench
 
       # nginx drops the server-level add_header lines from any block that declares its own, so
       # one location-level add_header would silently end cross-origin isolation on the live site.

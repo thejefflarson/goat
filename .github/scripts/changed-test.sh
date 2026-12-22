@@ -43,6 +43,8 @@ expect firmware/esp32/qemu.sh qemu=true firmware=true rust=false
 expect examples/tasks_stress.goat qemu=true rust=true firmware=false
 expect mir/src/mono/tasks.rs qemu=true
 expect docs/adr/0001-x.md qemu=false
+expect bench/workloads/particles.goat rust=true native=false
+expect bench/run.py rust=false native=false
 expect web/nginx.conf headers=true docker=true rust=true
 expect .github/scripts/headers-check.sh headers=true rust=true
 expect .github/scripts/headers-test.sh headers=true
