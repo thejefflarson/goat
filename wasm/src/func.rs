@@ -136,8 +136,7 @@ impl<'p> FuncCx<'_, 'p> {
     }
 
     /// Overwrites the record's cell when the count is 1, releasing the fields
-    /// it held; otherwise drops this reference (the cell is shared, so the
-    /// count cannot reach zero) and allocates.
+    /// it held; otherwise drops this reference and allocates.
     pub(crate) fn reuse_record(
         &mut self,
         x: Local,
@@ -181,8 +180,7 @@ impl<'p> FuncCx<'_, 'p> {
         }
         out.extend([Instruction::LocalGet(base), Instruction::LocalSet(result)]);
         out.push(Instruction::Else);
-        adjust_rc(self.shared.counting, base, Instruction::I32Sub, true, out);
-        out.push(Instruction::End);
+        self.drop_shared(base, HeapKind::Record(l), out)?;
         let ptr = self.allocate(layout::object_size(layout::HEADER, fields.len()), out);
         self.fill(ptr, &slots, layout::HEADER, out);
         out.extend([
@@ -228,15 +226,25 @@ impl<'p> FuncCx<'_, 'p> {
         }
         out.extend([Instruction::LocalGet(base), Instruction::LocalSet(result)]);
         out.push(Instruction::Else);
-        adjust_rc(self.shared.counting, base, Instruction::I32Sub, true, out);
+        self.drop_shared(base, kind, out)?;
         out.extend([
-            Instruction::End,
             Instruction::I32Const(0),
             Instruction::LocalSet(result),
             Instruction::End,
             Instruction::LocalGet(result),
         ]);
         Ok(Some(MTy::Ptr(HeapKind::Record(l))))
+    }
+
+    /// Drops one reference to an object whose count was not 1. Another thread can drop its own
+    /// after that test, so a counted module must free the object if this drop was the last.
+    fn drop_shared(&mut self, p: u32, kind: HeapKind, out: &mut Code) -> Result<(), EmitError> {
+        if self.shared.counting != Counting::Plain {
+            return release(self.shared, p, kind, out);
+        }
+        adjust_rc(self.shared.counting, p, Instruction::I32Sub, true, out);
+        out.push(Instruction::End);
+        Ok(())
     }
 
     /// Overwrites a field of the record `x` holds and releases the value it

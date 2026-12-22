@@ -92,6 +92,27 @@ fn a_task_hands_back_its_result() {
 }
 
 #[test]
+fn tasks_that_update_one_record_at_once_leave_nothing_allocated() {
+    agrees(
+        "again = program(i, p, sum) do
+  if i == 0 then sum
+  else
+    q = {...p, n: p.n + i};
+    r = {n: p.n, xs: p.xs};
+    again(i - 1, p, sum + q.n + r.n)
+  done
+done
+step = program(p) do {...p, n: p.n + 1} done
+rebuild = program(p) do {n: p.n + 1, xs: p.xs} done
+p = {n: 1, xs: link(1, [])}
+work = program() do again(100, p, 0) + step(p).n + rebuild(p).n done
+one = spawn(work)
+two = spawn(work)
+print(work() + one.receive() + two.receive())",
+    );
+}
+
+#[test]
 fn a_task_sends_on_a_channel_it_is_handed() {
     agrees(
         "answer = program(outbox, n) do outbox.send(n * 2) done;
