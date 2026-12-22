@@ -1030,15 +1030,29 @@ fn arguments_past_the_register_budget_go_through_the_spill_area() {
 }
 
 #[test]
-fn a_call_with_more_arguments_than_the_spill_area_holds_is_unsupported() {
+fn a_call_with_more_arguments_than_the_spill_area_holds_passes_a_block() {
     let many = "f = program(a, b, c, d, e, g, h, i, j, k, l, m) do a + b + c + d + e + g + h + i + j + k + l + m done\n\
                 f(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12)";
     let program = compiled(Profile::Desktop, many);
-    assert!(matches!(
-        emit_with_options(&program, abi(2, 1, true)),
-        Err(EmitError::Unsupported(..))
-    ));
-    assert!(emit_with_options(&program, CHECKED).is_ok());
+    let block = emit_with_options(&program, abi(2, 1, true)).unwrap();
+    assert!(block.contains("alloca [4 x i64]"), "{block}");
+    assert!(
+        !emit_with_options(&program, CHECKED)
+            .unwrap()
+            .contains("alloca [4 x")
+    );
+}
+
+#[test]
+fn a_tail_call_that_passes_a_block_is_an_ordinary_call() {
+    let many = "f = program(a, b, c, d, e, g, h, i, j, k, l, m) do a + b + c + d + e + g + h + i + j + k + l + m done\n\
+                t = program(x) do f(x, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12) done\n\
+                t(1)";
+    let program = compiled(Profile::Desktop, many);
+    let ir = emit_with_options(&program, abi(2, 1, true)).unwrap();
+    assert!(ir.contains("alloca [4 x i64]"), "{ir}");
+    assert!(!ir.contains("musttail call tailcc i64 @goat_f2"), "{ir}");
+    assert!(ir.contains("call tailcc i64 @goat_f2"), "{ir}");
 }
 
 #[test]
