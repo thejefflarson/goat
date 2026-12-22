@@ -33,6 +33,12 @@ native ^\.github/scripts/hang-guard-test\.sh$
 native ^hosts/apple/GoatKit/Sources/GoatCanvas/
 native ^\.github/workflows/ci\.yml$
 
+# ci.yml: web-runtime's document round-trip gate. What the editor's document program and the
+# browser host it runs in are built from.
+editor ^(web|editor|wasm|interface|mir|goat)/
+editor ^prelude/
+editor ^\.github/workflows/ci\.yml$
+
 # ci.yml: firmware. The firmware crates carry their own lockfiles under firmware/.
 firmware ^(firmware|board|wamr|abi)/
 firmware ^\.github/workflows/ci\.yml$
