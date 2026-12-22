@@ -221,10 +221,10 @@ let _: Unit
 type Unit
 
 == examples/canvas/background.goat
-error user:1092..1097 Other: unknown tag `Frame`
-error user:1263..1266 Other: unknown name `Dot`
-error user:1459..1462 Other: unknown name `Box`
-error user:1523..1528 Other: unknown name `Label`
+error user:1106..1111 Other: unknown tag `Frame`
+error user:1277..1280 Other: unknown name `Dot`
+error user:1473..1476 Other: unknown name `Box`
+error user:1537..1542 Other: unknown name `Label`
 
 == examples/canvas/bounce.goat
 error user:757..762 Other: unknown tag `Frame`

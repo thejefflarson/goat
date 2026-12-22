@@ -281,7 +281,7 @@ impl FuncLower<'_, '_> {
         let arguments = self.call_arguments(prefix, &operands)?;
         let ret = self.module.ret_ty(target.ret)?;
         let call = format!("call {} {ret} {name}({arguments})", self.cc());
-        self.finish_call(call, target.ret, false)?
+        self.finish_call(call, target.ret, false, false)?
             .ok_or(EmitError::Malformed("a call that does not return"))
     }
 

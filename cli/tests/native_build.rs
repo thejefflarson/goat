@@ -245,6 +245,27 @@ mod window_host {
         );
     }
 
+    /// The task waits for a message the key press sends, so it can only answer from a thread of
+    /// its own, handed through the host's `goat_program`.
+    #[test]
+    fn a_task_runs_on_a_thread_in_the_window_host() {
+        needs_clang!();
+        let dir = tempfile::tempdir().unwrap();
+        let source = "start = program(inbox) do\n  {inbox: inbox, job: spawn(program() do inbox.receive() * 2 done), answer: Missing}\ndone\n\
+                      init = start(channel())\n\
+                      update = program(model, event) do\n  match event do\n    KeyPress(key) then\n      model.inbox.send(21);\n      model\n    Frame(dt) then {inbox: model.inbox, job: model.job, answer: model.job.try_receive()}\n    else model\n  done\ndone\n\
+                      draw = program(model) do\n  match model.answer do\n    Found(n) then [Dot({x: n, y: 10, r: 5, fill: \"red\"})]\n    Missing then [Dot({x: 10, y: 10, r: 5, fill: \"red\"})]\n  done\ndone\n";
+        let exe = canvas(dir.path(), "waits", source);
+        let ran = headless(&exe, &["60", "--key", "a"]);
+        assert!(
+            ran.status.success(),
+            "{}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
+        let picture = String::from_utf8_lossy(&ran.stdout);
+        assert_eq!(numbers(&picture, "circle")[0], 42.0, "{picture}");
+    }
+
     #[test]
     fn a_trap_shows_goats_message() {
         needs_clang!();
