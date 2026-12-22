@@ -545,11 +545,21 @@ pub(crate) fn rc_store() -> Instruction<'static> {
 /// wasm's atomic read-modify-write, which is sequentially consistent: a stronger order than the
 /// native backend's `monotonic` retain and `release` decrement followed by an `acquire` fence
 /// (ADR 0048), so the same guarantees hold, and each load of a count that another thread may be
-/// changing is an atomic load.
+/// changing is an atomic load. A module for the Pulley interpreter, which has no atomics, makes the
+/// same three operations calls to host routines that take a mutex.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Counting {
     Plain,
     Atomic,
+    Locked(LockedCalls),
+}
+
+/// The function indices of a locked module's imports ([`abi::imports::rc`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct LockedCalls {
+    pub(crate) add: u32,
+    pub(crate) sub: u32,
+    pub(crate) load: u32,
 }
 
 impl Counting {
@@ -558,6 +568,24 @@ impl Counting {
         match self {
             Counting::Plain => rc_load(),
             Counting::Atomic => Instruction::I32AtomicLoad(memarg(layout::RC, 2)),
+            Counting::Locked(calls) => Instruction::Call(calls.load),
+        }
+    }
+
+    /// Adds the `i32` on the stack to the count of the object below it, leaving the old count.
+    /// Not for a plain module, which stores the sum itself.
+    fn add(self) -> Instruction<'static> {
+        match self {
+            Counting::Locked(calls) => Instruction::Call(calls.add),
+            _ => Instruction::I32AtomicRmwAdd(memarg(layout::RC, 2)),
+        }
+    }
+
+    /// Like [`Counting::add`], subtracting.
+    fn sub(self) -> Instruction<'static> {
+        match self {
+            Counting::Locked(calls) => Instruction::Call(calls.sub),
+            _ => Instruction::I32AtomicRmwSub(memarg(layout::RC, 2)),
         }
     }
 }
@@ -579,16 +607,12 @@ pub(crate) fn adjust_rc(
         Instruction::I32Ne,
         Instruction::If(BlockType::Empty),
     ]);
-    if count == Counting::Atomic {
+    if count != Counting::Plain {
         let adding = matches!(delta, Instruction::I32Add);
         out.extend([
             Instruction::LocalGet(p),
             Instruction::I32Const(1),
-            if adding {
-                Instruction::I32AtomicRmwAdd(memarg(layout::RC, 2))
-            } else {
-                Instruction::I32AtomicRmwSub(memarg(layout::RC, 2))
-            },
+            if adding { count.add() } else { count.sub() },
         ]);
         if adding {
             out.push(Instruction::Drop);
@@ -625,12 +649,13 @@ pub(crate) fn adjust_rc(
 }
 
 /// Opens two `if`s, which the caller closes: the object in local `p` is not immortal, and
-/// dropping this reference took its count to zero. An atomic module takes that from the value
-/// its decrement returned, since reading the count again could see another thread's release.
-/// It cannot also trap on a count already at zero without a scratch local, so a double release
-/// there wraps the count to immortal and `free`'s own check is the only catch.
+/// dropping this reference took its count to zero. A module that counts atomically or through a
+/// lock takes that from the value its decrement returned, since reading the count again could see
+/// another thread's release. It cannot also trap on a count already at zero without a scratch
+/// local, so a double release there wraps the count to immortal and `free`'s own check is the
+/// only catch.
 pub(crate) fn release_and_test(count: Counting, p: u32, out: &mut Code) {
-    if count == Counting::Atomic {
+    if count != Counting::Plain {
         out.extend([
             Instruction::LocalGet(p),
             count.load(),
@@ -639,7 +664,7 @@ pub(crate) fn release_and_test(count: Counting, p: u32, out: &mut Code) {
             Instruction::If(BlockType::Empty),
             Instruction::LocalGet(p),
             Instruction::I32Const(1),
-            Instruction::I32AtomicRmwSub(memarg(layout::RC, 2)),
+            count.sub(),
             Instruction::I32Const(1),
             Instruction::I32Eq,
             Instruction::If(BlockType::Empty),

@@ -108,7 +108,11 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 file,
                 parse_target_flag(&args[3..])?,
                 parse_board_flag(&args[3..])?,
-                goat_wasmtime::threads_available(),
+                if goat_wasmtime::threads_available() {
+                    Runtime::Threads
+                } else {
+                    Runtime::Pulley
+                },
             )?;
             let timeout = parse_timeout_flag(&args[3..])?;
             run_program(&wasm, &source, parse_out_flag(&args[3..]), timeout)
@@ -268,7 +272,7 @@ fn build_wasm(file: &str, flags: &[String]) -> Result<ExitCode, String> {
         file,
         parse_target_flag(flags)?,
         parse_board_flag(flags)?,
-        false,
+        Runtime::Anywhere,
     )?;
     fs::write(&out, wasm).map_err(|e| format!("cannot write {}: {e}", out.display()))?;
     eprintln!("goat: wrote {}", out.display());
@@ -406,14 +410,23 @@ fn print_warnings(file: &str, source: &str, prelude: &str, warnings: &[goat::Goa
     }
 }
 
-/// Compiles `file` to wasm. With `threads`, a desktop program is built for an engine with wasm
-/// threads, so each `spawn` runs on a thread of its own (`goat run`); a saved module is the
-/// plain one, which every runtime can load.
+/// The engine a compiled module is for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Runtime {
+    /// Any: the plain module, which every runtime can load.
+    Anywhere,
+    /// An engine with wasm threads, so each `spawn` runs on a thread of its own.
+    Threads,
+    /// The Pulley interpreter, which counts references through host calls under a mutex.
+    Pulley,
+}
+
+/// Compiles `file` to wasm for `runtime`; a desktop program only, since a board takes its own target.
 fn build(
     file: &str,
     profile: Profile,
     board: Option<EmbeddedLimits>,
-    threads: bool,
+    runtime: Runtime,
 ) -> Result<Vec<u8>, String> {
     if board.is_some() && profile != Profile::Embedded {
         return Err("--board needs --target embedded".to_string());
@@ -421,7 +434,8 @@ fn build(
     let source = read(file)?;
     let target = match board {
         Some(limits) => Target::Embedded(limits),
-        None if threads && profile == Profile::Desktop => Target::WasmThreads,
+        None if runtime == Runtime::Threads && profile == Profile::Desktop => Target::WasmThreads,
+        None if runtime == Runtime::Pulley && profile == Profile::Desktop => Target::Pulley,
         None => Target::Wasm(profile),
     };
     let host = HostInterface::of(HostKind::Turtle);

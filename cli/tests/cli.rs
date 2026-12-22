@@ -764,3 +764,21 @@ fn the_pulley_runtime_runs_each_task_at_spawn() {
     assert!(out.status.success(), "{}", stderr(&out));
     assert_eq!(stdout(&out), "working\nspawned\n42\n");
 }
+
+#[test]
+fn the_task_examples_print_the_same_on_pulley_with_locked_counts() {
+    for name in ["creatures", "tasks_stress", "channels"] {
+        let path = format!("{}/../examples/{name}.goat", env!("CARGO_MANIFEST_DIR"));
+        let run = |runtime: &str| {
+            let out = Command::new(env!("CARGO_BIN_EXE_goat"))
+                .args(["run", &path])
+                .env("GOAT_RUNTIME", runtime)
+                .env("GOAT_DETERMINISTIC", "1")
+                .output()
+                .expect("run goat");
+            assert!(out.status.success(), "{name}: {}", stderr(&out));
+            stdout(&out)
+        };
+        assert_eq!(run("pulley"), run("cranelift"), "{name}");
+    }
+}

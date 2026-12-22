@@ -1,5 +1,7 @@
 use super::*;
 
+const RC_IMPORTS: u32 = 3;
+
 pub(crate) fn emit_module(
     program: &Program,
     hosted: bool,
@@ -19,6 +21,13 @@ pub(crate) fn emit_module(
         return Err(EmitError::Unsupported(
             Backend::Wasm,
             "threads outside a run-once desktop program",
+        ));
+    }
+    let locked = options.locked_counts;
+    if locked && threads {
+        return Err(EmitError::Unsupported(
+            Backend::Wasm,
+            "locked counts with threads",
         ));
     }
     let mut uses = Uses::default();
@@ -50,6 +59,7 @@ pub(crate) fn emit_module(
     let alloc_ty = types.intern(vec![ValType::I32], vec![ValType::I32]);
     let live_ty = types.intern(vec![], vec![ValType::I32]);
     let free_ty = types.intern(vec![ValType::I32], vec![]);
+    let rc_rmw_ty = locked.then(|| types.intern(vec![ValType::I32; 2], vec![ValType::I32]));
     func_types.extend([alloc_ty, free_ty, live_ty, alloc_ty]);
     if needs_drop {
         func_types.push(types.intern(vec![ValType::I32, ValType::I32], vec![]));
@@ -64,7 +74,8 @@ pub(crate) fn emit_module(
     let foreign_base = frame_import + uses.frames as u32;
     let trap_import = foreign_base + program.foreign.len() as u32;
     let refill_import = trap_import + !uses.traps.is_empty() as u32;
-    let imports = refill_import + threads as u32;
+    let rc_import = refill_import + threads as u32;
+    let imports = rc_import + if locked { RC_IMPORTS } else { 0 };
     let foreign_types: Vec<u32> = program
         .foreign
         .iter()
@@ -127,6 +138,12 @@ pub(crate) fn emit_module(
         hosted,
         counting: if threads {
             Counting::Atomic
+        } else if locked {
+            Counting::Locked(LockedCalls {
+                add: rc_import,
+                sub: rc_import + 1,
+                load: rc_import + 2,
+            })
         } else {
             Counting::Plain
         },
@@ -286,6 +303,20 @@ pub(crate) fn emit_module(
                 shared: true,
                 ..hosted_memory()
             },
+        );
+    }
+    if let Some(rc_rmw_ty) = rc_rmw_ty {
+        for name in [abi::imports::rc::ADD, abi::imports::rc::SUB] {
+            import_section.import(
+                abi::imports::rc::MODULE,
+                name,
+                EntityType::Function(rc_rmw_ty),
+            );
+        }
+        import_section.import(
+            abi::imports::rc::MODULE,
+            abi::imports::rc::LOAD,
+            EntityType::Function(alloc_ty),
         );
     }
     if hosted {

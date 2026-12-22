@@ -375,6 +375,30 @@ fn threaded_wasm_agrees(program: &Program, oracle: &Observed) {
     }
 }
 
+/// `program` with locked counts on the Pulley interpreter, whatever `GOAT_RUNTIME` says, runs each
+/// task at `spawn` and agrees with `oracle`.
+fn pulley_agrees(program: &Program, oracle: &Observed) {
+    let host = HostInterface::of(HostKind::Turtle);
+    let module = goat::compile(&program.source, Target::Pulley, &host)
+        .unwrap_or_else(|e| panic!("{} compiles for pulley: {e:?}", program.name))
+        .code;
+    let mut config = goat_wasmtime::engine_config();
+    goat_wasmtime::pulley(&mut config).expect("pulley config");
+    let engine = goat_wasmtime::build_engine(&config).expect("pulley engine");
+    assert!(engine.is_pulley());
+    let finished = goat_wasmtime::run_to_end_in(&engine, &module, TestHost::default(), None, None)
+        .expect("the module runs");
+    let live = finished
+        .result
+        .unwrap_or_else(|stopped| panic!("{}: stopped: {}", program.name, stopped.message));
+    let observed = Observed {
+        printed: finished.printed,
+        log: finished.host.log,
+        live,
+    };
+    assert_eq!(&observed, oracle, "{}: pulley, locked counts", program.name);
+}
+
 /// Checks `program` on `runtime` against the interpreter. The native backend runs it under every
 /// setting, and so does wasmtime with a threaded module, after the plain one; the other runtimes
 /// run each task at `spawn`, which `run_foreign` compares for output, host calls and leaks.
@@ -388,6 +412,7 @@ fn agrees_with_the_interpreter(runtime: Runtime, program: &Program) {
         assert_eq!(log, oracle.log, "{}", program.name);
         if runtime == Runtime::Wasmtime {
             threaded_wasm_agrees(program, &oracle);
+            pulley_agrees(program, &oracle);
         }
         return;
     }

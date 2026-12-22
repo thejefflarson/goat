@@ -339,6 +339,25 @@ task to the end at `spawn`.
 7. **Differential tests.** `conformance/tests/threads.rs` (#1318) runs its programs as threaded modules
    under wasmtime too, under the same budgets of 1, 2 and 8 threads and the deterministic scheduler.
 
+**Amendment (2026-12-21, #1321): Pulley counts through a mutex (M5b).** Pulley has no wasm atomics
+(wasmtime #11747) and runs each task to the end at `spawn`. Its profile keeps reference counts correct
+if a host ever runs Pulley code from more than one thread.
+
+1. **Target.** `goat::Target::Pulley` lowers with `Tasks::AtSpawn` and emits through
+   `goat_wasm::emit_locked` (`EmitOptions::locked_counts`); `Target::PulleyLive` is `Target::Live` with
+   locked counts (reloadable for an interactive program). `goat run` picks `Pulley` when
+   `GOAT_RUNTIME=pulley`; the Apple engine compiles the editor and every user program with it. The
+   plain module stays what `goat build --wasm` writes and what WAMR and the browser load.
+2. **Imports.** Every retain, release, uniqueness test and immortality test is a call, not an
+   instruction: `goat.rc-add` and `goat.rc-sub` are `(object, by) -> old count`, `goat.rc-load` is
+   `(object) -> count`. They take the place of `i32.atomic.rmw.add`, `rmw.sub` and `load` one for one,
+   so the release path takes "reached zero" from the returned value exactly as the threaded module
+   does. The module is plain otherwise: it owns its memory, which is not shared, and has no atomic
+   opcode (a `wasmparser` test checks).
+3. **Lock.** `goat_wasmtime` serves them under one process-wide mutex held for one read, or one read
+   and one write, of a count word. It calls nothing else while it holds the lock, so it is the leaf of
+   the lock order.
+
 **Amendment (2026-12-21, #1322): the browser (M6).** A run-once program on a cross-origin isolated page
 runs each `spawn` in a Worker of its own, over one shared memory.
 
