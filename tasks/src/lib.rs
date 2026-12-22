@@ -696,21 +696,28 @@ impl<I, T> Tasks<I, T> {
                 Ok(Reply::Bool(task.done))
             }
             b"task-drop" => {
-                let mut world = self.lock();
-                let Some(task) = world.tasks.get(handle) else {
-                    return Ok(Reply::Unit);
+                let stops = {
+                    let mut world = self.lock();
+                    let Some(task) = world.tasks.get(handle) else {
+                        return Ok(Reply::Unit);
+                    };
+                    if !task.done {
+                        task.dropped = true;
+                        return Ok(Reply::Unit);
+                    }
+                    // The last holder let go of a handle whose task trapped and was never
+                    // received from: nobody can hear it now, so it stops the program.
+                    let unheard = task.trapped.clone().filter(|_| !task.heard);
+                    world.tasks.remove(handle);
+                    unheard
+                        .filter(|_| world.stopped.is_none())
+                        .inspect(|message| {
+                            world.stopped = Some(message.clone());
+                            self.changed(&mut world);
+                        })
                 };
-                if !task.done {
-                    task.dropped = true;
-                    return Ok(Reply::Unit);
-                }
-                // The last holder let go of a handle whose task trapped and was never received
-                // from: nobody can hear it now, so it stops the program.
-                let unheard = task.trapped.clone().filter(|_| !task.heard);
-                world.tasks.remove(handle);
-                if let Some(message) = unheard {
-                    world.stopped.get_or_insert(message);
-                    self.changed(&mut world);
+                if let Some(message) = stops {
+                    self.stop_hook(&message);
                 }
                 Ok(Reply::Unit)
             }
@@ -831,7 +838,15 @@ impl<I, T> Tasks<I, T> {
             self.changed(&mut world);
             stops
         };
-        if hook && let Some(on_stop) = &self.on_stop {
+        if hook {
+            self.stop_hook(message);
+        }
+    }
+
+    /// Tells the host the program is over, off the lock. Whichever thread ends the program
+    /// calls this: the task that trapped unheld, or the one that let go of an unheard trap.
+    fn stop_hook(&self, message: &str) {
+        if let Some(on_stop) = &self.on_stop {
             on_stop(message);
         }
     }
@@ -1035,6 +1050,20 @@ mod tests {
         assert_eq!(tasks.stopped(), None, "someone still holds the handle");
         call(&tasks, "task-drop", &[Word::from(task)]).ok().unwrap();
         assert_eq!(tasks.stopped().as_deref(), Some("boom"));
+    }
+
+    #[test]
+    fn letting_go_of_an_unheard_trap_calls_the_stop_hook_once() {
+        let stops = std::sync::Arc::new(Mutex::new(Vec::<String>::new()));
+        let seen = stops.clone();
+        let tasks = Plain::new().on_stop(move |message| seen.lock().unwrap().push(message.into()));
+        tasks.enter_root();
+        let cell = AtomicU32::new(2);
+        let task = tasks.insert_task(cell.as_ptr() as usize);
+        tasks.trapped(task, "boom");
+        assert!(stops.lock().unwrap().is_empty(), "the handle is still held");
+        call(&tasks, "task-drop", &[Word::from(task)]).ok().unwrap();
+        assert_eq!(*stops.lock().unwrap(), ["boom".to_string()]);
     }
 
     #[test]
