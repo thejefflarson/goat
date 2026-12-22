@@ -433,18 +433,6 @@ the `goat` command line, so a binary from before an engine or flag existed recor
    time over `particles` and `rc_list`, geometric mean): wasmtime +24%, Pulley +262%, native +127%. The
    per-cell numbers, load averages and ranges are in `bench/README.md`.
 
-**Amendment (2026-12-21, #1371): a stopped program's task threads are bounded, not waited for.**
-
-1. **Native.** `Tasks::quiesce` becomes `quiesce_for(bound)`, which says whether every running task parked.
-   `Library::run` and a `Guest`'s teardown wait 2 seconds (`QUIESCE_BOUND`). If a task is still running
-   then, it is spinning in generated code with no wait or host call, so the library handle is leaked: the
-   library stays mapped for the life of the process and no thread runs unmapped code. The instance's heap
-   is already shared by `Arc`, so a task keeps it alive. There is no codegen change and no back-edge poll.
-2. **Wasmtime threads.** The epoch ticker belongs to the run's shared state, so it lives as long as any
-   task thread, and every task store takes an epoch callback that traps at its next tick once
-   `Tasks::stopped` is set. A task that traps that way reports nothing new: the program's stop reason was
-   recorded first. The ticker runs without `--timeout` too; the timeout still counts its own ticks.
-
 **Amendment (2026-12-21, #1326, M9a): a variant cell that dies in a tail match hands its payload over.**
 
 The reference-count pass already moves a value at its last use, borrows a scrutinee, field and payload,
