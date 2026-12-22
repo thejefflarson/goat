@@ -6,6 +6,7 @@ use crate::hir::walk::for_each_node;
 use crate::hir::{
     BinOp, Boundary, Builtin, Expr, ExprId, ExprKind, MatchArm, PatternPayload, Symbol,
 };
+use crate::lower::payload::index_of;
 use crate::ty::{Group, Ty, TypeVar};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
@@ -128,6 +129,16 @@ fn function_groups(mentions: &[Vec<usize>]) -> Vec<Vec<usize>> {
     groups
 }
 
+/// Named labels are numbered from here, past every slot index: a spread of a whole payload
+/// (`{...p, x: 1}`) is a record that holds both kinds.
+const FIRST_NAMED_LABEL: usize = 1 << 31;
+
+/// A certificate's number for the label `name`: its index for a payload's slot, which is how
+/// `tag_payload` numbers it, and otherwise the `rank`th named label.
+pub(super) fn label_number(name: &str, rank: usize) -> usize {
+    index_of(name).unwrap_or(FIRST_NAMED_LABEL + rank)
+}
+
 impl<'a> Reader<'a> {
     pub fn new(types: Option<&'a HashMap<ExprId, Ty>>, certify: bool) -> Self {
         Reader {
@@ -208,14 +219,21 @@ impl Reader<'_> {
 
     /// Renumbers the labels in name order, so the calculus's `nat` order on
     /// labels is the checker's alphabetical one and a record comparison
-    /// agrees between the two.
+    /// agrees between the two. A certificate numbers them by `label_number`.
     pub fn number_labels_by_name(&mut self, core: &mut Core) {
         let mut sorted = self.labels.clone();
         sorted.sort();
         let rank: Vec<usize> = self
             .labels
             .iter()
-            .map(|l| sorted.binary_search(l).unwrap_or_else(|at| at))
+            .map(|l| {
+                let at = sorted.binary_search(l).unwrap_or_else(|at| at);
+                if self.certify {
+                    label_number(l, at)
+                } else {
+                    at
+                }
+            })
             .collect();
         core.relabel(&rank);
         self.labels = sorted;

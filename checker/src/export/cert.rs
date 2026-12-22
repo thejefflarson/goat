@@ -1,6 +1,6 @@
 //! The certificate of ADR 0045: the core term typed in the calculus and checked by `goat_cert`.
 
-use super::read::{HostSig, Reader};
+use super::read::{HostSig, Reader, label_number};
 use super::sexp::{Core, GroupDecl};
 use super::slots::{group_slots, read_params, tags_before_tail, uncoded_slots};
 use crate::Checked;
@@ -68,7 +68,6 @@ const FOREIGN_GROUP: u32 = 1 << 31;
 
 struct Exporter<'a> {
     typed: &'a Typed,
-    labels: Vec<String>,
     label_ids: HashMap<String, usize>,
     groups: Vec<Arc<Group>>,
     /// Whether `groups[0]` is the group of the host's tags.
@@ -321,15 +320,11 @@ impl<'a> Exporter<'a> {
     }
 
     fn label(&mut self, name: &str) -> Label {
-        // A positional label is its slot's index, as `tag_payload` numbers it. No source
-        // record can have one, so it shares no record with a named label.
-        if let Ok(slot) = name.parse() {
-            return slot;
-        }
-        *self.label_ids.entry(name.to_string()).or_insert_with(|| {
-            self.labels.push(name.to_string());
-            self.labels.len() - 1
-        }) as Label
+        let rank = self.label_ids.len();
+        *self
+            .label_ids
+            .entry(name.to_string())
+            .or_insert_with(|| label_number(name, rank)) as Label
     }
 
     fn grounded(&self, v: TypeVar) -> bool {
@@ -1322,12 +1317,11 @@ fn run(
     let typed = &checked.typed;
     let mut ex = Exporter {
         typed,
-        labels: reader.labels.clone(),
         label_ids: reader
             .labels
             .iter()
             .enumerate()
-            .map(|(at, l)| (l.clone(), at))
+            .map(|(at, l)| (l.clone(), label_number(l, at)))
             .collect(),
         groups: reader.groups.clone(),
         has_host_group: reader.host_group.is_some(),
