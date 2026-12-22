@@ -10,6 +10,12 @@
 //! the arm, and only an allocation that always runs below the loads, so no path
 //! leaves the token unconsumed. The new variant has the same layout and tag,
 //! so the cell is the right size.
+//!
+//! When no such allocation exists, the arm still unpacks and frees the token at
+//! once. A cell held once then hands its fields over and is freed without the
+//! retain of each pointer field and the matching release the cell's death would
+//! have made. A shared cell costs what the loads and the drop did, plus a retain
+//! and a release for any pointer field the arm never loads.
 
 use std::collections::BTreeMap;
 
@@ -21,11 +27,12 @@ use crate::refill::rewrite_first;
 pub(crate) fn unpack_dead_variants(program: &mut Program) {
     let layouts = &program.layouts;
     for func in &mut program.funcs {
+        let next = max_local(func) + 1;
         let mut body = std::mem::replace(&mut func.body, Expr::Const(Const::Unit));
         let mut cx = Cx {
             func,
             layouts,
-            next: max_local(func) + 1,
+            next,
             fresh: Vec::new(),
         };
         cx.tails(&mut body);
@@ -120,9 +127,10 @@ impl<'a> Cx<'a> {
             }
             _ => false,
         };
-        if loads == 0 || named || !rewrite_first(rest, reuse) {
+        if loads == 0 || named {
             return;
         }
+        let reused = rewrite_first(rest, reuse);
         let mut inner = std::mem::replace(arm, Expr::Const(Const::Unit));
         for _ in 0..loads {
             let Expr::Let(_, _, below) = inner else {
@@ -142,6 +150,11 @@ impl<'a> Cx<'a> {
                 })
             })
             .collect();
+        if !reused {
+            inner = Expr::Let(Local(self.next), Box::new(Expr::Free(x)), Box::new(inner));
+            self.fresh.push((Local(self.next), MTy::Unit));
+            self.next += 1;
+        }
         *arm = Expr::Unpack(x, tag, binds, Box::new(inner));
     }
 }
