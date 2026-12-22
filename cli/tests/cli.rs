@@ -782,3 +782,43 @@ fn the_task_examples_print_the_same_on_pulley_with_locked_counts() {
         assert_eq!(run("pulley"), run("cranelift"), "{name}");
     }
 }
+
+#[test]
+fn interpret_runs_a_program_on_the_mir_interpreter() {
+    let out = run_with_args("print(1 + 2);\nprint(\"done\")", &["--interpret"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "3\ndone\n");
+}
+
+// bench/run.py tells an old binary, which ignores the flag, from a new one by this difference.
+#[test]
+fn interpret_has_no_host_so_a_turtle_command_stops_it() {
+    assert!(run_with_args("forward(10)", &[]).status.success());
+    assert!(
+        !run_with_args("forward(10)", &["--interpret"])
+            .status
+            .success()
+    );
+}
+
+#[test]
+fn every_benchmark_workload_type_checks() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../bench/workloads");
+    let mut checked = 0;
+    for entry in fs::read_dir(dir).expect("bench/workloads") {
+        let path = entry.unwrap().path();
+        let out = goat(&["check", path.to_str().unwrap()]);
+        assert!(
+            out.status.success(),
+            "{}: {}",
+            path.display(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        checked += 1;
+    }
+    assert!(checked >= 3, "found {checked} workloads");
+}

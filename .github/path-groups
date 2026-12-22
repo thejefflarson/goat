@@ -14,6 +14,7 @@ rust ^(parser|checker|mir|wasm|llvm|goat|wasmtime|interface|cli|wamr|board|web|n
 rust ^hosts/apple/engine/
 rust ^hosts/apple/GoatKit/Sources/GoatCanvas/
 rust ^(prelude|editor|examples|grammar)/
+rust ^bench/workloads/
 rust ^docs/llm\.md$
 rust ^firmware/wamr-defines\.txt$
 rust ^firmware/esp32/tests/atomics\.(wat|wasm)$
