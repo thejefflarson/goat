@@ -2,9 +2,9 @@
 # `try_receive` on every Frame, which answers `Missing` until the job is done
 # and `Found(answer)` after, and never waits, so the picture keeps moving. A
 # spinner circles while the job runs, then a bar shows its answer. On a host
-# that runs a task to the end when it is spawned (every window host today) the
-# answer is there on the first frame; where tasks run on threads it arrives a
-# few frames in. The canvas is 400 wide and 300 tall.
+# that runs a task to the end when it is spawned (the web and the editor) the
+# answer is there on the first frame; where tasks run on threads (a native app)
+# it arrives a few frames in. The canvas is 400 wide and 300 tall.
 
 # Whether `n` has no divisor from `d` up to its square root.
 prime_from = program(n, d) do

@@ -73,7 +73,7 @@ fn write_project(
         (format!("Sources/{header_name}"), header.into()),
         (
             "Sources/entry.c".into(),
-            interactive_entry_c(source, &event_labels(ll)).into(),
+            interactive_entry_c(source, ll, &event_labels(ll)).into(),
         ),
         ("Sources/program.ll".into(), ll.into()),
     ];

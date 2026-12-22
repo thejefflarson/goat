@@ -17,6 +17,7 @@
 use crate::abi::{Ctx, DEFAULT_HEAP_BYTES, GoatHost, GoatInstance, Instance, STR_BYTES, STR_LEN};
 use crate::adapter::Adapter;
 use crate::tasks::{Role, TaskLink, Tasks};
+use crate::thread::Thunk;
 use goat_abi::pacing::{STUCK_MESSAGE, clamp_step};
 use goat_abi::render::render_trap;
 use goat_abi::{Boundary, Host, HostValue};
@@ -32,6 +33,9 @@ pub(crate) const STACK_BYTES: usize = 256 << 20;
 
 /// The gap between frame events, about sixty a second.
 const TICK: Duration = Duration::from_millis(16);
+
+/// What tasks still waiting see when their session ends.
+const SESSION_ENDED: &str = "the program ended";
 
 const WATCHDOG_POLL: Duration = Duration::from_millis(20);
 
@@ -64,6 +68,8 @@ pub struct GoatProgram {
     pub update: Export2,
     pub draw: Draw,
     pub alloc: Alloc,
+    /// `goat_task_main`, null for a program that starts no task on a thread.
+    pub task_main: Option<Thunk>,
     pub events: *const GoatEvent,
     pub event_count: u64,
 }
@@ -314,6 +320,9 @@ unsafe extern "C" fn trap(ctx: Ctx, message: *const u8, len: u64) -> ! {
         let report = render_trap(&pictures.source, &message, site);
         pictures.output.stopped(Stop::Trap, &report);
     }
+    if let Some(tasks) = pictures.shared.tasks.get() {
+        tasks.abandon(&message);
+    }
     pictures.shared.leave();
     loop {
         std::thread::park();
@@ -378,6 +387,7 @@ struct Worker {
     adapter: Box<Adapter<Pictures>>,
     table: Box<GoatHost>,
     shared: Arc<Shared>,
+    tasks: Arc<Tasks>,
     constructors: Vec<Constructor>,
 }
 
@@ -390,6 +400,8 @@ impl Worker {
         inbox: Receiver<Input>,
     ) {
         let mut instance = Instance::new(DEFAULT_HEAP_BYTES);
+        let (stopper, stopper_source, stopper_output) =
+            (Arc::downgrade(&shared), source.clone(), output.clone());
         let pictures = Pictures {
             output: output.clone(),
             shared: shared.clone(),
@@ -397,13 +409,19 @@ impl Worker {
             instance: instance.as_ptr(),
             picture: Vec::new(),
         };
-        // A window host has no thread to hand a task to yet, so the program has no entry to start
-        // one at; its tasks still answer to the watchdog.
-        let tasks = Arc::new(Tasks::new(&instance, None));
+        // A task nobody holds that traps ends the session, as the worker's own trap does.
+        let tasks = Arc::new(
+            Tasks::new(&instance, program.task_main).on_stop(move |message| {
+                if stopper.upgrade().is_some_and(|shared| shared.stop()) {
+                    let report = render_trap(&stopper_source, message, None);
+                    stopper_output.stopped(Stop::Trap, &report);
+                }
+            }),
+        );
         tasks.enter_root();
         let _ = shared.tasks.set(tasks.clone());
         let adapter = Box::new(Adapter::new(pictures, trap).with_tasks(TaskLink {
-            shared: tasks,
+            shared: tasks.clone(),
             role: Role::Root,
         }));
         let table = Box::new(adapter.table());
@@ -424,9 +442,11 @@ impl Worker {
             adapter,
             table,
             shared,
+            tasks,
             constructors,
         };
         worker.serve(&output, inbox);
+        worker.tasks.abandon(SESSION_ENDED);
     }
 
     /// Runs `call` against the table, the context and the instance, with the
@@ -466,7 +486,7 @@ impl Worker {
             .iter()
             .any(|c| matches!(c, Constructor::Tick(_)));
         let mut last = Instant::now();
-        loop {
+        while !self.shared.stopped.load(Ordering::Acquire) {
             let first = if ticks {
                 match inbox.recv_timeout(TICK.saturating_sub(last.elapsed())) {
                     Ok(input) => Some(input),

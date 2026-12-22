@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const BOUNCE: &str = include_str!("../../examples/canvas/bounce.goat");
+const BACKGROUND: &str = include_str!("../../examples/canvas/background.goat");
 const CATCH: &str = include_str!("../../examples/canvas/catch.goat");
 
 /// A program that traps on the first frame event.
@@ -88,6 +89,7 @@ fn program_of(source: &str) -> GoatProgram {
         update: unsafe { library.symbol("goat_update") }.unwrap(),
         draw: unsafe { library.symbol("goat_draw") }.unwrap(),
         alloc: unsafe { library.symbol("goat_alloc") }.unwrap(),
+        task_main: unsafe { library.symbol("goat_task_main") }.ok(),
         events: events.as_ptr(),
         event_count: events.len() as u64,
     }
@@ -207,4 +209,89 @@ fn a_runaway_update_is_stopped_by_the_watchdog() {
         seen.recv_timeout(Duration::from_millis(300)).is_err(),
         "a stopped program says nothing more"
     );
+}
+
+/// A program whose task waits for a message the root sends from a key press, and whose frames poll
+/// the task for its answer. It can only run with the task on a thread of its own.
+const WAITS_FOR_A_KEY: &str = r#"
+start = program(inbox) do
+  {inbox: inbox, job: spawn(program() do inbox.receive() * 2 done), answer: Missing}
+done
+init = start(channel())
+update = program(model, event) do
+  match event do
+    KeyPress(key) then
+      model.inbox.send(21);
+      model
+    Frame(dt) then {
+      inbox: model.inbox,
+      job: model.job,
+      answer: model.job.try_receive()
+    }
+    else model
+  done
+done
+draw = program(model) do
+  match model.answer do
+    Found(n) then [Dot({x: n, y: 10, r: 5, fill: "red"})]
+    Missing then [Dot({x: 10, y: 10, r: 5, fill: "red"})]
+  done
+done
+"#;
+
+/// A program that spawns a task nobody holds, which traps.
+const TASK_TRAPS: &str = r#"
+start = program() do
+  spawn(program() do trap("boom") done);
+  {ticks: 0}
+done
+init = start()
+update = program(model, event) do
+  match event do
+    Frame(dt) then {ticks: model.ticks + 1}
+    else model
+  done
+done
+draw = program(model) do [Dot({x: 10, y: 10, r: 5, fill: "red"})] done
+"#;
+
+#[test]
+fn a_background_job_is_polled_across_frames_on_a_thread() {
+    need_clang!();
+    let (_session, seen) = start(BACKGROUND, Limits::default());
+    // The handle lives in the model, so the task outlives every update until one finds its answer.
+    loop {
+        let picture = next_picture(&seen);
+        if picture.iter().any(|(name, _)| name == "rect") {
+            break;
+        }
+    }
+}
+
+#[test]
+fn a_task_waits_on_a_thread_for_a_message_a_later_event_sends() {
+    need_clang!();
+    let (session, seen) = start(WAITS_FOR_A_KEY, Limits::default());
+    assert_eq!(x_of(&next_picture(&seen), "circle"), 10.0);
+    session.key(true, "a");
+    let answered = (0..200)
+        .map(|_| x_of(&next_picture(&seen), "circle"))
+        .find(|x| *x != 10.0);
+    assert_eq!(answered, Some(42.0));
+}
+
+#[test]
+fn a_task_nobody_holds_that_traps_stops_the_session() {
+    need_clang!();
+    let (_session, seen) = start(TASK_TRAPS, Limits::default());
+    loop {
+        match next(&seen) {
+            Seen::Frame(_) => {}
+            Seen::Stopped(reason, message) => {
+                assert_eq!(reason, Stop::Trap);
+                assert!(message.contains("boom"), "{message}");
+                break;
+            }
+        }
+    }
 }
