@@ -185,10 +185,57 @@ fn an_operator_on_records_tags_lists_and_foreign_values_certifies() {
     ]);
 }
 
+const TAG_SETS: &str = "narrow = program(v) do match v do Tick(r) then r else 0 done done\nwide = program(v) do match v do Tick(r) then r PointerUp(p) then p.x else 0 done done\n";
+
 #[test]
-fn an_open_variant_used_at_two_tag_sets_does_not_certify() {
-    let source = "s = Tick(5)\nnarrow = program(v) do match v do Tick(r) then r done done\nwide = program(v) do match v do Tick(r) then r PointerUp(p) then p.x done done\nnarrow(s) + wide(s)";
-    assert!(matches!(certified(source), Err(Failure::Verify(_))));
+fn a_host_value_used_at_two_tag_sets_certifies() {
+    let exact = "narrow = program(v) do match v do Tick(r) then r done done\nwide = program(v) do match v do Tick(r) then r PointerUp(p) then p.x done done\n";
+    for functions in [exact, TAG_SETS] {
+        for uses in [
+            "s = Tick(5)\nnarrow(s) + wide(s)",
+            "s = Tick(5)\nwide(s) + narrow(s)",
+            "id = program(a) do a done\ns = Tick(5)\nnarrow(id(s)) + wide(id(s))",
+            "make = program(n) do Tick(n) done\nwide(make(5)) + narrow(make(1))",
+            "s = Tick(5)\nboth = program(n) do narrow(s) + wide(s) + n done\nboth(1)",
+        ] {
+            assert_certifies(&[&format!("{functions}{uses}")]);
+        }
+    }
+}
+
+#[test]
+fn a_host_value_certifies_at_tag_sets_with_different_payload_types() {
+    assert_certifies(&[
+        "s = Tick(5)\nnumber = program(v) do match v do Tick(r) then r PointerUp(p) then p else 0 done done\ntext = program(v) do match v do Tick(r) then r PointerUp(p) then if p == \"a\" then 1 else 2 done else 0 done done\nnumber(s) + text(s)",
+        "s = Circle\nshows = program(v) do match v do Tick(r) then r else 0 done done\nsame = s == s\n{n: shows(s), same: same, other: s == Tick(1)}",
+    ]);
+}
+
+#[test]
+fn an_open_variant_stays_open_through_the_values_that_hold_it() {
+    for program in [
+        "xs = [Tick(5)]\nnarrow(item(xs, 0)) + wide(item(xs, 0))",
+        "r = {e: Tick(5)}\nnarrow(r.e) + wide(r.e)",
+        "outer = program(v) do g = program() do v done; narrow(g()) + wide(g()) done\nouter(Tick(1))",
+        "loop = program(v, n) do if n < 1 then narrow(v) else loop(v, n - 1) done done\ns = Tick(5)\nloop(s, 3) + wide(s)",
+        "eq = program(a, b) do a == b done\ns = Tick(1)\n{a: eq(s, Circle), b: eq(s, PointerUp({x: 1}))}",
+        "same = program(v) do v == Tick(1) done\ns = Circle\n{a: same(s), b: same(Tick(2)), c: wide(s)}",
+    ] {
+        assert_certifies(&[&format!("{TAG_SETS}{program}")]);
+    }
+}
+
+#[test]
+fn a_host_payload_of_another_type_than_the_values_does_not_certify() {
+    let source = |payload: &str| format!("{TAG_SETS}s = Tick({payload})\ns");
+    let mut numbers = check(&source("5")).expect("the program is accepted");
+    let texts = check(&source("\"a\"")).expect("the program is accepted");
+    numbers.typed.root_ty = texts.typed.root_ty;
+    let failure = certify(&numbers).expect_err("a tick of a number typed as a tick of a text");
+    assert!(
+        !matches!(failure, Failure::Internal(_) | Failure::Gap(_)),
+        "the verifier did not judge it: {failure}"
+    );
 }
 
 #[test]
