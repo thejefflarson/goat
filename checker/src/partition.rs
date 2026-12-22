@@ -35,11 +35,6 @@ impl Partition {
         let (a, b) = (self.find(a), self.find(b));
         self.parent[a] = b;
     }
-
-    /// Make the group rooted at `child` part of the one rooted at `root`.
-    pub fn attach(&mut self, child: usize, root: usize) {
-        self.parent[child] = root;
-    }
 }
 
 #[cfg(test)]
@@ -57,12 +52,12 @@ mod tests {
     }
 
     #[test]
-    fn a_pushed_item_starts_alone_and_attach_merges_by_root() {
+    fn a_pushed_item_starts_alone_until_joined() {
         let mut groups = Partition::new(1);
         let at = groups.push();
         assert_eq!((at, groups.len()), (1, 2));
         assert_ne!(groups.find(0), groups.find(1));
-        groups.attach(1, 0);
+        groups.join(1, 0);
         assert_eq!(groups.find(1), 0);
     }
 }
