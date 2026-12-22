@@ -554,4 +554,46 @@ fn a_negated_zero_float_is_zero(runtime: Runtime) {
     assert_eq!(run(runtime, "print(1 / -0.0 > 0)"), "true");
 }
 
-conformance::suite!(Wasmtime Wamr Native; an_int_is_a_64_bit_integer an_int_past_2_to_the_53_prints_every_digit a_float_still_prints_as_a_float_beside_a_large_int division_is_a_float an_int_beside_a_float_widens an_int_in_a_division_is_converted_first a_numeric_function_runs_at_both_types numbers_inside_values_keep_their_type a_loop_counts_in_whole_numbers a_host_int_widens_beside_a_float an_int_that_overflows_traps_in_both_backends an_int_at_the_edge_does_not_trap a_float_follows_ieee_and_never_traps floor_division_rounds_toward_negative_infinity remainder_takes_the_sign_of_the_divisor floor_division_and_remainder_rebuild_the_dividend floor_division_and_remainder_work_through_functions_and_loops a_float_floor_divides_and_takes_a_remainder_exactly_as_python_does a_float_quotient_prints_like_any_float a_float_division_by_zero_follows_ieee an_int_beside_a_float_divides_as_a_float floor_division_and_remainder_work_on_records_of_numbers floor_division_and_remainder_trap_on_a_zero_divisor the_most_negative_int_floor_divides_by_minus_one_only_as_a_remainder round_floor_ceil_and_truncate_turn_a_float_into_an_int the_result_of_a_rounding_function_is_an_int rounding_a_float_with_no_int_traps sqrt_is_exact_where_it_can_be trig_takes_degrees_and_is_exact_at_the_quarter_turns trig_keeps_the_pythagorean_identity_all_the_way_round an_int_counter_feeds_trig_and_sqrt an_int_widens_at_a_call_to_a_float_parameter a_number_bound_with_equals_runs_at_int_and_at_float a_bound_number_is_an_int_where_a_float_is_not_needed a_zero_divisor_traps_where_the_bound_number_is_an_int a_computed_number_stays_one_shared_number a_negated_number_runs_at_int_and_at_float the_most_negative_whole_number_is_a_literal a_negated_zero_float_is_zero);
+fn a_divided_whole_number_prints_the_same_in_either_statement_order(runtime: Runtime) {
+    let taken = "a = item([1, 2], x)";
+    for (division, result, printed) in [
+        ("b = x / 2", "a + b", "2.5"),
+        ("b = 2 / x", "a + b", "4"),
+        ("b = x / x", "a + b", "3"),
+        ("g = program() do x / 2 done", "a + g()", "2.5"),
+        ("g = program(y) do y / x done", "a + g(2.0)", "4"),
+        ("b = x / y", "a + b", "2.5"),
+        ("b = x / y\nc = b + 1", "a + c", "3.5"),
+    ] {
+        for (first, second) in [(division, taken), (taken, division)] {
+            let params = if division.contains("x / y") {
+                ("x, y", "1, 2")
+            } else {
+                ("x", "1")
+            };
+            let source = format!(
+                "f = program({}) do\n{first}\n{second}\n{result}\ndone\nprint(f({}))",
+                params.0, params.1
+            );
+            assert_eq!(run(runtime, &source), printed, "{source}");
+        }
+    }
+}
+
+/// `x // 2` flows into a sum with a quotient, so the sum must be a `Float` though every flow into
+/// it that is already decided is an `Int`.
+fn a_sum_of_a_quotient_and_whole_numbers_is_a_float_in_either_statement_order(runtime: Runtime) {
+    let (division, taken) = ("b = x / x", "a = x // 2 + item([5, 6, 7], x)");
+    for (first, second) in [(division, taken), (taken, division)] {
+        let source = format!("f = program(x) do\n{first}\n{second}\na + b\ndone\nprint(f(1))");
+        assert_eq!(run(runtime, &source), "7", "{source}");
+    }
+}
+
+fn an_inline_function_divides_the_whole_numbers_it_is_given(runtime: Runtime) {
+    let source = "f = program(g) do g(floor(1.5), floor(2.5)) done;\n\
+                  print(f(program(x, y) do x / y done))";
+    assert_eq!(run(runtime, source), "0.5");
+}
+
+conformance::suite!(Wasmtime Wamr Native; an_int_is_a_64_bit_integer an_int_past_2_to_the_53_prints_every_digit a_float_still_prints_as_a_float_beside_a_large_int division_is_a_float an_int_beside_a_float_widens an_int_in_a_division_is_converted_first a_numeric_function_runs_at_both_types numbers_inside_values_keep_their_type a_loop_counts_in_whole_numbers a_host_int_widens_beside_a_float an_int_that_overflows_traps_in_both_backends an_int_at_the_edge_does_not_trap a_float_follows_ieee_and_never_traps floor_division_rounds_toward_negative_infinity remainder_takes_the_sign_of_the_divisor floor_division_and_remainder_rebuild_the_dividend floor_division_and_remainder_work_through_functions_and_loops a_float_floor_divides_and_takes_a_remainder_exactly_as_python_does a_float_quotient_prints_like_any_float a_float_division_by_zero_follows_ieee an_int_beside_a_float_divides_as_a_float floor_division_and_remainder_work_on_records_of_numbers floor_division_and_remainder_trap_on_a_zero_divisor the_most_negative_int_floor_divides_by_minus_one_only_as_a_remainder round_floor_ceil_and_truncate_turn_a_float_into_an_int the_result_of_a_rounding_function_is_an_int rounding_a_float_with_no_int_traps sqrt_is_exact_where_it_can_be trig_takes_degrees_and_is_exact_at_the_quarter_turns trig_keeps_the_pythagorean_identity_all_the_way_round an_int_counter_feeds_trig_and_sqrt an_int_widens_at_a_call_to_a_float_parameter a_number_bound_with_equals_runs_at_int_and_at_float a_bound_number_is_an_int_where_a_float_is_not_needed a_zero_divisor_traps_where_the_bound_number_is_an_int a_computed_number_stays_one_shared_number a_negated_number_runs_at_int_and_at_float the_most_negative_whole_number_is_a_literal a_negated_zero_float_is_zero a_divided_whole_number_prints_the_same_in_either_statement_order a_sum_of_a_quotient_and_whole_numbers_is_a_float_in_either_statement_order an_inline_function_divides_the_whole_numbers_it_is_given);

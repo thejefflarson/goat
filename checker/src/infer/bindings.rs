@@ -426,8 +426,12 @@ impl Inferer {
                     None => value_ty,
                 };
                 if is_function || is_syntactic_value(value) {
+                    let bound = (&mut self.scope, std::slice::from_ref(&rec));
+                    self.solver.settle_quotients(&mut self.flows, Some(bound));
                     let flows = self.flows.pending.split_off(flows_from);
                     self.solver.solve_flows(flows);
+                    let bound = (&mut self.scope, std::slice::from_ref(&rec));
+                    self.solver.settle_floats(Some(bound));
                 }
                 let bare_numeral = is_bare_numeral(value);
                 if is_function || bare_numeral || is_syntactic_value(value) {
@@ -487,18 +491,24 @@ impl Inferer {
     /// Generalize `members` together: take them all out of the environment
     /// first, so none holds back another's variables.
     pub(super) fn generalize_members(&mut self, members: Vec<Symbol>) {
-        let flows = members
+        let mut flows: Vec<_> = members
             .iter()
             .filter_map(|m| self.flows.members.remove(m))
             .flatten()
             .collect();
-        self.solver.solve_flows(flows);
         let seeds: Vec<(Symbol, Ty)> = members
             .iter()
             .filter_map(|m| Some((*m, self.scope.unbind(&mut self.solver.u, m)?.ty)))
             .collect();
-        self.solver.decide_held(&mut self.scope);
         let (symbols, tys): (Vec<Symbol>, Vec<Ty>) = seeds.into_iter().unzip();
+        let settled_from = self.flows.pending.len();
+        let bound = (&mut self.scope, tys.as_slice());
+        self.solver.settle_quotients(&mut self.flows, Some(bound));
+        flows.extend(self.flows.pending.split_off(settled_from));
+        self.solver.solve_flows(flows);
+        let bound = (&mut self.scope, tys.as_slice());
+        self.solver.settle_floats(Some(bound));
+        self.solver.decide_held(&mut self.scope);
         assert!(
             tys.iter().all(|ty| !matches!(
                 self.solver.u.resolve(ty),

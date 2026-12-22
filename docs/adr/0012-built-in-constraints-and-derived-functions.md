@@ -157,3 +157,29 @@ group keeps every `match` exhaustive and every typing rule as it was.
 
 Cost: a program that calls `describe` itself builds the whole `Value`; `print`
 does not, because of the fusion above.
+
+## Amendment (2026-12-22): a whole number may be divided in either statement order
+
+`/` makes an operand that is still a variable a `Float` where it stands, so a later statement
+that needs an `Int` there failed, while the same statements the other way round were accepted.
+A program rejected after `/` has done that is now inferred a second time, with each such demand
+waiting until a binding generalizes over the operand, or the program ends.
+
+The typing rule is unchanged: an `Int` operand of `/` is converted to a `Float`, and the result
+is a `Float`. The second run only happens on a rejection, so every program the first run accepts
+keeps its types. Deciding every `/` late instead would give some accepted programs, whose type
+already differs between statement orders, the other order's type, and a caller accepted today
+could then be rejected.
+
+- **Both runs fail.** The second run's errors are reported when they are some of the first's, so
+  an unrelated mistake is not reported beside a clash that only the early demand made. Otherwise
+  the first run's are.
+- **The second run does not add to #1401.** Where a quotient's variable would be
+  solved as an `Int`, it solves the widening flows again with the variable as a `Float`, so a slot
+  the quotient flows into is a `Float` as well. The first run does not: it accepts some programs
+  that fail MIR verification when called (#1401), and solving again would refuse a few of them.
+- **Cost.** A rejected program that divides an undecided operand is inferred twice. A numeral
+  operand never waits, since nothing else can use it, so the second run's waiting operands are
+  those a function in progress has not decided yet, and those of top-level statements.
+- **Not covered.** An argument to a `Float` parameter, as in `sqrt(x)`, is still decided at the
+  call (#1402). It can wait on the same list.

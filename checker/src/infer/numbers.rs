@@ -1,4 +1,5 @@
 use super::bindings::swap_element;
+use super::quotient::Division;
 use super::{FLOAT_FOR_INT, Flow, Flows, Outputs, Solver};
 use crate::error::GoatError;
 use crate::flow;
@@ -222,14 +223,14 @@ impl Solver {
                 "a kept flow ends in a number or a variable",
             )
         };
-        let edges: Vec<Edge> = flows
+        let mut edges: Vec<Edge> = flows
             .iter()
             .map(|f| Edge {
                 producer: end(&f.producer),
                 slot: end(&f.slot),
             })
             .collect();
-        let solution = flow::solve(&edges);
+        let mut solution = flow::solve(&edges);
         let mut spans: HashMap<TypeVar, Span> = HashMap::new();
         for (flow, edge) in flows.iter().zip(&edges) {
             for end in [edge.producer, edge.slot] {
@@ -238,13 +239,20 @@ impl Solver {
                 }
             }
         }
+        let ints = solution.bound.iter().filter(|(_, s)| *s == Scalar::Int);
+        let ints: Vec<TypeVar> = ints.map(|(var, _)| *var).collect();
+        let floors = self.quotients.float_only(&self.u, ints);
+        // A slot these flow into is a `Float` too. The first run leaves it as solved: deciding it
+        // there refuses some programs it accepts, which fail MIR verification once called (#1401).
+        if self.quotients.division == Division::Later && !floors.is_empty() {
+            edges.extend(floors.iter().map(|&var| Edge {
+                producer: End::Fixed(Scalar::Float),
+                slot: End::Var(var),
+            }));
+            solution = flow::solve(&edges);
+        }
         for (var, scalar) in solution.bound {
-            let floor = self
-                .u
-                .store
-                .kinds
-                .get(&var)
-                .is_some_and(|kinds| kinds.is_quot());
+            let floor = floors.contains(&var);
             let ty = match scalar {
                 Scalar::Int if floor => Ty::Float,
                 Scalar::Int => Ty::Int,
@@ -332,38 +340,6 @@ impl Solver {
         joined.unwrap_or(lhs_ty)
     }
 
-    /// `/` always yields a `Float`; a record of numbers divides field by field,
-    /// so each field has to be a `Float`. Operands that are not yet known to be
-    /// numbers or a record are joined as `+` joins them, at the kind `Quot`: the
-    /// result is their shared type, and a scalar it settles to is a `Float`.
-    pub(super) fn type_division(
-        &mut self,
-        flows: &mut Flows,
-        op: BinOp,
-        ((lhs, lhs_ty), (rhs, rhs_ty)): ((&Expr, Ty), (&Expr, Ty)),
-    ) -> Ty {
-        let is_record = |ty: &Ty| matches!(self.resolve_head(ty), Ty::Record(_));
-        if is_record(&lhs_ty) || is_record(&rhs_ty) {
-            if self.require(&lhs_ty, Kind::Numeric, op, lhs.span) {
-                self.unify_use(rhs, &rhs_ty, &lhs_ty, rhs.span);
-                self.require_float_fields(&lhs_ty, lhs.span);
-            }
-            lhs_ty
-        } else if is_certainly_number(&self.u, &lhs_ty) || is_certainly_number(&self.u, &rhs_ty) {
-            self.require_quotient_operand(&lhs_ty, op, lhs.span);
-            self.require_quotient_operand(&rhs_ty, op, rhs.span);
-            Ty::Float
-        } else if self.require(&lhs_ty, Kind::Quot, op, lhs.span) {
-            self.join_operands(
-                flows,
-                ((lhs, lhs_ty), (rhs, rhs_ty)),
-                Some(Kinds::of(Kind::Quot)),
-            )
-        } else {
-            lhs_ty
-        }
-    }
-
     /// The type two scalar operands, branches or elements share. `Int` beside
     /// `Float` is a `Float` and mono converts the `Int` side; a pair that is
     /// not decided yet becomes two flows into a fresh slot, solved when the
@@ -407,16 +383,6 @@ impl Solver {
             });
         }
         Some(slot)
-    }
-
-    /// A scalar operand of `/` that is still a variable is a `Quot`, as it is
-    /// when joined beside another variable, so a function that divides its
-    /// parameter by a numeral takes a `Float`; a settled `Int` or `Float` only
-    /// has to be a number.
-    pub(super) fn require_quotient_operand(&mut self, ty: &Ty, op: BinOp, span: Span) {
-        if self.require(ty, Kind::Ordered, op, span) && matches!(self.u.resolve(ty), Ty::Var(_)) {
-            self.require(ty, Kind::Quot, op, span);
-        }
     }
 
     pub(super) fn require_float_fields(&mut self, ty: &Ty, span: Span) {
