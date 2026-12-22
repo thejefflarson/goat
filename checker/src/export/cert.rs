@@ -1,5 +1,6 @@
 //! The certificate of ADR 0045: the core term typed in the calculus and checked by `goat_cert`.
 
+use super::knot::{field_of, fold_methods, method_record, receiver_tail};
 use super::read::{HostSig, Reader, label_number};
 use super::sexp::{Core, GroupDecl};
 use super::slots::{group_slots, read_params, tags_before_tail, uncoded_slots};
@@ -7,7 +8,7 @@ use crate::Checked;
 use crate::hir::{BinOp, Boundary, Builtin, ExprId, Symbol};
 use crate::infer::Typed;
 use crate::kinds::{Kind, Kinds};
-use crate::ty::{Group, Row, Ty, TypeVar};
+use crate::ty::{Group, METHOD, Row, Ty, TypeVar};
 use goat_cert::cert::{ArmDeriv, Cert, Deriv};
 use goat_cert::env::{
     CRKind, CSort, Denv, RKind, Scheme as CScheme, Sort, gen_env, generalize, rlacks_d, rm,
@@ -453,20 +454,65 @@ impl<'a> Exporter<'a> {
                 }
                 t
             }
-            Ty::Record(row) => CTyp::record(self.row(row)?),
+            Ty::Record(row) => CTyp::record(fold_methods(self.row(row)?)),
             Ty::Variant(row) => self.variant(row, None)?,
             Ty::Rec(binder, body) => match &**body {
                 Ty::Variant(row) => self.variant(row, Some(*binder))?,
                 _ => {
                     self.saw_mu = true;
                     self.binders.push(*binder);
-                    let body = self.typ(body);
+                    let translated = self.typ(body);
                     self.binders.pop();
-                    CTyp::mu(body?)
+                    let translated = translated?;
+                    self.object(body, &translated)
+                        .unwrap_or_else(|| CTyp::mu(translated))
                 }
             },
             Ty::Foreign(name) => self.foreign_typ(name),
         })
+    }
+
+    /// The record of an object literal, from the body `translated` of its recursive type.
+    fn object(&mut self, body: &Ty, translated: &CTyp) -> Option<CTyp> {
+        let (Ty::Record(row), CTyp::Record(fields)) = (body, translated) else {
+            return None;
+        };
+        // An enclosing binder would leave the receiver open.
+        if !self.binders.is_empty() || self.is_handle(row) {
+            return None;
+        }
+        let methods = self.method_labels(row);
+        method_record(fields, &methods)
+    }
+
+    /// Whether `row` may be a channel's or a task's handle, which `task_scheme` types at the
+    /// `mu` around the record.
+    fn is_handle(&self, row: &Row) -> bool {
+        self.hosts.iter().any(|(_, s)| !s.tq.is_empty())
+            && row.closed_fields().is_some_and(|fields| {
+                fields
+                    .iter()
+                    .all(|(l, _)| ["send", "receive", "try_receive"].contains(l))
+            })
+    }
+
+    fn method_labels(&mut self, row: &Row) -> Vec<Label> {
+        match row {
+            Row::Extend {
+                label,
+                method,
+                rest,
+                ..
+            } => {
+                let mut labels = self.method_labels(rest);
+                if **method == METHOD {
+                    labels.push(self.label(label));
+                }
+                labels
+            }
+            Row::Maybe { rest, .. } => self.method_labels(rest),
+            Row::Empty | Row::Var(_) => Vec::new(),
+        }
     }
 
     /// The scheme of `channel`, `bounded_channel` or `spawn`: `forall a h.` over the record of
@@ -931,7 +977,7 @@ impl<'a> Exporter<'a> {
             }
             Core::Let(v, b) => self.let_(d, None, v, b, want),
             Core::Letrec(fields, body) => self.letrec(d, fields, body, want),
-            Core::Rec(fields) => self.record(d, fields),
+            Core::Rec(fields) => self.record(d, fields, want),
             Core::Meth(e) => self.go(d, e, want),
             Core::Proj(e, label) => self.proj(d, e, *label as Label, want),
             Core::Slot(e, i) => self.proj(d, e, *i as Label, want),
@@ -978,15 +1024,23 @@ impl<'a> Exporter<'a> {
         Ok((Exp::Proj(bx(ee), label), Deriv::Proj(bx(ed)), field))
     }
 
-    fn record(&mut self, d: &Denv, fields: &[(usize, Core)]) -> R<Out> {
+    fn record(&mut self, d: &Denv, fields: &[(usize, Core)], want: Option<&CTyp>) -> R<Out> {
         let mut exps = Vec::new();
         let mut derivs = Vec::new();
         let mut types = Vec::new();
         let mut methods = 0;
+        let mut tail = CRow::Empty;
         for (label, value) in fields {
             let method = matches!(value, Core::Meth(_));
             methods += usize::from(method);
-            let (ve, vd, vt) = self.go(d, value, None)?;
+            let mut out = self.go(d, value, None)?;
+            if method && let Some(CTyp::Record(row)) = want {
+                out = Self::fit(out, field_of(row, *label as Label));
+            }
+            let (ve, vd, vt) = out;
+            if method {
+                tail = receiver_tail(&vt, fields).unwrap_or(tail);
+            }
             exps.push(Field {
                 label: *label as Label,
                 value: ve,
@@ -1006,8 +1060,8 @@ impl<'a> Exporter<'a> {
             Deriv::Record(derivs)
         } else {
             Deriv::Obj {
-                rt: CRow::Empty,
-                fuel: vec![0; methods],
+                rt: tail,
+                fuel: vec![1; methods],
                 fields: derivs,
             }
         };

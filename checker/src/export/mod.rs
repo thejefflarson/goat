@@ -3,6 +3,7 @@
 //! built over the same term.
 
 mod cert;
+mod knot;
 mod read;
 mod sexp;
 mod slots;
