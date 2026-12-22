@@ -157,3 +157,16 @@ group keeps every `match` exhaustive and every typing rule as it was.
 
 Cost: a program that calls `describe` itself builds the whole `Value`; `print`
 does not, because of the fusion above.
+
+## Amendment (2026-12-22): a whole number may be divided in either statement order
+
+`/` makes an operand that is still a variable a `Float` where it stands, so a later statement
+that needs an `Int` there failed, while the same statements the other way round were accepted.
+A program rejected after `/` has done that is now inferred a second time, with each such demand
+waiting until a binding generalizes over the operand, or the program ends.
+
+The typing rule is unchanged: an `Int` operand of `/` is converted to a `Float`, and the result
+is a `Float`. The second run only happens on a rejection, so every program the first run accepts
+keeps its types. Deciding every `/` late instead would give some accepted programs, whose type
+already differs between statement orders, the other order's type, and a caller accepted today
+would then be rejected.

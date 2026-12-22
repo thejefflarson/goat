@@ -27,6 +27,7 @@ mod diagnose;
 mod expr;
 mod held;
 mod numbers;
+mod quotient;
 mod records;
 mod scheme;
 mod tasks;
@@ -41,6 +42,7 @@ use crate::vocab::Vocab;
 use goat_unify::env::track::EnvTracker;
 use goat_unify::stats::Stats;
 use goat_unify::unifier::{Held, IdMap, Unifier};
+use quotient::{Division, Quotients};
 use scheme::infer_with_variable_markers;
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -157,14 +159,35 @@ pub fn infer_partial(
     stats: &mut Stats,
 ) -> (Typed, Vec<GoatError>) {
     let groups = dots.groups.clone();
-    let (mut typed, mut errors) =
-        infer_with_variable_markers(root, interactive, vocab, dots, stats);
+    let mut pass =
+        infer_with_variable_markers(root, interactive, vocab, dots, Division::Now, stats);
+    if !pass.errors.is_empty() && pass.forced_a_float {
+        let later = Division::Later;
+        let again = infer_with_variable_markers(root, interactive, vocab, pass.dots, later, stats);
+        if again.errors.is_empty() {
+            (pass.typed, pass.errors) = (again.typed, again.errors);
+        }
+        pass.dots = again.dots;
+    }
+    let Pass {
+        mut typed,
+        mut errors,
+        ..
+    } = pass;
     typed.groups = groups;
     for error in &mut errors {
         let labels = error.labels.iter_mut().map(|label| &mut label.message);
         ty::name_variables(std::iter::once(&mut error.message).chain(labels));
     }
     (typed, errors)
+}
+
+/// What one run of inference over a program found.
+struct Pass {
+    typed: Typed,
+    errors: Vec<GoatError>,
+    forced_a_float: bool,
+    dots: ProgramFacts,
 }
 
 /// A function binding being inferred, and the pending members of its block
@@ -236,6 +259,7 @@ struct Carried {
 struct Solver {
     u: Unifier,
     diag: Diagnostics,
+    quotients: Quotients,
 }
 
 /// The inferer's state, one part per responsibility. A function takes the parts it reads or

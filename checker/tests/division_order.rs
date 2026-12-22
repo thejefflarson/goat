@@ -1,8 +1,9 @@
 //! `/` is decided like `+`: after its operands' types settle, so the order the
 //! operands are met in cannot change whether a program types (ADR 0012).
 
+use goat_checker::export::certify;
 use goat_testkit::exact_type_or_error;
-use goat_testkit::turtle::PRELUDE;
+use goat_testkit::turtle::{PRELUDE, check};
 
 #[test]
 fn a_function_dividing_open_operands_takes_a_record_in_either_statement_order() {
@@ -107,4 +108,176 @@ fn an_int_field_is_refused_where_a_quotient_type_is_needed() {
             .unwrap_err(),
         "arithmetic needs numbers or records of numbers, but this is `{x: Number}`"
     );
+}
+
+/// Whether the certificate checks. It does not where an operand of `/` is a parameter nothing
+/// else uses and its function is generalized over it: the exporter does not convert the other
+/// operand beside a variable. An inner function is generalized over it only when the division
+/// comes after what makes the other operand an `Int`.
+#[derive(Clone, Copy, PartialEq)]
+enum Certificate {
+    Checks,
+    Fails,
+    ChecksDivisionFirst,
+}
+use Certificate::{Checks, ChecksDivisionFirst, Fails};
+
+fn assert_both_orders(
+    params: &str,
+    first: &str,
+    second: &str,
+    result: &str,
+    shown: &str,
+    certificate: Certificate,
+) {
+    for (division_first, a, b) in [(true, first, second), (false, second, first)] {
+        let source = format!("f = program({params}) do\n{a}\n{b}\n{result}\ndone\nf");
+        let checked = check(&source).unwrap_or_else(|e| panic!("{source}: {e:?}"));
+        let certifies =
+            certificate == Checks || certificate == ChecksDivisionFirst && division_first;
+        assert_eq!(certify(&checked).is_ok(), certifies, "{source}");
+        assert_eq!(
+            exact_type_or_error(PRELUDE, &source).as_deref(),
+            Ok(shown),
+            "{source}"
+        );
+    }
+}
+
+const WHOLE_X: &str = "a = item([1, 2], x)";
+
+#[test]
+fn a_whole_number_is_divided_in_either_statement_order() {
+    for (division, certificate) in [
+        ("b = x / 2", Checks),
+        ("b = 2 / x", Checks),
+        ("x / 2;\nb = 1.5", Checks),
+        ("b = x / x", Checks),
+        ("g = program() do x / 2 done\nb = g()", Checks),
+        ("g = program() do x / x done\nb = g()", Checks),
+        (
+            "g = program(y) do y / x done\nb = g(2.0)",
+            ChecksDivisionFirst,
+        ),
+        (
+            "g = program(y) do x / y done\nb = g(2)",
+            ChecksDivisionFirst,
+        ),
+        (
+            "h = program(n) do n / x done\nb = h(x)",
+            ChecksDivisionFirst,
+        ),
+        ("n = x\nb = n / 2", Checks),
+    ] {
+        assert_both_orders(
+            "x",
+            division,
+            WHOLE_X,
+            "a + b",
+            "(Int) -> Float",
+            certificate,
+        );
+    }
+}
+
+#[test]
+fn either_open_operand_of_a_division_may_be_a_whole_number() {
+    for (whole, shown, certificate) in [
+        (WHOLE_X, "(Int, Float) -> Float", Fails),
+        (
+            "a = item([1, 2], x) + item([1], y)",
+            "(Int, Int) -> Float",
+            Checks,
+        ),
+    ] {
+        assert_both_orders("x, y", "b = x / y", whole, "a + b", shown, certificate);
+    }
+}
+
+/// The two orders are not asserted to have one type: with the division first, the sum is
+/// typed `Int` by a defect in how widening flows meet a `Float`-only variable.
+#[test]
+fn the_divisor_of_an_open_division_may_be_a_whole_number() {
+    let (division, whole) = ("b = x / y", "a = item([1, 2], y)");
+    for (first, second) in [(division, whole), (whole, division)] {
+        let source = format!("f = program(x, y) do\n{first}\n{second}\na + b\ndone\nf");
+        let shown = exact_type_or_error(PRELUDE, &source).expect(&source);
+        assert!(shown.starts_with("(Float, Int) -> "), "{source}: {shown}");
+    }
+}
+
+#[test]
+fn chained_and_shared_divisions_take_a_whole_number_in_either_order() {
+    assert_both_orders(
+        "x, y, z",
+        "b = x / y / z",
+        "a = item([1, 2], x) + item([1], z)",
+        "a + b",
+        "(Int, Float, Int) -> Float",
+        Fails,
+    );
+    assert_both_orders(
+        "x, y, z",
+        "b = x / y\nc = y / z",
+        WHOLE_X,
+        "a + b + c",
+        "(Int, Float, Float) -> Float",
+        Fails,
+    );
+}
+
+#[test]
+fn a_quotient_used_as_a_number_leaves_its_operands_free_to_be_whole() {
+    assert_both_orders(
+        "x, y",
+        "b = x / y\nc = b + 1",
+        WHOLE_X,
+        "a + c",
+        "(Int, Float) -> Float",
+        Fails,
+    );
+}
+
+#[test]
+fn an_inner_binding_leaves_another_functions_division_undecided() {
+    let halve = "program(x) do x / 2 done";
+    let take = "program(y) do k = 1\n item([1, 2], y) * 1.5 + k done";
+    for (first, second) in [(halve, take), (take, halve)] {
+        let source = format!("fs = [{first}, {second}]\n1");
+        assert_eq!(
+            exact_type_or_error(PRELUDE, &source).as_deref(),
+            Ok("Int"),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn a_record_divided_by_a_record_is_typed_alike_in_either_order() {
+    for (params, other, shown) in [
+        ("x", "a = [x, {p: 1.0}]", "({p: Float}) -> {p: Float}"),
+        ("x", "a = [x, {p: 1}]", "({p: Float}) -> {p: Float}"),
+    ] {
+        assert_both_orders(params, "b = x / x", other, "b", shown, Checks);
+    }
+    for other in ["a = [x, {p: 1.0}]", "a = [y, {p: 1}]"] {
+        assert_both_orders(
+            "x, y",
+            "b = x / y",
+            other,
+            "b",
+            "({p: Float}, {p: Float}) -> {p: Float}",
+            Checks,
+        );
+    }
+}
+
+#[test]
+fn a_quotient_is_not_a_whole_number_in_either_order() {
+    for source in [
+        "f = program(x, y) do\nb = x / y\na = item([1, 2], b)\na\ndone",
+        "f = program(x) do\nb = x / 2\na = item([1, 2], b)\na\ndone",
+    ] {
+        exact_type_or_error(PRELUDE, source).expect_err(source);
+    }
 }

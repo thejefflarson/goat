@@ -1,9 +1,9 @@
 use super::numbers::default_numbers;
+use super::quotient::{Division, Quotients};
 use super::{
-    Carried, Diagnostics, Inferer, Outputs, ProgramFacts, RESOLVE_DEPTHS, Scope, Solver, Typed,
-    expr,
+    Carried, Diagnostics, Inferer, Outputs, Pass, ProgramFacts, RESOLVE_DEPTHS, Scope, Solver,
+    Typed, expr,
 };
-use crate::error::GoatError;
 use crate::hir::{Expr, ExprKind, Interactive, Span, Symbol};
 use crate::invariant::required;
 use crate::ty;
@@ -71,7 +71,10 @@ impl<'a> Unquantifiable<'a> {
         }
         if self.selves.is_none() {
             self.inferer.scope.sync(&mut self.inferer.solver.u);
-            self.selves = Some(self.inferer.self_def_vars());
+            let mut selves = self.inferer.self_def_vars();
+            let solver = &self.inferer.solver;
+            selves.extend(solver.quotients.open_vars(&solver.u));
+            self.selves = Some(selves);
         }
         self.inferer.scope.mentions(&self.inferer.solver.u, v)
             || self
@@ -97,8 +100,9 @@ pub(super) fn infer_with_variable_markers(
     interactive: Option<&Interactive>,
     vocab: &Vocab,
     dots: ProgramFacts,
+    division: Division,
     stats: &mut Stats,
-) -> (Typed, Vec<GoatError>) {
+) -> Pass {
     let mut inf = Inferer {
         out: Outputs {
             matched: dots.pruned_matches.clone(),
@@ -109,6 +113,7 @@ pub(super) fn infer_with_variable_markers(
                 names: ty::Names::for_messages(&dots.groups),
                 ..Diagnostics::default()
             },
+            quotients: Quotients::deciding(division),
             ..Solver::default()
         },
         dots,
@@ -116,6 +121,7 @@ pub(super) fn infer_with_variable_markers(
     };
     inf.solver.u.stats = std::mem::take(stats);
     let ty = inf.infer(root);
+    inf.solver.settle_quotients(&mut inf.flows, None);
     inf.solver.decide_held(&mut inf.scope);
     inf.solver.solve_all_flows(&mut inf.flows);
     inf.solver.sweep_held();
@@ -211,7 +217,12 @@ pub(super) fn infer_with_variable_markers(
         groups: Vec::new(),
         cycle_cuts,
     };
-    (typed, inf.solver.diag.errors)
+    Pass {
+        typed,
+        errors: inf.solver.diag.errors,
+        forced_a_float: inf.solver.quotients.forced,
+        dots: inf.dots,
+    }
 }
 
 impl Scope {
