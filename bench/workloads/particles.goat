@@ -1,0 +1,41 @@
+# examples/bench/particles.goat without the window: the same 1,000 particles and the same
+# step, advanced 1500 frames, then a checksum of where they ended up. It prints instead of
+# drawing so every engine, including a native executable, runs it to the end unattended.
+particles = 1000
+frames = 1500
+
+spawn_particle = program(i, acc) do
+  if i == 0 then acc else
+    spawn_particle(i - 1, link({
+      p: {x: i * 0.4, y: i * 0.3},
+      v: {x: 1.5 - i * 0.003, y: 0.7 + i * 0.002}
+    }, acc))
+  done
+done
+
+step = program(q) do
+  p = q.p + q.v
+  v = q.v * {x: 0.999, y: 0.999}
+  hit_x = p.x < 0 or p.x > 400
+  hit_y = p.y < 0 or p.y > 300
+  {
+    p: p,
+    v: {
+      x: if hit_x then 0 - v.x else v.x done,
+      y: if hit_y then 0 - v.y else v.y done
+    }
+  }
+done
+
+advance = program(ps, n) do
+  if n == 0 then ps else advance(change_each(ps, step), n - 1) done
+done
+
+checksum = program(ps, sum) do
+  match ps do
+    [q, ...later] then checksum(later, sum + q.p.x + q.p.y)
+    [] then sum
+  done
+done
+
+print(checksum(advance(spawn_particle(particles, []), frames), 0))

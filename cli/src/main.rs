@@ -30,6 +30,8 @@
 //!   A canvas program is sent 60 `Frame` events and drawn once; it prints the
 //!   frame count, and `-o` saves that last picture as an SVG.
 //!
+//! - `goat run FILE --interpret`  run a program that prints on the MIR reference interpreter
+//!   instead of compiling it; the benchmark harness (`bench/`) uses it as an engine.
 //! - `goat fmt [--check] FILE...`  lay each file out in the one house style
 //!   (ADR 0041), rewriting it in place; with `--check`, change nothing and
 //!   fail if a file is not already formatted.
@@ -101,6 +103,12 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 .get(2)
                 .ok_or("usage: goat run FILE [-o OUT.svg] [--timeout MS]")?;
             let source = read(file)?;
+            if args[3..].iter().any(|a| a == "--interpret") {
+                for line in goat_cli::interpret::run(&source)? {
+                    println!("{line}");
+                }
+                return Ok(ExitCode::SUCCESS);
+            }
             if choose_host(file, &source, &args[3..])? == HostKind::Canvas {
                 return run_canvas(file, &source, parse_out_flag(&args[3..]));
             }

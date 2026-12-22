@@ -416,6 +416,23 @@ starts over.**
    program calls; the entry code and the runtime library come from one `goat build`. The table did not
    change, so `HOST_VERSION` stays 2.
 
+**Amendment (2026-12-21, #1325): performance baselines (M8).** `bench/` holds a harness that times three
+workloads (a headless copy of `examples/bench/particles.goat`, a reference-count-heavy list build, and
+Mandelbrot at 1, 2, 4 and 8 threads) on the interpreter, wasmtime, Pulley and native engines, driving only
+the `goat` command line, so a binary from before an engine or flag existed records "n/a" for that cell.
+
+1. **Baselines.** `bench/baseline/{x86_64-linux,aarch64-darwin}.json` change only in a deliberate PR.
+   The nightly and dispatch workflow (`.github/workflows/bench.yml`, never `pull_request`) compares a fresh
+   run with them and uploads it. Linux fails the job on instructions retired growing more than 3%, which
+   are close to deterministic; wall time on the shared runners only reports. Gating wall time needs a
+   dedicated runner, and selecting one by variable needs the fork-gate lint changed (an owner decision).
+2. **`goat run FILE --interpret`.** The MIR reference interpreter, for programs that print. It has no host,
+   so a turtle command traps; the harness uses that to tell a binary that has the flag from one that
+   ignores it.
+3. **What atomic counts cost** (M1, measured on an Apple M1 Pro against M1's parent commit, minimum wall
+   time over `particles` and `rc_list`, geometric mean): wasmtime +24%, Pulley +262%, native +127%. The
+   per-cell numbers, load averages and ranges are in `bench/README.md`.
+
 **Amendment (2026-12-21, #1371): a stopped program's task threads are bounded, not waited for.**
 
 1. **Native.** `Tasks::quiesce` becomes `quiesce_for(bound)`, which says whether every running task parked.
