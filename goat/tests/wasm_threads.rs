@@ -109,6 +109,25 @@ fn an_interactive_program_gets_the_plain_module() {
     );
 }
 
+#[test]
+fn an_interactive_program_that_spawns_still_gets_the_plain_module() {
+    let source = include_str!("../../examples/canvas/background.goat");
+    let wasm = goat::compile(
+        source,
+        Target::WasmThreads,
+        &HostInterface::of(HostKind::Canvas),
+    )
+    .expect("compiles")
+    .code;
+    let facts = facts(&wasm);
+    assert_eq!(facts.shared_memory, Some(false));
+    assert_eq!(
+        facts.atomic_adds + facts.atomic_subs + facts.atomic_loads,
+        0
+    );
+    assert!(!facts.exports.iter().any(|e| e == "goat_task_main"));
+}
+
 /// Every operator in the module's code whose name says it is atomic, and the memories it declares.
 fn atomic_operators(wasm: &[u8]) -> Vec<String> {
     let mut found = Vec::new();

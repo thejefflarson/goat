@@ -50,9 +50,9 @@ pub enum Tasks {
     #[default]
     AtSpawn,
     /// On a thread of the host's, which the native backend runs through host calls. Only a
-    /// run-once program on the desktop profile gets threads; any other program is lowered as
-    /// [`Tasks::AtSpawn`], because an interactive program's window host has no thread to hand a
-    /// task to yet and the embedded profile's `Int` cannot carry an address.
+    /// program on the desktop profile gets threads; the embedded profile's `Int` cannot carry an
+    /// address, so it is lowered as [`Tasks::AtSpawn`]. A caller whose host has no thread for an
+    /// interactive program's tasks (a wasm window host) asks for [`Tasks::AtSpawn`] itself.
     Threads,
     /// To the end, at the call, like [`Tasks::AtSpawn`], on a page that has no thread to give a
     /// task (one that is not cross-origin isolated): a task that would wait says so in the
@@ -110,9 +110,7 @@ fn lower(
                 Tasks::InPage => BROWSER_CANNOT_WAIT,
                 Tasks::AtSpawn | Tasks::Threads => profile.waiting_message(),
             },
-            threads: tasks == Tasks::Threads
-                && profile == Profile::Desktop
-                && checked.interactive.is_none(),
+            threads: tasks == Tasks::Threads && profile == Profile::Desktop,
             typed: &checked.typed,
             vocab: &checked.vocab,
             decoders: checked.interactive.as_ref().map_or(&[], |i| &i.decoders),

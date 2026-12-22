@@ -19,6 +19,8 @@ typedef struct {
     void *(*update)(const void *, void *, void *, void *, void *);
     void (*draw)(const void *, void *, void *, void *);
     void *(*alloc)(const void *, void *, void *, uint32_t);
+    /* goat_task_main, or null for a program that starts no task on a thread. */
+    void *(*task_main)(const void *, void *, void *, void *);
     const GoatEvent *events;
     uint64_t event_count;
 } GoatProgram;

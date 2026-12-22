@@ -385,3 +385,33 @@ runs each `spawn` in a Worker of its own, over one shared memory.
    `Cross-Origin-Resource-Policy: same-origin`, each `always`). nginx drops every server-level `add_header`
    from a block that declares one, so `.github/scripts/headers-check.sh` fails any `add_header` below the
    server and checks the three at server level; `headers-test.sh` tests the check.
+
+**Amendment (2026-12-21, #1362): native window hosts run tasks on threads, and a reload with tasks running
+starts over.**
+
+1. **Lowering.** An interactive program on the desktop profile lowers with `Tasks::Threads` for the LLVM
+   backend, so it exports `goat_task_main` when it spawns. `Target::WasmThreads` still gives an
+   interactive program the plain module with `Tasks::AtSpawn`, since no wasm window host has a thread
+   for a task.
+2. **The host.** `GoatProgram` in `goat_host.h` gains `task_main`, after `alloc`: the program's
+   `goat_task_main`, or null. `goat build` writes it into the entry code of the AppKit and UIKit hosts,
+   which pass `goat_program` whole to `goat_session_start`, so the Swift code is unchanged. The session
+   makes the tasks over the worker's instance and heap. A task nobody holds that traps ends the session
+   with `Stop::Trap`; the worker's own trap, and the session ending, call `Tasks::abandon` so a task
+   waiting on a message unwinds. The watchdog still parks the tasks with the worker.
+3. **Across frames.** A handle in the model is a handle in the heap, so a task outlives every `update` and
+   a later `try_receive` finds its answer. `update` is the root's call: a `receive` in it that waits is
+   under the call's watchdog budget like any other computation.
+4. **Reload.** No native host carries a model across a reload: the LLVM backend has no snapshot export.
+   `goat_native_driver::Guest::reload` starts the new library's program over, and says `tasks_running`
+   ("Your sketch started over because it had tasks running, and they can't carry over.") when
+   `Tasks::running()` was above zero, `reshaped` otherwise. The wasm and Pulley hosts, which do reload
+   with a model, run a task to the end at `spawn`, so none is left running to carry.
+5. **Teardown.** A `Guest` abandons its tasks and then calls `Tasks::quiesce` before its instance or its
+   library is freed, as a field that drops first (`Teardown`), so no task thread is running module code when
+   `dlclose` unmaps it, on a reload and on a plain drop. `quiesce` waits for each running task to reach its
+   next wait or host call, so a task spinning in generated code without either delays the drop until the
+   spin ends; the session's watchdog is what parks such a task in a window host.
+6. **ABI.** `GoatProgram` is not part of `HOST_VERSION`, which versions the `goat_host` table the
+   program calls; the entry code and the runtime library come from one `goat build`. The table did not
+   change, so `HOST_VERSION` stays 2.

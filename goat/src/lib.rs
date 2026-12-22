@@ -100,6 +100,7 @@ pub fn compile(
         Target::Reloadable | Target::Live | Target::Pulley | Target::PulleyLive => Profile::Desktop,
     };
     let tasks = match target {
+        Target::WasmThreads if checked.interactive.is_some() => goat_mir::Tasks::AtSpawn,
         Target::Llvm(_) | Target::WasmThreads => goat_mir::Tasks::Threads,
         Target::WasmPage => goat_mir::Tasks::InPage,
         _ => goat_mir::Tasks::AtSpawn,

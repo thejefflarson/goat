@@ -794,8 +794,8 @@ when none is; it never waits. On a task's handle it is `Found(result)` once the 
 `Missing` before, so a program that must not stand still, such as an interactive one, can start a
 task in `init` and ask on every frame. See `examples/canvas/background.goat`.
 
-On the hosts that run a task to the end when it is spawned (the interpreter, wasm, the window
-hosts and the boards) a `receive` that finds nothing waiting, or a `send` on a full bounded
+On the hosts that run a task to the end when it is spawned (the interpreter, wasm, the editor's
+and the web's windows and the boards) a `receive` that finds nothing waiting, or a `send` on a full bounded
 channel, would wait for a task that cannot run, so the program stops with "waiting for a message
 nobody can send", pointing at the call; on a board (`--target embedded`) the message is "tasks
 can't wait for messages on this device yet". Send a task's messages before it starts if it must run

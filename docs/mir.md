@@ -358,6 +358,7 @@ backend builds on MIR. Anything awkward changes MIR now, while it is cheap.
 ## Tasks on threads (ADR 0048)
 
 `mono_with(checked, profile, Tasks::Threads)` lowers `spawn`, `channel` and `bounded_channel` to
-`goat.*` foreign calls (`task-*`, `channel-*`) for a run-once desktop program, and sets
-`Program::task_main` to the function `(job) -> Unit` that the `goat_task_main` export calls on a new
-thread. Any other program is lowered as `Tasks::AtSpawn`.
+`goat.*` foreign calls (`task-*`, `channel-*`) for a desktop program, run-once or interactive, and
+sets `Program::task_main` to the function `(job) -> Unit` that the `goat_task_main` export calls on
+a new thread. An embedded program is lowered as `Tasks::AtSpawn`, and so is an interactive one whose
+caller asks for it (the wasm window hosts).

@@ -714,7 +714,7 @@ fn link_interactive_for(
 /// The C file that defines the program's exports and source for the window
 /// host to start.
 #[cfg(target_os = "macos")]
-pub(crate) fn interactive_entry_c(source: &str, events: &[&str]) -> String {
+pub(crate) fn interactive_entry_c(source: &str, ll: &str, events: &[&str]) -> String {
     let mut bytes: Vec<String> = source.bytes().map(|byte| byte.to_string()).collect();
     bytes.push("0".to_string());
     let mut c = String::from(
@@ -725,6 +725,12 @@ pub(crate) fn interactive_entry_c(source: &str, events: &[&str]) -> String {
          void goat_draw(const void *, void *, void *, void *);\n\
          void *goat_alloc(const void *, void *, void *, uint32_t);\n",
     );
+    let task_main = if spawns_tasks(ll) {
+        c += "void *goat_task_main(const void *, void *, void *, void *);\n";
+        "goat_task_main"
+    } else {
+        "0"
+    };
     for label in events {
         c += &format!("void *goat_event_{label}();\n");
     }
@@ -735,7 +741,7 @@ pub(crate) fn interactive_entry_c(source: &str, events: &[&str]) -> String {
     c += &format!(
         "    {{0, 0}}\n}};\n\
          const GoatProgram goat_program = {{goat_attach, goat_setup, goat_update, goat_draw, \
-         goat_alloc, events, {}}};\n\
+         goat_alloc, {task_main}, events, {}}};\n\
          static const uint8_t source[] = {{{}}};\n\
          const GoatSource goat_source = {{source, sizeof source - 1}};\n",
         events.len(),
@@ -879,7 +885,7 @@ fn link_interactive_for(
         (at("program.ll"), ll.to_string()),
         (
             at("entry.c"),
-            interactive_entry_c(source, &event_labels(ll)),
+            interactive_entry_c(source, ll, &event_labels(ll)),
         ),
         (at(header), header_text.to_string()),
     ];
