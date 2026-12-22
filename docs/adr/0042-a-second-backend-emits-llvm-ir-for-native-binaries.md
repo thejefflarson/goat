@@ -190,7 +190,8 @@ checks. Where it differs:
   argument past a class's budget travels as an `i64` word in
   `goat_instance.spill`, which the caller stores after it has evaluated every
   argument and the callee loads before it runs anything. A call that needs more
-  than `SPILL_WORDS` (8) words is `Unsupported`.
+  than `SPILL_WORDS` (8) words passes the overflow in a block (amendment of 2026-12-21,
+  "Calls wider than the spill area").
   `native/tests/ll/tailcc_stack_arguments.ll` keeps the miscompile as a
   regression file; its test prints whether the local clang still has the bug,
   and the rule holds either way. Apple clang 21 (2026-11-22) still miscompiles
@@ -453,3 +454,28 @@ tail calls is no longer bounded by the call-depth bound.
 - **Proof.** CI links the object into the firmware (a stub `goat_main`, then
   `firmware/esp32/tests/atomics.ll`). No emulator runs it: the owner flashes the board, with the
   checklist in `firmware/rp2040/README.md`.
+
+### Amendment 2026-12-21: calls wider than the spill area
+
+A call whose arguments overflow the registers and the spill area used to be `Unsupported` for a
+program the checker accepted, which broke the rule that only the checker reports an error. No such
+call is rejected now.
+
+- **The block.** When more arguments spill than the area has room for (8 words, or 7 on a
+  trampoline target, whose last word holds the pending thunk), the caller fills all but the last
+  usable word in the usual way and stores the rest in an `alloca` block in its own frame. It puts
+  the block's address in the last usable word. The callee loads that address and copies the block's
+  words out before it does anything else, as it does for the spill words. A call that fits is
+  emitted exactly as before, so no golden changes.
+- **Tail calls.** The block dies with the caller's frame, and a `musttail` call pops that frame
+  before the callee reads it. A call that passes a block is therefore never `musttail`: it is an
+  ordinary call that the call-depth bound counts, as a tail call too wide to bounce already is on
+  a trampoline target. Loops are unaffected, since they pass no arguments. A tail call carrying
+  more than 7 words on a trampoline target never bounces, so the thunk, which reads its
+  arguments from the spill words, never meets a block.
+- **Why not the alternatives.** Growing the spill area changes the instance layout and
+  needs an `INSTANCE_VERSION` bump with every mirror (`abi`, `board`, `native`), and only moves
+  the limit. A heap block would keep the tail call constant-stack, at the cost of an allocation per
+  call and a failure path the checker cannot see. The cost of the chosen design is stack depth for
+  a non-loop tail call of about 15 or more integer arguments, which the depth bound turns into the
+  usual trap rather than a miscompile.

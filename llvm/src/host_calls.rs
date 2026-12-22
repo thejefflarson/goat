@@ -153,7 +153,7 @@ impl FuncLower<'_, '_> {
         self.generic_foreign(foreign, &values).map(Some)
     }
 
-    fn alloca(&mut self, ty: &str) -> String {
+    pub(crate) fn alloca(&mut self, ty: &str) -> String {
         let name = self.fresh();
         let _ = writeln!(self.allocas, "  {name} = alloca {ty}");
         name

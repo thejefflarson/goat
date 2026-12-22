@@ -205,3 +205,66 @@ fn the_register_only_loop_is_right_and_the_stack_loop_is_reported() {
         );
     }
 }
+
+/// A target without `tailcc`, so a run here exercises the trampoline a board
+/// build emits (the board's pointers are 4 bytes, this host's are 8).
+fn trampoline() -> Abi {
+    Abi {
+        musttail: false,
+        trampoline: true,
+        convention: "fastcc",
+        ..Abi::DEFAULT
+    }
+}
+
+/// Twenty integer arguments, more than the registers and the spill area hold on
+/// any ABI: called directly, through a closure, and in tail position, each of
+/// them weighted so a swapped argument changes the answer.
+const WIDE: &[&str] = &[
+    "wide = program(a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t) do\n\
+       a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * f + 7 * g + 8 * h + 9 * i + 10 * j + 11 * k + 12 * l + 13 * m + 14 * n + 15 * o + 16 * p + 17 * q + 18 * r + 19 * s + 20 * t\n\
+     done\n\
+     wide(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20)",
+    "wide = program(a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t) do\n\
+       a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * f + 7 * g + 8 * h + 9 * i + 10 * j + 11 * k + 12 * l + 13 * m + 14 * n + 15 * o + 16 * p + 17 * q + 18 * r + 19 * s + 20 * t\n\
+     done\n\
+     apply = program(f, x) do f(x, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20) done\n\
+     r = apply(wide, 1)\nr + 0",
+    "wide = program(a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t) do\n\
+       a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * f + 7 * g + 8 * h + 9 * i + 10 * j + 11 * k + 12 * l + 13 * m + 14 * n + 15 * o + 16 * p + 17 * q + 18 * r + 19 * s + 20 * t\n\
+     done\n\
+     tail = program(x) do wide(x, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20) done\n\
+     r = tail(1)\nr + 0",
+    "wide = program(a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t) do\n\
+       a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * f + 7 * g + 8 * h + 9 * i + 10 * j + 11 * k + 12 * l + 13 * m + 14 * n + 15 * o + 16 * p + 17 * q + 18 * r + 19 * s + 20 * t\n\
+     done\n\
+     tail = program(f, x) do f(x, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20) done\n\
+     r = tail(wide, 1)\nr + 0",
+    "down = program(n, a, b, c, d, e, f, g, h, i, j, k, l, m, o, p, q, r, s, t) do\n\
+       if n == 0 then a + b + c + d + e + f + g + h + i + j + k + l + m + o + p + q + r + s + t\n\
+       else other(n - 1, a + 1, b, c, d, e, f, g, h, i, j, k, l, m, o, p, q, r, s, t) done\n\
+     done\n\
+     other = program(n, a, b, c, d, e, f, g, h, i, j, k, l, m, o, p, q, r, s, t) do\n\
+       down(n, a, b, c, d, e, f, g, h, i, j, k, l, m, o, p, q, r, s, t)\n\
+     done\n\
+     r = down(50, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18)\nr + 0",
+];
+
+#[test]
+fn a_call_with_more_arguments_than_the_spill_area_holds_runs_like_the_interpreter() {
+    need_clang!();
+    let tight = Abi {
+        int_registers: 2,
+        float_registers: 1,
+        ..Abi::DEFAULT
+    };
+    for source in WIDE {
+        let (expected, live) = interpreted(Profile::Desktop, source);
+        for abi in [Abi::DEFAULT, tight, trampoline()] {
+            let run = native(Profile::Desktop, source, abi);
+            assert_eq!(run.result, Ok(()), "{abi:?}: {source}");
+            assert_eq!(run.printed, expected, "{abi:?}: {source}");
+            assert_eq!(run.live_allocs as usize, live, "{abi:?}: {source}");
+        }
+    }
+}
