@@ -49,6 +49,8 @@ included. Limits belong to the operating system or the browser.
   cross-origin isolated, hangs with a program that never returns.
 - A native window whose program spins stops drawing and answering input until it is
   closed. A headless run has to be killed.
+- A host that unloads a native program waits for its tasks, so one spinning in pure compute
+  holds the teardown until the process ends.
 - A library host that wants a bound adds its own: `Interrupted` ends a call when the
   host asks, and `with_timeout` gives each call a budget.
 - A frame is still at most 16 MiB (`goat_abi::frame::LIMIT`). That keeps the code
