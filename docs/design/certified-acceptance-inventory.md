@@ -212,3 +212,25 @@ rule or verifier code changed.
 | one host tag value used at two tag sets | 1 | 0 | a type variable for each tag an open variant does not name |
 
 The 74 programs left all hold a recursive type the certificate cannot yet express.
+
+### Re-measured, 2026-12-22: the recursive-type remainder
+
+Same command and corpus. Of the 74 programs counted as `recursive type`, 18 needed only the
+exporter. The count labels any failure of a certificate that holds a `mu`, so some of them had no
+recursion of their own.
+
+| cause | programs | what the exporter now writes |
+|---|---:|---|
+| a value of a recursive type applied, spread, restricted or matched, and a function at one | 9 | `unfold` before the use, `fold` around the function |
+| records divided field by field | 5 | the variable only `/` constrains, when `Float` for it does not verify |
+| the rest of a record no `let` generalizes, spread again | 3 | (the first pass no longer stops at it) |
+| an `Int` in a list of `Float`s | 1 | `ToFloat` in the slot, where lowering widens it |
+
+The 56 left (32,425 of 32,481 certify) need a rule `vtyping` does not have:
+
+| cause | programs | rule |
+|---|---:|---|
+| a method: `V_Obj` wants each method's parameter to be `teq` to the receiver's record, and the checker's is the recursive type itself | 40 | `meths_shared` read up to `geq` |
+| the same type written two ways under an arrow (a channel or `spawn` as a value, a function reading its receiver) | 6 | `V_Conv` over `geq` |
+| the same, under a record field or a group's argument (a function that takes a handle, objects with several methods) | 9 | `geq` congruent under records and groups |
+| a `letrec` member of a recursive type, which is also the third kind once written as a function | 1 | the same |

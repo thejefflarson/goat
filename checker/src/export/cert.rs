@@ -91,7 +91,16 @@ struct Exporter<'a> {
     /// On the second pass, the variables the first pass found; every other variable is free
     /// in the program, and a free variable gets a type that satisfies its sort.
     ground: Option<BTreeSet<Atom>>,
+    quot: Quot,
     saw_mu: bool,
+}
+
+/// How a variable only `/` constrains is written. A numeral beside it needs `Float`; a record
+/// divided through it needs the variable. Only the verifier says which, so both are tried.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Quot {
+    Float,
+    Var,
 }
 
 fn sort_of(kinds: Option<&Kinds>) -> Sort {
@@ -188,6 +197,13 @@ fn slot_ty(w: &cx::Gdecl, ts: &[CTyp], code: u32) -> CTyp {
         4 => CTyp::Unit,
         5 => CTyp::String,
         _ => ts.get((code - 6) as usize).cloned().unwrap_or(CTyp::Unit),
+    }
+}
+
+fn unroll(t: &CTyp) -> Option<CTyp> {
+    match t {
+        CTyp::Mu(body) => open_typ(0, t, body),
+        _ => None,
     }
 }
 
@@ -380,7 +396,7 @@ impl<'a> Exporter<'a> {
             return CTyp::Bvar((self.binders.len() - 1 - pos) as u32);
         }
         let sort = sort_of(self.typed.var_kinds.get(&v));
-        if sort == Sort::Quot {
+        if sort == Sort::Quot && self.quot == Quot::Float {
             return CTyp::Float;
         }
         if !self.grounded(v) {
@@ -738,6 +754,7 @@ impl<'a> Exporter<'a> {
                 },
                 mu.clone(),
             ),
+            Some(w) if unroll(&t).as_ref() == Some(w) => Self::unfolded((e, dv, t)),
             Some(w) if *w != t => (
                 e,
                 Deriv::Conv {
@@ -748,6 +765,18 @@ impl<'a> Exporter<'a> {
             ),
             _ => (e, dv, t),
         }
+    }
+
+    /// A recursive type's value as its one-step unfolding; any other as it is.
+    fn unfolded((e, dv, t): Out) -> Out {
+        let (CTyp::Mu(body), Some(unrolled)) = (&t, unroll(&t)) else {
+            return (e, dv, t);
+        };
+        let deriv = Deriv::Unfold {
+            mu_body: (**body).clone(),
+            inner: bx(dv),
+        };
+        (Exp::Unfold(bx(e)), deriv, unrolled)
     }
 
     fn var_use(&mut self, i: u32, field: Option<Label>, want: Option<&CTyp>) -> R<Out> {
@@ -860,6 +889,16 @@ impl<'a> Exporter<'a> {
                 Ok((Exp::ToFloat(bx(ee)), Deriv::ToFloat(bx(ed)), CTyp::Float))
             }
             Core::Abs(body) => {
+                if let Some(mu @ CTyp::Mu(knot)) = want
+                    && let Some(unrolled) = unroll(mu)
+                {
+                    let (e, dv, _) = self.rule(d, core, Some(&unrolled))?;
+                    let deriv = Deriv::Fold {
+                        mu_body: (**knot).clone(),
+                        inner: bx(dv),
+                    };
+                    return Ok((Exp::Fold(bx(e)), deriv, mu.clone()));
+                }
                 let Some(CTyp::Arrow(t1, t2)) = want else {
                     return internal("a function has no function type");
                 };
@@ -879,7 +918,7 @@ impl<'a> Exporter<'a> {
                 ))
             }
             Core::App(f, a) => {
-                let (fe, fd, ft) = self.go(d, f, None)?;
+                let (fe, fd, ft) = Self::unfolded(self.go(d, f, None)?);
                 let CTyp::Arrow(t1, t2) = ft else {
                     return internal("the callee is not a function");
                 };
@@ -898,7 +937,7 @@ impl<'a> Exporter<'a> {
             Core::Slot(e, i) => self.proj(d, e, *i as Label, want),
             Core::Spread(base, label, value) => self.spread(d, base, *label as Label, value),
             Core::Restrict(e, label) => {
-                let (ee, ed, et) = self.go(d, e, None)?;
+                let (ee, ed, et) = Self::unfolded(self.go(d, e, None)?);
                 let CTyp::Record(row) = &et else {
                     return internal("a restriction of a non-record");
                 };
@@ -926,19 +965,7 @@ impl<'a> Exporter<'a> {
             }
             _ => self.go(d, e, None)?,
         };
-        let (ee, ed, et) = match &et {
-            CTyp::Mu(body) => {
-                let Some(unrolled) = open_typ(0, &et, body) else {
-                    return internal("a recursive type is nested too deeply");
-                };
-                let deriv = Deriv::Unfold {
-                    mu_body: (**body).clone(),
-                    inner: bx(ed),
-                };
-                (Exp::Unfold(bx(ee)), deriv, unrolled)
-            }
-            _ => (ee, ed, et),
-        };
+        let (ee, ed, et) = Self::unfolded((ee, ed, et));
         let record = et.clone();
         let CTyp::Record(row) = &record else {
             return internal("a projection of a non-record");
@@ -988,11 +1015,14 @@ impl<'a> Exporter<'a> {
     }
 
     fn spread(&mut self, d: &Denv, base: &Core, label: Label, value: &Core) -> R<Out> {
-        let (be, bd, bt) = self.go(d, base, None)?;
+        let (be, bd, bt) = Self::unfolded(self.go(d, base, None)?);
         let CTyp::Record(row) = &bt else {
             return internal("a spread of a non-record");
         };
-        if rlacks_d(d, label, row) {
+        // The first pass grounds nothing, so a row no `let` generalizes has no lacks in `d` yet;
+        // the second writes it as the empty row.
+        let open = self.ground.is_none() && split_label(row, label).is_none();
+        if open || rlacks_d(d, label, row) {
             let (ve, vd, vt) = self.go(d, value, None)?;
             let t = CTyp::record(CRow::ext(label, vt, (**row).clone()));
             return Ok((
@@ -1272,18 +1302,7 @@ impl<'a> Exporter<'a> {
         want: Option<&CTyp>,
     ) -> R<Out> {
         let w = self.group_of(decl);
-        let (mut se, mut sd, mut st) = self.go(d, scrutinee, None)?;
-        if let CTyp::Mu(body) = &st {
-            let Some(unrolled) = open_typ(0, &st, body) else {
-                return internal("a recursive type is nested too deeply");
-            };
-            sd = Deriv::Unfold {
-                mu_body: (**body).clone(),
-                inner: bx(sd),
-            };
-            se = Exp::Unfold(bx(se));
-            st = unrolled;
-        }
+        let (se, sd, st) = Self::unfolded(self.go(d, scrutinee, None)?);
         let ts = match &st {
             CTyp::Grp(w2, spine) if *w2 == w => unspine(spine),
             _ => return internal("a scrutinee is not at its group's type"),
@@ -1371,6 +1390,7 @@ fn run(
     core: &Core,
     reader: &Reader,
     ground: Option<BTreeSet<Atom>>,
+    quot: Quot,
 ) -> R<(Cert, BTreeSet<Atom>, bool)> {
     let typed = &checked.typed;
     let mut ex = Exporter {
@@ -1393,6 +1413,7 @@ fn run(
         tail_vars: HashMap::new(),
         quantified: BTreeSet::new(),
         ground,
+        quot,
         saw_mu: false,
     };
     let mut host = Vec::new();
@@ -1436,6 +1457,10 @@ fn run(
 /// The certificate of an accepted program: the term, its type, and the derivation, and whether
 /// the checker's types included a recursive type the certificate had to write as a `mu`.
 pub fn export(checked: &Checked) -> R<(Cert, bool)> {
+    export_with(checked, Quot::Float)
+}
+
+fn export_with(checked: &Checked, quot: Quot) -> R<(Cert, bool)> {
     let types = &checked.typed.node_types;
     let mut reader = Reader::new(Some(types), true);
     reader.declare_host_group(&checked.root);
@@ -1453,8 +1478,8 @@ pub fn export(checked: &Checked) -> R<(Cert, bool)> {
         }
         e => e,
     };
-    let (_, quantified, _) = run(checked, &core, &reader, None).map_err(method_gap)?;
-    let (cert, _, mu) = run(checked, &core, &reader, Some(quantified)).map_err(method_gap)?;
+    let (_, quantified, _) = run(checked, &core, &reader, None, quot).map_err(method_gap)?;
+    let (cert, _, mu) = run(checked, &core, &reader, Some(quantified), quot).map_err(method_gap)?;
     Ok((cert, mu))
 }
 
@@ -1481,7 +1506,18 @@ pub fn certify(checked: &Checked) -> Result<(), Failure> {
 
 fn certify_here(checked: &Checked) -> Result<(), Failure> {
     let (cert, mu) = export(checked)?;
-    match check(&cert) {
+    let verdict = check(&cert);
+    let has_quot = || {
+        let mut vars = checked.typed.var_kinds.values();
+        vars.any(|k| sort_of(Some(k)) == Sort::Quot)
+    };
+    if verdict.is_err()
+        && has_quot()
+        && export_with(checked, Quot::Var).is_ok_and(|(cert, _)| check(&cert).is_ok())
+    {
+        return Ok(());
+    }
+    match verdict {
         Ok(()) => Ok(()),
         Err(e) if mu => Err(Failure::Recursive(e.to_string())),
         Err(e) => Err(Failure::Verify(e)),
