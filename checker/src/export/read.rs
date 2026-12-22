@@ -224,10 +224,11 @@ impl Reader<'_> {
     }
 
     /// A chain of `let`s and its result. A `program` binding that mentions
-    /// itself, or belongs to a group with another, is a `letrec`; the others
-    /// are `let`s. A group is placed after the last binding its members
+    /// itself, or calls in a cycle with another, is a `letrec`; the others
+    /// are `let`s, unless one is used before its binding, when each function
+    /// is a `letrec`. A group is placed after the last binding its members
     /// mention, which is where elaboration hoists it past value bindings that
-    /// split it; the checker infers the group there too.
+    /// split it.
     fn block(&mut self, first: &Expr) -> Option<Core> {
         let mut bindings = Vec::new();
         let mut cursor = Some(first);
@@ -283,9 +284,6 @@ impl Reader<'_> {
             .collect();
         if let Some(units) = self.place_groups(&bindings, &used, &recursive) {
             return self.chain(&bindings, &recursive, &units, tail);
-        }
-        if !self.certify {
-            return None;
         }
         // A function used before its binding is a group of one, which is placed as early
         // as its own mentions allow.
