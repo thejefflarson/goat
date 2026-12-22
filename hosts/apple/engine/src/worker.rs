@@ -3,18 +3,17 @@
 //! program at about 60 frames a second, and throws the store away after any
 //! trap, since a half-run `update` leaves no model worth continuing from.
 
-use crate::engine::{Budgets, Command, Outbox};
+use crate::engine::{Budgets, Command, Outbox, Requests};
 use crate::events::Tags;
 use crate::protocol::{self, State};
 use crate::turtle::Drawing;
 use goat::EventValue;
 use goat::hosts::detect::detect;
 use goat::hosts::turtle::TurtleHost;
-use goat::{
-    Compiled, GoatError, HostInterface, HostKind, STUCK_MESSAGE, SceneSink, Target, clamp_step,
-};
+use goat::{Compiled, GoatError, HostInterface, HostKind, SceneSink, Target, clamp_step};
 use goat_wasmtime::{
-    Interactive, build_engine, engine_config, is_stuck_stop, pulley, run_to_end_in,
+    Cutoff, Interactive, Interrupted, build_engine, engine_config, interruptible, pulley,
+    run_to_end_in,
 };
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
@@ -62,6 +61,7 @@ enum Active {
 struct Worker {
     wasm: wasmtime::Engine,
     outbox: Arc<Outbox>,
+    requests: Arc<Requests>,
     budgets: Budgets,
     active: Active,
     showing_problems: bool,
@@ -70,11 +70,18 @@ struct Worker {
 pub(crate) fn wasm_engine() -> Result<wasmtime::Engine, String> {
     let mut config = engine_config();
     pulley(&mut config).map_err(|e| format!("pulley: {e}"))?;
+    interruptible(&mut config);
     build_engine(&config)
 }
 
-pub(crate) fn work(commands: Receiver<Command>, outbox: Arc<Outbox>, budgets: Budgets) {
-    let wasm = match wasm_engine() {
+pub(crate) fn work(
+    wasm: Result<wasmtime::Engine, String>,
+    commands: Receiver<(u64, Command)>,
+    requests: Arc<Requests>,
+    outbox: Arc<Outbox>,
+    budgets: Budgets,
+) {
+    let wasm = match wasm {
         Ok(wasm) => wasm,
         Err(message) => {
             outbox.control(protocol::state(State::Failed, Some(&message)));
@@ -85,6 +92,7 @@ pub(crate) fn work(commands: Receiver<Command>, outbox: Arc<Outbox>, budgets: Bu
     let mut worker = Worker {
         wasm,
         outbox,
+        requests,
         budgets,
         active: Active::Idle,
         showing_problems: false,
@@ -132,9 +140,12 @@ impl Worker {
 
     /// Carry out `commands` in order, except that a run another run follows
     /// is skipped. False once the engine is told to shut down.
-    fn handle(&mut self, commands: Vec<Command>) -> bool {
-        let last_run = commands.iter().rposition(|c| matches!(c, Command::Run(_)));
-        for (at, command) in commands.into_iter().enumerate() {
+    fn handle(&mut self, commands: Vec<(u64, Command)>) -> bool {
+        let last_run = commands
+            .iter()
+            .rposition(|(_, c)| matches!(c, Command::Run(_)));
+        for (at, (number, command)) in commands.into_iter().enumerate() {
+            self.requests.hear(number);
             match command {
                 Command::Run(source) if Some(at) == last_run => self.run(&source),
                 Command::Run(_) => {}
@@ -191,12 +202,11 @@ impl Worker {
                 &self.wasm,
                 &live.code,
                 sink,
-                self.budgets.once,
+                Cutoff::Request(self.interrupted()),
                 Some(self.budgets.heap),
             );
             match started {
-                Ok(mut program) => {
-                    program.set_timeout(self.budgets.frame);
+                Ok(program) => {
                     self.active = Active::Live(Box::new(Live {
                         program,
                         tags,
@@ -213,7 +223,7 @@ impl Worker {
             &self.wasm,
             &live.code,
             TurtleHost::default(),
-            Some(self.budgets.once),
+            Some(self.interrupted()),
             Some(self.budgets.heap),
         );
         match finished {
@@ -224,10 +234,10 @@ impl Worker {
                 }
                 match finished.result {
                     Err(stopped) => self.fail(&stopped.message),
-                    Ok(_) => match Drawing::of(&finished.host) {
-                        Ok(drawing) => self.active = Active::Paced(drawing, Instant::now()),
-                        Err(message) => self.fail(&message),
-                    },
+                    Ok(_) => {
+                        let drawing = Drawing::of(&finished.host);
+                        self.active = Active::Paced(drawing, Instant::now());
+                    }
                 }
             }
         }
@@ -237,9 +247,7 @@ impl Worker {
         let Active::Live(live) = &mut self.active else {
             return;
         };
-        live.program.set_timeout(self.budgets.once);
         let reloaded = live.program.reload(wasm);
-        live.program.set_timeout(self.budgets.frame);
         live.tags = tags;
         match reloaded {
             Ok(outcome) => {
@@ -248,6 +256,11 @@ impl Worker {
             }
             Err(message) => self.fail(&message),
         }
+    }
+
+    fn interrupted(&self) -> Interrupted {
+        let requests = Arc::clone(&self.requests);
+        Arc::new(move || requests.interrupted())
     }
 
     fn send(&mut self, event: impl FnOnce(Tags) -> EventValue) {
@@ -303,15 +316,15 @@ impl Worker {
         }
     }
 
-    /// Discard the store and tell the host why; the next run starts fresh.
+    /// Discard the store and tell the host why; the next run starts fresh. A
+    /// call the user interrupted says nothing: they know.
     fn fail(&mut self, message: &str) {
         self.flush_output();
         self.active = Active::Idle;
-        let text = if is_stuck_stop(message) {
-            STUCK_MESSAGE.to_string()
-        } else {
-            format!("your program stopped: {}", plain(message))
-        };
+        if self.requests.interrupted() {
+            return;
+        }
+        let text = format!("your program stopped: {}", plain(message));
         self.post(protocol::state(State::Failed, Some(&text)));
     }
 }
@@ -336,8 +349,8 @@ mod tests {
     fn the_export_name_is_dropped_from_a_stop_message() {
         assert_eq!(plain("goat_update trapped: boom"), "boom");
         assert_eq!(
-            plain("goat_draw stopped: the program ran for more than 5 ms, so it looks stuck"),
-            "the program ran for more than 5 ms, so it looks stuck"
+            plain("goat_draw stopped: the program ran for more than 5 ms"),
+            "the program ran for more than 5 ms"
         );
         assert_eq!(plain("invalid module: nope"), "invalid module: nope");
         assert_eq!(plain("a b trapped: c"), "a b trapped: c");

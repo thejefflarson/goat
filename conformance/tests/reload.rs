@@ -545,7 +545,7 @@ fn ten_thousand_balls_reload_in_well_under_a_frame_and_every_method_is_rebound()
     );
     assert!(
         carried.as_millis() < 1000,
-        "snapshot and refresh took {carried:?}, over the 1000 ms frame budget"
+        "snapshot and refresh took {carried:?}, over 1000 ms"
     );
     assert!(program.send(&Event::Tick(16.0).value()).unwrap());
     program.draw().unwrap();

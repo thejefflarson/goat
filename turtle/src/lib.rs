@@ -10,9 +10,6 @@ use goat_abi::{Boundary, Host, HostValue, check_color, number::format_number};
 /// The module the turtle's `foreign` declarations name.
 pub const MODULE: &str = "turtle";
 
-/// A bound on a runaway program's memory, not on any honest drawing.
-pub const MAX_COMMANDS: usize = 1_000_000;
-
 /// One recorded turtle call. A turn is in degrees; the picture's y axis points
 /// down, as in SVG.
 #[derive(Debug, Clone, PartialEq)]
@@ -51,9 +48,6 @@ impl Host for TurtleHost {
     }
 
     fn call(&mut self, _: &str, name: &str, args: &[HostValue]) -> Result<HostValue, String> {
-        if self.commands.len() >= MAX_COMMANDS {
-            return Err(format!("the turtle drew more than {MAX_COMMANDS} commands"));
-        }
         let command = match (name, args) {
             ("forward", [HostValue::Number(x)]) => Command::Forward(finite(name, *x)?),
             ("back", [HostValue::Number(x)]) => Command::Back(finite(name, *x)?),
@@ -163,14 +157,6 @@ mod tests {
         }
         assert!(call(&mut host, "sideways", &[]).is_err());
         assert!(host.commands.is_empty());
-    }
-
-    #[test]
-    fn a_runaway_program_is_stopped() {
-        let mut host = TurtleHost {
-            commands: vec![Command::PenUp; MAX_COMMANDS],
-        };
-        assert!(call(&mut host, "pen-up", &[]).is_err());
     }
 
     #[test]

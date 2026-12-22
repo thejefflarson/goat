@@ -7,6 +7,10 @@
   [ADR 0032](0032-inferred-structural-recursive-record-types.md) (records rather than named types), [ADR 0037](0037-the-proofs-cover-the-whole-language.md) (the proof gate).
 - Brief: [docs/ideas/goat-concurrency.md](../ideas/goat-concurrency.md).
 
+> Superseded in part by [ADR 0049](0049-goat-does-not-limit-a-users-program.md): there is
+> no limit on the tasks running at once, no watchdog and no `--timeout`. A thread or
+> worker the system refuses is the spawner's trap.
+
 ## Context
 
 goat programs have been single-threaded: one host-owned loop, and a heap whose reference counts are

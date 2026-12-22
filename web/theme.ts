@@ -1,5 +1,5 @@
 // The editor's colours come from a goat program (editor/theme.goat). It runs in
-// a worker under the supervisor, like the highlighter (ADR 0021), once per
+// a worker under the supervisor, like the highlighter, once per
 // change of the theme, and draws one `Swatch` per style role: the role and its
 // light and dark colours. What it says is untrusted: the host accepts only
 // known roles and colours it can check and read, and writes them to the page as

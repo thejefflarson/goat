@@ -1,6 +1,6 @@
 // What a channel and a task mean for a program whose tasks run in Workers (ADR 0048): the
 // browser's half of `goat_tasks`, which the native runtime and wasmtime share in Rust. It
-// keeps that crate's rules (stuck detection by counting, the trap-holder rule, the task limit,
+// keeps that crate's rules (stuck detection by counting, the trap-holder rule,
 // the deterministic baton and the thread budget) and its names, and differs in one way: a
 // Worker's call blocks in `Atomics.wait` and cannot take a lock, so these calls run on one
 // thread, the page's. A call that would block is a generator that yields where the Rust
@@ -15,7 +15,7 @@ export type Halt =
   | { kind: "stuck" }
   // A task nobody held trapped, or the root did: the program is over.
   | { kind: "stopped"; message: string }
-  // A trap raised in the caller: a spawn past the limit, or a task's trap re-raised in the
+  // A trap raised in the caller: a spawn the browser refused, or a task's trap re-raised in the
   // thread that received from it.
   | { kind: "trap"; message: string };
 
@@ -39,11 +39,6 @@ export type Outcome<T> = { ok: true; value: T } | { ok: false; halt: Halt };
 type Flow<T> = Generator<void, T, void>;
 
 type Poll<T> = { kind: "ready"; value: T } | { kind: "blocked" } | { kind: "busy" };
-
-export interface Words {
-  maxTasks: number;
-  tooManyTasks: string;
-}
 
 // What the page does that the state machine cannot: count down the references a task's job
 // holds on its cell, and say that a task nobody held stopped the program.
@@ -138,7 +133,6 @@ interface Pending {
 // the blocks other threads released into it.
 export class Tasks<S> {
   #hooks: Hooks;
-  #words: Words;
   #turns: Turns | null = null;
   #permits: Permits | null = null;
   // The threads that can still make progress or are waiting: the root, until it ends, and
@@ -157,9 +151,8 @@ export class Tasks<S> {
   #dirty = false;
   #pumping = false;
 
-  constructor(hooks: Hooks, words: Words, schedule: Schedule = FREE) {
+  constructor(hooks: Hooks, schedule: Schedule = FREE) {
     this.#hooks = hooks;
-    this.#words = words;
     if (schedule.kind === "deterministic") this.#turns = new Turns();
     if (schedule.kind === "threads") this.#permits = new Permits(schedule.limit);
   }
@@ -236,14 +229,11 @@ export class Tasks<S> {
   }
 
   // Reserves a thread for task `id`, whose cell is at `cell`: throws a `Halted` if the program
-  // has stopped or too many tasks are running, otherwise gives the seat of a finished task for
+  // has stopped, otherwise gives the seat of a finished task for
   // the new thread to reuse, if there is one. The page then starts the thread, or calls
   // `unbegin` if it could not.
   begin(id: number, cell: number): S | undefined {
     if (this.#stopped !== null) throw new Halted({ kind: "stopped", message: this.#stopped });
-    if (this.#running >= this.#words.maxTasks) {
-      throw new Halted({ kind: "trap", message: this.#words.tooManyTasks });
-    }
     this.#running += 1;
     this.#live += 1;
     this.#turns?.order.push(id);

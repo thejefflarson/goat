@@ -42,9 +42,7 @@
 //! - `gw_reload_says` takes what a reload did, as UTF-8 lines: `refreshed`, or
 //!   `reset` followed by the reason's kind and its names, one per line. It
 //!   returns `TAG_OK` with the sentence the editor shows (`goat::Reloaded::says`).
-//! - `gw_stuck_message` takes no input and returns `TAG_OK` with what a host says
-//!   when it stops a program that outlived its frame budget.
-//! - `gw_task_policy` takes no input and returns `TAG_OK` with the limits and words a host
+//! - `gw_task_policy` takes no input and returns `TAG_OK` with the sizes and words a host
 //!   that runs each task on a thread of its own shares with every other, one per line.
 //! - `gw_clamp_step` takes a frame's elapsed milliseconds and returns the step to
 //!   report in a `Tick`, as a plain `f64` (`goat::clamp_step`).
@@ -283,19 +281,8 @@ pub unsafe extern "C" fn gw_reload_says(src_ptr: u32, src_len: u32) -> u32 {
     unsafe { reload_says_at(src_ptr as usize as *const u8, src_len as usize) as usize as u32 }
 }
 
-/// What a host says when it stops a stuck program; returns the result record's address.
-#[unsafe(no_mangle)]
-pub extern "C" fn gw_stuck_message() -> u32 {
-    stuck_message_record() as usize as u32
-}
-
-fn stuck_message_record() -> *mut u8 {
-    make_record(TAG_OK, goat::STUCK_MESSAGE.as_bytes().to_vec())
-}
-
 /// What a host that runs each task on a thread of its own agrees on, as `TAG_OK` with one value
-/// per line: the most tasks running at once, what a spawn past it traps with, what a root that
-/// waits for nobody says, the bytes of an instance's free-list table, what a task's host
+/// per line: what a root that waits for nobody says, the bytes of an instance's free-list table, what a task's host
 /// call that it cannot use says up to the call's name, and what a heap that cannot grow says.
 #[unsafe(no_mangle)]
 pub extern "C" fn gw_task_policy() -> u32 {
@@ -305,8 +292,6 @@ pub extern "C" fn gw_task_policy() -> u32 {
 fn task_policy_record() -> *mut u8 {
     use goat::task_limits as tasks;
     let lines = [
-        tasks::MAX_TASKS.to_string(),
-        tasks::TOO_MANY_TASKS.to_string(),
         tasks::WAITING_FOR_A_MESSAGE.to_string(),
         goat::TABLE_BYTES.to_string(),
         tasks::CANNOT_USE.to_string(),
@@ -693,14 +678,12 @@ mod tests {
         assert_eq!(tag, TAG_OK);
         let text = String::from_utf8(payload).unwrap();
         let lines: Vec<&str> = text.split('\n').collect();
-        assert_eq!(lines.len(), 6);
-        assert_eq!(lines[5], "the program ran out of memory");
-        assert_eq!(lines[0], "256");
-        assert!(lines[1].ends_with("(the most is 256)"));
-        assert_eq!(lines[2], "waiting for a message nobody can send");
-        assert_eq!(lines[3], goat::TABLE_BYTES.to_string());
+        assert_eq!(lines.len(), 4);
+        assert_eq!(lines[0], "waiting for a message nobody can send");
+        assert_eq!(lines[1], goat::TABLE_BYTES.to_string());
+        assert_eq!(lines[3], "the program ran out of memory");
         assert_eq!(
-            format!("{}turtle.forward", lines[4]),
+            format!("{}turtle.forward", lines[2]),
             goat::task_limits::cannot_use("turtle", "forward")
         );
     }
@@ -709,9 +692,6 @@ mod tests {
     fn the_frame_policy_is_goats() {
         assert_eq!(gw_clamp_step(16.0), 16.0);
         assert_eq!(gw_clamp_step(5_000.0), 250.0);
-        let (tag, payload) = record_of(|_, _| stuck_message_record(), b"");
-        assert_eq!(tag, TAG_OK);
-        assert_eq!(payload, goat::STUCK_MESSAGE.as_bytes());
     }
 
     fn run(source: &[u8]) -> (u8, Vec<u8>) {

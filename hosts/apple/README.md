@@ -62,7 +62,7 @@ in the compiler crates it depends on is not detected; rerun the script). SwiftPM
 tested under `xcodebuild test`.
 
 `NativeEngineTests` drives the real `Engine`: the starter program's pixels land on the
-canvas view, a stuck program shows its message and Run works again, and a second Run
+canvas view, Stop ends a spinning program and Run works again, and a second Run
 keeps the model (`reloaded kept`). `EngineLinkTests` checks the raw C seam. Under
 `xcodebuild test` they run inside `GoatTestHost-macOS`, a windowless app with `Goat-macOS`'s
 sandbox entitlements. An unsigned build is unsandboxed, so it cannot catch a missing one.
@@ -131,9 +131,8 @@ editor.
   `FrameSlot`, so a frame the canvas never got to draw is replaced by a newer one.
 - `reloaded` shows under the problems panel: "Reloaded: your program's data was kept." or
   "...started over because ...", with the engine's reason.
-- Budgets (1 s a frame, 10 s for setup, a reload or a run-once program) are the engine's, not
-  the app's: a program over budget comes back as a `failed` state, shown in the problems panel,
-  and the next Run starts clean (ADR 0021).
+- Nothing limits how long a program runs (ADR 0049). Stop, closing the editor and Run end a
+  program that is spinning.
 - Releasing the `Engine` frees the C engine, which waits for a callback in flight; callbacks
   never wait on the main actor, so that cannot deadlock.
 

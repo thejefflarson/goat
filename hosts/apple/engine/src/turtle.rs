@@ -16,9 +16,6 @@ const MARGIN: f64 = 10.0;
 const SEGMENTS_PER_FRAME: usize = 4;
 const LONGEST_FRAMES: usize = 900;
 
-/// A bound on the size of the last frame, which holds every segment.
-pub const MAX_SEGMENTS: usize = 250_000;
-
 /// A drawing scaled to the canvas, and how far along showing it is.
 pub struct Drawing {
     strokes: Vec<Stroke>,
@@ -40,13 +37,10 @@ struct Indexes {
 impl Drawing {
     /// The finished drawing of `host`, ready to be shown a few segments at a
     /// time.
-    pub fn of(host: &TurtleHost) -> Result<Drawing, String> {
+    pub fn of(host: &TurtleHost) -> Drawing {
         let strokes = host.strokes();
         let segments = strokes.iter().map(|s| s.points.len() - 1).sum();
-        if segments > MAX_SEGMENTS {
-            return Err(format!("the turtle drew more than {MAX_SEGMENTS} lines"));
-        }
-        Ok(Drawing::new(strokes, segments))
+        Drawing::new(strokes, segments)
     }
 
     fn new(mut strokes: Vec<Stroke>, segments: usize) -> Drawing {
@@ -157,7 +151,7 @@ mod tests {
                 .call("turtle", "forward", &[HostValue::Number(5.0)])
                 .unwrap();
         }
-        let mut drawing = Drawing::of(&drawing).unwrap();
+        let mut drawing = Drawing::of(&drawing);
         let mut shown = Vec::new();
         loop {
             let (frame, last) = drawing.next_frame();
@@ -171,7 +165,7 @@ mod tests {
 
     #[test]
     fn the_picture_fits_the_canvas_with_a_margin() {
-        let mut drawing = Drawing::of(&square()).unwrap();
+        let mut drawing = Drawing::of(&square());
         let last = loop {
             let (frame, last) = drawing.next_frame();
             if last {
@@ -201,12 +195,12 @@ mod tests {
         let strokes = turtle.strokes();
         assert_eq!(strokes.len(), 2);
         assert_eq!(strokes[1].color, "red");
-        assert_eq!(Drawing::of(&turtle).unwrap().segments, 2);
+        assert_eq!(Drawing::of(&turtle).segments, 2);
     }
 
     #[test]
     fn nothing_drawn_is_one_blank_frame() {
-        let mut drawing = Drawing::of(&TurtleHost::default()).unwrap();
+        let mut drawing = Drawing::of(&TurtleHost::default());
         let (frame, last) = drawing.next_frame();
         assert!(last);
         assert!(vertices(&frame).is_empty());

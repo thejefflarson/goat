@@ -156,7 +156,7 @@ enum Window {
                 view.message = message
             }
         }
-        link.onStopped = { message, _ in stop(message) }
+        link.onStopped = { message in stop(message) }
         link.onBadFrame = { message in stop("the picture could not be drawn: \(message)") }
         link.start()
 

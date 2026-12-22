@@ -2,7 +2,7 @@
 name = "goat_native"
 version = "0.1.0"
 edition = "2024"
-description = "The native runtime a goat binary links: host table, instance, traps, watchdog and the window and headless adapters. No compiler."
+description = "The native runtime a goat binary links: host table, instance, traps and the window and headless adapters. No compiler."
 
 [lib]
 crate-type = ["rlib", "staticlib"]

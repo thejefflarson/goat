@@ -32,7 +32,6 @@ async function start(source: string) {
     cancelRaf: () => {
       pending = [];
     },
-    now: () => 0,
     onError: (message) => errors.push(message),
     policy,
   };

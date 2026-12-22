@@ -11,7 +11,7 @@
 //!   binary on macOS.
 //! - [`uikit`] holds the Swift and UIKit window host of an interactive iOS app.
 //! - [`session`] runs an interactive program for a window host: a worker
-//!   thread, a frame clock and the stuck-update watchdog.
+//!   thread, a frame clock and the input it forwards.
 //! - [`stack`] finds the calling thread's stack, so a runaway recursion ends in
 //!   goat's stack-overflow trap.
 //! - [`standalone`] is the `main` of a binary built by `goat build`,

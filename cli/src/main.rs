@@ -24,9 +24,9 @@
 //!   llvm-tools`, or `$GOAT_LLC`.
 //! - `goat build --wasm FILE [-o OUT]`  compile to a WebAssembly module, which
 //!   needs no clang. `--native` is accepted and changes nothing.
-//! - `goat run FILE [-o OUT.svg] [--timeout MS]`  compile and run under
+//! - `goat run FILE [-o OUT.svg]`  compile and run under
 //!   wasmtime; `-o` saves the turtle's drawing as an SVG. A program runs as
-//!   long as it likes unless `--timeout` bounds it; `Ctrl-C` stops it either way.
+//!   long as it likes; `Ctrl-C` stops it.
 //!   A canvas program is sent 60 `Frame` events and drawn once; it prints the
 //!   frame count, and `-o` saves that last picture as an SVG.
 //!
@@ -52,7 +52,6 @@ use goat_cli::turtle::TurtleHost;
 use goat_wasmtime::canvas::{Canvas, Event, to_svg};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::time::Duration;
 use std::{env, fs};
 
 fn main() -> ExitCode {
@@ -99,9 +98,8 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             }
         }
         Some("run") => {
-            let file = args
-                .get(2)
-                .ok_or("usage: goat run FILE [-o OUT.svg] [--timeout MS]")?;
+            let file = args.get(2).ok_or(RUN_USAGE)?;
+            check_run_flags(&args[3..])?;
             let source = read(file)?;
             if args[3..].iter().any(|a| a == "--interpret") {
                 for line in goat_cli::interpret::run(&source)? {
@@ -122,8 +120,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                     Runtime::Pulley
                 },
             )?;
-            let timeout = parse_timeout_flag(&args[3..])?;
-            run_program(&wasm, &source, parse_out_flag(&args[3..]), timeout)
+            run_program(&wasm, &source, parse_out_flag(&args[3..]))
         }
         Some("fmt") => format_files(&args[2..]),
         Some("wit") => {
@@ -144,7 +141,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
         }
         _ => {
             eprintln!(
-                "usage: goat <check|build|run|fmt|wit> FILE [-o OUT] [--wasm] [--target desktop|embedded] [--board c6|c3|rp2040] [--timeout MS]"
+                "usage: goat <check|build|run|fmt|wit> FILE [-o OUT] [--wasm] [--target desktop|embedded] [--board c6|c3|rp2040]"
             );
             Ok(ExitCode::FAILURE)
         }
@@ -292,7 +289,7 @@ fn positional(args: &[String]) -> Option<&String> {
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
-            "-o" | "--target" | "--board" | "--timeout" | "--world" => {
+            "-o" | "--target" | "--board" | "--world" => {
                 it.next();
             }
             flag if flag.starts_with('-') => {}
@@ -300,6 +297,23 @@ fn positional(args: &[String]) -> Option<&String> {
         }
     }
     None
+}
+
+const RUN_USAGE: &str = "usage: goat run FILE [-o OUT.svg]";
+
+/// `goat run` refuses a flag it does not know rather than ignoring it.
+fn check_run_flags(flags: &[String]) -> Result<(), String> {
+    let mut it = flags.iter();
+    while let Some(flag) = it.next() {
+        match flag.as_str() {
+            "-o" | "--target" | "--board" => {
+                it.next();
+            }
+            "--interpret" | "--turtle" | "--canvas" => {}
+            unknown => return Err(format!("unknown flag {unknown}\n{RUN_USAGE}")),
+        }
+    }
+    Ok(())
 }
 
 /// The host `source` is written for: `--turtle` or `--canvas` in `flags` if
@@ -376,15 +390,9 @@ fn format_files(args: &[String]) -> Result<ExitCode, String> {
 
 /// Run `wasm` under wasmtime with the turtle as its host and print what it
 /// emitted. A trap becomes an error, so the process exits non-zero. With `out`,
-/// the turtle's drawing is written there as an SVG. With `timeout`, a program
-/// still running when it passes is stopped and reported as a trap.
-fn run_program(
-    wasm: &[u8],
-    source: &str,
-    out: Option<PathBuf>,
-    timeout: Option<Duration>,
-) -> Result<ExitCode, String> {
-    let finished = goat_wasmtime::run_to_end_within(wasm, TurtleHost::default(), timeout)?;
+/// the turtle's drawing is written there as an SVG.
+fn run_program(wasm: &[u8], source: &str, out: Option<PathBuf>) -> Result<ExitCode, String> {
+    let finished = goat_wasmtime::run_to_end(wasm, TurtleHost::default())?;
     for line in &finished.printed {
         println!("{line}");
     }
@@ -486,19 +494,6 @@ fn parse_board_flag(args: &[String]) -> Result<Option<EmbeddedLimits>, String> {
                 Some("c3") => Ok(Some(EmbeddedLimits::C3)),
                 Some("rp2040") => Ok(Some(EmbeddedLimits::RP2040)),
                 _ => Err("--board takes c6, c3 or rp2040".to_string()),
-            };
-        }
-    }
-    Ok(None)
-}
-
-fn parse_timeout_flag(args: &[String]) -> Result<Option<Duration>, String> {
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        if a == "--timeout" {
-            return match it.next().map(|ms| ms.parse::<u64>()) {
-                Some(Ok(ms)) if ms > 0 => Ok(Some(Duration::from_millis(ms))),
-                _ => Err("--timeout takes a positive number of milliseconds".to_string()),
             };
         }
     }

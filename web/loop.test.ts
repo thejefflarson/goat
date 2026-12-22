@@ -3,7 +3,6 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { compile, compileLive } from "./compile.ts";
 import {
-  FRAME_BUDGET_MS,
   type DomEvent,
   type Hosted,
   type InteractiveExports,
@@ -37,7 +36,7 @@ async function instantiate(source: string) {
 type Listener = (event: DomEvent) => void;
 
 // A page with no DOM: listeners are recorded, frames run when the test says.
-function fakeEnv(rect = { left: 0, top: 0, width: 300, height: 300 }, step = 0) {
+function fakeEnv(rect = { left: 0, top: 0, width: 300, height: 300 }) {
   const listeners = new Map<string, Listener[]>();
   const target = {
     addEventListener(type: string, listener: Listener) {
@@ -50,7 +49,6 @@ function fakeEnv(rect = { left: 0, top: 0, width: 300, height: 300 }, step = 0) 
   const canvas: LoopCanvas = { ...target, width: 300, height: 300, getBoundingClientRect: () => rect };
   const keys = { ...target, addEventListener: canvas.addEventListener, removeEventListener: canvas.removeEventListener };
   let pending: Array<(time: number) => void> = [];
-  let clock = 0;
   const errors: string[] = [];
   const env = {
     canvas,
@@ -59,7 +57,6 @@ function fakeEnv(rect = { left: 0, top: 0, width: 300, height: 300 }, step = 0) 
     cancelRaf: () => {
       pending = [];
     },
-    now: () => (clock += step),
     onError: (message: string) => errors.push(message),
     policy,
   };
@@ -201,14 +198,6 @@ test("a well-behaved program runs many frames with nothing bounding it", async (
   assert.deepEqual(page.errors, []);
 });
 
-test("an update that returns but overruns the frame budget stops the loop", async () => {
-  const { exports } = await instantiate(arrowDraw);
-  const page = fakeEnv(undefined, FRAME_BUDGET_MS + 1);
-  const loop = startLoop(exports, page.env);
-  assert.equal(loop.running, false);
-  assert.deepEqual(page.errors, [policy.stuckMessage]);
-});
-
 test("send delivers a host event without any DOM listener", async () => {
   const { exports, scene } = await instantiate(arrowDraw);
   const page = fakeEnv();
@@ -221,51 +210,6 @@ test("send delivers a host event without any DOM listener", async () => {
   loop.stop();
   loop.send({ kind: "KeyDown", key: "ArrowRight" });
   assert.deepEqual(page.errors, []);
-});
-
-test("around wraps every call into goat", async () => {
-  const { exports } = await instantiate(arrowDraw);
-  const page = fakeEnv();
-  let calls = 0;
-  const loop = startLoop(exports, {
-    ...page.env,
-    around: (call) => {
-      calls++;
-      return call();
-    },
-  });
-  loop.send({ kind: "KeyDown", key: "ArrowDown" });
-  page.frame(16);
-  assert.equal(calls, 3);
-  loop.stop();
-});
-
-test("a host that supplies `around` sees every call into goat, even one that traps", async () => {
-  const calls = { open: 0, closed: 0 };
-  const around = <T>(call: () => T): T => {
-    calls.open++;
-    try {
-      return call();
-    } finally {
-      calls.closed++;
-    }
-  };
-  const fine = await instantiate(arrowDraw);
-  const page = fakeEnv();
-  const loop = startLoop(fine.exports, { ...page.env, around });
-  page.fire("keydown", { key: "ArrowDown" });
-  page.frame(16);
-  loop.stop();
-  assert.ok(calls.open >= 3, "setup, update, and draw each ran inside it");
-  assert.equal(calls.open, calls.closed);
-
-  const broken = await instantiate(trapping);
-  const runaway = fakeEnv();
-  const before = calls.open;
-  startLoop(broken.exports, { ...runaway.env, around });
-  runaway.frame(16);
-  assert.ok(calls.open > before);
-  assert.equal(calls.open, calls.closed);
 });
 
 type LiveExports = InteractiveExports & { goat_live_allocs(): number };

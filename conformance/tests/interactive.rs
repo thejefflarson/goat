@@ -683,7 +683,7 @@ draw = program(model) do [] done
 "#;
 
 #[test]
-fn an_update_that_never_returns_traps_under_a_timeout() {
+fn a_helper_update_that_never_returns_traps_at_its_budget() {
     let wasm = goat::compile(
         SPINNING,
         goat::Target::Wasm(goat::Profile::Desktop),
@@ -698,7 +698,7 @@ fn an_update_that_never_returns_traps_under_a_timeout() {
     let error = guest
         .call::<_, i32>("goat_update", (model, tick))
         .expect_err("a runaway update must trap, not hang");
-    assert!(error.contains("looks stuck"), "{error}");
+    assert!(error.contains("ran for more than 100 ms"), "{error}");
 }
 
 fn ordinary_updates_run_many_times_with_no_bound(runtime: Runtime) {
@@ -713,7 +713,7 @@ fn ordinary_updates_run_many_times_with_no_bound(runtime: Runtime) {
 }
 
 #[test]
-fn the_timeout_restarts_with_every_call() {
+fn a_helpers_budget_restarts_with_every_call() {
     let wasm = goat::compile(
         ARROW_DRAW,
         goat::Target::Wasm(goat::Profile::Desktop),

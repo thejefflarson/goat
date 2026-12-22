@@ -69,7 +69,7 @@ dependency; the second group is native-only or hosts a runtime.
 | --- | --- | --- |
 | `goat_wasmtime` | [`wasmtime/`](../wasmtime/) | The wasmtime runtime: `run_to_end`, the `Interactive` frame driver, the canvas runner and the formatter's host. Only crates that run wasm under wasmtime depend on it ([ADR 0046](adr/0046-clean-architecture-and-file-size-policy.md)). |
 | `goat_cli` | [`cli/`](../cli/) | The `goat` binary: `run`, `check`, `build` (native by default, `--wasm` for a module), the turtle host, and the native build driver. |
-| `goat_native` | [`native/`](../native/) | The native runtime a built binary links, as an rlib and as `libgoat_native.a`: the host table and instance, traps, the watchdog and the window and headless adapters. Depends only on `goat_abi` and `goat_turtle`, never the compiler, so the CLI, macOS, an iOS app and a board link the same small archive ([ADR 0042](adr/0042-a-second-backend-emits-llvm-ir-for-native-binaries.md), 2026-12-19 amendment). |
+| `goat_native` | [`native/`](../native/) | The native runtime a built binary links, as an rlib and as `libgoat_native.a`: the host table and instance, traps and the window and headless adapters. Depends only on `goat_abi` and `goat_turtle`, never the compiler, so the CLI, macOS, an iOS app and a board link the same small archive ([ADR 0042](adr/0042-a-second-backend-emits-llvm-ir-for-native-binaries.md), 2026-12-19 amendment). |
 | `goat_tasks` | [`tasks/`](../tasks/) | The scheduler every host that runs tasks on threads shares ([ADR 0048](adr/0048-concurrency-primitives-on-platform-threads.md)): channels, tasks, stuck-program detection, the trap-holder rule, the 256-task limit and the deterministic baton. It starts no thread; `goat_native` and `goat_wasmtime` do. Depends only on `goat_abi`. |
 | `goat_native_driver` | [`native_driver/`](../native_driver/) | The driver for the LLVM backend: runs clang, `dlopen`s the result, and drives it against a Rust `Host`. Holds the tests that compile programs and run them natively. Depends on the compiler and on `goat_native`. |
 | `goat_wamr` | [`wamr/`](../wamr/) | Runs compiled modules under WAMR's fast interpreter, the runtime the boards use ([ADR 0019](adr/0019-on-device-wasm-runtime.md)). A conformance driver ([ADR 0018](adr/0018-native-first-test-drivers.md)): same `Host` and `Finished` as the wasmtime driver. |
@@ -182,7 +182,7 @@ Each large module is split along a responsibility it holds, not a size
 - `llvm/src/`: `closures`, `frames`, `heap`, `heap_nodes`, `host_calls`, `tail` (tail calls),
   `interactive`.
 - `native/src/` (the runtime): `abi` (the `goat_host` table and `goat_instance` the generated code
-  sees), `session` (the windowed binary's loop and watchdog), `standalone`, `appkit`, `turtle` (the
+  sees), `session` (the windowed binary's loop), `standalone`, `appkit`, `turtle` (the
   SVG replay of the shared turtle's log), `adapter`, `stack`.
 - `native_driver/src/`: `driver` (clang and `dlopen`) and `interactive` (a loaded program's raw exports, for tests).
 

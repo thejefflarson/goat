@@ -1,7 +1,7 @@
-// What the page's supervisor and the goat worker say to each other (ADR 0021).
-// Messages are plain structured-clone data; the one thing that is not a message
-// is the heartbeat, a SharedArrayBuffer word the worker bumps and the supervisor
-// polls, because a worker spinning inside wasm can send nothing.
+// What the page's supervisor and the goat worker say to each other. Messages are
+// plain structured-clone data; the one thing that is not a message is a helper
+// program's heartbeat, a SharedArrayBuffer word the worker bumps and the
+// supervisor polls, because a worker spinning inside wasm can send nothing.
 
 import type { Reloaded } from "./loop.ts";
 import type { TaskPolicy } from "./policy.ts";
@@ -17,7 +17,7 @@ import type { EventKind, HostEvent, RawBind, RawDoc, RawEdit, RawSpan, RawSwatch
 export type Mode = "interactive" | "once" | "highlight" | "theme" | "document";
 
 // What the workers of one program share: the memory they run over, the heap's one bump pointer,
-// the block this worker waits on for the page's answers, and the limits and words every host of
+// the block this worker waits on for the page's answers, and the sizes and words every host of
 // tasks agrees on.
 export interface GroupLink {
   memory: WebAssembly.Memory;
@@ -41,7 +41,8 @@ export type ToWorker =
       module: Uint8Array<ArrayBuffer>;
       compiler: WebAssembly.Module;
       canvas: OffscreenCanvas;
-      heartbeat: SharedArrayBuffer;
+      // Present for a helper program, whose calls have a time budget.
+      heartbeat?: SharedArrayBuffer;
       // Present when the module is a threaded one: this worker is the program's root.
       group?: GroupLink;
     }
@@ -51,7 +52,6 @@ export type ToWorker =
       job: number;
       seat: Seat | null;
       module: Uint8Array<ArrayBuffer>;
-      heartbeat: SharedArrayBuffer;
       group: GroupLink;
     }
   | { type: "input"; event: HostEvent; ticket?: number }
@@ -59,6 +59,8 @@ export type ToWorker =
 
 export type FromWorker =
   | { type: "ready"; subscriptions: EventKind[] }
+  // Said as soon as a reload is heard, so the page knows the worker is not stuck.
+  | { type: "reloading" }
   | ({ type: "reloaded"; subscriptions: EventKind[] } & Reloaded)
   | { type: "reload_failed"; message: string }
   | { type: "output"; lines: string[] }
@@ -73,12 +75,12 @@ export type FromWorker =
   | { type: "line"; text: string }
   | ({ type: "task_finished" } & Seat)
   | { type: "task_trapped"; message: string }
-  // The program was over or stuck: the task ended where it was.
+  // The program was over or every thread waiting: the task ended where it was.
   | { type: "task_ended" };
 
 // One Int32 that counts times goat was entered or left: odd while goat runs,
 // even while the worker is idle. The supervisor kills a worker whose word stays
-// odd and unchanged past a deadline, and never one that is merely idle (a hidden
+// odd and unchanged past its budget, and never one that is merely idle (a hidden
 // tab pauses animation frames, which must not look like a hang).
 export class Heartbeat {
   #word: Int32Array;

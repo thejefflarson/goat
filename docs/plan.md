@@ -741,8 +741,8 @@ loop:
   variant row to exactly the events handled. The host reads that from the
   compiled interface and enables only those listeners/interrupts — no
   declaration needed; saves power on microcontrollers.
-- **Bounded update time:** the host owns preemption (ADR 0021): an epoch
-  deadline natively, a terminable worker in the browser, a watchdog on a board.
+- **Update time is not bounded:** the host can end a call when the user asks
+  (ADR 0049), through an epoch or by terminating a worker; a board has its watchdog.
 - **Memory:** the old model is dropped after `update`; Perceus reuse makes
   spread updates in place.
 

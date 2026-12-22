@@ -19,6 +19,9 @@
   (heap budget and call depth).
 - Design note: [`docs/ideas/native-backend.md`](../ideas/native-backend.md).
 
+> The session's watchdog is superseded by
+> [ADR 0049](0049-goat-does-not-limit-a-users-program.md).
+
 ## Context
 
 Every goat program runs as wasm under a runtime: wasmtime, a browser engine or

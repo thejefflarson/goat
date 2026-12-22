@@ -9,23 +9,21 @@
 //! - Every thread holds an `Arc<Shared>`, which owns the memory, the module and the engine, so
 //!   nothing a blocked or late thread touches can be freed by the root finishing or trapping.
 
-use crate::{Deadline, Output, State, link, link_runtime, stop, stopped_by};
+use crate::{Output, State, link, link_runtime, stop, stopped_by};
 use goat::Host;
 use goat_abi as abi;
 use goat_abi::imports::threads as exports;
 use goat_tasks::{Halt, Reply, Role, Schedule, Tasks, Word};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
 use wasmtime::{
-    Caller, Engine, Extern, ExternType, Instance, Linker, Module, SharedMemory, Store, Trap,
-    UpdateDeadline, Val,
+    Caller, Engine, Extern, ExternType, Instance, Linker, Module, SharedMemory, Store, Val,
 };
 
 use crate::{Finished, HeapLimit, Stopped};
 
 /// A task thread's stack: address space, not memory. Wasmtime's own limit on wasm stack depth
 /// ends a runaway recursion in goat's stack-overflow trap long before this fills.
-const TASK_STACK_BYTES: usize = 16 << 20;
+pub(crate) const TASK_STACK_BYTES: usize = 16 << 20;
 
 const PAGE_BYTES: u64 = 65536;
 
@@ -47,15 +45,10 @@ struct Bump {
 pub(crate) struct Shared {
     module: Module,
     memory: SharedMemory,
-    tasks: Tasks<Seat, ()>,
+    tasks: Tasks<Seat>,
     heap: Mutex<Bump>,
     sites: Vec<(usize, usize)>,
-    /// What each thread's epoch deadline allows, and what a thread interrupted by it says.
-    ticks: Option<u64>,
-    stuck: Option<String>,
-    /// Ticks the epoch for as long as a task thread holds this, so a task still running when the
-    /// root stops sees the program is over at its next tick.
-    _epochs: Deadline,
+    stack_bytes: usize,
 }
 
 /// What a store holds to reach the program's tasks.
@@ -138,7 +131,7 @@ impl Shared {
         unsafe { goat_tasks::retain(job) };
         let shared = self.clone();
         let spawned = std::thread::Builder::new()
-            .stack_size(TASK_STACK_BYTES)
+            .stack_size(self.stack_bytes)
             .spawn(move || shared.run_task(id, offset as i32, seat));
         match spawned {
             Ok(_) => Ok(()),
@@ -183,30 +176,12 @@ impl Shared {
             },
         );
         store.limiter(|state| &mut state.heap);
-        self.stop_at_each_tick(&mut store);
         let outcome = self.run_job(&mut store, job, seat);
         match outcome {
             Ok(seat) => self.tasks.finish(id, seat),
             Err(_) if store.data().silent => {}
             Err(stopped) => self.tasks.trapped(id, &stopped.message),
         }
-    }
-
-    /// Makes `store` check at every epoch tick whether the program is over, and trap once the
-    /// timeout's ticks have passed.
-    fn stop_at_each_tick(self: &Arc<Self>, store: &mut Store<State<TaskHost>>) {
-        let (shared, mut left) = (self.clone(), self.ticks.unwrap_or(u64::MAX));
-        store.set_epoch_deadline(1);
-        store.epoch_deadline_callback(move |_| {
-            if shared.tasks.stopped().is_some() {
-                return Err(wasmtime::Error::msg("the program is over"));
-            }
-            left -= 1;
-            if left == 0 {
-                return Err(Trap::Interrupt.into());
-            }
-            Ok(UpdateDeadline::Continue(1))
-        });
     }
 
     fn run_job(
@@ -240,7 +215,7 @@ impl Shared {
                     live: seat.live.wrapping_add(live),
                 })
             }
-            Err(error) => Err(stopped_by(store, &instance, &error, self.stuck.clone())),
+            Err(error) => Err(stopped_by(store, &instance, &error)),
         }
     }
 
@@ -369,7 +344,7 @@ fn task_call<H>(
 /// What a call that halted does to the thread that made it: the root and a trapping call stop
 /// with a message; a task that finds itself stuck or the program over unwinds without one.
 fn halted<H>(caller: &mut Caller<'_, State<H>>, role: Role, halt: Halt) -> wasmtime::Error {
-    match Tasks::<Seat, ()>::halted(role, halt) {
+    match Tasks::<Seat>::halted(role, halt) {
         Some(message) => stop(caller, message),
         None => {
             caller.data_mut().silent = true;
@@ -385,8 +360,9 @@ pub(crate) fn run<H: Host + 'static>(
     module: &Module,
     wasm: &[u8],
     host: H,
-    (timeout, heap_limit): (Option<Duration>, Option<usize>),
+    heap_limit: Option<usize>,
     schedule: Schedule,
+    stack_bytes: usize,
 ) -> Result<Finished<H>, String> {
     let memory_ty = module
         .imports()
@@ -405,8 +381,6 @@ pub(crate) fn run<H: Host + 'static>(
     .map_err(|e| e.to_string())?;
     let memory = SharedMemory::new(engine, shared_ty).map_err(|e| e.to_string())?;
     let tasks = Tasks::new().scheduled(schedule);
-    let epochs = Deadline::start(engine, timeout.unwrap_or(Duration::MAX));
-    let (ticks, stuck) = timeout.map(|_| (epochs.ticks, epochs.stuck())).unzip();
     let shared = Arc::new(Shared {
         module: module.clone(),
         memory,
@@ -416,9 +390,7 @@ pub(crate) fn run<H: Host + 'static>(
             limit: heap_limit.map(|bytes| bytes as u64),
         }),
         sites: abi::sites::in_module(wasm),
-        ticks,
-        stuck,
-        _epochs: epochs,
+        stack_bytes,
     });
     let mut store = Store::new(
         engine,
@@ -436,7 +408,6 @@ pub(crate) fn run<H: Host + 'static>(
         },
     );
     store.limiter(|state| &mut state.heap);
-    store.set_epoch_deadline(ticks.unwrap_or(u64::MAX));
     let mut linker = link(engine, module, &store.data().host)?;
     shared.define_shared(&mut linker, &store, false)?;
     let instance = linker
@@ -473,7 +444,6 @@ pub(crate) fn run<H: Host + 'static>(
                     site: None,
                 }),
                 None => {
-                    store.set_epoch_deadline(ticks.unwrap_or(u64::MAX));
                     let root = live_allocs(&mut store, &instance)?;
                     let tasks = shared.tasks.with_idle(|idle| {
                         idle.iter()
@@ -484,7 +454,7 @@ pub(crate) fn run<H: Host + 'static>(
             }
         }
         Err(error) => {
-            let stopped = stopped_by(&mut store, &instance, &error, shared.stuck.clone());
+            let stopped = stopped_by(&mut store, &instance, &error);
             shared.tasks.abandon(&stopped.message);
             Err(stopped)
         }
@@ -500,4 +470,39 @@ pub(crate) fn run<H: Host + 'static>(
         host,
         result,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_thread_the_system_refuses_is_the_programs_trap() {
+        let host = goat::HostInterface::of(goat::HostKind::Turtle);
+        let wasm = goat::compile(
+            "job = spawn(program() do 1 done); job.receive()",
+            goat::Target::WasmThreads,
+            &host,
+        )
+        .expect("compiles")
+        .code;
+        let engine = crate::build_engine(&crate::threaded_config()).expect("an engine");
+        let module = crate::load(&engine, &wasm).expect("loads");
+        // No machine has this much address space, so the spawn itself fails.
+        let finished = run(
+            &engine,
+            &module,
+            &wasm,
+            goat::NoHost,
+            None,
+            Schedule::Free,
+            1 << 60,
+        )
+        .expect("runs");
+        let message = finished.result.expect_err("the program traps").message;
+        assert!(
+            message.starts_with("the computer wouldn't start a task: "),
+            "{message}"
+        );
+    }
 }

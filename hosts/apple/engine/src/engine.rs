@@ -6,6 +6,7 @@
 use crate::events::Pointer;
 use crate::worker;
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -21,24 +22,50 @@ pub trait Sink: Send + 'static {
     fn closed(&mut self);
 }
 
-/// What a program may spend: time for each call into goat, and heap.
+/// What a host sets about the programs it runs. Nothing limits how long one
+/// runs (ADR 0049).
 #[derive(Clone, Copy, Debug)]
 pub struct Budgets {
-    /// `update` or `draw`, one frame's worth of work.
-    pub frame: Duration,
-    /// Setup, a reload, or a whole run-once program.
-    pub once: Duration,
     /// The most bytes the program's heap may grow to.
     pub heap: usize,
+    /// How long a new run waits for the call in progress before ending it.
+    pub reload_grace: Duration,
 }
 
 impl Default for Budgets {
     fn default() -> Budgets {
         Budgets {
-            frame: Duration::from_secs(1),
-            once: Duration::from_secs(10),
             heap: 128 << 20,
+            reload_grace: Duration::from_secs(1),
         }
+    }
+}
+
+/// What the user has asked for that a call already running has to hear. Each
+/// command is numbered; a call is interrupted while a command that cannot wait
+/// for it is still unheard.
+#[derive(Default)]
+pub(crate) struct Requests {
+    heard: AtomicU64,
+    cutting: AtomicU64,
+}
+
+impl Requests {
+    pub fn hear(&self, command: u64) {
+        self.heard.store(command, Ordering::SeqCst);
+    }
+
+    pub fn interrupted(&self) -> bool {
+        self.unheard(self.cutting.load(Ordering::SeqCst))
+    }
+
+    fn unheard(&self, command: u64) -> bool {
+        self.heard.load(Ordering::SeqCst) < command
+    }
+
+    fn cut(&self, command: u64, engine: &wasmtime::Engine) {
+        self.cutting.fetch_max(command, Ordering::SeqCst);
+        engine.increment_epoch();
     }
 }
 
@@ -130,10 +157,14 @@ pub(crate) fn deliver(outbox: &Outbox, sink: &Mutex<Option<Box<dyn Sink>>>) {
 }
 
 /// A goat engine. Dropping it stops its program, delivers `closed`, and
-/// guarantees the sink is never called again; the worker thread winds down on
-/// its own once any call in flight has been stopped by its budget.
+/// guarantees the sink is never called again.
 pub struct Engine {
-    commands: Sender<Command>,
+    commands: Sender<(u64, Command)>,
+    sent: Mutex<u64>,
+    requests: Arc<Requests>,
+    /// Absent when wasmtime would not start, which the worker reports.
+    wasm: Option<wasmtime::Engine>,
+    reload_grace: Duration,
     outbox: Arc<Outbox>,
     sink: SharedSink,
 }
@@ -147,11 +178,17 @@ impl Engine {
         let (commands, receiver) = channel();
         let outbox = Arc::new(Outbox::default());
         let sink: SharedSink = Arc::new(Mutex::new(Some(Box::new(sink))));
+        let requests = Arc::new(Requests::default());
+        let wasm = worker::wasm_engine();
+        let shared = wasm.as_ref().ok().cloned();
         let (worker_outbox, deliver_outbox, deliver_sink) =
             (Arc::clone(&outbox), Arc::clone(&outbox), Arc::clone(&sink));
+        let worker_requests = Arc::clone(&requests);
         std::thread::Builder::new()
             .name("goat-engine".into())
-            .spawn(move || worker::work(receiver, worker_outbox, budgets))
+            .spawn(move || {
+                worker::work(wasm, receiver, worker_requests, worker_outbox, budgets);
+            })
             .expect("spawn the engine's worker thread");
         std::thread::Builder::new()
             .name("goat-engine-delivery".into())
@@ -159,23 +196,53 @@ impl Engine {
             .expect("spawn the engine's delivery thread");
         Engine {
             commands,
+            sent: Mutex::new(0),
+            requests,
+            wasm: shared,
+            reload_grace: budgets.reload_grace,
             outbox,
             sink,
         }
     }
 
-    fn send(&self, command: Command) {
-        let _ = self.commands.send(command);
+    /// Send `command`, returning the number it was sent as.
+    fn send(&self, command: Command) -> u64 {
+        let mut sent = locked(&self.sent);
+        *sent += 1;
+        let _ = self.commands.send((*sent, command));
+        *sent
+    }
+
+    /// Send `command` and end whatever call the program is in.
+    fn send_now(&self, command: Command) {
+        let number = self.send(command);
+        if let Some(wasm) = &self.wasm {
+            self.requests.cut(number, wasm);
+        }
     }
 
     /// Compile and run `source`. While an interactive program is live, a new
-    /// interactive source reloads it instead (ADR 0035).
+    /// interactive source reloads it instead (ADR 0035). A call still running
+    /// after the reload grace is ended, and the new source starts over.
     pub fn run(&self, source: &str) {
-        self.send(Command::Run(source.to_string()));
+        let number = self.send(Command::Run(source.to_string()));
+        let Some(wasm) = self.wasm.clone() else {
+            return;
+        };
+        let (requests, grace) = (Arc::clone(&self.requests), self.reload_grace);
+        // Without this thread the run waits for the call, and Stop still ends it.
+        let _ = std::thread::Builder::new()
+            .name("goat-engine-reload".into())
+            .spawn(move || {
+                std::thread::sleep(grace);
+                if requests.unheard(number) {
+                    requests.cut(number, &wasm);
+                }
+            });
     }
 
     pub fn stop(&self) {
-        self.send(Command::Stop);
+        self.send_now(Command::Stop);
     }
 
     /// A key, named as `KeyboardEvent.key` names it.
@@ -194,7 +261,7 @@ impl Engine {
 
 impl Drop for Engine {
     fn drop(&mut self) {
-        self.send(Command::Shutdown);
+        self.send_now(Command::Shutdown);
         self.outbox.close();
         if let Some(mut sink) = locked(&self.sink).take() {
             sink.closed();
