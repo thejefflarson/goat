@@ -159,16 +159,15 @@ pub fn infer_partial(
     stats: &mut Stats,
 ) -> (Typed, Vec<GoatError>) {
     let groups = dots.groups.clone();
-    let mut pass =
-        infer_with_variable_markers(root, interactive, vocab, dots, Division::Now, stats);
-    if !pass.errors.is_empty() && pass.forced_a_float {
-        let later = Division::Later;
-        let again = infer_with_variable_markers(root, interactive, vocab, pass.dots, later, stats);
-        let is_fewer = again.errors.len() < pass.errors.len();
-        if is_fewer && again.errors.iter().all(|e| pass.errors.contains(e)) {
-            (pass.typed, pass.errors) = (again.typed, again.errors);
-        }
-        pass.dots = again.dots;
+    let now = Quotients::deciding(Division::Now, false);
+    let mut pass = infer_with_variable_markers(root, interactive, vocab, dots, now, stats);
+    if !pass.errors.is_empty() && pass.forced_at_a_division {
+        let divisions_wait = Quotients::deciding(Division::Later, false);
+        pass = pass.again(root, interactive, vocab, divisions_wait, stats);
+    }
+    if !pass.errors.is_empty() && pass.forced_at_a_call {
+        let all_wait = Quotients::deciding(Division::Later, true);
+        pass = pass.again(root, interactive, vocab, all_wait, stats);
     }
     let Pass {
         mut typed,
@@ -187,8 +186,31 @@ pub fn infer_partial(
 struct Pass {
     typed: Typed,
     errors: Vec<GoatError>,
-    forced_a_float: bool,
+    forced_at_a_division: bool,
+    forced_at_a_call: bool,
     dots: ProgramFacts,
+}
+
+impl Pass {
+    /// Infer the program over, keeping the new answer when its errors are fewer of these.
+    fn again(
+        mut self,
+        root: &Expr,
+        interactive: Option<&Interactive>,
+        vocab: &Vocab,
+        quotients: Quotients,
+        stats: &mut Stats,
+    ) -> Pass {
+        let next =
+            infer_with_variable_markers(root, interactive, vocab, self.dots, quotients, stats);
+        let is_fewer = next.errors.len() < self.errors.len();
+        if is_fewer && next.errors.iter().all(|e| self.errors.contains(e)) {
+            (self.typed, self.errors) = (next.typed, next.errors);
+        }
+        self.forced_at_a_call |= next.forced_at_a_call;
+        self.dots = next.dots;
+        self
+    }
 }
 
 /// A function binding being inferred, and the pending members of its block

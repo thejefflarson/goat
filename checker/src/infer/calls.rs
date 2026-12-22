@@ -226,6 +226,10 @@ impl Inferer {
                 *arg = param.clone();
                 continue;
             }
+            if resolved_param == Ty::Float && self.solver.defer_argument(arg, expr.span) {
+                *arg = param.clone();
+                continue;
+            }
             let takes_any_number =
                 matches!(resolved_param, Ty::Var(_)) && may_be_number(&self.solver.u, param);
             if !(resolved_param == Ty::Float || takes_any_number)

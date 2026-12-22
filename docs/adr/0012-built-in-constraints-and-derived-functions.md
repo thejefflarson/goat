@@ -181,5 +181,13 @@ could then be rejected.
 - **Cost.** A rejected program that divides an undecided operand is inferred twice. A numeral
   operand never waits, since nothing else can use it, so the second run's waiting operands are
   those a function in progress has not decided yet, and those of top-level statements.
-- **Not covered.** An argument to a `Float` parameter, as in `sqrt(x)`, is still decided at the
-  call (#1402). It can wait on the same list.
+- **A `Float` parameter.** An argument to one, as in `sqrt(x)`, is decided at the call, with the
+  same effect. A program still rejected once its divisions wait is inferred a third time with
+  each such argument waiting too, on the same list, and becoming a `Float` at the first binding
+  where nothing in scope mentions it. The call rule is unchanged: an `Int` argument is converted.
+  Waiting at the calls in the second run instead would change the type of some programs that run
+  accepts. So a program may be inferred three times, and only a rejected one more than once.
+- **Not covered.** Two parameters that nothing is known about are unified where they are joined,
+  as in `[x, y]`. The flows of an inner function, or of a named value such as `r = [x, w]`, are
+  solved when it is generalized, even those of an outer variable. Both can still make a verdict
+  or a type depend on statement order.
