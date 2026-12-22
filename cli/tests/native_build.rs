@@ -284,7 +284,7 @@ mod window_host {
     }
 
     #[test]
-    fn a_runaway_update_is_stopped_by_the_watchdog() {
+    fn a_spinning_program_runs_until_its_process_is_ended() {
         needs_clang!();
         let dir = tempfile::tempdir().unwrap();
         let source = "init = {n: 0}\n\
@@ -292,14 +292,15 @@ mod window_host {
                       update = program(model, event) do\n  match event do\n    Frame(dt) then spin(0, model)\n    else model\n  done\ndone\n\
                       draw = program(model) do [Dot({x: 10, y: 10, r: 5, fill: \"red\"})] done\n";
         let exe = canvas(dir.path(), "spins", source);
-        let ran = Command::new(&exe)
+        let mut running = Command::new(&exe)
             .args(["--headless", "50"])
-            .env("GOAT_STUCK_MS", "300")
-            .output()
+            .spawn()
             .unwrap();
-        assert_eq!(ran.status.code(), Some(1));
-        let stderr = String::from_utf8_lossy(&ran.stderr);
-        assert!(stderr.contains("your program got stuck"), "{stderr}");
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        let ended_itself = running.try_wait().unwrap();
+        running.kill().unwrap();
+        running.wait().unwrap();
+        assert_eq!(ended_itself, None);
     }
 
     #[test]

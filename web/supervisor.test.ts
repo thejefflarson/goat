@@ -1,18 +1,22 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { type FromWorker, Heartbeat, type ToWorker } from "./protocol.ts";
-import { compiler, policy } from "./test-compiler.ts";
+import { compiler } from "./test-compiler.ts";
 import {
   type Job,
+  type Limits,
   MAX_RESTARTS,
-  RUN_ONCE_STOPPED_MESSAGE,
+  OVER_BUDGET_MESSAGE,
   type RunSink,
   Supervisor,
   type WorkerLike,
 } from "./supervisor.ts";
 
 const capable = { crossOriginIsolated: true, SharedArrayBuffer, Worker: class {}, OffscreenCanvas: class {} };
-const LIMITS = { frameMs: 1000, onceMs: 5000, pollMs: 100 };
+// A helper program's supervisor; a user's has no budget.
+const LIMITS = { budgetMs: 1000, pollMs: 100, reloadGraceMs: 1000 };
+const USER = { pollMs: 100, reloadGraceMs: 1000 };
+const highlight: Job = { mode: "highlight", module: new Uint8Array(0), compiler };
 const interactive: Job = { mode: "interactive", module: new Uint8Array(0), compiler };
 const once: Job = { mode: "once", module: new Uint8Array(0), compiler };
 
@@ -42,7 +46,7 @@ class FakeWorker implements WorkerLike {
   }
 }
 
-function harness(limits = LIMITS) {
+function harness(limits: Partial<Limits> = LIMITS) {
   let clock = 0;
   const workers: FakeWorker[] = [];
   const timers: Array<{ tick: () => void; active: boolean; ms: number }> = [];
@@ -76,11 +80,11 @@ function harness(limits = LIMITS) {
     onFinished: () => events.push("finished"),
     onFailed: (message) => events.push(`failed:${message}`),
   };
-  // Lets `ms` of wall-clock time pass, polling as the page's timer would.
+  // Lets `ms` of wall-clock time pass, firing each timer as often as the page would.
   const advance = (ms: number) => {
-    for (let elapsed = 0; elapsed < ms; elapsed += limits.pollMs) {
-      clock += limits.pollMs;
-      timers.filter((t) => t.active).forEach((t) => t.tick());
+    for (let elapsed = 0; elapsed < ms; elapsed += 100) {
+      clock += 100;
+      timers.filter((t) => t.active && clock % t.ms === 0).forEach((t) => t.tick());
     }
   };
   const last = () => workers[workers.length - 1]!;
@@ -107,110 +111,92 @@ test("start hands the worker its module, a fresh surface and the heartbeat", () 
   assert.ok(run.heartbeat instanceof SharedArrayBuffer);
 });
 
-test("a worker stuck inside a call past the frame deadline is terminated and restarted from init", () => {
+test("a user's program gets no heartbeat and no clock, however long it runs", () => {
+  for (const job of [interactive, once]) {
+    const { supervisor, workers, timers, events, sink, advance, last } = harness(USER);
+    supervisor.start(job, sink);
+    assert.equal((last().posted[0]!.message as Extract<ToWorker, { type: "run" }>).heartbeat, undefined);
+    last().emit({ type: "ready", subscriptions: ["Tick"] });
+    advance(600_000);
+    assert.equal(timers.length, 0);
+    assert.equal(workers[0]!.terminated, false);
+    assert.deepEqual(events, ["ready"]);
+    supervisor.stop();
+    assert.equal(workers[0]!.terminated, true);
+  }
+});
+
+test("a helper stuck inside a call past its budget is terminated and started again", () => {
   const { supervisor, workers, surfaces, events, sink, advance, last } = harness();
-  supervisor.start(interactive, sink);
-  last().emit({ type: "ready", subscriptions: ["Tick"] });
+  supervisor.start(highlight, sink);
+  last().emit({ type: "ready", subscriptions: ["Edited"] });
   last().heartbeat.enter();
-  advance(LIMITS.frameMs);
+  advance(LIMITS.budgetMs);
   assert.equal(workers[0]!.terminated, false);
   advance(LIMITS.pollMs);
   assert.equal(workers[0]!.terminated, true);
-  assert.deepEqual(events, ["ready", `failed:${policy.stuckMessage}`]);
+  assert.deepEqual(events, ["ready", `failed:${OVER_BUDGET_MESSAGE}`]);
   assert.equal(workers.length, 2);
   assert.equal(surfaces.length, 2);
-  assert.equal(workers[1]!.posted[0]!.message.type, "run");
   assert.notEqual(workers[1]!.heartbeat.buffer, workers[0]!.heartbeat.buffer);
-  workers[1]!.emit({ type: "ready", subscriptions: ["Tick"] });
-  assert.deepEqual(events.slice(2), ["ready"]);
 });
 
-test("a worker that keeps making progress is never terminated", () => {
+test("a helper that keeps making progress, or idles, is never terminated", () => {
   const { supervisor, workers, sink, advance, last } = harness();
-  supervisor.start(interactive, sink);
-  last().emit({ type: "ready", subscriptions: ["Tick"] });
+  supervisor.start(highlight, sink);
+  last().emit({ type: "ready", subscriptions: ["Edited"] });
   const heartbeat = last().heartbeat;
-  for (let frame = 0; frame < 100; frame++) {
+  for (let frame = 0; frame < 20; frame++) {
     heartbeat.enter();
-    advance(LIMITS.frameMs - 2 * LIMITS.pollMs);
+    advance(LIMITS.budgetMs - 2 * LIMITS.pollMs);
     heartbeat.leave();
     advance(LIMITS.pollMs);
   }
+  advance(60 * LIMITS.budgetMs);
   assert.equal(workers[0]!.terminated, false);
   assert.equal(workers.length, 1);
 });
 
-test("a worker bumping the heartbeat while inside goat counts as progress", () => {
-  const { supervisor, workers, sink, advance, last } = harness();
-  supervisor.start(interactive, sink);
-  const heartbeat = last().heartbeat;
-  heartbeat.enter();
-  for (let i = 0; i < 20; i++) {
-    advance(LIMITS.pollMs);
-    heartbeat.leave();
-    heartbeat.enter();
-  }
-  assert.equal(workers[0]!.terminated, false);
-});
-
-test("an idle worker is never terminated, however long it waits", () => {
-  const { supervisor, workers, sink, advance, last } = harness();
-  supervisor.start(interactive, sink);
-  last().emit({ type: "ready", subscriptions: [] });
-  advance(60 * LIMITS.frameMs);
-  assert.equal(workers[0]!.terminated, false);
-});
-
-test("a run-once program gets the whole-program deadline and is not restarted", () => {
-  const { supervisor, workers, events, sink, advance, last } = harness();
-  supervisor.start(once, sink);
-  last().heartbeat.enter();
-  advance(LIMITS.onceMs);
-  assert.equal(workers[0]!.terminated, false);
-  advance(LIMITS.pollMs);
-  assert.equal(workers[0]!.terminated, true);
-  assert.deepEqual(events, [`failed:${RUN_ONCE_STOPPED_MESSAGE}`]);
-  assert.equal(workers.length, 1);
-});
-
-test("an interactive program stuck before setup finishes stays stopped", () => {
+test("a helper stuck before setup finishes stays stopped", () => {
   const { supervisor, workers, timers, events, sink, advance, last } = harness();
-  supervisor.start(interactive, sink);
+  supervisor.start(highlight, sink);
   last().heartbeat.enter();
-  advance(LIMITS.frameMs + LIMITS.pollMs);
-  assert.deepEqual(events, [`failed:${policy.stuckMessage}`]);
+  advance(LIMITS.budgetMs + LIMITS.pollMs);
+  assert.deepEqual(events, [`failed:${OVER_BUDGET_MESSAGE}`]);
   assert.equal(workers.length, 1);
   assert.equal(timers.every((t) => !t.active), true);
 });
 
-test("a program that gets stuck again after every restart stops restarting", () => {
+test("a helper that overruns again after every restart stops restarting", () => {
   const { supervisor, workers, events, sink, advance, last } = harness();
-  supervisor.start(interactive, sink);
+  supervisor.start(highlight, sink);
   for (let attempt = 0; attempt <= MAX_RESTARTS; attempt++) {
     last().emit({ type: "ready", subscriptions: [] });
     last().heartbeat.enter();
-    advance(LIMITS.frameMs + LIMITS.pollMs);
+    advance(LIMITS.budgetMs + LIMITS.pollMs);
   }
   assert.equal(workers.length, MAX_RESTARTS + 1);
   assert.equal(workers.every((w) => w.terminated), true);
-  assert.equal(events.filter((e) => e === `failed:${policy.stuckMessage}`).length, MAX_RESTARTS + 1);
-  supervisor.start(interactive, sink);
+  assert.equal(events.filter((e) => e === `failed:${OVER_BUDGET_MESSAGE}`).length, MAX_RESTARTS + 1);
+  supervisor.start(highlight, sink);
   assert.equal(workers.length, MAX_RESTARTS + 2);
   assert.equal(last().terminated, false);
 });
 
-test("stop terminates the worker, cancels the poll and ignores its late messages", () => {
+test("stop terminates the worker, cancels its clocks and ignores its late messages", () => {
   const { supervisor, workers, timers, events, sink, advance, last } = harness();
   supervisor.start(interactive, sink);
   const worker = last();
+  worker.emit({ type: "ready", subscriptions: [] });
   worker.heartbeat.enter();
+  supervisor.reload(new Uint8Array([1]));
   supervisor.stop();
   assert.equal(worker.terminated, true);
   assert.equal(timers.every((t) => !t.active), true);
   worker.emit({ type: "ready", subscriptions: ["Tick"] });
   worker.onerror?.({ message: "late" });
-  advance(10 * LIMITS.frameMs);
-  assert.deepEqual(events, []);
+  advance(10 * LIMITS.budgetMs);
+  assert.deepEqual(events, ["ready"]);
   assert.equal(workers.length, 1);
 });
 
@@ -261,19 +247,13 @@ test("input reaches only a ready worker and only events its program subscribed t
   assert.equal(last().inputs.length, 2);
 });
 
-test("the poll runs on the configured interval", () => {
-  const { supervisor, timers, sink } = harness({ ...LIMITS, pollMs: 50 });
-  supervisor.start(interactive, sink);
-  assert.deepEqual(timers.map((t) => t.ms), [50]);
-});
-
 const reloaded = new Uint8Array([1]);
 
 test("a reload goes to a ready interactive program and its outcome reaches the sink", () => {
   const { supervisor, events, sink, last } = harness();
   const outcomes: unknown[] = [];
-  supervisor.start(interactive, { ...sink, onReloaded: (o) => outcomes.push(o), onReloadFailed: (m) => outcomes.push(m) });
   assert.equal(supervisor.reload(reloaded), false);
+  supervisor.start(interactive, { ...sink, onReloaded: (o) => outcomes.push(o), onReloadFailed: (m) => outcomes.push(m) });
   last().emit({ type: "ready", subscriptions: [] });
   assert.equal(supervisor.reload(reloaded), true);
   assert.deepEqual(last().posted.at(-1)!.message, { type: "reload", module: reloaded });
@@ -301,19 +281,68 @@ test("a run-once program takes no reload", () => {
   assert.equal(supervisor.reload(reloaded), false);
 });
 
-test("a restart after a stuck call runs the last module that reloaded, not one that failed", () => {
-  const { supervisor, workers, sink, advance, last } = harness();
-  const failed = new Uint8Array([2]);
+const moduleOf = (worker: FakeWorker) => (worker.posted[0]!.message as Extract<ToWorker, { type: "run" }>).module;
+const reloads = (worker: FakeWorker) =>
+  worker.posted.flatMap((p) => (p.message.type === "reload" ? [p.message.module] : []));
+
+test("a worker that does not hear a reload is replaced, and the new module starts over", () => {
+  const { supervisor, workers, events, sink, advance, last } = harness(USER);
+  const outcomes: unknown[] = [];
+  supervisor.start(interactive, { ...sink, onReloaded: (o) => outcomes.push(o) });
+  last().emit({ type: "ready", subscriptions: [] });
+  assert.equal(supervisor.reload(reloaded), true);
+  advance(USER.reloadGraceMs);
+  assert.equal(workers[0]!.terminated, true);
+  assert.equal(workers.length, 2);
+  assert.equal(moduleOf(last()), reloaded);
+  assert.deepEqual(outcomes, [{ outcome: "reset", reason: { kind: "still_running", args: [] } }]);
+  assert.deepEqual(events, ["ready"]);
+  advance(10 * USER.reloadGraceMs);
+  assert.equal(workers.length, 2);
+});
+
+test("a worker that hears each reload is kept, however long the reload then takes", () => {
+  const { supervisor, workers, sink, advance, last } = harness(USER);
   supervisor.start(interactive, sink);
   last().emit({ type: "ready", subscriptions: [] });
   supervisor.reload(reloaded);
-  last().emit({ type: "reloaded", outcome: "refreshed", subscriptions: [] });
-  supervisor.reload(failed);
-  last().emit({ type: "reload_failed", message: "no" });
-  last().heartbeat.enter();
-  advance(LIMITS.frameMs + LIMITS.pollMs);
-  assert.equal(workers.length, 2);
-  assert.equal((workers[1]!.posted[0]!.message as Extract<ToWorker, { type: "run" }>).module, reloaded);
+  supervisor.reload(reloaded);
+  last().emit({ type: "reloading" });
+  advance(USER.reloadGraceMs - 100);
+  last().emit({ type: "reloading" });
+  advance(10 * USER.reloadGraceMs);
+  assert.equal(workers.length, 1);
+});
+
+test("a reload of a program still starting waits for ready, and only the newest is sent", () => {
+  const { supervisor, workers, sink, last } = harness(USER);
+  const newer = new Uint8Array([2]);
+  supervisor.start(interactive, sink);
+  assert.equal(supervisor.reload(reloaded), true);
+  supervisor.reload(newer);
+  assert.deepEqual(reloads(last()), []);
+  last().emit({ type: "ready", subscriptions: [] });
+  assert.deepEqual(reloads(last()), [newer]);
+  assert.equal(workers.length, 1);
+});
+
+test("a reload of a program spinning in setup replaces it", () => {
+  const { supervisor, workers, sink, advance, last } = harness(USER);
+  supervisor.start(interactive, sink);
+  supervisor.reload(reloaded);
+  advance(USER.reloadGraceMs);
+  assert.equal(workers[0]!.terminated, true);
+  assert.equal(moduleOf(last()), reloaded);
+});
+
+test("a program that trapped before it was ready takes no reload, nor one already waiting", () => {
+  const { supervisor, workers, sink, advance, last } = harness(USER);
+  supervisor.start(interactive, sink);
+  supervisor.reload(reloaded);
+  last().emit({ type: "failed", message: "no" });
+  assert.equal(supervisor.reload(reloaded), false);
+  advance(10 * USER.reloadGraceMs);
+  assert.equal(workers.length, 1);
 });
 
 test("a document program's answers reach the sink with their ticket, and its input is routed by event", () => {

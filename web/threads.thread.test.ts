@@ -1,6 +1,6 @@
 // A threaded program against real threads: node's worker_threads stand in for Web Workers, so
 // this checks what fakes cannot. The workers share one memory, the page's scheduler answers
-// their blocking calls, a task that spins is found by the deadline, and the whole group exits.
+// their blocking calls, Stop ends a task that spins, and the whole group exits.
 // The browser's own Worker, OffscreenCanvas and cross-origin isolation are not covered here.
 
 import assert from "node:assert/strict";
@@ -9,7 +9,7 @@ import { type Tasking, compile } from "./compile.ts";
 import { KAHN } from "./kahn.fixture.ts";
 import { run } from "./runtime.ts";
 import { MAX_PAGES, importedMemory, isThreadedModule, newSharedMemory } from "./shared-memory.ts";
-import { type Job, RUN_ONCE_STOPPED_MESSAGE } from "./supervisor.ts";
+import type { Job } from "./supervisor.ts";
 import type { Schedule } from "./tasks.ts";
 import { compiler, policy } from "./test-compiler.ts";
 import { harness } from "./thread-harness.fixture.ts";
@@ -31,7 +31,7 @@ for (const { name, source } of KAHN) {
   for (const [setting, schedule] of SETTINGS) {
     test(`${name} prints what the plain module prints, over ${setting}, and leaks nothing`, async () => {
       const expected = (await run(await build(source, "plain"))).output;
-      const { supervisor, threads, events, sink, until } = harness({ frameMs: 5000, onceMs: 15_000 });
+      const { supervisor, threads, events, sink, until } = harness();
       supervisor.start({ mode: "once", module: await build(source, "threads"), compiler, schedule }, sink);
       await until(() => events.some((e) => e.startsWith("finished") || e.startsWith("failed")));
       assert.deepEqual(events, [`output:${expected.join("|")}`, "finished:0"]);
@@ -46,25 +46,35 @@ const SPINNING_TASK = `${SPIN}
 job = spawn(program() do spin(0) done)
 print(job.receive())`;
 
-test("a task that spins trips the deadline, every worker of the program exits, and the next run succeeds", async () => {
-  const { supervisor, threads, events, sink, until } = harness({ frameMs: 300, onceMs: 300 });
+test("Stop ends a task that spins, every worker of the program exits, and the next run succeeds", async () => {
+  const { supervisor, threads, events, sink, until } = harness();
   supervisor.start({ mode: "once", module: await build(SPINNING_TASK, "threads"), compiler }, sink);
-  await until(() => events.length > 0);
-  assert.deepEqual(events, [`failed:${RUN_ONCE_STOPPED_MESSAGE}`]);
+  await until(() => threads.length >= 2);
+  await new Promise((wake) => setTimeout(wake, 800));
+  assert.equal(events.length, 0);
   supervisor.stop();
-  assert.ok(threads.length >= 2, "the root and the task each had a worker");
   await Promise.all(threads.map((thread) => thread.exited));
   const spawned = threads.length;
 
   supervisor.start({ mode: "once", module: await build("print(1 + 1)", "threads"), compiler }, sink);
   await until(() => events.includes("finished:0"));
-  assert.deepEqual(events.slice(1), ["output:2", "finished:0"]);
+  assert.deepEqual(events, ["output:2", "finished:0"]);
   supervisor.stop();
   await Promise.all(threads.slice(spawned).map((thread) => thread.exited));
 });
 
+test("a task the computer will not start is the program's trap", async () => {
+  const { supervisor, threads, events, sink, until } = harness({}, (spawned) => spawned < 1);
+  const module = await build("job = spawn(program() do 1 done)\nprint(job.receive())", "threads");
+  supervisor.start({ mode: "once", module, compiler }, sink);
+  await until(() => events.length > 0);
+  assert.deepEqual(events, ["failed:your program stopped: the computer wouldn't start a task: no more threads"]);
+  supervisor.stop();
+  await Promise.all(threads.map((thread) => thread.exited));
+});
+
 test("a task that traps stops the program, and every worker exits", async () => {
-  const { supervisor, threads, events, sink, until } = harness({ frameMs: 5000, onceMs: 15_000 });
+  const { supervisor, threads, events, sink, until } = harness();
   const module = await build('job = spawn(program() do trap("boom") done)\nprint(job.receive())', "threads");
   supervisor.start({ mode: "once", module, compiler }, sink);
   await until(() => events.length > 0);
@@ -75,7 +85,7 @@ test("a task that traps stops the program, and every worker exits", async () => 
 });
 
 test("a receive nobody can answer stops the root with what it waits for, and every worker exits", async () => {
-  const { supervisor, threads, events, sink, until } = harness({ frameMs: 5000, onceMs: 15_000 });
+  const { supervisor, threads, events, sink, until } = harness();
   const module = await build("talk = channel();\nspawn(program() do talk.receive() done);\ntalk.receive()", "threads");
   supervisor.start({ mode: "once", module, compiler }, sink);
   await until(() => events.length > 0);

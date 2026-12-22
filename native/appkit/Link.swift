@@ -6,8 +6,8 @@ import Foundation
 final class Link {
     /// A picture, or why the program's frame could not be read.
     var onPicture: (([Shape]) -> Void)?
-    /// The program ended: `stuck` is false for a trap.
-    var onStopped: ((_ message: String, _ stuck: Bool) -> Void)?
+    /// The program ended in a trap.
+    var onStopped: ((_ message: String) -> Void)?
     var onBadFrame: ((String) -> Void)?
 
     private var session: OpaquePointer?
@@ -28,10 +28,10 @@ final class Link {
                     link.onBadFrame?("\(error)")
                 }
             },
-            stopped: { user, reason, bytes, length in
+            stopped: { user, bytes, length in
                 let link = Unmanaged<Link>.fromOpaque(user!).takeUnretainedValue()
                 let text = bytes.map { String(decoding: UnsafeBufferPointer(start: $0, count: Int(length)), as: UTF8.self) } ?? ""
-                link.onStopped?(text, reason == Int32(GOAT_STOP_STUCK))
+                link.onStopped?(text)
             })
         var program = goat_program
         let source = goat_source

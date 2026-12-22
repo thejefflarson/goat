@@ -556,7 +556,7 @@ fn setup_hands_the_host_a_model_with_count_one(runtime: Runtime) {
     assert_eq!(driver.into_host().commands.len(), 2 * 8);
 }
 
-const TOO_MANY_POINTS: &str = r#"
+const MANY_POINTS: &str = r#"
 init = {n: 100001}
 update = program(model, event) do
   match event do Tick(dt) then model done
@@ -569,20 +569,15 @@ draw = program(model) do
 done
 "#;
 
-fn a_picture_past_the_per_frame_cap_traps(runtime: Runtime) {
-    let program = program(TOO_MANY_POINTS);
+fn goat_sets_no_cap_on_the_points_in_a_picture(runtime: Runtime) {
+    let program = program(MANY_POINTS);
     let mut host = SceneHost::default();
     let (mut session, model) = Session::setup(&program, &mut host).unwrap();
-    let error = session.draw(model).expect_err("draw should trap");
-    assert!(
-        format!("{error:?}").contains("too many shapes"),
-        "{error:?}"
-    );
+    session.draw(model).expect("draw runs");
 
     let mut driver = Driver::new(runtime, &program, SceneHost::default());
     let model = driver.setup().unwrap();
-    let error = driver.draw(model).unwrap_err();
-    assert!(error.contains("trapped"), "{error}");
+    driver.draw(model).expect("draw runs");
 }
 
 fn a_color_outside_the_allowlist_traps(runtime: Runtime) {
@@ -683,7 +678,7 @@ draw = program(model) do [] done
 "#;
 
 #[test]
-fn an_update_that_never_returns_traps_under_a_timeout() {
+fn a_helper_update_that_never_returns_traps_at_its_budget() {
     let wasm = goat::compile(
         SPINNING,
         goat::Target::Wasm(goat::Profile::Desktop),
@@ -698,7 +693,7 @@ fn an_update_that_never_returns_traps_under_a_timeout() {
     let error = guest
         .call::<_, i32>("goat_update", (model, tick))
         .expect_err("a runaway update must trap, not hang");
-    assert!(error.contains("looks stuck"), "{error}");
+    assert!(error.contains("ran for more than 100 ms"), "{error}");
 }
 
 fn ordinary_updates_run_many_times_with_no_bound(runtime: Runtime) {
@@ -713,7 +708,7 @@ fn ordinary_updates_run_many_times_with_no_bound(runtime: Runtime) {
 }
 
 #[test]
-fn the_timeout_restarts_with_every_call() {
+fn a_helpers_budget_restarts_with_every_call() {
     let wasm = goat::compile(
         ARROW_DRAW,
         goat::Target::Wasm(goat::Profile::Desktop),
@@ -865,4 +860,4 @@ fn a_picture_under_the_limit_that_outgrows_the_buffer_draws_whole(runtime: Runti
     assert_eq!(driver.into_host().frames, interpreted);
 }
 
-conformance::suite!(Wasmtime Native; the_model_and_the_scene_agree_on_both_backends_and_nothing_leaks arrow_keys_reach_the_branch_that_matches_them a_polyline_grows_with_the_pointer_path_on_both_backends circle_rect_and_text_stream_the_same_scene_on_both_backends text_carries_any_string_across_the_boundary setup_hands_the_host_a_model_with_count_one a_picture_past_the_per_frame_cap_traps a_color_outside_the_allowlist_traps arrow_draw_accumulates_a_trail_on_both_backends_and_nothing_leaks ordinary_updates_run_many_times_with_no_bound update_reuses_the_models_cell_on_both_backends_and_nothing_leaks each_draw_hands_the_host_one_frame_and_both_backends_encode_the_same_bytes a_picture_past_the_frame_size_limit_traps_on_both_backends a_picture_under_the_limit_that_outgrows_the_buffer_draws_whole);
+conformance::suite!(Wasmtime Native; the_model_and_the_scene_agree_on_both_backends_and_nothing_leaks arrow_keys_reach_the_branch_that_matches_them a_polyline_grows_with_the_pointer_path_on_both_backends circle_rect_and_text_stream_the_same_scene_on_both_backends text_carries_any_string_across_the_boundary setup_hands_the_host_a_model_with_count_one goat_sets_no_cap_on_the_points_in_a_picture a_color_outside_the_allowlist_traps arrow_draw_accumulates_a_trail_on_both_backends_and_nothing_leaks ordinary_updates_run_many_times_with_no_bound update_reuses_the_models_cell_on_both_backends_and_nothing_leaks each_draw_hands_the_host_one_frame_and_both_backends_encode_the_same_bytes a_picture_past_the_frame_size_limit_traps_on_both_backends a_picture_under_the_limit_that_outgrows_the_buffer_draws_whole);

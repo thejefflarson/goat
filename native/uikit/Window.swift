@@ -161,7 +161,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             FileHandle.standardError.write(Data("goat: \(message)\n".utf8))
             DispatchQueue.main.async { canvas.message = message }
         }
-        link.onStopped = { message, _ in stop(message) }
+        link.onStopped = { message in stop(message) }
         link.onBadFrame = { message in stop("the picture could not be drawn: \(message)") }
         link.start()
     }

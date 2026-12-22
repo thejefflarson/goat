@@ -9,6 +9,9 @@
   before implementing #105/#106/#107. Supersedes nothing; adds a second,
   parallel entry surface beside the run-once `goat_entry`.
 
+> The per-frame shape budget is superseded by
+> [ADR 0049](0049-goat-does-not-limit-a-users-program.md).
+
 ## Context
 
 A goat program never writes a loop or blocks; the host owns the loop and calls

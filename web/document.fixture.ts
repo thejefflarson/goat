@@ -67,7 +67,7 @@ export class ThreadWorker implements WorkerLike {
 const capable = { crossOriginIsolated: true, SharedArrayBuffer, Worker: class {}, OffscreenCanvas: class {} };
 
 // A supervisor over real threads, which also passes each Doc through `watch` once the link has it.
-export function threaded(frameMs: number, watch: (ticket: number) => void = () => {}) {
+export function threaded(budgetMs: number, watch: (ticket: number) => void = () => {}) {
   const threads: ThreadWorker[] = [];
   const supervisor = new Supervisor(
     {
@@ -84,7 +84,7 @@ export function threaded(frameMs: number, watch: (ticket: number) => void = () =
       },
     },
     capable,
-    { frameMs, pollMs: 20 },
+    { budgetMs, pollMs: 20 },
   );
   const runner: DocumentRunner = {
     start: (job, sink: RunSink) =>

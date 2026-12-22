@@ -63,13 +63,14 @@ goat_engine *goat_engine_new(goat_engine_callbacks callbacks);
 /*
  * Compiles and runs UTF-8 `source`. While an interactive program is live, an
  * interactive `source` reloads it instead, and a program with errors leaves it
- * running and sends only diagnostics. A program that traps, or runs longer
- * than its budget (1 second for a frame, 10 seconds for setup, a reload or a
- * run-once program), is stopped with a failed state; the next run starts clean.
+ * running and sends only diagnostics. A program that traps is stopped with a
+ * failed state; the next run starts clean. Nothing limits how long a program
+ * runs. A call still running a second after this one is ended, silently, and
+ * `source` starts over.
  */
 void goat_engine_run(const goat_engine *engine, const uint8_t *source, size_t len);
 
-/* Stops the program. */
+/* Stops the program, ending any call it is in. */
 void goat_engine_stop(const goat_engine *engine);
 
 /* A key press or release; `key` is UTF-8 named as KeyboardEvent.key names it. */

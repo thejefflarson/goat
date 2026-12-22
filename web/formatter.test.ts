@@ -32,7 +32,6 @@ function inProcessWorker(): WorkerLike {
     post: (message: FromWorker) => worker.onmessage?.({ data: message }),
     raf: () => 0,
     cancelRaf: () => {},
-    now: () => performance.now(),
   });
   return worker;
 }

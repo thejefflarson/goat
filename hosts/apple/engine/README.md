@@ -8,10 +8,12 @@ depend on it.
 - One worker thread owns the wasmtime store. A caller never waits on it, and a
   delivery thread hands messages to the host, so a slow host costs frames, not
   the program's time. A frame still waiting is replaced by a newer one.
-- Every call into goat has a budget: 1 second for a frame, 10 seconds for setup,
-  a reload or a run-once program, and a 128 MiB heap. A call that overruns, a
-  trap or a heap overrun stops the program with a `failed` state and discards
-  the store, so the next run starts clean.
+- Nothing limits how long a program runs (ADR 0049). `stop` and dropping the
+  engine interrupt the call in progress through wasmtime's epoch; `run` does so
+  if the call is still there a second later. An interrupted program is discarded
+  without a message.
+- A program has a 128 MiB heap. A trap or a heap overrun stops it with a
+  `failed` state and discards the store, so the next run starts clean.
 - Running a source while an interactive program is live reloads it in place
   (ADR 0035) and says `reloaded` with `kept`, or `reset` and why. A source with
   errors leaves the live program running and sends only diagnostics.
@@ -28,7 +30,7 @@ the trimmed set (`runtime`, `cranelift`, `pulley`, `std`) shows only when
 
 - The editor engine (`goat_editor_*`, `src/editor.rs`) is a second engine of its own: a thread
   that runs `editor/document.goat` (ADR 0047), apart from the user program's thread, with the
-  same epoch budget and heap cap. Events go in with tickets and each `doc` answer carries the
+  one second budget for each call, since it is our program, and the same heap cap. Events go in with tickets and each `doc` answer carries the
   ticket it answers. After a `failed` message that engine answers nothing; the host starts another.
 
 Tests are in `tests/`: `engine.rs` drives the Rust API with a recording sink,

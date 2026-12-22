@@ -1,13 +1,9 @@
 //! What every host does the same way when it runs an interactive program's
-//! frame loop: how long a step it reports, and what it says when the program
-//! gets stuck (ADR 0018: the policy lives once, in Rust; hosts call it).
+//! frame loop: how long a step it reports (ADR 0018: the policy lives once, in
+//! Rust; hosts call it).
 
 /// The longest step, in milliseconds, a frame event reports.
 pub const MAX_STEP_MS: f64 = 250.0;
-
-/// What a host says when it stops a program that outlived its frame budget.
-pub const STUCK_MESSAGE: &str =
-    "your program got stuck: it kept running without finishing, so it was stopped";
 
 /// The step a frame event reports for `elapsed_ms` since the last one, so a
 /// stalled frame (a hidden tab, a debugger pause) is not replayed as one

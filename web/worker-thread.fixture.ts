@@ -13,7 +13,6 @@ const core = createWorkerCore({
   post: (message) => port.postMessage(message),
   raf: (callback) => setTimeout(() => callback(performance.now()), FRAME_MS) as unknown as number,
   cancelRaf: (handle) => clearTimeout(handle),
-  now: () => performance.now(),
 });
 
 const ignoring = new Proxy({} as Record<string, unknown>, {

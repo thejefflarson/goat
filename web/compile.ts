@@ -36,7 +36,6 @@ export interface CompilerExports {
   gw_host_tags(host: number): number;
   gw_complete(host: number, ptr: number, len: number, cursor: number): number;
   gw_reload_says(ptr: number, len: number): number;
-  gw_stuck_message(): number;
   gw_task_policy(): number;
   gw_clamp_step(elapsedMs: number): number;
 }

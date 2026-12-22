@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { Worker } from "node:worker_threads";
 import type { FromWorker, ToWorker } from "./protocol.ts";
-import { type RunSink, Supervisor, type WorkerLike } from "./supervisor.ts";
+import { type Limits, type RunSink, Supervisor, type WorkerLike } from "./supervisor.ts";
 
 export class ThreadWorker implements WorkerLike {
   onmessage: WorkerLike["onmessage"] = null;
@@ -27,11 +27,13 @@ export class ThreadWorker implements WorkerLike {
 
 const capable = { crossOriginIsolated: true, SharedArrayBuffer, Worker: class {}, OffscreenCanvas: class {} };
 
-export function harness(limits: { frameMs: number; onceMs: number }) {
+// `canSpawn` lets a test refuse a worker, as a computer out of threads would.
+export function harness(limits: Partial<Limits> = {}, canSpawn: (spawned: number) => boolean = () => true) {
   const threads: ThreadWorker[] = [];
   const supervisor = new Supervisor(
     {
       spawn: () => {
+        if (!canSpawn(threads.length)) throw new Error("no more threads");
         const thread = new ThreadWorker();
         threads.push(thread);
         return thread;
@@ -44,7 +46,7 @@ export function harness(limits: { frameMs: number; onceMs: number }) {
       },
     },
     capable,
-    { ...limits, pollMs: 20 },
+    { pollMs: 20, ...limits },
   );
   const events: string[] = [];
   const waiters: Array<() => void> = [];
@@ -57,6 +59,7 @@ export function harness(limits: { frameMs: number; onceMs: number }) {
     onOutput: (lines) => note(`output:${lines.join("|")}`),
     onFinished: (live) => note(live === undefined ? "finished" : `finished:${live}`),
     onFailed: (message) => note(`failed:${message}`),
+    onReloaded: ({ outcome, reason }) => note(`reloaded:${outcome}:${reason?.kind ?? ""}`),
   };
   const until = async (predicate: () => boolean) => {
     const deadline = Date.now() + 20_000;

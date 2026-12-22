@@ -24,8 +24,7 @@ function fakeSurface() {
   return { canvas, calls };
 }
 
-// A worker with no threads: frames run when the test says, and `heartbeats`
-// records the word as each frame sees it.
+// A worker with no threads: frames run when the test says.
 function worker() {
   const posted: FromWorker[] = [];
   let pending: Array<(time: number) => void> = [];
@@ -35,7 +34,6 @@ function worker() {
     cancelRaf: () => {
       pending = [];
     },
-    now: () => 0,
   });
   const frame = (time: number) => {
     const callbacks = pending;
@@ -44,17 +42,15 @@ function worker() {
   };
   const run = async (mode: "interactive" | "once", source: string, build = compile) => {
     const surface = fakeSurface();
-    const heartbeat = new Heartbeat();
     const message: ToWorker = {
       type: "run",
       mode,
       module: await moduleOf(source, build),
       compiler,
       canvas: surface.canvas,
-      heartbeat: heartbeat.buffer,
     };
     await core.handle(message);
-    return { ...surface, heartbeat };
+    return surface;
   };
   return { core, posted, frame, run };
 }
@@ -68,10 +64,8 @@ draw = program(model) do [Line({x1: 0, y1: 0, x2: model.x, y2: 5, color: "red"})
 
 test("an interactive program reports ready with the events it subscribed to", async () => {
   const { posted, run } = worker();
-  const { heartbeat } = await run("interactive", KEYS);
+  await run("interactive", KEYS);
   assert.deepEqual(posted, [{ type: "ready", subscriptions: ["KeyDown"] }]);
-  assert.equal(Heartbeat.busy(heartbeat.read()), false);
-  assert.ok(heartbeat.read() > 0, "setup ran inside a heartbeat");
 });
 
 test("forwarded input reaches update and the next frame draws the result", async () => {
@@ -83,24 +77,11 @@ test("forwarded input reaches update and the next frame draws the result", async
   assert.ok(calls.includes("lineTo(10,5)"), calls.join(" "));
 });
 
-test("every call into goat is bracketed by the heartbeat", async () => {
-  const { frame, core, run } = worker();
-  const { heartbeat } = await run("interactive", KEYS);
-  const afterSetup = heartbeat.read();
-  await core.handle({ type: "input", event: { kind: "KeyDown", key: "x" } });
-  assert.equal(heartbeat.read(), afterSetup + 2);
-  frame(16);
-  assert.equal(heartbeat.read(), afterSetup + 4);
-  assert.equal(Heartbeat.busy(heartbeat.read()), false);
-});
-
 test("input before the program is running, or for an unsubscribed event, is dropped", async () => {
   const { core, posted, run } = worker();
   await core.handle({ type: "input", event: { kind: "KeyDown", key: "x" } });
-  const { heartbeat } = await run("interactive", KEYS);
-  const afterSetup = heartbeat.read();
+  await run("interactive", KEYS);
   await core.handle({ type: "input", event: { kind: "PointerDown", x: 1, y: 1 } });
-  assert.equal(heartbeat.read(), afterSetup);
   assert.deepEqual(posted.map((m) => m.type), ["ready"]);
 });
 
@@ -124,20 +105,17 @@ test("a run-once program posts its output, animates, then finishes", async () =>
     await new Promise((resolve) => setImmediate(resolve));
     frame(0);
   }
-  const { heartbeat, calls } = await pending;
+  const { calls } = await pending;
   assert.deepEqual(posted, [{ type: "output", lines: ["hello"] }, { type: "finished" }]);
   assert.ok(calls.some((call) => call.startsWith("lineTo")));
-  assert.equal(Heartbeat.busy(heartbeat.read()), false);
-  assert.equal(heartbeat.read(), 2);
 });
 
-test("a run-once trap is reported as a failure and leaves the heartbeat idle", async () => {
+test("a run-once trap is reported as a failure", async () => {
   const { posted, run } = worker();
-  const { heartbeat } = await run("once", "first([])");
+  await run("once", "first([])");
   assert.equal(posted.length, 1);
   assert.equal(posted[0]!.type, "failed");
   assert.match((posted[0] as Extract<FromWorker, { type: "failed" }>).message, /^your program stopped: /);
-  assert.equal(Heartbeat.busy(heartbeat.read()), false);
 });
 
 test("a module that cannot be instantiated is a failure, not a crash", async () => {
@@ -149,7 +127,6 @@ test("a module that cannot be instantiated is a failure, not a crash", async () 
     module: new Uint8Array([1, 2, 3]),
     compiler,
     canvas: surface.canvas,
-    heartbeat: new Heartbeat().buffer,
   });
   assert.equal(posted[0]!.type, "failed");
 });
@@ -191,7 +168,7 @@ test("a reload that cannot take the program leaves the old one running", async (
   const { calls } = await run("interactive", KEYS, compileLive);
   await core.handle({ type: "reload", module: await moduleOf("forward(10)", compileLive) });
   await core.handle({ type: "reload", module: await moduleOf(KEYS.replace("{x: 0}", "{x: first([])}"), compileLive) });
-  assert.deepEqual(posted.slice(1).map((m) => m.type), ["reload_failed", "reload_failed"]);
+  assert.deepEqual(posted.slice(1).map((m) => m.type), ["reloading", "reload_failed", "reloading", "reload_failed"]);
   frame(16);
   assert.ok(calls.includes("lineTo(0,5)"), calls.join(" "));
 });
@@ -201,7 +178,7 @@ test("a reload with nothing running, or into a program started the plain way, is
   await core.handle({ type: "reload", module: await moduleOf(KEYS, compileLive) });
   await run("interactive", KEYS);
   await core.handle({ type: "reload", module: await moduleOf(KEYS, compileLive) });
-  assert.deepEqual(posted.map((m) => m.type), ["reload_failed", "ready", "reload_failed"]);
+  assert.deepEqual(posted.map((m) => m.type), ["reloading", "reload_failed", "ready", "reloading", "reload_failed"]);
 });
 
 const DOCUMENT = readFileSync(new URL("../editor/document.goat", import.meta.url), "utf8");

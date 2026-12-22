@@ -6,14 +6,13 @@ import test from "node:test";
 import { type Halt, Halted, type Outcome, type Reply, ROOT, type Role, type Schedule, Tasks } from "./tasks.ts";
 import { policy } from "./test-compiler.ts";
 
-const WORDS = { maxTasks: policy.tasks.maxTasks, tooManyTasks: policy.tasks.tooManyTasks };
 
 interface Seat {
   live: number;
 }
 
 function world(schedule?: Schedule, references = () => 1) {
-  const tasks = new Tasks<Seat>({ release: () => references() }, WORDS, schedule);
+  const tasks = new Tasks<Seat>({ release: () => references() }, schedule);
   tasks.enterRoot();
   const start = () => {};
   // Calls `name` and returns a cell that holds the outcome once the call is answered.
@@ -130,16 +129,6 @@ test("the last holder of a trapped task's handle that never received stops the p
   tasks.trapped(id, "boom");
   answered(call(ROOT, "task-drop", id));
   assert.equal(tasks.stopped, "boom");
-});
-
-test("the 257th running task traps with the limit", () => {
-  const { tasks } = world();
-  for (let id = 0; id < policy.tasks.maxTasks; id++) tasks.begin(id, 8);
-  assert.throws(
-    () => tasks.begin(policy.tasks.maxTasks, 8),
-    (e: unknown) => e instanceof Halted && e.halt.kind === "trap" && e.halt.message === policy.tasks.tooManyTasks,
-  );
-  assert.equal(tasks.running, policy.tasks.maxTasks);
 });
 
 test("a finished task leaves its seat for the next, and a task that started late finds it", () => {

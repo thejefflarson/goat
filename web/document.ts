@@ -1,5 +1,5 @@
 // The textarea's link to the document program (editor/document.goat, ADR 0047). The
-// program runs in a worker of its own under the supervisor (ADR 0021) and owns the
+// program runs in a worker of its own under the supervisor and owns the
 // editor's text; the textarea types natively and this reports every change to it.
 //
 // A change is made against `base`, the revision of the last Doc the widget showed, and

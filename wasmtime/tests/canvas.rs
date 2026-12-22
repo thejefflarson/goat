@@ -170,15 +170,6 @@ fn a_bad_color_stops_the_script() {
 }
 
 #[test]
-fn a_runaway_script_is_stopped() {
-    let source = "init = {n: 0}\nupdate = program(m, e) do match e do Frame(dt) then m else m done done\nspin = program(n) do spin(n + 1) done\ndraw = program(m) do [Dot({x: spin(0), y: 0, r: 1, fill: \"red\"})] done";
-    let started = std::time::Instant::now();
-    let error = render(source, &[]).unwrap_err();
-    assert!(error.contains("stopped"), "{error}");
-    assert!(started.elapsed().as_secs() < 30);
-}
-
-#[test]
 fn event_scripts_parse_and_reject_junk() {
     let parsed = Event::parse_script(
         "# note\nFrame 16\n\nKeyPress ArrowLeft\nKeyPress  \nMousePress 1.5 -2\n",

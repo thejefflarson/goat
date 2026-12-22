@@ -318,20 +318,23 @@ fn a_task_that_traps_is_heard_by_whoever_receives_from_it() {
     );
 }
 
+// Not `agrees`: the interpreter runs a task at its spawn, where this one would wait for ever.
 #[test]
-fn a_task_past_the_limit_is_a_resource_trap() {
-    let message = halts(
+fn goat_sets_no_cap_on_the_tasks_running_at_once() {
+    let finished = threaded(
         "waits = program(n) do
   if n == 0 then 0 else
     gate = channel();
-    spawn(program() do gate.receive() done);
-    waits(n - 1)
+    job = spawn(program() do gate.receive() done);
+    rest = waits(n - 1);
+    gate.send(1);
+    rest + job.receive()
   done
 done
-waits(300);
-trap(\"not reached\")",
+print(waits(300))",
     );
-    assert_eq!(message, goat_abi::tasks::TOO_MANY_TASKS);
+    assert_eq!(finished.result.expect("finishes"), 0, "leaked");
+    assert_eq!(finished.printed, ["300"]);
 }
 
 #[test]

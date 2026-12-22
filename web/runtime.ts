@@ -11,7 +11,6 @@
 
 const STR_LEN = 8;
 const STR_BYTES = 12;
-const MAX_COMMANDS = 1_000_000;
 // What every backend says when calls nest past what the runtime can hold;
 // mirrors STACK_OVERFLOW in mir/src/mir.rs.
 export const STACK_OVERFLOW = "the program called itself too deeply";
@@ -142,9 +141,6 @@ export function createHost(memory: () => WebAssembly.Memory): Host {
     finish();
   };
   const record = (command: Command) => {
-    if (commands.length >= MAX_COMMANDS) {
-      throw new Error(`the turtle drew more than ${MAX_COMMANDS} commands`);
-    }
     commands.push(command);
   };
   const move = (kind: "forward" | "back" | "left" | "right") => (x: number) => record({ kind, value: finite(kind, x) });
@@ -218,7 +214,7 @@ export function strokes(commands: Command[]): Stroke[] {
 
 export async function run(
   moduleBytes: BufferSource,
-  { onOutput, around }: { onOutput?: (line: string) => void; around?: (call: () => void) => void } = {},
+  { onOutput }: { onOutput?: (line: string) => void } = {},
 ): Promise<RunResult> {
   let memory: WebAssembly.Memory | undefined;
   const host = createHost(() => memory!);
@@ -226,8 +222,7 @@ export async function run(
   const exports = instance.exports as unknown as GoatExports;
   memory = exports.memory;
   if (!memory) throw new Error("module exports no memory");
-  if (around) around(() => exports.goat_entry());
-  else exports.goat_entry();
+  exports.goat_entry();
   const liveAllocs = exports.goat_live_allocs?.() ?? null;
   if (onOutput) host.output.forEach((line) => onOutput(line));
   return { output: host.output, commands: host.commands, liveAllocs };
@@ -245,11 +240,12 @@ export function animate(
 ): Promise<void> {
   const ctx = canvas.getContext("2d")!;
   const paths = strokes(commands);
-  const points = paths.flatMap((s) => s.points);
-  const xs = points.map((p) => p[0]);
-  const ys = points.map((p) => p[1]);
-  const [minX, maxX] = [Math.min(0, ...xs), Math.max(0, ...xs)];
-  const [minY, maxY] = [Math.min(0, ...ys), Math.max(0, ...ys)];
+  // Not `Math.min(...xs)`: a long drawing has more points than a call takes arguments.
+  let [minX, maxX, minY, maxY] = [0, 0, 0, 0];
+  for (const [x, y] of paths.flatMap((s) => s.points)) {
+    [minX, maxX] = [Math.min(minX, x), Math.max(maxX, x)];
+    [minY, maxY] = [Math.min(minY, y), Math.max(maxY, y)];
+  }
   const margin = 10;
   const width = maxX - minX + 2 * margin;
   const height = maxY - minY + 2 * margin;

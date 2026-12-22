@@ -36,7 +36,7 @@ pub struct TaskLink {
     pub role: Role,
 }
 
-type Core = goat_tasks::Tasks<Instance, libc::pthread_t>;
+type Core = goat_tasks::Tasks<Instance>;
 
 /// The state of a program's tasks and channels, shared by all its threads.
 pub struct Tasks {
@@ -44,6 +44,7 @@ pub struct Tasks {
     heap: Heap,
     version: u32,
     thunk: Option<Thunk>,
+    stack_bytes: usize,
 }
 
 impl Deref for Tasks {
@@ -63,6 +64,7 @@ impl Tasks {
             heap: root.heap(),
             version: root.version(),
             thunk,
+            stack_bytes: TASK_STACK_BYTES,
         }
     }
 
@@ -106,12 +108,6 @@ impl Tasks {
             let all: Vec<&Instance> = std::iter::once(root).chain(idle.iter()).collect();
             Instance::live_across(&all)
         })
-    }
-
-    /// Parks every task's thread for good, wherever it is: the watchdog's answer to a program
-    /// that outlived its budget (ADR 0021).
-    pub fn park_all(&self) {
-        self.each_thread(|&thread| crate::session::park(thread));
     }
 
     /// One `goat.<name>` foreign call.
@@ -165,7 +161,7 @@ impl Tasks {
         }
         let (before, after) = (self.clone(), self.clone());
         let started = spawn_with(
-            TASK_STACK_BYTES,
+            self.stack_bytes,
             (instance, adapter),
             thunk,
             Handoff(job as *mut u8),
@@ -177,11 +173,7 @@ impl Tasks {
             move |finished: Finished<TaskHost>| after.finish(id, finished.instance),
         );
         match started {
-            Ok(thread) => {
-                use std::os::unix::thread::JoinHandleExt;
-                self.began(id, thread.as_pthread_t());
-                Ok(())
-            }
+            Ok(_) => Ok(()),
             Err(error) => {
                 self.unbegin(id);
                 Err(Halt::Trap(format!(
@@ -230,7 +222,6 @@ unsafe extern "C" fn task_trap(ctx: Ctx, message: *const u8, len: u64) -> ! {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
     fn tasks() -> Arc<Tasks> {
         let root = Instance::new(1 << 12);
@@ -256,17 +247,21 @@ mod tests {
     }
 
     #[test]
-    fn a_task_past_the_limit_is_a_resource_trap() {
+    fn a_thread_the_system_refuses_is_the_programs_trap() {
         let root = Instance::new(1 << 12);
-        let tasks = Arc::new(Tasks::new(&root, Some(never_runs)));
-        let task = new_task(&tasks);
-        for _ in 0..goat_abi::tasks::MAX_TASKS {
-            tasks.begin(u32::MAX, 0).ok().unwrap();
+        let mut tasks = Tasks::new(&root, Some(never_runs));
+        // No machine has this much address space, so the spawn itself fails.
+        tasks.stack_bytes = 1 << 60;
+        let tasks = Arc::new(tasks);
+        let task = new_task(&tasks) as u32;
+        match tasks.start(task, 64, 0) {
+            Err(Halt::Trap(message)) => assert!(
+                message.starts_with("the computer wouldn't start a task: "),
+                "{message}"
+            ),
+            _ => panic!("the spawn should be refused"),
         }
-        match tasks.start(task as u32, 0, 0) {
-            Err(Halt::Trap(message)) => assert_eq!(message, goat_abi::tasks::TOO_MANY_TASKS),
-            _ => panic!("the 257th task traps"),
-        }
+        assert_eq!(tasks.running(), 0);
     }
 
     #[test]
@@ -277,43 +272,5 @@ mod tests {
             tasks.start(task as u32, 0, 0),
             Err(Halt::Trap(message)) if message.contains("on a thread")
         ));
-    }
-
-    #[test]
-    fn the_watchdog_parks_a_running_tasks_thread() {
-        let tasks = tasks();
-        let (ticks, up) = (
-            Arc::new(AtomicU32::new(0)),
-            Arc::new(AtomicBool::new(false)),
-        );
-        let (counter, flag) = (ticks.clone(), up.clone());
-        // Never joined: the thread is parked for good, as a stuck task's is.
-        let worker = std::thread::spawn(move || {
-            flag.store(true, Ordering::Release);
-            loop {
-                counter.fetch_add(1, Ordering::Relaxed);
-                std::thread::yield_now();
-            }
-        });
-        while !up.load(Ordering::Acquire) {
-            std::thread::yield_now();
-        }
-        let task = new_task(&tasks) as u32;
-        tasks.begin(task, 0).ok().unwrap();
-        {
-            use std::os::unix::thread::JoinHandleExt;
-            tasks.began(task, worker.as_pthread_t());
-        }
-        tasks.park_all();
-        let mut last = u32::MAX;
-        for _ in 0..10_000 {
-            let now = ticks.load(Ordering::Relaxed);
-            if now == last {
-                return;
-            }
-            last = now;
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
-        panic!("the thread kept running after the watchdog parked it");
     }
 }

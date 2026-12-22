@@ -33,10 +33,10 @@ export function superviseCanvas(canvas: HTMLCanvasElement): SupervisedPage {
   return { stage, supervisor };
 }
 
-// A supervisor for a highlighter (ADR 0021): the same worker and the same
-// preemption, with no stage, over a 1x1 surface the worker never draws on.
-// A call stuck past `HIGHLIGHT_BUDGET_MS`, or `budgetMs` where given, is terminated;
-// the editor falls back to the built-in tokenizer.
+// A supervisor for one of the editor's helper programs: the same worker, with no
+// stage, over a 1x1 surface the worker never draws on. It is our program, so a
+// call stuck past `HIGHLIGHT_BUDGET_MS`, or `budgetMs` where given, is
+// terminated and the editor does without it.
 export function superviseHighlighter(budgetMs = HIGHLIGHT_BUDGET_MS): Supervisor {
   return new Supervisor(
     {
@@ -49,7 +49,7 @@ export function superviseHighlighter(budgetMs = HIGHLIGHT_BUDGET_MS): Supervisor
       },
     },
     globalThis,
-    { frameMs: budgetMs },
+    { budgetMs },
   );
 }
 

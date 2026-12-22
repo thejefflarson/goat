@@ -10,7 +10,7 @@ const TYPES: Record<string, string> = {
 };
 
 // Same-origin isolation, as web/nginx.conf sets it: the page needs it for the
-// SharedArrayBuffer its worker shares with the supervisor (ADR 0021).
+// SharedArrayBuffer its worker shares with the supervisor.
 export const ISOLATION_HEADERS = {
   "cross-origin-opener-policy": "same-origin",
   "cross-origin-embedder-policy": "require-corp",
