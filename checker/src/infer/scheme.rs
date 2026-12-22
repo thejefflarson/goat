@@ -322,8 +322,9 @@ impl Inferer {
 
     /// Keep with each scheme what a use of it must hold again: the
     /// equations whose presence the environment owns and that mention its
-    /// quantified variables, and whether its type has entries to open. The
-    /// solver then holds them on a copy of those variables.
+    /// quantified variables, and whether its type has entries to open. While
+    /// the scheme is in scope the solver holds them on a copy of those
+    /// variables; see [`Self::hold_again`].
     pub(super) fn carry(&mut self, schemes: &[(Symbol, Scheme)]) {
         let quantified: BTreeSet<TypeVar> = schemes
             .iter()
@@ -373,6 +374,16 @@ impl Inferer {
             }
         }
         self.solver.detach_held(&mentioning);
+    }
+
+    /// The bindings that carried `held` are out of scope, so no use can need their quantified
+    /// variables general any more: a presence that ends present pins them to the record's field.
+    pub(super) fn hold_again(&mut self, held: Vec<Held>) {
+        // A program already refused would only hear the same clash from the copy's twin.
+        if !held.is_empty() && self.solver.diag.errors.is_empty() {
+            self.solver.u.held.extend(held);
+            self.solver.sweep_held();
+        }
     }
 
     /// A value that is neither a function nor a bare numeral keeps its

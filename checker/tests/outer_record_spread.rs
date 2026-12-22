@@ -2,6 +2,8 @@
 //! the field is the outer function's to settle: with it, the inner function is pinned to the
 //! field's type; without it, the inner function stays general (ADR 0033).
 
+use goat_checker::export::certify;
+use goat_testkit::turtle::check_with_prelude;
 use goat_testkit::{LISTS_AND_PRINT, NO_PRELUDE, checks};
 
 fn program(statements: &[&str]) -> String {
@@ -125,5 +127,27 @@ fn a_call_of_the_outer_function_holds_its_argument_to_the_inner_calls() {
     for (argument, accepted) in [("{id: \"a\"}", true), ("{}", true), ("{id: 1}", false)] {
         let source = format!("{f}f({argument})");
         assert_eq!(checks(NO_PRELUDE, &source), accepted, "{source}");
+    }
+}
+
+#[test]
+fn a_clash_with_the_fields_shape_is_reported_once() {
+    let source = program(&["g = program(x) do {...r, id: {v: x}} done", "c = r.id == 1"]);
+    let errors = check_with_prelude(NO_PRELUDE, &source)
+        .err()
+        .expect("refused");
+    assert_eq!(errors.len(), 1, "{errors:?}");
+}
+
+#[test]
+fn a_presence_the_program_ends_up_needing_certifies() {
+    for uses in [
+        &[G, READ][..],
+        &[G, "w = g(\"s\")"],
+        &[G, "w = g(\"s\")", READ],
+        &[G, READ, "w = g(\"s\")"],
+    ] {
+        let checked = goat_testkit::turtle::check(&program(uses)).expect("accepted");
+        certify(&checked).expect("certified");
     }
 }

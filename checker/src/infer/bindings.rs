@@ -387,10 +387,20 @@ impl Inferer {
                 self.instantiate(&scheme, Some(symbol))
             }
         };
+        let mut released = Vec::new();
         for binding in chain.into_iter().rev() {
-            self.scope.unbind(&mut self.solver.u, &let_parts(binding).0);
+            let symbol = let_parts(binding).0;
+            self.scope.unbind(&mut self.solver.u, &symbol);
+            released.extend(
+                self.scope
+                    .carried
+                    .remove(&symbol)
+                    .into_iter()
+                    .flat_map(|c| c.held),
+            );
             self.out.node_types.insert(binding.id, ty.clone());
         }
+        self.hold_again(released);
         ty
     }
 
