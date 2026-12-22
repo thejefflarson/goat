@@ -26,6 +26,10 @@ const FAILING_STEPS_PER_BINDING: u64 = 655;
 /// at 43.08; an operand or a numeral that waits past its function costs a step per later binding.
 const DIVIDING_STEPS_PER_BINDING: u64 = 44;
 
+/// Unifier steps one function may cost in `many_functions_that_pass_a_whole_number_to_a_float`,
+/// over both runs.
+const PASSING_STEPS_PER_BINDING: u64 = 46;
+
 struct Run {
     work: u64,
     steps: u64,
@@ -268,4 +272,22 @@ fn many_functions_that_divide_a_whole_number_scale_linearly() {
     assert_scales_linearly(shape, false);
     let run = run(shape(LARGE));
     assert_steps_within_budget(&run, LARGE, DIVIDING_STEPS_PER_BINDING);
+}
+
+/// Each function passes arguments to a `Float` parameter before a later statement makes one an
+/// `Int`, so the program is inferred twice. The arguments that are a numeral or a sum are
+/// variables no binding generalizes, which must not wait through the functions after theirs.
+#[test]
+fn many_functions_that_pass_a_whole_number_to_a_float_scale_linearly() {
+    let shape = |n| {
+        let functions = repeated(n, |i| {
+            format!(
+                "f{i} = fn(x, y) do b = sqrt(x) + sqrt(y + 1) + sqrt(2)\n item([1], x) + b done"
+            )
+        });
+        format!("{functions}\nf0(0, 1)")
+    };
+    assert_scales_linearly(shape, false);
+    let run = run(shape(LARGE));
+    assert_steps_within_budget(&run, LARGE, PASSING_STEPS_PER_BINDING);
 }

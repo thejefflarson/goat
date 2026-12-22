@@ -1,5 +1,5 @@
 use super::numbers::default_numbers;
-use super::quotient::{Division, Quotients};
+use super::quotient::Quotients;
 use super::{
     Carried, Diagnostics, Inferer, Outputs, Pass, ProgramFacts, RESOLVE_DEPTHS, Scope, Solver,
     Typed, expr,
@@ -100,7 +100,7 @@ pub(super) fn infer_with_variable_markers(
     interactive: Option<&Interactive>,
     vocab: &Vocab,
     dots: ProgramFacts,
-    division: Division,
+    quotients: Quotients,
     stats: &mut Stats,
 ) -> Pass {
     let mut inf = Inferer {
@@ -113,7 +113,7 @@ pub(super) fn infer_with_variable_markers(
                 names: ty::Names::for_messages(&dots.groups),
                 ..Diagnostics::default()
             },
-            quotients: Quotients::deciding(division),
+            quotients,
             ..Solver::default()
         },
         dots,
@@ -221,7 +221,8 @@ pub(super) fn infer_with_variable_markers(
     Pass {
         typed,
         errors: inf.solver.diag.errors,
-        forced_a_float: inf.solver.quotients.forced,
+        forced_at_a_division: inf.solver.quotients.forced_at_a_division,
+        forced_at_a_call: inf.solver.quotients.forced_at_a_call,
         dots: inf.dots,
     }
 }

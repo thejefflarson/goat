@@ -1,20 +1,21 @@
-//! When `/` makes an operand a `Float` (ADR 0012).
+//! When `/`, or a `Float` parameter, makes a variable a `Float` (ADR 0012).
 //!
-//! A program is first inferred with the demand made at the `/` itself. A later
-//! statement that needs that operand to be an `Int` then fails, though the same
+//! A program is first inferred with the demand made at the `/` or the call. A later
+//! statement that needs that variable to be an `Int` then fails, though the same
 //! statements the other way round are accepted. A program rejected after such a
-//! demand is inferred again with every demand waiting until a binding
-//! generalizes over the operand, or the program ends. Keeping the first answer
-//! when there is one leaves the type of every program it accepts as it is.
-//! When both runs fail, the second's errors are reported if they are some of the
-//! first's, which leaves out a clash only the early demand made.
+//! demand is inferred again with each `/` waiting until a binding generalizes over
+//! the variable, or the program ends, and if still rejected, with each call waiting
+//! too. Keeping an earlier answer when there is one leaves the type of every
+//! program it accepts as it is. A later run that also fails has its errors reported
+//! if they are some of the earlier ones, which leaves out a clash only an early
+//! demand made.
 
 use super::bindings::is_bare_numeral;
-use super::numbers::is_certainly_number;
+use super::numbers::{is_certainly_number, require_number};
 use super::{Flows, RESOLVE_DEPTHS, Scope, Solver};
 use crate::hir::{BinOp, Expr, Span};
 use crate::invariant::required;
-use crate::kinds::{Kind, Kinds};
+use crate::kinds::{Kind, Kinds, Leaf};
 use crate::ty::{Ty, TypeVar};
 use goat_unify::env::track;
 use goat_unify::unifier::Unifier;
@@ -27,17 +28,29 @@ pub(super) enum Division {
     Later,
 }
 
-/// How this pass decides `/`, and the divisions it has not decided.
+/// How this pass demands a `Float`, and what it has not decided.
 #[derive(Default)]
 pub(super) struct Quotients {
     pub(super) division: Division,
+    /// Whether the arguments of `Float` parameters wait in this pass.
+    arguments_wait: bool,
     /// Whether this pass made a variable a `Float` at a `/`, so that deciding later could
     /// answer differently.
-    pub(super) forced: bool,
-    /// Operands of a division of numbers, each a `Float` unless it proves to be an `Int`.
-    floats: BTreeMap<TypeVar, Span>,
+    pub(super) forced_at_a_division: bool,
+    /// The same for a call of a function with a `Float` parameter.
+    pub(super) forced_at_a_call: bool,
+    /// Each a `Float` unless it proves to be an `Int`.
+    floats: BTreeMap<TypeVar, Waiting>,
     /// Divisions not yet known to be of numbers or of records.
     open: Vec<Quotient>,
+}
+
+#[derive(Clone, Copy)]
+enum Waiting {
+    /// An operand of a division of numbers, which stays a variable of kind `Quot`.
+    Operand(Span),
+    /// An argument to a `Float` parameter, which is bound to `Float`.
+    Argument(Span),
 }
 
 struct Quotient {
@@ -47,14 +60,15 @@ struct Quotient {
 }
 
 impl Quotients {
-    pub(super) fn deciding(division: Division) -> Self {
+    pub(super) fn deciding(division: Division, arguments_wait: bool) -> Self {
         Quotients {
             division,
+            arguments_wait,
             ..Quotients::default()
         }
     }
 
-    /// Those of `vars` a flow may only make a `Float`, as the division has or will.
+    /// Those of `vars` a flow may only make a `Float`, as a division or a call has or will.
     pub(super) fn float_only(&self, u: &Unifier, vars: Vec<TypeVar>) -> BTreeSet<TypeVar> {
         if vars.is_empty() {
             return BTreeSet::new();
@@ -183,7 +197,7 @@ impl Solver {
             });
             out
         } else if self.require(&lhs_ty, Kind::Quot, op, lhs.span) {
-            self.quotients.forced |= is_open(&self.u, &lhs_ty);
+            self.quotients.forced_at_a_division |= is_open(&self.u, &lhs_ty);
             self.join_operands(
                 flows,
                 ((lhs, lhs_ty), (rhs, rhs_ty)),
@@ -204,16 +218,37 @@ impl Solver {
             {
                 match self.quotients.division {
                     Division::Now => {
-                        self.quotients.forced = true;
+                        self.quotients.forced_at_a_division = true;
                         self.require(ty, Kind::Quot, BinOp::Div, span);
                     }
                     Division::Later => {
-                        self.quotients.floats.entry(var).or_insert(span);
+                        let waiting = Waiting::Operand(span);
+                        self.quotients.floats.entry(var).or_insert(waiting);
                     }
                 }
             }
         }
         Ty::Float
+    }
+
+    /// Whether the argument `arg` of a `Float` parameter waits instead of being unified with it
+    /// or flowing into it. A variable that may be a number waits, unless this pass demands at
+    /// the call.
+    pub(super) fn defer_argument(&mut self, arg: &Ty, span: Span) -> bool {
+        let Ty::Var(var) = self.u.resolve(arg) else {
+            return false;
+        };
+        let kinds = self.u.store.kinds.get(&var);
+        if !is_open(&self.u, arg) || kinds.is_some_and(|kinds| !kinds.allows(Leaf::Float)) {
+            return false;
+        }
+        if !self.quotients.arguments_wait {
+            self.quotients.forced_at_a_call = true;
+            return false;
+        }
+        require_number(&mut self.u, arg);
+        self.quotients.floats.insert(var, Waiting::Argument(span));
+        true
     }
 
     /// Decide the divisions a binding is about to generalize over: those in `bound`'s types
@@ -259,24 +294,39 @@ impl Solver {
         }
     }
 
-    /// Make a `Float` of each waiting operand a binding is about to generalize over, or with no
-    /// binding of every one. An operand its flows proved an `Int` is done.
+    /// Make a `Float` of each waiting variable nothing in scope mentions: an operand of `/` once a
+    /// binding is about to generalize over it, an argument at the next binding, so that those no
+    /// binding ever generalizes do not pile up. With no binding, of every one. One already proved
+    /// an `Int` is done.
     pub(super) fn settle_floats(&mut self, bound: Option<(&mut Scope, &[Ty])>) {
         if self.quotients.floats.is_empty() {
             return;
         }
         let binding = bound.map(|(scope, tys)| Binding::new(&mut self.u, scope, tys));
         let binding = binding.as_ref();
-        for (var, span) in std::mem::take(&mut self.quotients.floats) {
+        for (var, waiting) in std::mem::take(&mut self.quotients.floats) {
             self.u.stats.step();
             let ty = Ty::Var(var);
             let Ty::Var(root) = self.u.resolve(&ty) else {
                 continue;
             };
-            if binding.is_none_or(|b| b.generalizes(&self.u, [&ty]) && !b.holds(&self.u, [&ty])) {
-                self.require(&ty, Kind::Quot, BinOp::Div, span);
+            let is_due = binding.is_none_or(|b| {
+                let is_reached =
+                    matches!(waiting, Waiting::Argument(_)) || b.generalizes(&self.u, [&ty]);
+                is_reached && !b.holds(&self.u, [&ty])
+            });
+            if is_due {
+                match waiting {
+                    Waiting::Operand(span) => {
+                        self.require(&ty, Kind::Quot, BinOp::Div, span);
+                    }
+                    Waiting::Argument(span) => self.unify(&ty, &Ty::Float, span),
+                }
             } else {
-                self.quotients.floats.insert(root, span);
+                let kept = self.quotients.floats.entry(root).or_insert(waiting);
+                if matches!(waiting, Waiting::Argument(_)) {
+                    *kept = waiting;
+                }
             }
         }
     }
