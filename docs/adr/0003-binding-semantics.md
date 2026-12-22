@@ -96,3 +96,35 @@ The Rocq denotation (`proofs/Syntax/Denotation/`) still writes a run of
 functions linked by forward mentions as one `letrec`. It states which term a
 program denotes and evaluates alike; typing of accepted programs rests on the
 certificate (ADR 0045), which is read with the finer groups.
+
+## Amendment (2026-12-22): a statement does not end the group
+
+The functions of a scope are one group however many statements stand between
+them. A function may call one written after a `;`, and a `;` between two
+functions gives the same verdict and output as a value binding there.
+
+The group's names are bound at the scope's first function:
+
+- **A function wins over an earlier value of the same name.** A value bound
+  before the scope's first function is hidden from that function on, so in
+  `x = 1  a = program() do x done  x = program() do 2 done`, `a` reads the
+  function `x`. A value bound after the first function shadows from where it is
+  written, like any value.
+- **A name defined twice.** The first definition is the group's member: every
+  function written before the second one sees the first, even across a
+  statement. The second definition shadows it from where it is written, for
+  what follows.
+- A later function also wins over a name from an enclosing scope or the prelude.
+
+The Rocq denotation does not follow this rule everywhere. Each of these differs
+from the checker:
+
+- A function and an earlier value of one name, with a value binding or a
+  statement between the function's user and the function: the denotation reads
+  the value.
+- A name defined by two functions: the denotation gives every use the first.
+- A function calling one written after a value binding or a statement, when both
+  read an earlier value: the denotation leaves the callee's name free.
+
+Typing of accepted programs rests on the certificate (ADR 0045), not on the
+denotation.

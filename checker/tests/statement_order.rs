@@ -18,9 +18,8 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::str::Chars;
 
-/// Files whose verdict depends on statement order today. A statement that ends in `;` ends the
-/// group of functions that may name each other ahead of their definitions.
-const KNOWN_FILES: [&str; 1] = ["examples/function_groups.goat"];
+/// Files whose verdict depends on statement order today.
+const KNOWN_FILES: [&str; 0] = [];
 
 /// Generated programs whose verdict depends on statement order today, each because of when a
 /// number is decided to be whole (https://github.com/thejefflarson/goat/issues/1405). Remove a
