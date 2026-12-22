@@ -318,9 +318,10 @@ fn a_task_that_traps_is_heard_by_whoever_receives_from_it() {
     );
 }
 
+// Not `agrees`: the interpreter runs a task at its spawn, where this one would wait for ever.
 #[test]
 fn goat_sets_no_cap_on_the_tasks_running_at_once() {
-    agrees(
+    let finished = threaded(
         "waits = program(n) do
   if n == 0 then 0 else
     gate = channel();
@@ -332,6 +333,8 @@ fn goat_sets_no_cap_on_the_tasks_running_at_once() {
 done
 print(waits(300))",
     );
+    assert_eq!(finished.result.expect("finishes"), 0, "leaked");
+    assert_eq!(finished.printed, ["300"]);
 }
 
 #[test]

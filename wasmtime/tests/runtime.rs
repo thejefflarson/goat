@@ -131,9 +131,9 @@ fn a_stop_made_before_a_call_ends_that_call() {
     let engine = app_engine();
     let (stop, interrupted) = Stop::new(&engine);
     stop.press();
-    let finished =
-        run_to_end_in(&engine, &wasm, goat::NoHost, Some(interrupted), None).expect("instantiates");
-    assert!(finished.result.is_err());
+    // The first call into the module is already interrupted, whichever one that is.
+    let ran = run_to_end_in(&engine, &wasm, goat::NoHost, Some(interrupted), None);
+    assert!(ran.map_or(true, |finished| finished.result.is_err()));
 }
 
 #[test]
