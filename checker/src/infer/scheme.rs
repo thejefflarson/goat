@@ -333,23 +333,14 @@ impl Inferer {
         if quantified.is_empty() {
             return;
         }
-        let mentioning: Vec<(Held, Vec<TypeVar>)> = self
+        let mentioning: Vec<(Held, BTreeSet<TypeVar>)> = self
             .solver
             .u
             .held
             .iter()
             .filter_map(|h| {
-                let held = Held {
-                    field: self.solver.u.resolve(&h.field),
-                    value: self.solver.u.resolve(&h.value),
-                    rest: self.solver.u.resolve_row(&h.rest),
-                    ..h.clone()
-                };
-                let mut vars = BTreeSet::new();
-                held.field.free_vars(&mut vars);
-                held.value.free_vars(&mut vars);
-                held.rest.free_vars(&mut vars);
-                let vars: Vec<TypeVar> = vars.intersection(&quantified).copied().collect();
+                let (held, mut vars) = self.solver.resolved(h);
+                vars.retain(|v| quantified.contains(v));
                 (!vars.is_empty()).then_some((held, vars))
             })
             .collect();
@@ -488,6 +479,21 @@ pub(super) fn has_open_entry(ty: &Ty, vars: &BTreeSet<TypeVar>) -> bool {
 }
 
 impl Solver {
+    /// `h` with the substitution applied, and the variables it then mentions.
+    fn resolved(&self, h: &Held) -> (Held, BTreeSet<TypeVar>) {
+        let held = Held {
+            field: self.u.resolve(&h.field),
+            value: self.u.resolve(&h.value),
+            rest: self.u.resolve_row(&h.rest),
+            ..h.clone()
+        };
+        let mut vars = BTreeSet::new();
+        held.field.free_vars(&mut vars);
+        held.value.free_vars(&mut vars);
+        held.rest.free_vars(&mut vars);
+        (held, vars)
+    }
+
     /// A fresh variable for each of `vars` and `binders`, with the kinds, lacked labels and
     /// origin of the one it stands for.
     fn copy_vars(
@@ -518,7 +524,7 @@ impl Solver {
     /// Rename the quantified variables in the solver's own held equations. A body must still
     /// type at one instance for the presences the environment owns, but no later statement may
     /// bind a variable a scheme quantifies.
-    fn detach_held(&mut self, mentioning: &[(Held, Vec<TypeVar>)]) {
+    fn detach_held(&mut self, mentioning: &[(Held, BTreeSet<TypeVar>)]) {
         if mentioning.is_empty() {
             return;
         }
@@ -535,17 +541,14 @@ impl Solver {
         let (mapping, _) = self.copy_vars(&vars, &binders, false);
         let mut held = std::mem::take(&mut self.u.held);
         for h in &mut held {
-            let field = self.u.resolve(&h.field);
-            let value = self.u.resolve(&h.value);
-            let rest = self.u.resolve_row(&h.rest);
-            let mut free = BTreeSet::new();
-            field.free_vars(&mut free);
-            value.free_vars(&mut free);
-            rest.free_vars(&mut free);
+            let (resolved, free) = self.resolved(h);
             if free.iter().any(|v| mapping.contains_key(v)) {
-                h.field = subst_vars(&field, &mapping);
-                h.value = subst_vars(&value, &mapping);
-                h.rest = subst_row(&rest, &mapping);
+                *h = Held {
+                    field: subst_vars(&resolved.field, &mapping),
+                    value: subst_vars(&resolved.value, &mapping),
+                    rest: subst_row(&resolved.rest, &mapping),
+                    ..resolved
+                };
             }
         }
         self.u.held = held;
