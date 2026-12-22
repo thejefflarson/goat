@@ -420,11 +420,8 @@ impl Inferer {
 
     /// Give each function binding in the `Let` chain from `expr` a monomorphic
     /// type up front, so bodies can use bindings not yet inferred (self and
-    /// mutual recursion). A member is generalized once every member it shares
-    /// type variables with has been inferred: see [`Self::settle`].
+    /// mutual recursion). A group is generalized once all of it is inferred.
     pub(super) fn seed_function_group(&mut self, expr: &Expr) {
-        let block = self.blocks.seeded;
-        self.blocks.seeded += 1;
         let mut cursor = Some(expr);
         while let Some(Expr {
             kind:
@@ -441,7 +438,6 @@ impl Inferer {
                 let ty = self.solver.u.fresh();
                 self.scope
                     .bind(&mut self.solver.u, *symbol, Scheme::mono(ty));
-                self.blocks.pending.insert(*symbol, block);
             }
             cursor = rest.as_deref();
         }

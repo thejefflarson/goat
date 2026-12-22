@@ -1,4 +1,4 @@
-use super::bindings::{mark_element, note_member_use};
+use super::bindings::mark_element;
 use super::diagnose::tag_list;
 use super::numbers::literal;
 use super::{Diagnostics, Flows, Inferer, Outputs, Solver, VALUE_TAG};
@@ -64,9 +64,6 @@ impl Inferer {
             ExprKind::Str(_) => Ty::Str,
             ExprKind::Bool(_) => Ty::Bool,
             ExprKind::Var { symbol, .. } => {
-                if !self.blocks.pending.is_empty() {
-                    note_member_use(&mut self.blocks, *symbol);
-                }
                 match self.scope.env.get(symbol).cloned() {
                     Some(scheme) => self.instantiate(&scheme, Some(*symbol)),
                     None => self.solver.u.fresh(),

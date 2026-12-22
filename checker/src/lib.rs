@@ -6,6 +6,7 @@ pub mod captures;
 pub mod error;
 pub mod export;
 pub mod flow;
+mod groups;
 pub mod hir;
 pub mod infer;
 mod invariant;

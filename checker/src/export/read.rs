@@ -2,6 +2,7 @@
 
 use super::sexp::{Core, GroupDecl, Meta, boundary_sexp};
 use super::slots::{group_slots, tags_before_tail};
+use crate::groups::components;
 use crate::hir::walk::for_each_node;
 use crate::hir::{
     BinOp, Boundary, Builtin, Expr, ExprId, ExprKind, MatchArm, PatternPayload, Symbol,
@@ -71,62 +72,6 @@ enum Binder {
 enum Unit {
     Value(usize),
     Group(usize),
-}
-
-/// How the checker settles a block's function bindings into groups. `mentions[m]`
-/// holds the other members that member `m` mentions. The checker infers the
-/// members in order and generalizes a member only once every member it is
-/// connected to, through what either mentions among the members not yet
-/// generalized, has been inferred; a group is those members, in the order the
-/// checker generalizes them.
-fn function_groups(mentions: &[Vec<usize>]) -> Vec<Vec<usize>> {
-    let mut mentioned_by = vec![Vec::new(); mentions.len()];
-    for (member, used) in mentions.iter().enumerate() {
-        for &used in used {
-            mentioned_by[used].push(member);
-        }
-    }
-    let mut pending = vec![true; mentions.len()];
-    let mut inferred = vec![false; mentions.len()];
-    let mut in_group = vec![usize::MAX; mentions.len()];
-    let mut groups = Vec::new();
-    for member in 0..mentions.len() {
-        inferred[member] = true;
-        in_group[member] = member;
-        let mut group = vec![member];
-        let mut at = 0;
-        let mut closed = true;
-        'grow: while at < group.len() {
-            let current = group[at];
-            at += 1;
-            let users = mentioned_by[current]
-                .iter()
-                .filter(|&&other| inferred[other]);
-            for &used in mentions[current].iter().chain(users) {
-                if used == current || in_group[used] == member {
-                    continue;
-                }
-                if !inferred[used] {
-                    if pending[used] && inferred[current] {
-                        closed = false;
-                        break 'grow;
-                    }
-                    continue;
-                }
-                in_group[used] = member;
-                group.push(used);
-            }
-        }
-        if closed {
-            group.sort_unstable();
-            for &m in &group {
-                pending[m] = false;
-                inferred[m] = false;
-            }
-            groups.push(group);
-        }
-    }
-    groups
 }
 
 /// Named labels are numbered from here, past every slot index: a spread of a whole payload
@@ -327,7 +272,7 @@ impl Reader<'_> {
                 mentioned
             })
             .collect();
-        let every: Vec<Vec<usize>> = function_groups(&mentions)
+        let every: Vec<Vec<usize>> = components(&mentions)
             .into_iter()
             .map(|group| group.into_iter().map(|m| members[m]).collect())
             .collect();

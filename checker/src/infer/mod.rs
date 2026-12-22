@@ -36,7 +36,6 @@ use crate::error::GoatError;
 use crate::hir::{Expr, ExprId, Interactive, Span, Symbol};
 use crate::kinds::Kinds;
 use crate::lower::{DotCall, Take};
-use crate::partition::Partition;
 use crate::ty::{self, Group, Scheme, Ty, TypeVar};
 use crate::vocab::Vocab;
 use goat_unify::env::track::EnvTracker;
@@ -191,55 +190,6 @@ struct Pass {
     dots: ProgramFacts,
 }
 
-/// A function binding being inferred, and the pending members of its block
-/// its body mentions so far.
-struct MemberFrame {
-    block: u32,
-    member: Symbol,
-    uses: Vec<Symbol>,
-    seen: HashSet<Symbol>,
-}
-
-/// The pending function bindings of one block, grouped. Two members are in one
-/// group when one mentions the other, directly or through a third. A group
-/// counts the members it has seen mentioned but not yet inferred, and is ready
-/// to generalize when that count is zero.
-#[derive(Default)]
-struct Deferred {
-    node: HashMap<Symbol, usize>,
-    groups: Partition,
-    /// Per group root: the members mentioned but not yet inferred.
-    uninferred: Vec<usize>,
-    /// Per group root: all its members.
-    members: Vec<Vec<Symbol>>,
-}
-
-impl Deferred {
-    fn add(&mut self, member: Symbol, uninferred: usize) -> usize {
-        let at = self.groups.push();
-        self.uninferred.push(uninferred);
-        self.members.push(vec![member]);
-        self.node.insert(member, at);
-        at
-    }
-
-    fn union(&mut self, a: usize, b: usize) {
-        let (a, b) = (self.groups.find(a), self.groups.find(b));
-        if a == b {
-            return;
-        }
-        let (big, small) = if self.members[a].len() >= self.members[b].len() {
-            (a, b)
-        } else {
-            (b, a)
-        };
-        self.groups.attach(small, big);
-        self.uninferred[big] += self.uninferred[small];
-        let moved = std::mem::take(&mut self.members[small]);
-        self.members[big].extend(moved);
-    }
-}
-
 /// A scalar `producer` that a `slot` must accept, `Int` widening to `Float`.
 struct Flow {
     producer: Ty,
@@ -273,7 +223,6 @@ struct Inferer {
     /// method is finished once and shared.
     finished: RefCell<IdMap<TypeVar, Option<Ty>>>,
     scope: Scope,
-    blocks: Blocks,
     flows: Flows,
     dots: ProgramFacts,
     methods: Methods,
@@ -295,18 +244,6 @@ struct Scope {
     /// Computed `=` bindings that keep a monotype where a value would have
     /// been generalized, by their name.
     restricted: HashMap<Symbol, String>,
-}
-
-/// The function bindings of a block that are inferred together.
-#[derive(Default)]
-struct Blocks {
-    /// The function bindings of the blocks being inferred that are seeded but
-    /// not generalized yet, by the block they belong to.
-    pending: HashMap<Symbol, u32>,
-    /// The blocks seeded so far, to name the next one.
-    seeded: u32,
-    /// The function bindings whose bodies are being inferred, innermost last.
-    frames: Vec<MemberFrame>,
 }
 
 /// The scalar joins (ADR 0040).
