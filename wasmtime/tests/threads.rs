@@ -43,7 +43,8 @@ fn returns_within_a_minute(timeout: Option<std::time::Duration>) -> Result<Vec<S
     let wasm = compile(SPIN_THEN_TRAP);
     let (done, finished) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let finished = goat_wasmtime::run_to_end_within(&wasm, goat::NoHost, timeout);
+        let engine = goat_wasmtime::build_engine(&goat_wasmtime::threaded_config()).unwrap();
+        let finished = goat_wasmtime::run_to_end_in(&engine, &wasm, goat::NoHost, timeout, None);
         done.send(finished.map(|finished| match finished.result {
             Ok(_) => Vec::new(),
             Err(stopped) => vec![stopped.message],
