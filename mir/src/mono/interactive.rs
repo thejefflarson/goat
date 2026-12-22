@@ -21,7 +21,6 @@ use goat_checker::ty::Ty;
 use goat_checker::vocab::{Leaf, SceneCalls, leaves, shape_leaves};
 use std::collections::HashMap;
 
-/// The most shapes plus vertices one frame may stream before it traps.
 fn local(l: Local) -> Expr {
     Expr::Local(l)
 }

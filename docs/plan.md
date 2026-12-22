@@ -772,8 +772,8 @@ bundle and a Tauri desktop shell.
 
 - [x] **In-process engine.** `goat_apple` wraps `goat_wasmtime::Interactive`
       behind the C header `goat_engine.h`, staged as `GoatEngine.xcframework`.
-      Reload keeps the model and epoch preemption bounds each frame (ADR 0021,
-      ADR 0035). Pulley needs no JIT, so the sandbox carries no JIT or network
+      Reload keeps the model, and Stop interrupts a spinning program through
+      wasmtime's epoch (ADR 0035, ADR 0049). Pulley needs no JIT, so the sandbox carries no JIT or network
       entitlement.
 - [x] **One renderer.** Frame, Painter and Color are the `GoatCanvas` SwiftPM
       target, shared by the editor, exported apps and `goat build --native`.

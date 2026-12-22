@@ -332,13 +332,10 @@ impl Worker {
 /// The message without the name of the export it came from: `goat_update
 /// trapped: boom` is `boom` to the person who wrote the program.
 fn plain(message: &str) -> &str {
-    ["trapped", "stopped"]
-        .iter()
-        .find_map(|verb| {
-            let (export, rest) = message.split_once(&format!(" {verb}: "))?;
-            (export.starts_with("goat_") && !export.contains(' ')).then_some(rest)
-        })
-        .unwrap_or(message)
+    match message.split_once(" trapped: ") {
+        Some((export, rest)) if export.starts_with("goat_") && !export.contains(' ') => rest,
+        _ => message,
+    }
 }
 
 #[cfg(test)]
@@ -348,10 +345,6 @@ mod tests {
     #[test]
     fn the_export_name_is_dropped_from_a_stop_message() {
         assert_eq!(plain("goat_update trapped: boom"), "boom");
-        assert_eq!(
-            plain("goat_draw stopped: the program ran for more than 5 ms"),
-            "the program ran for more than 5 ms"
-        );
         assert_eq!(plain("invalid module: nope"), "invalid module: nope");
         assert_eq!(plain("a b trapped: c"), "a b trapped: c");
     }
