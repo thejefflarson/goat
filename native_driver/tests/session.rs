@@ -284,14 +284,13 @@ fn a_task_waits_on_a_thread_for_a_message_a_later_event_sends() {
 fn a_task_nobody_holds_that_traps_stops_the_session() {
     need_clang!();
     let (_session, seen) = start(TASK_TRAPS, Limits::default());
-    loop {
-        match next(&seen) {
-            Seen::Frame(_) => {}
-            Seen::Stopped(reason, message) => {
-                assert_eq!(reason, Stop::Trap);
-                assert!(message.contains("boom"), "{message}");
-                break;
-            }
+    // Frames come every 16 ms, so the trap has to arrive within a few hundred of them.
+    for _ in 0..500 {
+        if let Seen::Stopped(reason, message) = next(&seen) {
+            assert_eq!(reason, Stop::Trap);
+            assert!(message.contains("boom"), "{message}");
+            return;
         }
     }
+    panic!("500 frames went by and the session never reported the unheld task's trap");
 }
