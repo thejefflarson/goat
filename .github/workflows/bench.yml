@@ -15,11 +15,10 @@ env:
   CARGO_INCREMENTAL: "0"
 
 jobs:
-  # Runs on the label the repository variable BENCH_LINUX_RUNNER names, which should be a dedicated
-  # amd64 set; with the variable unset it falls back to goat-runners, which are shared, so the
-  # report says so and the wall-time numbers carry the load average they ran under.
+  # Runs on the shared goat-runners, so wall-time numbers carry the load average they ran under and
+  # only report; a dedicated amd64 set would let wall time gate too (bench/README.md).
   linux:
-    runs-on: ${{ vars.BENCH_LINUX_RUNNER || 'goat-runners' }}
+    runs-on: goat-runners
     timeout-minutes: 90
     env:
       GOAT_CLANG: clang-23
@@ -34,20 +33,17 @@ jobs:
 
       - name: Machine state
         run: |
-          echo "runner: ${{ vars.BENCH_LINUX_RUNNER && 'dedicated' || 'shared goat-runners (BENCH_LINUX_RUNNER is unset)' }}"
+          echo "runner: shared goat-runners"
           uptime
           command -v perf || echo "perf is not installed: instructions retired will be n/a"
 
       - name: Measure
         run: python3 bench/run.py --goat target/release/goat --label "$GITHUB_SHA" --out bench-result.json
 
-      # Instructions retired are nearly deterministic, so they gate; wall time on a runner whose
-      # load we do not control only reports unless the runner is the dedicated one.
+      # Instructions retired are nearly deterministic, so they gate; wall time on a shared runner
+      # only reports.
       - name: Compare with the stored baseline
-        run: |
-          limits="--instructions-fail 3"
-          if [ -n "${{ vars.BENCH_LINUX_RUNNER }}" ]; then limits="$limits --wall-fail 50"; fi
-          python3 bench/compare.py bench/baseline/x86_64-linux.json bench-result.json $limits | tee -a "$GITHUB_STEP_SUMMARY"
+        run: python3 bench/compare.py bench/baseline/x86_64-linux.json bench-result.json --instructions-fail 3 | tee -a "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v7
         if: always()

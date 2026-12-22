@@ -38,7 +38,7 @@ python3 bench/compare.py bench/baseline/aarch64-darwin.json result.json
 
 Nothing here runs on a pull request, and nothing here gates one: a wall-clock number on a shared runner says little about a change. `.github/workflows/bench.yml` runs nightly and on `workflow_dispatch`, uploads the result as an artifact, and writes the comparison to the job summary.
 
-- **Linux** fails on instructions retired growing more than 3% over the baseline, which are close to deterministic, and fails on wall time (more than 50%) only when the repository variable `BENCH_LINUX_RUNNER` names a dedicated runner. Without the variable it runs on the shared `goat-runners` and reports wall time only.
+- **Linux** runs on the shared `goat-runners` and fails on instructions retired growing more than 3% over the baseline, which are close to deterministic; wall time only reports. Gating wall time needs a dedicated amd64 runner set, and selecting it needs the fork-gate lint (`.github/scripts/fork-gate-test.sh`) to allow a variable runner in a workflow no pull request can trigger. That is an owner decision.
 - **macOS** runs only when the repository variable `BENCH_MACOS_RUNNER` names an Apple silicon runner's label, and otherwise the job is skipped. It fails on wall time more than 50% over the baseline.
 
 Owner-gated infrastructure this needs: a dedicated amd64 runner set and an Apple silicon runner, each with `python3`, clang and (Linux) `perf` with counters enabled, then those two repository variables. Neither exists today.
