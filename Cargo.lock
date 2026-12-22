@@ -789,6 +789,7 @@ dependencies = [
  "goat_tasks",
  "goat_testkit",
  "goat_wasm",
+ "libc",
  "wasmtime",
  "wat",
 ]

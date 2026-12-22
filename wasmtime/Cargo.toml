@@ -27,4 +27,5 @@ wasmtime = { version = "51.0.0", default-features = false, features = ["cranelif
 goat_checker = { path = "../checker" }
 goat_mir = { path = "../mir" }
 goat_testkit = { path = "../testkit" }
+libc = "0.2.191"
 wat = "1.263.0"
