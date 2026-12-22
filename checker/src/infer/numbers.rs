@@ -1,4 +1,5 @@
 use super::bindings::swap_element;
+use super::quotient::Division;
 use super::{FLOAT_FOR_INT, Flow, Flows, Outputs, Solver};
 use crate::error::GoatError;
 use crate::flow;
@@ -215,7 +216,6 @@ impl Solver {
     /// and mono converts it where its slot is a `Float`.
     pub(super) fn solve_flows(&mut self, flows: Vec<Flow>) {
         let mut flows = flows;
-        let floats = self.quotients.waiting_for_float(&self.u);
         self.unify_flows_without_numbers(&mut flows);
         let end = |ty: &Ty| {
             required(
@@ -223,14 +223,14 @@ impl Solver {
                 "a kept flow ends in a number or a variable",
             )
         };
-        let edges: Vec<Edge> = flows
+        let mut edges: Vec<Edge> = flows
             .iter()
             .map(|f| Edge {
                 producer: end(&f.producer),
                 slot: end(&f.slot),
             })
             .collect();
-        let solution = flow::solve(&edges);
+        let mut solution = flow::solve(&edges);
         let mut spans: HashMap<TypeVar, Span> = HashMap::new();
         for (flow, edge) in flows.iter().zip(&edges) {
             for end in [edge.producer, edge.slot] {
@@ -239,14 +239,20 @@ impl Solver {
                 }
             }
         }
+        let ints = solution.bound.iter().filter(|(_, s)| *s == Scalar::Int);
+        let ints: Vec<TypeVar> = ints.map(|(var, _)| *var).collect();
+        let floors = self.quotients.float_only(&self.u, ints);
+        // A slot these flow into is a `Float` too. The first run leaves it as solved: deciding it
+        // there refuses some programs it accepts, which fail MIR verification once called (#1401).
+        if self.quotients.division == Division::Later && !floors.is_empty() {
+            edges.extend(floors.iter().map(|&var| Edge {
+                producer: End::Fixed(Scalar::Float),
+                slot: End::Var(var),
+            }));
+            solution = flow::solve(&edges);
+        }
         for (var, scalar) in solution.bound {
-            let floor = floats.contains(&var)
-                || self
-                    .u
-                    .store
-                    .kinds
-                    .get(&var)
-                    .is_some_and(|kinds| kinds.is_quot());
+            let floor = floors.contains(&var);
             let ty = match scalar {
                 Scalar::Int if floor => Ty::Float,
                 Scalar::Int => Ty::Int,

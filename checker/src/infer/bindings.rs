@@ -430,6 +430,8 @@ impl Inferer {
                     self.solver.settle_quotients(&mut self.flows, Some(bound));
                     let flows = self.flows.pending.split_off(flows_from);
                     self.solver.solve_flows(flows);
+                    let bound = (&mut self.scope, std::slice::from_ref(&rec));
+                    self.solver.settle_floats(Some(bound));
                 }
                 let bare_numeral = is_bare_numeral(value);
                 if is_function || bare_numeral || is_syntactic_value(value) {
@@ -504,6 +506,8 @@ impl Inferer {
         self.solver.settle_quotients(&mut self.flows, Some(bound));
         flows.extend(self.flows.pending.split_off(settled_from));
         self.solver.solve_flows(flows);
+        let bound = (&mut self.scope, tys.as_slice());
+        self.solver.settle_floats(Some(bound));
         self.solver.decide_held(&mut self.scope);
         assert!(
             tys.iter().all(|ty| !matches!(

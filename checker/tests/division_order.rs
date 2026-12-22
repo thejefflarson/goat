@@ -277,7 +277,27 @@ fn a_quotient_is_not_a_whole_number_in_either_order() {
     for source in [
         "f = program(x, y) do\nb = x / y\na = item([1, 2], b)\na\ndone",
         "f = program(x) do\nb = x / 2\na = item([1, 2], b)\na\ndone",
+        "f = program(x) do\nb = x / x\na = item([1, 2], x)\nc = a + b\nitem([1, 2], c)\ndone",
+        "f = program(x) do\na = item([1, 2], x)\nb = x / x\nc = a + b\nitem([1, 2], c)\ndone",
     ] {
         exact_type_or_error(PRELUDE, source).expect_err(source);
+    }
+}
+
+#[test]
+fn an_unrelated_mistake_is_the_only_error_in_either_order() {
+    let division = "b = x / 2";
+    for (first, second) in [(division, WHOLE_X), (WHOLE_X, division)] {
+        let source =
+            format!("f = program(x) do\n{first}\n{second}\na + b\ndone\ng = 1 + true\nf(1)");
+        let errors = check(&source).map(|_| ()).expect_err(&source);
+        let [error] = errors.as_slice() else {
+            panic!("{source}: {errors:?}");
+        };
+        assert_eq!(
+            &source[error.span.start..error.span.end],
+            "true",
+            "{source}"
+        );
     }
 }

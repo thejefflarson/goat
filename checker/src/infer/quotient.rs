@@ -6,7 +6,10 @@
 //! demand is inferred again with every demand waiting until a binding
 //! generalizes over the operand, or the program ends. Keeping the first answer
 //! when there is one leaves the type of every program it accepts as it is.
+//! When both runs fail, the second's errors are reported if they are some of the
+//! first's, which leaves out a clash only the early demand made.
 
+use super::bindings::is_bare_numeral;
 use super::numbers::is_certainly_number;
 use super::{Flows, RESOLVE_DEPTHS, Scope, Solver};
 use crate::hir::{BinOp, Expr, Span};
@@ -27,7 +30,7 @@ pub(super) enum Division {
 /// How this pass decides `/`, and the divisions it has not decided.
 #[derive(Default)]
 pub(super) struct Quotients {
-    division: Division,
+    pub(super) division: Division,
     /// Whether this pass made a variable a `Float` at a `/`, so that deciding later could
     /// answer differently.
     pub(super) forced: bool,
@@ -51,17 +54,21 @@ impl Quotients {
         }
     }
 
-    /// The variables a flow may only make a `Float`, as the division will.
-    pub(super) fn waiting_for_float(&self, u: &Unifier) -> BTreeSet<TypeVar> {
-        let lhs = self.open.iter().map(|q| q.lhs.0.clone());
-        self.floats
-            .keys()
-            .map(|&v| Ty::Var(v))
-            .chain(lhs)
+    /// Those of `vars` a flow may only make a `Float`, as the division has or will.
+    pub(super) fn float_only(&self, u: &Unifier, vars: Vec<TypeVar>) -> BTreeSet<TypeVar> {
+        if vars.is_empty() {
+            return BTreeSet::new();
+        }
+        let waiting = self.floats.keys().map(|&v| Ty::Var(v));
+        let waiting: BTreeSet<TypeVar> = waiting
+            .chain(self.open.iter().map(|q| q.lhs.0.clone()))
             .filter_map(|ty| match u.resolve(&ty) {
                 Ty::Var(v) => Some(v),
                 _ => None,
             })
+            .collect();
+        vars.into_iter()
+            .filter(|var| waiting.contains(var) || is_quot(u, *var))
             .collect()
     }
 
@@ -79,7 +86,7 @@ impl Quotient {
     fn is_due(&self, u: &Unifier, binding: Option<&Binding>) -> bool {
         let operands = [&self.lhs.0, &self.rhs.0];
         binding.is_none_or(|b| {
-            !b.holds(u, operands) && b.generalizes(u, [&self.lhs.0, &self.rhs.0, &self.out])
+            b.generalizes(u, [&self.lhs.0, &self.rhs.0, &self.out]) && !b.holds(u, operands)
         })
     }
 }
@@ -125,6 +132,10 @@ fn free_vars<'t>(u: &Unifier, tys: impl IntoIterator<Item = &'t Ty>) -> BTreeSet
     vars
 }
 
+fn is_quot(u: &Unifier, var: TypeVar) -> bool {
+    u.store.kinds.get(&var).is_some_and(|kinds| kinds.is_quot())
+}
+
 fn is_open(u: &Unifier, ty: &Ty) -> bool {
     matches!(u.resolve(ty), Ty::Var(v) if !u.store.self_defs.contains_key(&v))
 }
@@ -147,6 +158,11 @@ impl Solver {
             }
             lhs_ty
         } else if is_certainly_number(&self.u, &lhs_ty) || is_certainly_number(&self.u, &rhs_ty) {
+            for (operand, ty) in [(lhs, &lhs_ty), (rhs, &rhs_ty)] {
+                if is_bare_numeral(operand) {
+                    self.require(ty, Kind::Quot, op, operand.span);
+                }
+            }
             self.divide_numbers([(&lhs_ty, lhs.span), (&rhs_ty, rhs.span)])
         } else if self.quotients.division == Division::Later
             && is_open(&self.u, &lhs_ty)
@@ -184,6 +200,7 @@ impl Solver {
         for (ty, span) in operands {
             if self.require(ty, Kind::Ordered, BinOp::Div, span)
                 && let Ty::Var(var) = self.u.resolve(ty)
+                && !is_quot(&self.u, var)
             {
                 match self.quotients.division {
                     Division::Now => {
@@ -202,13 +219,14 @@ impl Solver {
     /// Decide the divisions a binding is about to generalize over: those in `bound`'s types
     /// whose operands nothing in scope mentions. With no binding, at the end of the program,
     /// decide every one. Divisions of numbers go first, so what they learn about a shared
-    /// operand does not depend on which was written first.
+    /// operand does not depend on which was written first. The caller then solves its flows and
+    /// calls [`Self::settle_floats`].
     pub(super) fn settle_quotients(
         &mut self,
         flows: &mut Flows,
         bound: Option<(&mut Scope, &[Ty])>,
     ) {
-        if self.quotients.floats.is_empty() && self.quotients.open.is_empty() {
+        if self.quotients.open.is_empty() {
             return;
         }
         let binding = bound.map(|(scope, tys)| Binding::new(&mut self.u, scope, tys));
@@ -231,17 +249,6 @@ impl Solver {
                 self.unify(&q.out, &float, q.rhs.1);
             }
         }
-        for (var, span) in std::mem::take(&mut self.quotients.floats) {
-            let ty = Ty::Var(var);
-            let Ty::Var(root) = self.u.resolve(&ty) else {
-                continue;
-            };
-            if binding.is_none_or(|b| !b.holds(&self.u, [&ty]) && b.generalizes(&self.u, [&ty])) {
-                self.require(&ty, Kind::Quot, BinOp::Div, span);
-            } else {
-                self.quotients.floats.insert(root, span);
-            }
-        }
         let (due, waiting): (Vec<Quotient>, Vec<Quotient>) =
             std::mem::take(&mut self.quotients.open)
                 .into_iter()
@@ -249,6 +256,28 @@ impl Solver {
         self.quotients.open = waiting;
         for q in due {
             self.join_quotient(flows, q);
+        }
+    }
+
+    /// Make a `Float` of each waiting operand a binding is about to generalize over, or with no
+    /// binding of every one. An operand its flows proved an `Int` is done.
+    pub(super) fn settle_floats(&mut self, bound: Option<(&mut Scope, &[Ty])>) {
+        if self.quotients.floats.is_empty() {
+            return;
+        }
+        let binding = bound.map(|(scope, tys)| Binding::new(&mut self.u, scope, tys));
+        let binding = binding.as_ref();
+        for (var, span) in std::mem::take(&mut self.quotients.floats) {
+            self.u.stats.step();
+            let ty = Ty::Var(var);
+            let Ty::Var(root) = self.u.resolve(&ty) else {
+                continue;
+            };
+            if binding.is_none_or(|b| b.generalizes(&self.u, [&ty]) && !b.holds(&self.u, [&ty])) {
+                self.require(&ty, Kind::Quot, BinOp::Div, span);
+            } else {
+                self.quotients.floats.insert(root, span);
+            }
         }
     }
 

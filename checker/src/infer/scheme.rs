@@ -124,6 +124,7 @@ pub(super) fn infer_with_variable_markers(
     inf.solver.settle_quotients(&mut inf.flows, None);
     inf.solver.decide_held(&mut inf.scope);
     inf.solver.solve_all_flows(&mut inf.flows);
+    inf.solver.settle_floats(None);
     inf.solver.sweep_held();
     if let (true, Some(contract)) = (inf.solver.diag.errors.is_empty(), interactive) {
         inf.check_contract(contract, vocab);

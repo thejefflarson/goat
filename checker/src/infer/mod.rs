@@ -164,7 +164,8 @@ pub fn infer_partial(
     if !pass.errors.is_empty() && pass.forced_a_float {
         let later = Division::Later;
         let again = infer_with_variable_markers(root, interactive, vocab, pass.dots, later, stats);
-        if again.errors.is_empty() {
+        let is_fewer = again.errors.len() < pass.errors.len();
+        if is_fewer && again.errors.iter().all(|e| pass.errors.contains(e)) {
             (pass.typed, pass.errors) = (again.typed, again.errors);
         }
         pass.dots = again.dots;

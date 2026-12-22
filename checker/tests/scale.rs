@@ -22,6 +22,10 @@ const SHARED_STEPS_PER_BINDING: u64 = 8;
 /// revisits earlier bindings grows it with the count.
 const FAILING_STEPS_PER_BINDING: u64 = 655;
 
+/// The same for `many_functions_that_divide_a_whole_number`, over both runs of inference. Measured
+/// at 43.08; an operand or a numeral that waits past its function costs a step per later binding.
+const DIVIDING_STEPS_PER_BINDING: u64 = 44;
+
 struct Run {
     work: u64,
     steps: u64,
@@ -249,4 +253,19 @@ fn many_functions_that_spread_onto_a_parameter_scale_linearly() {
         },
         false,
     );
+}
+
+/// Each function's operand waits for a later statement to make it an `Int`, so the program is
+/// inferred twice, and every numeral and operand of the functions before it must stop waiting.
+#[test]
+fn many_functions_that_divide_a_whole_number_scale_linearly() {
+    let shape = |n| {
+        let functions = repeated(n, |i| {
+            format!("f{i} = fn(x, y) do b = x / 2 + x / (y + 1)\n item([1], x) + b done")
+        });
+        format!("{functions}\nf0(0, 1)")
+    };
+    assert_scales_linearly(shape, false);
+    let run = run(shape(LARGE));
+    assert_steps_within_budget(&run, LARGE, DIVIDING_STEPS_PER_BINDING);
 }
