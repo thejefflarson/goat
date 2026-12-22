@@ -276,10 +276,20 @@ impl Inferer {
                 self.instantiate(&scheme, Some(symbol))
             }
         };
+        let mut released = Vec::new();
         for binding in chain.into_iter().rev() {
-            self.scope.unbind(&mut self.solver.u, &let_parts(binding).0);
+            let symbol = let_parts(binding).0;
+            self.scope.unbind(&mut self.solver.u, &symbol);
+            released.extend(
+                self.scope
+                    .carried
+                    .remove(&symbol)
+                    .into_iter()
+                    .flat_map(|c| c.held),
+            );
             self.out.node_types.insert(binding.id, ty.clone());
         }
+        self.hold_again(released);
         ty
     }
 
@@ -318,7 +328,7 @@ impl Inferer {
                     self.scope.restricted.insert(*symbol, name.to_string());
                     scheme = Scheme::mono(scheme.ty);
                 }
-                self.carry(*symbol, &scheme);
+                self.carry(&[(*symbol, scheme.clone())]);
                 self.scope.bind(&mut self.solver.u, *symbol, scheme.clone());
                 self.out.schemes.insert(*symbol, scheme);
             }
@@ -355,8 +365,9 @@ impl Inferer {
             "a recursive group's member is a literal's receiver"
         );
         let schemes = self.generalize_group(&tys, true);
-        for (symbol, scheme) in symbols.into_iter().zip(schemes) {
-            self.carry(symbol, &scheme);
+        let schemes: Vec<(Symbol, Scheme)> = symbols.into_iter().zip(schemes).collect();
+        self.carry(&schemes);
+        for (symbol, scheme) in schemes {
             self.scope.bind(&mut self.solver.u, symbol, scheme.clone());
             self.out.schemes.insert(symbol, scheme);
         }
