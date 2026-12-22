@@ -66,6 +66,10 @@ struct Entry {
 /// The first of the foreign type groups' names; declared groups are numbered from 0.
 const FOREIGN_GROUP: u32 = 1 << 31;
 
+/// The first of the type variables that stand for the tags an open variant does not name, past
+/// every variable of the checker's.
+const FIRST_TAIL_VAR: Atom = 1 << 31;
+
 struct Exporter<'a> {
     typed: &'a Typed,
     label_ids: HashMap<String, usize>,
@@ -80,6 +84,8 @@ struct Exporter<'a> {
     scope_free_t: HashMap<Atom, usize>,
     scope_free_r: HashMap<Atom, usize>,
     binders: Vec<TypeVar>,
+    /// The row variable behind each type variable made by `unnamed_tag`.
+    tail_vars: HashMap<Atom, TypeVar>,
     /// The variables some `let` or `letrec` generalizes, as the first pass found them.
     quantified: BTreeSet<Atom>,
     /// On the second pass, the variables the first pass found; every other variable is free
@@ -112,6 +118,21 @@ fn sort_of(kinds: Option<&Kinds>) -> Sort {
         }
     }
     best.1
+}
+
+/// What a group is applied to at one of its parameters.
+enum Param<'t> {
+    Of(&'t Ty),
+    /// A host tag an open variant does not name: see `unnamed_tag`.
+    Unnamed(TypeVar, usize),
+}
+
+fn tail_var(row: &Row) -> Option<TypeVar> {
+    match row {
+        Row::Extend { rest, .. } => tail_var(rest),
+        Row::Var(v) => Some(*v),
+        _ => None,
+    }
 }
 
 fn bop(op: BinOp) -> Bop {
@@ -347,6 +368,29 @@ impl<'a> Exporter<'a> {
         self.ground.as_ref().is_some_and(|q| !q.contains(&v))
     }
 
+    /// The sort of a type variable; one that stands for a row's unnamed tag has the row's.
+    fn var_sort(&self, a: Atom) -> Sort {
+        match self.tail_vars.get(&a) {
+            Some(row) => sort_of(self.typed.row_var_kinds.get(row)),
+            None => sort_of(self.typed.var_kinds.get(&a)),
+        }
+    }
+
+    /// The parameter of the host group's `j`th payload tag in an open variant that ends in `row`
+    /// and does not name the tag. It is a type variable fixed by the two, generalized and
+    /// instantiated with the row, so one value can be used at two sets of tags.
+    fn unnamed_tag(&mut self, row: TypeVar, j: usize) -> R<CTyp> {
+        let stride = self.groups[0].params as u64;
+        let a = u64::from(FIRST_TAIL_VAR) + u64::from(row) * stride + j as u64;
+        let a = Atom::try_from(a).map_err(|_| Failure::Gap("too many open host variants"))?;
+        self.tail_vars.insert(a, row);
+        Ok(if self.grounded(a) {
+            CTyp::Unit
+        } else {
+            CTyp::Var(a)
+        })
+    }
+
     fn var_typ(&self, v: TypeVar) -> CTyp {
         if let Some(pos) = self.binders.iter().rposition(|b| *b == v) {
             return CTyp::Bvar((self.binders.len() - 1 - pos) as u32);
@@ -552,17 +596,22 @@ impl<'a> Exporter<'a> {
         let slots = group_slots(&group, true);
         // A parameter that occurs only inside a compound slot is named by no slot code.
         let unnamed = |j: usize| !slots.iter().flatten().flatten().any(|code| *code == 6 + j);
+        let open = tail_var(row).filter(|_| host);
         let params = params
             .into_iter()
             .enumerate()
-            .map(|(j, p)| p.or_else(|| (host || unnamed(j)).then_some(&unit)))
-            .collect::<Option<Vec<_>>>();
-        let Some(mut params) = params else {
-            return internal("a group parameter has no type");
-        };
-        params.extend(coded);
+            .map(|(j, p)| match (p, open) {
+                (Some(ty), _) => Ok(Param::Of(ty)),
+                (None, Some(row_var)) => Ok(Param::Unnamed(row_var, j)),
+                (None, None) if host || unnamed(j) => Ok(Param::Of(&unit)),
+                (None, None) => internal("a group parameter has no type"),
+            })
+            .collect::<R<Vec<_>>>();
+        let mut params = params?;
+        params.extend(coded.into_iter().map(Param::Of));
         let knot = binder.filter(|b| {
             params.iter().any(|p| {
+                let Param::Of(p) = p else { return false };
                 let mut free = BTreeSet::new();
                 p.free_vars(&mut free);
                 free.contains(b)
@@ -572,7 +621,13 @@ impl<'a> Exporter<'a> {
             self.saw_mu = true;
             self.binders.push(binder);
         }
-        let ts: R<Vec<CTyp>> = params.into_iter().map(|p| self.typ(p)).collect();
+        let ts: R<Vec<CTyp>> = params
+            .into_iter()
+            .map(|p| match p {
+                Param::Of(ty) => self.typ(ty),
+                Param::Unnamed(row_var, j) => self.unnamed_tag(row_var, j),
+            })
+            .collect();
         if knot.is_some() {
             self.binders.pop();
         }
@@ -637,7 +692,7 @@ impl<'a> Exporter<'a> {
         self.quantified.extend(vr);
         let ks = vt
             .iter()
-            .map(|a| (*a, sort_of(self.typed.var_kinds.get(a))))
+            .map(|a| (*a, self.var_sort(*a)))
             .filter(|(_, s)| *s != Sort::Any)
             .collect();
         let typed = self.typed;
@@ -1018,12 +1073,15 @@ impl<'a> Exporter<'a> {
                     .get(&symbol)
                     .map(|s| s.vars.iter().copied().collect())
                     .unwrap_or_default();
-                let mut pinned: BTreeSet<Atom> = free.difference(&kept).copied().collect();
+                let mut pinned: BTreeSet<Atom> = free
+                    .into_iter()
+                    .filter(|a| !kept.contains(self.tail_vars.get(a).unwrap_or(a)))
+                    .collect();
                 let (mut vt, mut vr) = self.quantify(&t1, Some(&pin_type(&t1, &pinned)));
                 if !is_open(v) {
                     let literal: Vec<Atom> = vt
                         .iter()
-                        .filter(|a| sort_of(self.typed.var_kinds.get(a)) == Sort::Literal)
+                        .filter(|a| self.var_sort(**a) == Sort::Literal)
                         .copied()
                         .collect();
                     if !literal.is_empty() {
@@ -1352,6 +1410,7 @@ fn run(
         scope_free_t: HashMap::new(),
         scope_free_r: HashMap::new(),
         binders: Vec::new(),
+        tail_vars: HashMap::new(),
         quantified: BTreeSet::new(),
         ground,
         quot,

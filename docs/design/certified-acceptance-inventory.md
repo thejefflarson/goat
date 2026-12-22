@@ -180,14 +180,17 @@ certify.
 S1's host tags. A tag with no declared group (`Circle`, `Tick`, `Line`, the host's vocabulary) is
 typed by the checker as an open variant row. The exporter declares one closed group for all of a
 program's host tags, a parameter per tag that has a payload, and writes every open variant type
-as that group (the row variable is dropped; a tag the type does not name takes `Unit`). A `match`
+as that group. No row is written: a tag that a closed variant does not name takes `Unit`, and a tag
+that an open variant does not name takes a type variable fixed by the row variable and the tag, which
+is generalized, instantiated and sorted as the row variable is. So one host value can be used at two
+sets of tags. A `match`
 on host tags that does not name every tag of the group gets an `else` that is a `trap`, which the
 calculus types at any type, so the checker's "handle a subset" reading stays a total `match`. No
 rule changed: the calculus still has no open variant. The exporter's seam grows by this reading.
-One program fails: a host tag value used at two different tag sets (a `match` on `[Tick]` and
-another on `[Tick | PointerUp]` of the same value), which needs subsumption or row polymorphism over
-variants, so a calculus rule. Of the 29 programs that failed on a host tag, 28 now certify; 9 of the 10 that failed on an
-unwritable `match` arm also certify, since they matched host tags.
+Of the 29 programs that failed on a host tag, 28 certified
+when this reading was added, and the last, a value used at two tag sets, certifies since the open
+variants' type variables; 9 of the 10 that failed on an unwritable `match` arm also certify, since
+they matched host tags.
 
 ### Re-measured, 2026-12-21
 
@@ -197,7 +200,7 @@ rule or verifier code changed.
 
 | outcome | before | after | what the exporter now writes |
 |---|---:|---:|---|
-| certified | 32,378 | 32,406 | |
+| certified | 32,378 | 32,407 | |
 | recursive type (#1086) | 74 | 74 | |
 | operands with no signature: `==` and ordering on tags, lists, records that hold them, and foreign values | 18 | 0 | the operands as they are; the verifier judges the signature |
 | numeral of 2^30 or more | 4 | 0 | the numeral (the bound is the differential's) |
@@ -206,8 +209,6 @@ rule or verifier code changed.
 | several names against one declared slot (`tag Pair(_)`) | 1 | 0 | each name as a projection of that slot's record |
 | whole payload of several values passed back to its tag | 1 | 0 | one `let` of the payload and a `Con` of its projections |
 | a group parameter only inside a compound slot (`tag Bag([_])`) | 1 | 0 | `Unit` for the parameter, which no slot names |
-| one host tag value used at two tag sets | 1 | 1 | |
+| one host tag value used at two tag sets | 1 | 0 | a type variable for each tag an open variant does not name |
 
-The one program left is rejected by the verifier (`V_Conv`). The exporter writes every open
-variant type as the closed host group and gives a tag the type does not name the parameter
-`Unit`, so one value used at `[Tick]` and at `[Tick | PointerUp]` would need two types.
+The 74 programs left all hold a recursive type the certificate cannot yet express.
