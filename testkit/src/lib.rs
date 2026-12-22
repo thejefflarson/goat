@@ -16,6 +16,7 @@ pub use check::{
     warnings_of,
 };
 pub use diagnostics::{blame, covered, errors_of, first_error, spanned_error};
+pub use goat_interface as interface;
 pub use lower::lowered_root;
 
 /// The prelude of a test that wants nothing in scope but the host's tags.
