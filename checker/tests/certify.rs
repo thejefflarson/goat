@@ -1,6 +1,7 @@
 //! Certified acceptance (ADR 0045): every accepted example is exported to a certificate and
 //! verified by `goat_cert`, and the programs the calculus has no rule for are pinned by count.
 
+use goat_checker::Checked;
 use goat_checker::export::{Failure, certify};
 use goat_checker::hir::{Expr, ExprKind};
 use goat_testkit::turtle::check;
@@ -238,6 +239,76 @@ fn a_host_payload_of_another_type_than_the_values_does_not_certify() {
     );
 }
 
+const RECURSIVE_CALLEE: &str = "program(v1) do v1({lab1: v1}) done";
+
+#[test]
+fn a_value_of_a_recursive_type_is_unfolded_where_it_is_used() {
+    assert_certifies(&[
+        RECURSIVE_CALLEE,
+        "program(v1) do (v1.lab0)(v1).lab4 done",
+        "g1 = program(p2) do (g3 = program(p4) do {lab0: p4, lab1: g1(p4)} done; g3) done; g1(g1((1 // 1)))",
+    ]);
+}
+
+#[test]
+fn a_recursive_callee_passed_a_record_of_another_type_does_not_certify() {
+    let mut recursive = check(RECURSIVE_CALLEE).expect("the program is accepted");
+    let other = check("program(v1) do v1({lab1: 1}) done").expect("the program is accepted");
+    recursive.typed.root_ty = other.typed.root_ty;
+    assert_rejected(
+        &recursive,
+        "a function applied to itself typed as applied to a number",
+    );
+}
+
+#[test]
+fn a_spread_of_the_rest_of_an_unnamed_record_certifies() {
+    assert_certifies(&[
+        "program(p) do {x, ...r} = p\n{...r, x: 2} done",
+        "program(p) do\n  {x, ...r} = p\n  {...r, x: 1}\ndone",
+    ]);
+}
+
+#[test]
+fn a_record_divided_field_by_field_certifies() {
+    assert_certifies(&[
+        "f = program(a) do a / a done\nf({x: 1.0})",
+        "f = program(a) do a / a done\n{p: f(2.0), q: f({x: 1.0})}",
+    ]);
+}
+
+#[test]
+fn a_record_of_texts_typed_as_divided_does_not_certify() {
+    let source = |field: &str| format!("f = program(a) do a / a done\nf({{x: {field}}})");
+    let mut numbers = check(&source("1.0")).expect("the program is accepted");
+    let texts = check("{x: \"a\"}").expect("the program is accepted");
+    numbers.typed.root_ty = texts.typed.root_ty;
+    assert_rejected(&numbers, "a quotient of numbers typed as a record of texts");
+}
+
+const WIDENED_ITEM: &str = "w = floor(3.7)\n[w, 2.5]";
+
+#[test]
+fn an_int_beside_a_float_in_a_list_is_widened() {
+    assert_certifies(&[WIDENED_ITEM, "w = floor(3.7)\n[2.5, w, w]"]);
+}
+
+#[test]
+fn a_widened_list_item_typed_as_an_int_does_not_certify() {
+    let mut floats = check(WIDENED_ITEM).expect("the program is accepted");
+    let ints = check("w = floor(3.7)\n[w, w]").expect("the program is accepted");
+    floats.typed.root_ty = ints.typed.root_ty;
+    assert_rejected(&floats, "a list holding 2.5 typed as a list of Ints");
+}
+
+fn assert_rejected(checked: &Checked, what: &str) {
+    let failure = certify(checked).expect_err(what);
+    assert!(
+        !matches!(failure, Failure::Internal(_) | Failure::Gap(_)),
+        "the verifier did not judge it: {failure}"
+    );
+}
+
 #[test]
 fn the_examples_certify_by_count() {
     let mut dir: Vec<_> =
@@ -265,4 +336,4 @@ fn the_examples_certify_by_count() {
 }
 
 /// accepted, certified, no rule or recursive type, and any other failure.
-const PINNED_EXAMPLES: (usize, usize, usize, usize) = (40, 34, 6, 0);
+const PINNED_EXAMPLES: (usize, usize, usize, usize) = (40, 35, 5, 0);
