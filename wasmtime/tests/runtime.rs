@@ -210,18 +210,23 @@ impl SceneSink for Frames {
     }
 }
 
-/// A helper program's budget: long enough that no ordinary call is near it.
-const RUNAWAY_LIMIT: Duration = Duration::from_millis(500);
-
-fn interactive(source: &str) -> Interactive<Frames> {
-    let wasm = goat::compile(
+fn module(source: &str) -> Vec<u8> {
+    goat::compile(
         source,
         goat::Target::Wasm(goat::Profile::Desktop),
         &goat::HostInterface::of(goat::HostKind::Turtle),
     )
     .map(|c| c.code)
-    .expect("compiles");
-    Interactive::with_timeout(&wasm, Frames::default(), RUNAWAY_LIMIT).expect("starts")
+    .expect("compiles")
+}
+
+fn interactive(source: &str) -> Interactive<Frames> {
+    Interactive::new(&module(source), Frames::default()).expect("starts")
+}
+
+fn budgeted(wasm: &[u8]) -> Interactive<Frames> {
+    let budget = Duration::from_millis(500);
+    Interactive::with_timeout(wasm, Frames::default(), budget).expect("starts")
 }
 
 const EXAMPLE: &str = include_str!("../../examples/interactive.goat");
@@ -298,7 +303,7 @@ draw = program(model) do [] done
 
 #[test]
 fn a_helper_that_overruns_its_budget_traps_and_stops() {
-    let mut program = interactive(SPINNING);
+    let mut program = budgeted(&module(SPINNING));
     let error = program.send(&Event::Tick(16.0).value()).unwrap_err();
     assert!(error.contains("ran for more than 500 ms"), "{error}");
     assert!(program.draw().is_err());
@@ -330,8 +335,7 @@ fn reloadable(source: &str) -> Vec<u8> {
 }
 
 fn live(source: &str) -> Interactive<Frames> {
-    Interactive::with_timeout(&reloadable(source), Frames::default(), RUNAWAY_LIMIT)
-        .expect("starts")
+    Interactive::new(&reloadable(source), Frames::default()).expect("starts")
 }
 
 /// A model of a number, a string and a list, all on the heap. `step` is the
@@ -479,7 +483,7 @@ fn a_reload_that_renumbers_a_tag_inside_the_model_keeps_it() {
 
 #[test]
 fn a_reload_rescues_a_program_the_runaway_update_stopped() {
-    let mut program = live(SPINNING);
+    let mut program = budgeted(&reloadable(SPINNING));
     assert!(program.send(&Event::Tick(16.0).value()).is_err());
 
     let fixed = counter(5, 1, "");
