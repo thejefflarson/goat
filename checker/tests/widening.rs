@@ -267,3 +267,42 @@ fn an_operator_result_joined_later_with_a_float_checks() {
                   f(true, 2.5)";
     assert_eq!(exact_type_of(PRELUDE, source), "Float");
 }
+
+const BOXES: &str = "tag Boxed = Box(_)\ntag Chain = End(_) | Fork(Chain, Chain)\n";
+
+fn boxed_type_of(source: &str) -> Result<String, String> {
+    goat_testkit::exact_type_or_error(PRELUDE, &format!("{BOXES}{WHOLE}{source}"))
+}
+
+#[test]
+fn a_tag_with_one_value_widens_as_a_tag_with_two_does_in_either_order() {
+    let (int, float) = ("whole()", "2.5");
+    let mut sources = vec!["x = Box(2.5)  [x, Box(whole())]".to_string()];
+    for (a, b) in [(int, float), (float, int)] {
+        sources.extend([
+            format!("[Box({a}), Box({b})]"),
+            format!("if true then Box({a}) else Box({b}) done"),
+            format!("match true do true then Box({a}) else Box({b}) done"),
+            format!("g = program(x, y) do [x, y] done  g(Box({a}), Box({b}))"),
+            format!("x = {a}  y = {b}  [Box(x), Box(y)]"),
+            format!("[Box(Box({a})), Box(Box({b}))]"),
+            format!("Fork(End({a}), End({b}))"),
+        ]);
+    }
+    for source in sources {
+        let ty = boxed_type_of(&source).expect(&source);
+        assert!(ty.contains(": Float"), "{source}\n{ty}");
+    }
+}
+
+#[test]
+fn a_tag_with_one_value_keeps_what_a_tag_with_two_keeps() {
+    for source in [
+        "w = whole()  x = Box(w)  [x, Box(2.5)]",
+        "g = program(x, y) do [Box(x), Box(y)] done  g(whole(), 2.5)",
+        "[Box({a: whole()}), Box({a: 2.5})]",
+        "tag Fixed = Whole(Int)  [Whole(2.5), Whole(whole())]",
+    ] {
+        assert!(boxed_type_of(source).is_err(), "{source}");
+    }
+}

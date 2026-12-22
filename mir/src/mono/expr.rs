@@ -508,8 +508,15 @@ impl Mono<'_> {
             return Expr::AllocVariant(layout, tag, Vec::new());
         };
         let payload_ty = self.src.node_ty(cx, payload.id);
+        let declared = match ty.unfold_head() {
+            Ty::Variant(row) => ground_fields(&row)
+                .find(|(label, _)| *label == name)
+                .map(|(_, declared)| declared.clone()),
+            _ => None,
+        }
+        .unwrap_or(Ty::Unit);
         let Some(positional) = positional_fields(&payload_ty) else {
-            let value = self.expr(cx, payload, false);
+            let value = self.branch(cx, payload, &declared, false);
             return if payload_ty == Ty::Unit {
                 Expr::Let(
                     cx.fresh(MTy::Unit),
@@ -525,13 +532,7 @@ impl Mono<'_> {
             // argument order, so evaluating it in order fills the slots in
             // order.
             ExprKind::Record { fields } => {
-                let slots = match ty.unfold_head() {
-                    Ty::Variant(row) => ground_fields(&row)
-                        .find(|(label, _)| *label == name)
-                        .map(|(_, payload)| payload_fields(payload)),
-                    _ => None,
-                }
-                .unwrap_or_default();
+                let slots = payload_fields(&declared);
                 let values = fields.iter().enumerate().map(|(i, (_, v))| {
                     let slot = slots.get(i).unwrap_or(&Ty::Unit);
                     self.branch(cx, v, slot, false)

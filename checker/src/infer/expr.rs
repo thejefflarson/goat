@@ -1,11 +1,12 @@
-use super::bindings::{mark_element, note_member_use};
+use super::bindings::{mark_element, note_member_use, swap_element};
 use super::diagnose::tag_list;
 use super::numbers::literal;
 use super::{Diagnostics, Flows, Inferer, Outputs, Solver, VALUE_TAG};
 use crate::error::{ErrorKind, GoatError};
 use crate::hir::{Builtin, Expr, ExprKind, MatchArm, PatternPayload, Span, Symbol};
+use crate::invariant::required;
 use crate::lower::payload;
-use crate::ty::{PLAIN, Row, Scheme, Ty, TypeVar};
+use crate::ty::{Group, PLAIN, Row, Scheme, Ty, TypeVar};
 use goat_unify::unifier::row_shape;
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -206,6 +207,16 @@ impl Inferer {
                         }
                         _ => None,
                     };
+                    if let Some(value) = payload.as_deref()
+                        && is_one_slot(group, name)
+                    {
+                        payload_ty = self.solver.share_value(
+                            &mut self.flows,
+                            payload_ty,
+                            (group, name),
+                            value.span,
+                        );
+                    }
                     if let Some((spans, _)) = &parts {
                         for slot in group.slots_of(name) {
                             if let Some(&span) = spans.get(slot) {
@@ -396,7 +407,30 @@ impl Inferer {
     }
 }
 
+/// Whether the whole payload of `tag` is one `_` slot.
+fn is_one_slot(group: &Group, tag: &str) -> bool {
+    group.tags.iter().any(|(name, payload)| {
+        name == tag && (0..group.params).any(|i| *payload == Ty::Var(Group::param(i)))
+    })
+}
+
 impl Solver {
+    /// [`Self::share_slot`] for a tag whose one value is the slot.
+    fn share_value(
+        &mut self,
+        flows: &mut Flows,
+        value: Ty,
+        (group, tag): (&Group, &str),
+        span: Span,
+    ) -> Ty {
+        let mut positional = Ty::Record(Row::of([(payload::label(0), value)]));
+        self.share_slot(flows, &mut positional, (group, tag, 0), span);
+        required(
+            swap_element(&mut positional, 0, Ty::Unit),
+            "the value was put there",
+        )
+    }
+
     /// Require the scrutinee to be able to carry `tag` with `payload_ty`.
     pub(super) fn constrain_arm<'a>(
         &mut self,

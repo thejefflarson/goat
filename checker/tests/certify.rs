@@ -337,3 +337,13 @@ fn the_examples_certify_by_count() {
 
 /// accepted, certified, no rule or recursive type, and any other failure.
 const PINNED_EXAMPLES: (usize, usize, usize, usize) = (40, 35, 5, 0);
+
+#[test]
+fn a_widened_one_value_tag_certifies() {
+    assert_certifies(&[
+        "tag Boxed = Box(_)\n[Box(7 // 2), Box(2.5)]",
+        "tag Boxed = Box(_)\n[Box(2.5), Box(7 // 2)]",
+        "tag Boxed = Box(_)\nmatch first([Box(7 // 2), Box(2.5)]) do Box(v) then v done",
+        "tag Boxed = Box(_)\n[Box(Box(7 // 2)), Box(Box(2.5))]",
+    ]);
+}
