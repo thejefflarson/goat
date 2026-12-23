@@ -12,7 +12,7 @@ mod spelling;
 mod subst;
 
 pub(crate) use cert::shadow;
-pub use cert::{Failure, certify, shadow_counts};
+pub use cert::{Failure, Work, certify, certify_counting, shadow_counts};
 pub use read::{HostSig, Reader};
 pub use sexp::{Core, GroupDecl, Meta};
 pub use slots::read_params;

@@ -9,7 +9,7 @@ use crate::hir::{
 };
 use crate::lower::payload::index_of;
 use crate::ty::{Group, Ty, TypeVar};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Reads lowered HIR as a core term, or says it is outside the fragment.
@@ -68,10 +68,60 @@ enum Binder {
 
 /// One step of a block once its groups are placed: a value binding, by its
 /// position in the block, or a group, by its position among the block's groups.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Unit {
     Value(usize),
     Group(usize),
+}
+
+/// The units placed so far, and the groups that wait for one still to come.
+struct Placing {
+    units: Vec<Unit>,
+    placed: HashSet<Unit>,
+    /// The groups that need each unit not yet placed, once per need.
+    waiters: HashMap<Unit, Vec<usize>>,
+    /// How many needs of each group are not yet placed.
+    waiting: Vec<usize>,
+    /// The groups with none, the first of which is placed next.
+    ready: BTreeSet<usize>,
+}
+
+impl Placing {
+    fn new(group_needs: Vec<Vec<Unit>>) -> Self {
+        let mut waiters: HashMap<Unit, Vec<usize>> = HashMap::new();
+        let mut waiting = Vec::with_capacity(group_needs.len());
+        for (g, needs) in group_needs.into_iter().enumerate() {
+            waiting.push(needs.len());
+            for need in needs {
+                waiters.entry(need).or_default().push(g);
+            }
+        }
+        let ready = (0..waiting.len()).filter(|&g| waiting[g] == 0).collect();
+        Placing {
+            units: Vec::new(),
+            placed: HashSet::new(),
+            waiters,
+            waiting,
+            ready,
+        }
+    }
+
+    fn place(&mut self, unit: Unit) {
+        self.units.push(unit);
+        self.placed.insert(unit);
+        for g in self.waiters.remove(&unit).unwrap_or_default() {
+            self.waiting[g] -= 1;
+            if self.waiting[g] == 0 {
+                self.ready.insert(g);
+            }
+        }
+    }
+
+    fn place_ready_groups(&mut self) {
+        while let Some(g) = self.ready.pop_first() {
+            self.place(Unit::Group(g));
+        }
+    }
 }
 
 /// Named labels are numbered from here, past every slot index: a spread of a whole payload
@@ -305,16 +355,24 @@ impl Reader<'_> {
         used: &[HashSet<Symbol>],
         groups: &[Vec<usize>],
     ) -> Option<Vec<Unit>> {
-        let grouped: HashSet<usize> = groups.iter().flatten().copied().collect();
+        let position: HashMap<Symbol, usize> = bindings
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(at, b)| (b.0, at))
+            .collect();
+        let mut group_of = vec![None; bindings.len()];
+        for (g, members) in groups.iter().enumerate() {
+            for &at in members {
+                group_of[at] = Some(g);
+            }
+        }
         let owner = |symbol: &Symbol| {
-            let at = bindings.iter().position(|b| b.0 == *symbol)?;
-            Some(match groups.iter().position(|g| g.contains(&at)) {
-                Some(g) => Unit::Group(g),
-                None => Unit::Value(at),
-            })
+            let at = *position.get(symbol)?;
+            Some(group_of[at].map_or(Unit::Value(at), Unit::Group))
         };
         let needs = |at: usize| used[at].iter().filter_map(&owner).collect::<Vec<_>>();
-        let group_needs: Vec<Vec<Unit>> = groups
+        let group_needs = groups
             .iter()
             .enumerate()
             .map(|(g, members)| {
@@ -323,26 +381,20 @@ impl Reader<'_> {
                 needed
             })
             .collect();
-        let mut units = Vec::new();
-        let done = |units: &mut Vec<Unit>| {
-            while let Some(g) = (0..groups.len()).find(|&g| {
-                !units.contains(&Unit::Group(g)) && group_needs[g].iter().all(|u| units.contains(u))
-            }) {
-                units.push(Unit::Group(g));
-            }
-        };
-        done(&mut units);
-        for i in (0..bindings.len()).filter(|i| !grouped.contains(i)) {
-            if !needs(i).iter().all(|u| units.contains(u)) {
+        let mut placing = Placing::new(group_needs);
+        placing.place_ready_groups();
+        for i in (0..bindings.len()).filter(|&i| group_of[i].is_none()) {
+            if !needs(i).iter().all(|u| placing.placed.contains(u)) {
                 return None;
             }
-            units.push(Unit::Value(i));
-            done(&mut units);
+            placing.place(Unit::Value(i));
+            placing.place_ready_groups();
         }
-        if units.len() != groups.len() + bindings.len() - grouped.len() {
+        let grouped = group_of.iter().flatten().count();
+        if placing.units.len() != groups.len() + bindings.len() - grouped {
             return None;
         }
-        Some(units)
+        Some(placing.units)
     }
 
     fn chain(
