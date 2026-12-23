@@ -30,6 +30,7 @@ mod numbers;
 mod quotient;
 mod records;
 mod scheme;
+mod settle;
 mod tasks;
 
 use crate::error::GoatError;
@@ -41,8 +42,8 @@ use crate::vocab::Vocab;
 use goat_unify::env::track::EnvTracker;
 use goat_unify::stats::Stats;
 use goat_unify::unifier::{Held, IdMap, Unifier};
-use quotient::{Division, Quotients};
 use scheme::infer_with_variable_markers;
+use settle::{Flows, Unsolved};
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
@@ -158,21 +159,8 @@ pub fn infer_partial(
     stats: &mut Stats,
 ) -> (Typed, Vec<GoatError>) {
     let groups = dots.groups.clone();
-    let now = Quotients::deciding(Division::Now, false);
-    let mut pass = infer_with_variable_markers(root, interactive, vocab, dots, now, stats);
-    if !pass.errors.is_empty() && pass.forced_at_a_division {
-        let divisions_wait = Quotients::deciding(Division::Later, false);
-        pass = pass.again(root, interactive, vocab, divisions_wait, stats);
-    }
-    if !pass.errors.is_empty() && pass.forced_at_a_call {
-        let all_wait = Quotients::deciding(Division::Later, true);
-        pass = pass.again(root, interactive, vocab, all_wait, stats);
-    }
-    let Pass {
-        mut typed,
-        mut errors,
-        ..
-    } = pass;
+    let (mut typed, mut errors) =
+        infer_with_variable_markers(root, interactive, vocab, dots, stats);
     typed.groups = groups;
     for error in &mut errors {
         let labels = error.labels.iter_mut().map(|label| &mut label.message);
@@ -181,42 +169,19 @@ pub fn infer_partial(
     (typed, errors)
 }
 
-/// What one run of inference over a program found.
-struct Pass {
-    typed: Typed,
-    errors: Vec<GoatError>,
-    forced_at_a_division: bool,
-    forced_at_a_call: bool,
-    dots: ProgramFacts,
-}
-
-impl Pass {
-    /// Infer the program over, keeping the new answer when its errors are fewer of these.
-    fn again(
-        mut self,
-        root: &Expr,
-        interactive: Option<&Interactive>,
-        vocab: &Vocab,
-        quotients: Quotients,
-        stats: &mut Stats,
-    ) -> Pass {
-        let next =
-            infer_with_variable_markers(root, interactive, vocab, self.dots, quotients, stats);
-        let is_fewer = next.errors.len() < self.errors.len();
-        if is_fewer && next.errors.iter().all(|e| self.errors.contains(e)) {
-            (self.typed, self.errors) = (next.typed, next.errors);
-        }
-        self.forced_at_a_call |= next.forced_at_a_call;
-        self.dots = next.dots;
-        self
-    }
-}
-
 /// A scalar `producer` that a `slot` must accept, `Int` widening to `Float`.
 struct Flow {
     producer: Ty,
     slot: Ty,
     span: Span,
+    /// Whether `/` asked for it, so a parameter behind it that nothing makes whole is a `Float`.
+    divided: bool,
+}
+
+impl Flow {
+    fn types(&self) -> [&Ty; 2] {
+        [&self.producer, &self.slot]
+    }
 }
 
 /// What a scheme brings to each use besides its type.
@@ -234,7 +199,6 @@ struct Carried {
 struct Solver {
     u: Unifier,
     diag: Diagnostics,
-    quotients: Quotients,
 }
 
 /// The inferer's state, one part per responsibility. A function takes the parts it reads or
@@ -268,16 +232,6 @@ struct Scope {
     /// Computed `=` bindings that keep a monotype where a value would have
     /// been generalized, by their name.
     restricted: HashMap<Symbol, String>,
-}
-
-/// The scalar joins (ADR 0040).
-#[derive(Default)]
-struct Flows {
-    /// Recorded and not yet solved.
-    pending: Vec<Flow>,
-    /// The flows of each recursive-group member inferred but not generalized,
-    /// solved with the group.
-    members: HashMap<Symbol, Vec<Flow>>,
 }
 
 /// What a dot call or a `::` take settles about the method it names.

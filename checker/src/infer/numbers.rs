@@ -1,15 +1,16 @@
 use super::bindings::swap_element;
-use super::quotient::Division;
-use super::{FLOAT_FOR_INT, Flow, Flows, Outputs, Solver};
+use super::quotient::is_quot;
+use super::settle::Flows;
+use super::{FLOAT_FOR_INT, Flow, Outputs, Solver};
 use crate::error::GoatError;
 use crate::flow;
 use crate::flow::{Edge, End, Scalar};
 use crate::hir::{BinOp, Expr, Span};
 use crate::invariant::required;
-use crate::kinds::{Kind, Kinds};
+use crate::kinds::{Kind, Kinds, Leaf};
 use crate::ty::{Group, Row, Ty, TypeVar, field_of};
 use goat_unify::unifier::Unifier;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 const JOIN_WITH_JOIN_TEXT: &str = "`+` adds numbers. To join two texts, write `join_text(a, b)`.";
@@ -35,6 +36,21 @@ pub(super) fn may_be_number(u: &Unifier, ty: &Ty) -> bool {
                     .kinds
                     .get(&v)
                     .is_some_and(|kinds| kinds.can_be_number())
+        }
+        _ => false,
+    }
+}
+
+/// Whether `ty` is a number, or a variable nothing yet says is not one.
+pub(super) fn could_be_number(u: &Unifier, ty: &Ty) -> bool {
+    match u.resolve(ty) {
+        Ty::Int | Ty::Float => true,
+        Ty::Var(v) => {
+            !u.store.self_defs.contains_key(&v)
+                && u.store
+                    .kinds
+                    .get(&v)
+                    .is_none_or(|kinds| kinds.allows(Leaf::Float) || kinds.allows(Leaf::Int))
         }
         _ => false,
     }
@@ -103,7 +119,7 @@ impl Solver {
         let Some(item) = swap_element(payload, slot, Ty::Unit) else {
             return;
         };
-        if !may_be_number(&self.u, &item) {
+        if !could_be_number(&self.u, &item) {
             swap_element(payload, slot, item);
             return;
         }
@@ -130,19 +146,13 @@ impl Solver {
             let resolved = self.u.resolve(&slot_ty);
             require_number(&mut self.u, &resolved);
         }
-        flows.pending.push(Flow {
+        flows.pending.flows.push(Flow {
             producer: item,
             slot: slot_ty.clone(),
             span,
+            divided: false,
         });
         swap_element(payload, slot, slot_ty);
-    }
-
-    /// Solve every flow still waiting, once the whole program is inferred.
-    pub(super) fn solve_all_flows(&mut self, flows: &mut Flows) {
-        let mut all: Vec<Flow> = flows.members.drain().flat_map(|(_, f)| f).collect();
-        all.append(&mut flows.pending);
-        self.solve_flows(all);
     }
 
     /// Unify and drop every flow with an end that is neither a number nor a
@@ -230,6 +240,8 @@ impl Solver {
                 slot: end(&f.slot),
             })
             .collect();
+        let divided = divided_parameters(&flows, &edges);
+        edges.extend(divided.iter().map(|&var| float_into(var)));
         let mut solution = flow::solve(&edges);
         let mut spans: HashMap<TypeVar, Span> = HashMap::new();
         for (flow, edge) in flows.iter().zip(&edges) {
@@ -240,18 +252,22 @@ impl Solver {
             }
         }
         let ints = solution.bound.iter().filter(|(_, s)| *s == Scalar::Int);
-        let ints: Vec<TypeVar> = ints.map(|(var, _)| *var).collect();
-        let floors = self.quotients.float_only(&self.u, ints);
-        // A slot these flow into is a `Float` too. The first run leaves it as solved: deciding it
-        // there refuses some programs it accepts, which fail MIR verification once called (#1401).
-        if self.quotients.division == Division::Later && !floors.is_empty() {
-            edges.extend(floors.iter().map(|&var| Edge {
-                producer: End::Fixed(Scalar::Float),
-                slot: End::Var(var),
-            }));
+        // A quotient's variable is never an `Int`, so nor is a slot it flows into.
+        let floors: BTreeSet<TypeVar> = ints
+            .map(|(var, _)| *var)
+            .filter(|var| is_quot(&self.u, *var))
+            .collect();
+        if !floors.is_empty() {
+            edges.extend(floors.iter().map(|&var| float_into(var)));
             solution = flow::solve(&edges);
         }
         for (var, scalar) in solution.bound {
+            // Left a variable of kind `Quot`, which is a `Float`, so that a whole number given
+            // for it later is refused by a message about `/`.
+            if divided.contains(&var) {
+                self.require(&Ty::Var(var), Kind::Quot, BinOp::Div, spans[&var]);
+                continue;
+            }
             let floor = floors.contains(&var);
             let ty = match scalar {
                 Scalar::Int if floor => Ty::Float,
@@ -362,7 +378,8 @@ impl Solver {
         let decided = |ty: &Ty| matches!(ty, Ty::Int | Ty::Float);
         let numeric = may_be_number(&self.u, &ra) || may_be_number(&self.u, &rb);
         let open = (is_var(&ra) || decided(&ra)) && (is_var(&rb) || decided(&rb));
-        if !(numeric && open) {
+        let unknown = [&ra, &rb].iter().all(|ty| could_be_number(&self.u, ty));
+        if !((numeric || unknown) && open) {
             unify_eagerly(self);
             return None;
         }
@@ -376,10 +393,11 @@ impl Solver {
             }
         }
         for (producer, span) in [(a, a_span), (b, b_span)] {
-            flows.pending.push(Flow {
+            flows.pending.flows.push(Flow {
                 producer: producer.clone(),
                 slot: slot.clone(),
                 span,
+                divided: false,
             });
         }
         Some(slot)
@@ -398,4 +416,40 @@ impl Solver {
             _ => self.unify(ty, &Ty::Float, span),
         }
     }
+}
+
+fn float_into(var: TypeVar) -> Edge {
+    Edge {
+        producer: End::Fixed(Scalar::Float),
+        slot: End::Var(var),
+    }
+}
+
+/// The variables that reach an operand of `/` and that no number flows into: each a `Float`.
+fn divided_parameters(flows: &[Flow], edges: &[Edge]) -> BTreeSet<TypeVar> {
+    let mut into: HashMap<TypeVar, Vec<TypeVar>> = HashMap::new();
+    let mut out_of: HashMap<TypeVar, Vec<TypeVar>> = HashMap::new();
+    let (mut divided, mut fed) = (Vec::new(), Vec::new());
+    for (flow, edge) in flows.iter().zip(edges) {
+        match (edge.producer, edge.slot) {
+            (End::Var(p), End::Var(s)) => {
+                into.entry(s).or_default().push(p);
+                out_of.entry(p).or_default().push(s);
+            }
+            (End::Fixed(_), End::Var(s)) => fed.push(s),
+            (End::Var(p), End::Fixed(_)) if flow.divided => divided.push(p),
+            _ => {}
+        }
+    }
+    let reach = |mut queue: Vec<TypeVar>, next: &HashMap<TypeVar, Vec<TypeVar>>| {
+        let mut seen = BTreeSet::new();
+        while let Some(var) = queue.pop() {
+            if seen.insert(var) {
+                queue.extend(next.get(&var).into_iter().flatten());
+            }
+        }
+        seen
+    };
+    let fed = reach(fed, &out_of);
+    &reach(divided, &into) - &fed
 }

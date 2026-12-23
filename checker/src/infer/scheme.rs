@@ -1,9 +1,10 @@
 use super::numbers::default_numbers;
-use super::quotient::Quotients;
+use super::settle::Unsolved;
 use super::{
-    Carried, Diagnostics, Inferer, Outputs, Pass, ProgramFacts, RESOLVE_DEPTHS, Scope, Solver,
-    Typed, expr,
+    Carried, Diagnostics, Inferer, Outputs, ProgramFacts, RESOLVE_DEPTHS, Scope, Solver, Typed,
+    expr,
 };
+use crate::error::GoatError;
 use crate::hir::{Expr, ExprKind, Interactive, Span, Symbol};
 use crate::invariant::required;
 use crate::ty;
@@ -72,8 +73,7 @@ impl<'a> Unquantifiable<'a> {
         if self.selves.is_none() {
             self.inferer.scope.sync(&mut self.inferer.solver.u);
             let mut selves = self.inferer.self_def_vars();
-            let solver = &self.inferer.solver;
-            selves.extend(solver.quotients.open_vars(&solver.u));
+            selves.extend(&self.inferer.flows.withheld);
             self.selves = Some(selves);
         }
         self.inferer.scope.mentions(&self.inferer.solver.u, v)
@@ -100,9 +100,8 @@ pub(super) fn infer_with_variable_markers(
     interactive: Option<&Interactive>,
     vocab: &Vocab,
     dots: ProgramFacts,
-    quotients: Quotients,
     stats: &mut Stats,
-) -> Pass {
+) -> (Typed, Vec<GoatError>) {
     let mut inf = Inferer {
         out: Outputs {
             matched: dots.pruned_matches.clone(),
@@ -113,7 +112,6 @@ pub(super) fn infer_with_variable_markers(
                 names: ty::Names::for_messages(&dots.groups),
                 ..Diagnostics::default()
             },
-            quotients,
             ..Solver::default()
         },
         dots,
@@ -121,10 +119,14 @@ pub(super) fn infer_with_variable_markers(
     };
     inf.solver.u.stats = std::mem::take(stats);
     let ty = inf.infer(root);
-    inf.solver.settle_quotients(&mut inf.flows, None);
+    let mut recorded = Unsolved::default();
+    for (_, own) in inf.flows.members.drain() {
+        recorded.append(own);
+    }
+    recorded.append(std::mem::take(&mut inf.flows.pending));
+    inf.solver
+        .settle(&mut inf.flows, Default::default(), recorded, None);
     inf.solver.decide_held(&mut inf.scope);
-    inf.solver.solve_all_flows(&mut inf.flows);
-    inf.solver.settle_floats(None);
     inf.solver.sweep_held();
     if let (true, Some(contract)) = (inf.solver.diag.errors.is_empty(), interactive) {
         inf.check_contract(contract, vocab);
@@ -218,13 +220,7 @@ pub(super) fn infer_with_variable_markers(
         groups: Vec::new(),
         cycle_cuts,
     };
-    Pass {
-        typed,
-        errors: inf.solver.diag.errors,
-        forced_at_a_division: inf.solver.quotients.forced_at_a_division,
-        forced_at_a_call: inf.solver.quotients.forced_at_a_call,
-        dots: inf.dots,
-    }
+    (typed, inf.solver.diag.errors)
 }
 
 impl Scope {
