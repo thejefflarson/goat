@@ -60,7 +60,7 @@ pub(super) struct Spellings {
 
 impl Spellings {
     /// The spelling of the closed type `t`, or `None` when it would pass `LARGEST_SPELLING`.
-    /// `objects` holds the labels of each literal with methods, and is the same at every call:
+    /// `objects` holds the labels of each literal with methods, and is the same at every call.
     /// Such a record gets a `mu` before any other type does: every method's parameter is that
     /// record, so one `mu` there keeps the spelling small, and `V_Obj` unfolds it.
     pub(super) fn of(&self, t: &CTyp, objects: &[Vec<Label>]) -> Option<CTyp> {
