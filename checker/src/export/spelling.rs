@@ -1,0 +1,483 @@
+//! One spelling for each recursive type. The checker's types are equal when their infinite
+//! unrollings are; the calculus compares them as written. So equal types get one spelling here,
+//! and a spelling unrolls to exactly its head over the spellings of its parts. A fold or an unfold
+//! at the root of a type is then the only conversion between two readings of it.
+
+use goat_cert::syntax::{self as cx, Atom, Label};
+use std::cell::Cell;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+type CTyp = cx::Typ;
+type CRow = cx::Row;
+
+/// The most nodes a spelling may have. Types that recur through each other can need a spelling
+/// that grows with every order of them.
+const LARGEST_SPELLING: usize = 50_000;
+
+/// What a type is made of, apart from its parts.
+#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+enum Head {
+    Int,
+    Float,
+    Bool,
+    Unit,
+    Text,
+    Var(Atom),
+    Arrow,
+    Group {
+        name: u32,
+        tags: Vec<Vec<u32>>,
+    },
+    Record {
+        entries: Vec<(Label, Presence)>,
+        tail: Option<Atom>,
+    },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+enum Presence {
+    Field,
+    /// The entry's presence is a part of the record, just before the entry's type.
+    Maybe,
+}
+
+#[derive(Clone)]
+struct Node {
+    head: Head,
+    parts: Vec<usize>,
+    group: Option<cx::Group>,
+}
+
+/// The spelling of the closed type `t`, or `None` when it would pass `LARGEST_SPELLING`.
+/// `objects` holds the labels of each literal with methods: `V_Obj` compares a method's parameter
+/// with the literal's record, so such a record is written without a `mu` of its own.
+pub(super) fn spelling(t: &CTyp, objects: &[Vec<Label>]) -> Option<CTyp> {
+    let mut nodes = Vec::new();
+    let root = read(t, &mut nodes, &mut Vec::new(), None)?;
+    let (graph, root) = merge_equal(nodes.into_iter().collect::<Option<_>>()?, root);
+    Speller::new(graph, objects).spell(root, &[])
+}
+
+/// Adds `t` to `nodes`, at the slot `at` when a `mu` has already claimed one for it. `binders`
+/// holds the slot of each enclosing `mu`.
+fn read(
+    t: &CTyp,
+    nodes: &mut Vec<Option<Node>>,
+    binders: &mut Vec<usize>,
+    at: Option<usize>,
+) -> Option<usize> {
+    if let CTyp::Bvar(i) = t {
+        let outer = binders.len().checked_sub(1 + *i as usize)?;
+        return binders.get(outer).copied();
+    }
+    let id = at.unwrap_or_else(|| {
+        nodes.push(None);
+        nodes.len() - 1
+    });
+    let mut group = None;
+    let (head, parts) = match t {
+        CTyp::Mu(body) => {
+            binders.push(id);
+            let read = read(body, nodes, binders, Some(id));
+            binders.pop();
+            return read;
+        }
+        CTyp::Bvar(_) => return None,
+        CTyp::Int => (Head::Int, vec![]),
+        CTyp::Float => (Head::Float, vec![]),
+        CTyp::Bool => (Head::Bool, vec![]),
+        CTyp::Unit => (Head::Unit, vec![]),
+        CTyp::String => (Head::Text, vec![]),
+        CTyp::Var(a) => (Head::Var(*a), vec![]),
+        CTyp::Arrow(a, b) => {
+            let parts = vec![
+                read(a, nodes, binders, None)?,
+                read(b, nodes, binders, None)?,
+            ];
+            (Head::Arrow, parts)
+        }
+        CTyp::Grp(w, spine) => {
+            group = Some(w.clone());
+            let mut parts = Vec::new();
+            let mut at = &**spine;
+            while let CTyp::Arrow(param, rest) = at {
+                parts.push(read(param, nodes, binders, None)?);
+                at = rest;
+            }
+            let head = Head::Group {
+                name: w.name,
+                tags: w.tags.clone(),
+            };
+            (head, parts)
+        }
+        CTyp::Record(row) => read_record(row, nodes, binders)?,
+    };
+    nodes[id] = Some(Node { head, parts, group });
+    Some(id)
+}
+
+/// The entries of `row` in label order, without those that are absent.
+fn read_record(
+    row: &CRow,
+    nodes: &mut Vec<Option<Node>>,
+    binders: &mut Vec<usize>,
+) -> Option<(Head, Vec<usize>)> {
+    let mut entries: Vec<(Label, Option<&CTyp>, &CTyp)> = Vec::new();
+    let mut at = row;
+    let tail = loop {
+        match at {
+            CRow::Empty => break None,
+            CRow::Var(v) => break Some(*v),
+            CRow::Ext(l, t, rest) => {
+                entries.push((*l, None, t));
+                at = rest;
+            }
+            CRow::Maybe(l, p, t, rest) => {
+                entries.push((*l, Some(&**p).filter(|p| **p != CTyp::Unit), t));
+                at = rest;
+            }
+        }
+    };
+    entries.sort_by_key(|(l, ..)| *l);
+    let labels: Vec<Label> = entries.iter().map(|(l, ..)| *l).collect();
+    let once = |l: Label| labels.iter().filter(|other| **other == l).count() == 1;
+    entries.retain(|(l, p, _)| tail.is_some() || *p != Some(&CTyp::Bool) || !once(*l));
+    let mut parts = Vec::new();
+    let mut shape = Vec::new();
+    for (label, presence, t) in entries {
+        shape.push(match presence {
+            Some(p) => {
+                parts.push(read(p, nodes, binders, None)?);
+                (label, Presence::Maybe)
+            }
+            None => (label, Presence::Field),
+        });
+        parts.push(read(t, nodes, binders, None)?);
+    }
+    let head = Head::Record {
+        entries: shape,
+        tail,
+    };
+    Some((head, parts))
+}
+
+/// The graph with one node for all nodes of equal unrolling, and where `root` went in it.
+fn merge_equal(nodes: Vec<Node>, root: usize) -> (Vec<Node>, usize) {
+    let mut class = vec![0; nodes.len()];
+    let mut count = 0;
+    loop {
+        let mut numbers: HashMap<(usize, &Head, Vec<usize>), usize> = HashMap::new();
+        let mut finer = Vec::with_capacity(nodes.len());
+        for (at, node) in nodes.iter().enumerate() {
+            let parts = node.parts.iter().map(|p| class[*p]).collect();
+            let next = numbers.len();
+            finer.push(
+                *numbers
+                    .entry((class[at], &node.head, parts))
+                    .or_insert(next),
+            );
+        }
+        let stable = numbers.len() == count;
+        count = numbers.len();
+        class = finer;
+        if stable {
+            break;
+        }
+    }
+    let mut merged: BTreeMap<usize, Node> = BTreeMap::new();
+    for (at, node) in nodes.iter().enumerate() {
+        merged.entry(class[at]).or_insert_with(|| Node {
+            parts: node.parts.iter().map(|p| class[*p]).collect(),
+            ..node.clone()
+        });
+    }
+    (merged.into_values().collect(), class[root])
+}
+
+/// A description of the type at `node` that does not depend on the graph's numbering.
+fn description(graph: &[Node], node: usize) -> Vec<(Head, Vec<usize>)> {
+    let mut found = vec![node];
+    let mut numbers = HashMap::from([(node, 0)]);
+    let mut out = Vec::new();
+    while let Some(at) = found.get(out.len()).copied() {
+        let mut parts = Vec::new();
+        for part in &graph[at].parts {
+            let next = numbers.len();
+            parts.push(*numbers.entry(*part).or_insert_with(|| {
+                found.push(*part);
+                next
+            }));
+        }
+        out.push((graph[at].head.clone(), parts));
+    }
+    out
+}
+
+fn reached_from(graph: &[Node], node: usize) -> BTreeSet<usize> {
+    let mut seen = BTreeSet::new();
+    let mut left = graph[node].parts.clone();
+    while let Some(at) = left.pop() {
+        if seen.insert(at) {
+            left.extend(&graph[at].parts);
+        }
+    }
+    seen
+}
+
+/// Whether a cycle of `knot` passes through no type of `bound`.
+fn recurs(graph: &[Node], knot: &BTreeSet<usize>, bound: &BTreeSet<usize>) -> bool {
+    let mut left: BTreeSet<usize> = knot.difference(bound).copied().collect();
+    loop {
+        let before = left.len();
+        let ends: Vec<usize> = left
+            .iter()
+            .filter(|n| graph[**n].parts.iter().all(|p| !left.contains(p)))
+            .copied()
+            .collect();
+        for end in ends {
+            left.remove(&end);
+        }
+        if left.is_empty() || left.len() == before {
+            return !left.is_empty();
+        }
+    }
+}
+
+/// Where a `mu` goes in a knot of types that recur through each other, the most wanted first.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Place {
+    Method,
+    Record,
+    Group,
+    Object,
+    Function,
+}
+
+const PLACES: [Place; 5] = [
+    Place::Method,
+    Place::Record,
+    Place::Group,
+    Place::Object,
+    Place::Function,
+];
+
+fn place(graph: &[Node], node: usize, objects: &[Vec<Label>]) -> Place {
+    let is_object = |n: usize| match &graph[n].head {
+        Head::Record { entries, .. } => objects
+            .iter()
+            .any(|o| o.iter().all(|l| entries.iter().any(|(e, _)| e == l))),
+        _ => false,
+    };
+    match &graph[node].head {
+        Head::Record { .. } if is_object(node) => Place::Object,
+        Head::Record { .. } => Place::Record,
+        Head::Group { .. } => Place::Group,
+        Head::Arrow => {
+            let receiver = graph[node].parts[0];
+            if is_object(receiver) && graph[receiver].parts.contains(&node) {
+                Place::Method
+            } else {
+                Place::Function
+            }
+        }
+        _ => Place::Function,
+    }
+}
+
+/// The types of `knot` that get a `mu`, in the order they are solved.
+fn binders_of(graph: &[Node], knot: &BTreeSet<usize>, objects: &[Vec<Label>]) -> Vec<usize> {
+    let mut ranked: Vec<usize> = knot.iter().copied().collect();
+    ranked.sort_by_cached_key(|n| (place(graph, *n, objects), description(graph, *n)));
+    let mut bound = BTreeSet::new();
+    for wanted in PLACES {
+        bound.extend(
+            ranked
+                .iter()
+                .filter(|n| place(graph, **n, objects) == wanted),
+        );
+        if !recurs(graph, knot, &bound) {
+            break;
+        }
+    }
+    for n in ranked.iter().rev() {
+        if bound.remove(n) && recurs(graph, knot, &bound) {
+            bound.insert(*n);
+        }
+    }
+    ranked.retain(|n| bound.contains(n));
+    ranked
+}
+
+#[derive(Clone, Copy)]
+struct Binder {
+    knot: usize,
+    rank: usize,
+}
+
+struct Speller {
+    graph: Vec<Node>,
+    binders: BTreeMap<usize, Binder>,
+    size: Cell<usize>,
+}
+
+impl Speller {
+    fn new(graph: Vec<Node>, objects: &[Vec<Label>]) -> Speller {
+        let reached: Vec<BTreeSet<usize>> =
+            (0..graph.len()).map(|n| reached_from(&graph, n)).collect();
+        let mut binders = BTreeMap::new();
+        let mut placed = BTreeSet::new();
+        for n in 0..graph.len() {
+            if placed.contains(&n) || !reached[n].contains(&n) {
+                continue;
+            }
+            let mut knot = reached[n].clone();
+            knot.retain(|m| reached[*m].contains(&n));
+            for (rank, m) in binders_of(&graph, &knot, objects).into_iter().enumerate() {
+                binders.insert(m, Binder { knot: n, rank });
+            }
+            placed.extend(knot);
+        }
+        Speller {
+            graph,
+            binders,
+            size: Cell::new(0),
+        }
+    }
+
+    /// The spelling of `node` under the `mu`s of `scope`, `None` for one it may not name. A type
+    /// names only the binders before it in its knot (Bekić's solution), which is what makes each
+    /// spelling unroll to the spellings of its parts exactly.
+    fn spell(&self, node: usize, scope: &[Option<usize>]) -> Option<CTyp> {
+        self.size.set(self.size.get() + 1);
+        if self.size.get() > LARGEST_SPELLING {
+            return None;
+        }
+        let Some(own) = self.binders.get(&node) else {
+            return self.spell_head(node, scope);
+        };
+        if let Some(depth) = scope.iter().rev().position(|m| *m == Some(node)) {
+            return Some(CTyp::Bvar(depth as u32));
+        }
+        let before = |m: &usize| {
+            let other = self.binders[m];
+            other.knot == own.knot && other.rank < own.rank
+        };
+        let mut inner: Vec<Option<usize>> = scope.iter().map(|m| m.filter(before)).collect();
+        inner.push(Some(node));
+        Some(CTyp::mu(self.spell_head(node, &inner)?))
+    }
+
+    fn spell_head(&self, node: usize, scope: &[Option<usize>]) -> Option<CTyp> {
+        let Node { head, parts, group } = &self.graph[node];
+        let parts: Vec<CTyp> = parts
+            .iter()
+            .map(|p| self.spell(*p, scope))
+            .collect::<Option<_>>()?;
+        Some(match head {
+            Head::Int => CTyp::Int,
+            Head::Float => CTyp::Float,
+            Head::Bool => CTyp::Bool,
+            Head::Unit => CTyp::Unit,
+            Head::Text => CTyp::String,
+            Head::Var(a) => CTyp::Var(*a),
+            Head::Arrow => {
+                let [param, result] = <[CTyp; 2]>::try_from(parts).ok()?;
+                CTyp::arrow(param, result)
+            }
+            Head::Group { .. } => CTyp::grp(group.as_ref()?, cx::spine(&parts)),
+            Head::Record { entries, tail } => {
+                let mut parts = parts.into_iter().rev();
+                let mut row = tail.map_or(CRow::Empty, CRow::Var);
+                for (label, presence) in entries.iter().rev() {
+                    let field = parts.next()?;
+                    row = match presence {
+                        Presence::Field => CRow::ext(*label, field, row),
+                        Presence::Maybe => CRow::maybe(*label, parts.next()?, field, row),
+                    };
+                }
+                CTyp::record(row)
+            }
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use goat_cert::syntax::open_typ;
+
+    fn record(fields: &[(Label, CTyp)]) -> CTyp {
+        CTyp::record(
+            fields
+                .iter()
+                .rev()
+                .fold(CRow::Empty, |rest, (l, t)| CRow::ext(*l, t.clone(), rest)),
+        )
+    }
+
+    fn unrolled(t: &CTyp) -> CTyp {
+        match t {
+            CTyp::Mu(body) => open_typ(0, t, body).expect("a shallow type"),
+            _ => t.clone(),
+        }
+    }
+
+    /// `mu x. {1: x -> Int, 2: x -> x}`
+    fn counter() -> CTyp {
+        let receiver = || CTyp::Bvar(0);
+        CTyp::mu(record(&[
+            (1, CTyp::arrow(receiver(), CTyp::Int)),
+            (2, CTyp::arrow(receiver(), receiver())),
+        ]))
+    }
+
+    #[test]
+    fn a_type_and_its_unrolling_have_one_spelling() {
+        for objects in [vec![], vec![vec![1, 2]]] {
+            let once = spelling(&counter(), &objects);
+            assert!(once.is_some());
+            assert!(once == spelling(&unrolled(&counter()), &objects));
+        }
+    }
+
+    #[test]
+    fn a_spelling_unrolls_to_the_spellings_of_its_parts() {
+        for objects in [vec![], vec![vec![1, 2]]] {
+            let whole = unrolled(&spelling(&counter(), &objects).expect("a small type"));
+            let CTyp::Record(row) = &whole else {
+                panic!("a record unrolls to a record");
+            };
+            let CRow::Ext(_, first, _) = &**row else {
+                panic!("the record has a field");
+            };
+            let source = unrolled(&counter());
+            let CTyp::Record(row) = &source else {
+                panic!("a record unrolls to a record");
+            };
+            let CRow::Ext(_, part, _) = &**row else {
+                panic!("the record has a field");
+            };
+            assert!(Some((**first).clone()) == spelling(part, &objects));
+        }
+    }
+
+    #[test]
+    fn an_object_is_written_without_a_mu_of_its_own() {
+        assert!(matches!(spelling(&counter(), &[]), Some(CTyp::Mu(_))));
+        let object = spelling(&counter(), &[vec![1, 2]]);
+        assert!(matches!(object, Some(CTyp::Record(_))));
+    }
+
+    #[test]
+    fn a_knot_whose_spelling_would_explode_has_none() {
+        let methods: Vec<(Label, CTyp)> = (1..=9)
+            .map(|l| {
+                let result = record(&[(l, CTyp::Int)]);
+                (l, CTyp::arrow(CTyp::Bvar(0), result))
+            })
+            .collect();
+        let object = CTyp::mu(record(&methods));
+        assert!(spelling(&object, &[(1..=9).collect()]).is_none());
+        assert!(spelling(&object, &[]).is_some());
+    }
+}
