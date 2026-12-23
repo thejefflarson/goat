@@ -5,7 +5,7 @@ use super::read::{HostSig, Reader, label_number};
 use super::receiver::{field_of, receiver_tail, unrolled};
 use super::sexp::{Core, GroupDecl};
 use super::slots::{group_slots, read_params, tags_before_tail, uncoded_slots};
-use super::spelling::spelling;
+use super::spelling::Spellings;
 use super::subst::{RowMap, TypeMap, ap_typ};
 use crate::Checked;
 use crate::hir::{BinOp, Boundary, Builtin, ExprId, Symbol};
@@ -99,6 +99,12 @@ struct Exporter<'a> {
     saw_mu: bool,
     /// The labels of each literal with methods.
     objects: Vec<Vec<Label>>,
+    spellings: &'a Spellings,
+    /// The variables the first pass wrote as variables, which the second writes as a type unless
+    /// some `let` generalizes them.
+    left_open: BTreeSet<Atom>,
+    /// Whether the first pass spread onto a row that only it may treat as lacking the label.
+    assumed_lacks: bool,
     fixed: &'a Fixed,
     instances: Instances,
 }
@@ -258,6 +264,15 @@ fn unspine(t: &CTyp) -> Vec<CTyp> {
     ts
 }
 
+/// The type of the first entry of `r` labelled `l`.
+fn entry_type(r: &CRow, l: Label) -> Option<&CTyp> {
+    match r {
+        CRow::Empty | CRow::Var(_) => None,
+        CRow::Ext(l2, t, _) | CRow::Maybe(l2, _, t, _) if *l2 == l => Some(t),
+        CRow::Ext(_, _, rest) | CRow::Maybe(_, _, _, rest) => entry_type(rest, l),
+    }
+}
+
 /// `r` split at its first entry labelled `l`: the presence it carries (`None` for a plain
 /// field), its type, and the row without it.
 fn split_label(r: &CRow, l: Label) -> Option<(Option<CTyp>, CTyp, CRow)> {
@@ -384,8 +399,17 @@ impl<'a> Exporter<'a> {
             .or_insert_with(|| label_number(name, rank)) as Label
     }
 
-    fn grounded(&self, v: TypeVar) -> bool {
-        !self.fixed.contains(v) && self.ground.as_ref().is_some_and(|q| !q.contains(&v))
+    fn grounded(&mut self, v: TypeVar) -> bool {
+        if self.fixed.contains(v) {
+            return false;
+        }
+        match &self.ground {
+            Some(quantified) => !quantified.contains(&v),
+            None => {
+                self.left_open.insert(v);
+                false
+            }
+        }
     }
 
     /// The sort of a type variable; one that stands for a row's unnamed tag has the row's.
@@ -411,7 +435,7 @@ impl<'a> Exporter<'a> {
         })
     }
 
-    fn var_typ(&self, v: TypeVar) -> CTyp {
+    fn var_typ(&mut self, v: TypeVar) -> CTyp {
         if let Some(pos) = self.binders.iter().rposition(|b| *b == v) {
             return CTyp::Bvar((self.binders.len() - 1 - pos) as u32);
         }
@@ -464,7 +488,8 @@ impl<'a> Exporter<'a> {
         if self.writing.recursion == Recursion::AsInferred || !has_mu(&t) {
             return Ok(t);
         }
-        spelling(&t, &self.objects)
+        self.spellings
+            .of(&t, &self.objects)
             .ok_or_else(|| Failure::Internal("a recursive type is too large to write".into()))
     }
 
@@ -822,7 +847,7 @@ impl<'a> Exporter<'a> {
 
     /// Whether `a` and `b` have equal unrollings.
     fn same_type(&self, a: &CTyp, b: &CTyp) -> bool {
-        let spelled = |t| spelling(t, &self.objects);
+        let spelled = |t| self.spellings.of(t, &self.objects);
         spelled(a).is_some_and(|a| spelled(b).is_some_and(|b| convertible(&a, &b)))
     }
 
@@ -846,8 +871,8 @@ impl<'a> Exporter<'a> {
         let pattern = match field {
             None => scheme.body.clone(),
             Some(l) => match &scheme.body {
-                CTyp::Record(r) => match split_label(r, l) {
-                    Some((_, t, _)) => t,
+                CTyp::Record(r) => match entry_type(r, l) {
+                    Some(t) => t.clone(),
                     None => return internal("a group has no such member"),
                 },
                 _ => return internal("a group is not a record"),
@@ -1040,7 +1065,7 @@ impl<'a> Exporter<'a> {
             return internal("a projection of a missing field");
         };
         let target = CTyp::record(CRow::ext(label, field.clone(), rest));
-        let (_, ed, _) = self.fit((Exp::Unit, ed, et), Some(&target));
+        let (_, ed, _) = Self::converted((Exp::Unit, ed, et), &target);
         Ok((Exp::Proj(bx(ee), label), Deriv::Proj(bx(ed)), field))
     }
 
@@ -1096,8 +1121,10 @@ impl<'a> Exporter<'a> {
         };
         // The first pass grounds nothing, so a row no `let` generalizes has no lacks in `d` yet;
         // the second writes it as the empty row.
-        let open = self.ground.is_none() || rlacks_d(d, label, row);
+        let lacks = rlacks_d(d, label, row);
+        let open = self.ground.is_none() || lacks;
         if open && split_label(row, label).is_none() {
+            self.assumed_lacks |= !lacks;
             let (ve, vd, vt) = self.go(d, value, None)?;
             let t = CTyp::record(CRow::ext(label, vt, (**row).clone()));
             return Ok((
@@ -1466,16 +1493,23 @@ struct Attempt {
     quantified: BTreeSet<Atom>,
     has_mu: bool,
     instances: Instances,
+    /// Whether a second pass, grounding what this one did not quantify, would write it otherwise.
+    regrounds: bool,
 }
 
 fn run(
-    checked: &Checked,
-    core: &Core,
-    reader: &Reader,
+    program: &Certifying,
     ground: Option<BTreeSet<Atom>>,
     writing: Writing,
     fixed: &Fixed,
 ) -> R<Attempt> {
+    let Certifying {
+        checked,
+        core,
+        reader,
+        spellings,
+        ..
+    } = program;
     let typed = &checked.typed;
     let mut ex = Exporter {
         typed,
@@ -1500,6 +1534,9 @@ fn run(
         writing,
         saw_mu: false,
         objects: Vec::new(),
+        spellings,
+        left_open: BTreeSet::new(),
+        assumed_lacks: false,
         fixed,
         instances: Instances::default(),
     };
@@ -1537,6 +1574,7 @@ fn run(
                 ty,
                 deriv,
             },
+            regrounds: ex.assumed_lacks || !ex.left_open.is_subset(&ex.quantified),
             quantified: ex.quantified,
             has_mu: ex.saw_mu,
             instances: ex.instances,
@@ -1551,76 +1589,108 @@ fn run(
 /// each other recursive types.
 const MOST_REFINEMENTS: usize = 4;
 
-/// Exports `checked`, read as `core`, as `writing` says and verifies it.
-fn certify_as(
-    writing: Writing,
-    checked: &Checked,
-    core: &Core,
-    reader: &Reader,
-) -> Result<(), Failure> {
-    let export = |fixed: &Fixed| {
-        let first = run(checked, core, reader, None, writing, fixed)?;
-        run(
-            checked,
-            core,
-            reader,
-            Some(first.quantified),
-            writing,
-            fixed,
-        )
-    };
-    let mut fixed = Fixed::default();
-    let mut attempt = export(&fixed).map_err(|e| match e {
-        Failure::Internal(_) if reader.has_method() => {
-            Failure::Gap("a method, whose receiver's type is recursive")
-        }
-        e => e,
-    })?;
-    let Err(refused) = check(&attempt.cert) else {
-        return Ok(());
-    };
-    let failure = if attempt.has_mu {
-        Failure::Recursive(refused.to_string())
-    } else {
-        Failure::Verify(refused)
-    };
-    for _ in 0..MOST_REFINEMENTS {
-        if !fixed.extend(&attempt.instances) {
-            break;
-        }
-        let Ok(refined) = export(&fixed) else { break };
-        if check(&refined.cert).is_ok() {
-            return Ok(());
-        }
-        attempt = refined;
+/// One program being certified, and what is kept from one export of it to the next.
+struct Certifying<'a> {
+    checked: &'a Checked,
+    core: &'a Core,
+    reader: &'a Reader<'a>,
+    spellings: Spellings,
+    exports: usize,
+}
+
+impl Certifying<'_> {
+    fn run(
+        &mut self,
+        ground: Option<BTreeSet<Atom>>,
+        writing: Writing,
+        fixed: &Fixed,
+    ) -> R<Attempt> {
+        self.exports += 1;
+        run(self, ground, writing, fixed)
     }
-    Err(failure)
+
+    fn export(&mut self, writing: Writing, fixed: &Fixed) -> R<Attempt> {
+        let quantified = {
+            let first = self.run(None, writing, fixed)?;
+            if !first.regrounds {
+                return Ok(first);
+            }
+            first.quantified
+        };
+        self.run(Some(quantified), writing, fixed)
+    }
+
+    /// Exports the program as `writing` says and verifies it.
+    fn certify_as(&mut self, writing: Writing) -> Result<(), Failure> {
+        let mut fixed = Fixed::default();
+        let mut attempt = self.export(writing, &fixed).map_err(|e| match e {
+            Failure::Internal(_) if self.reader.has_method() => {
+                Failure::Gap("a method, whose receiver's type is recursive")
+            }
+            e => e,
+        })?;
+        let Err(refused) = check(&attempt.cert) else {
+            return Ok(());
+        };
+        let failure = if attempt.has_mu {
+            Failure::Recursive(refused.to_string())
+        } else {
+            Failure::Verify(refused)
+        };
+        for _ in 0..MOST_REFINEMENTS {
+            if !fixed.extend(&attempt.instances) {
+                break;
+            }
+            let Ok(refined) = self.export(writing, &fixed) else {
+                break;
+            };
+            if check(&refined.cert).is_ok() {
+                return Ok(());
+            }
+            attempt = refined;
+        }
+        Err(failure)
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 const STACK: usize = 1 << 29;
 
+/// What certifying a program cost, apart from its size.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Work {
+    /// Times the term was typed: once per pass of each way of writing it.
+    pub exports: usize,
+    /// Distinct types given their one spelling.
+    pub spellings: usize,
+}
+
 /// Exports the certificate of `checked` and verifies it, on a thread with a stack deep enough
 /// for a long chain of bindings.
 pub fn certify(checked: &Checked) -> Result<(), Failure> {
+    certify_counting(checked, &mut Work::default())
+}
+
+/// [`certify`] that writes what it cost to `work`.
+pub fn certify_counting(checked: &Checked, work: &mut Work) -> Result<(), Failure> {
     #[cfg(not(target_arch = "wasm32"))]
     {
         std::thread::scope(|scope| {
             std::thread::Builder::new()
                 .stack_size(STACK)
-                .spawn_scoped(scope, || certify_here(checked))
+                .spawn_scoped(scope, || certify_here(checked, work))
                 .map_err(|e| Failure::Internal(e.to_string()))?
                 .join()
                 .unwrap_or_else(|_| internal("the exporter panicked"))
         })
     }
     #[cfg(target_arch = "wasm32")]
-    certify_here(checked)
+    certify_here(checked, work)
 }
 
 /// Tries each way of writing `checked`'s types until one verifies. Types as inferred cost the
 /// least to write, so they come first unless the program has a method, which needs one spelling.
-fn certify_here(checked: &Checked) -> Result<(), Failure> {
+fn certify_here(checked: &Checked, work: &mut Work) -> Result<(), Failure> {
     let types = &checked.typed.node_types;
     let mut reader = Reader::new(Some(types), true);
     reader.declare_host_group(&checked.root);
@@ -1643,25 +1713,43 @@ fn certify_here(checked: &Checked) -> Result<(), Failure> {
     } else {
         &[Quot::Float]
     };
-    let mut failure = None;
-    for recursion in recursions {
-        for quot in quots {
-            let writing = Writing {
-                quot: *quot,
-                recursion,
-            };
-            let Err(why) = certify_as(writing, checked, &core, &reader) else {
-                return Ok(());
-            };
-            if matches!(why, Failure::Gap(_)) {
-                return Err(why);
-            }
-            if recursion == Recursion::OneSpelling && *quot == Quot::Float {
-                failure = Some(why);
+    let mut program = Certifying {
+        checked,
+        core: &core,
+        reader: &reader,
+        spellings: Spellings::default(),
+        exports: 0,
+    };
+    let outcome = program.certify_any(recursions, quots);
+    *work = Work {
+        exports: program.exports,
+        spellings: program.spellings.count(),
+    };
+    outcome
+}
+
+impl Certifying<'_> {
+    fn certify_any(&mut self, recursions: [Recursion; 2], quots: &[Quot]) -> Result<(), Failure> {
+        let mut failure = None;
+        for recursion in recursions {
+            for quot in quots {
+                let writing = Writing {
+                    quot: *quot,
+                    recursion,
+                };
+                let Err(why) = self.certify_as(writing) else {
+                    return Ok(());
+                };
+                if matches!(why, Failure::Gap(_)) {
+                    return Err(why);
+                }
+                if recursion == Recursion::OneSpelling && *quot == Quot::Float {
+                    failure = Some(why);
+                }
             }
         }
+        Err(failure.unwrap_or_else(|| Failure::Internal("no way to write the types".into())))
     }
-    Err(failure.unwrap_or_else(|| Failure::Internal("no way to write the types".into())))
 }
 
 /// Shadow mode (ADR 0045, decision 3): with `GOAT_CERT_SHADOW` set, every accepted program is

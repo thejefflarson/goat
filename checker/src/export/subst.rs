@@ -10,6 +10,9 @@ pub(super) type TypeMap = BTreeMap<Atom, CTyp>;
 pub(super) type RowMap = BTreeMap<Atom, CRow>;
 
 pub(super) fn ap_typ(cs: &TypeMap, cr: &RowMap, t: &CTyp) -> CTyp {
+    if cs.is_empty() && cr.is_empty() {
+        return t.clone();
+    }
     match t {
         CTyp::Var(a) => cs.get(a).cloned().unwrap_or_else(|| t.clone()),
         CTyp::Arrow(a, b) => CTyp::arrow(ap_typ(cs, cr, a), ap_typ(cs, cr, b)),

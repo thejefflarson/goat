@@ -4,7 +4,7 @@
 //! at the root of a type is then the only conversion between two readings of it.
 
 use goat_cert::syntax::{self as cx, Atom, Label};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 type CTyp = cx::Typ;
@@ -41,21 +41,45 @@ enum Presence {
     Maybe,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 struct Node {
     head: Head,
     parts: Vec<usize>,
     group: Option<cx::Group>,
 }
 
-/// The spelling of the closed type `t`, or `None` when it would pass `LARGEST_SPELLING`.
-/// `objects` holds the labels of each literal with methods: `V_Obj` compares a method's parameter
-/// with the literal's record, so such a record is written without a `mu` of its own.
-pub(super) fn spelling(t: &CTyp, objects: &[Vec<Label>]) -> Option<CTyp> {
-    let mut nodes = Vec::new();
-    let root = read(t, &mut nodes, &mut Vec::new(), None)?;
-    let (graph, root) = merge_equal(nodes.into_iter().collect::<Option<_>>()?, root);
-    Speller::new(graph, objects).spell(root, &[])
+/// A type as `read` finds it: its nodes, and which of them is the whole.
+type Graph = (Vec<Node>, usize);
+
+/// The spellings one program's types have had. A program writes a type at many nodes, and again
+/// at each export of it.
+#[derive(Default)]
+pub(super) struct Spellings {
+    known: RefCell<HashMap<Graph, Option<CTyp>>>,
+}
+
+impl Spellings {
+    /// The spelling of the closed type `t`, or `None` when it would pass `LARGEST_SPELLING`.
+    /// `objects` holds the labels of each literal with methods, and is the same at every call:
+    /// `V_Obj` compares a method's parameter with the literal's record, so such a record is
+    /// written without a `mu` of its own.
+    pub(super) fn of(&self, t: &CTyp, objects: &[Vec<Label>]) -> Option<CTyp> {
+        let mut nodes = Vec::new();
+        let root = read(t, &mut nodes, &mut Vec::new(), None)?;
+        let graph = (nodes.into_iter().collect::<Option<Vec<_>>>()?, root);
+        if let Some(known) = self.known.borrow().get(&graph) {
+            return known.clone();
+        }
+        let (merged, root) = merge_equal(graph.0.clone(), root);
+        let spelled = Speller::new(merged, objects).spell(root, &[]);
+        self.known.borrow_mut().insert(graph, spelled.clone());
+        spelled
+    }
+
+    /// How many types have been spelled rather than recalled.
+    pub(super) fn count(&self) -> usize {
+        self.known.borrow().len()
+    }
 }
 
 /// Adds `t` to `nodes`, at the slot `at` when a `mu` has already claimed one for it. `binders`
@@ -405,6 +429,10 @@ impl Speller {
 mod tests {
     use super::*;
     use goat_cert::syntax::open_typ;
+
+    fn spelling(t: &CTyp, objects: &[Vec<Label>]) -> Option<CTyp> {
+        Spellings::default().of(t, objects)
+    }
 
     fn record(fields: &[(Label, CTyp)]) -> CTyp {
         CTyp::record(
