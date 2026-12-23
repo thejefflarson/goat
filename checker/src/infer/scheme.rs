@@ -123,7 +123,6 @@ pub(super) fn infer_with_variable_markers(
     for (_, own) in inf.flows.members.drain() {
         recorded.append(own);
     }
-    recorded.append(std::mem::take(&mut inf.flows.pending));
     inf.solver
         .settle(&mut inf.flows, Default::default(), recorded, None);
     inf.solver.decide_held(&mut inf.scope);

@@ -65,10 +65,7 @@ pub(super) struct Flows {
     pub(super) withheld: BTreeSet<TypeVar>,
 }
 
-pub(super) fn free_vars<'t>(
-    u: &Unifier,
-    tys: impl IntoIterator<Item = &'t Ty>,
-) -> BTreeSet<TypeVar> {
+fn free_vars<'t>(u: &Unifier, tys: impl IntoIterator<Item = &'t Ty>) -> BTreeSet<TypeVar> {
     let mut vars = BTreeSet::new();
     for ty in tys {
         u.resolve(ty).free_vars(&mut vars);
