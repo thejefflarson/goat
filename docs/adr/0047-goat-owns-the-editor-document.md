@@ -121,11 +121,14 @@ it goes through the change log like undo does. A command that would change nothi
 - **Cap.** A `Doc` that removes text from a widget over 1 MiB says "Too much text: the editor holds up
   to 1 MB of code, so that change was taken back." A text over the cap is never loaded into the program,
   which would refuse it and then show an older text: the widget keeps its own behaviour.
-- **Gate.** `web/document.bench.ts --gate 16` runs in the `web-runtime` CI job: 50 warm-up and 500
-  timed keystrokes (each a change and a caret move, both answered) into a 5 KB file and a 1 MiB file,
-  on a real thread. It fails if either 95th percentile passes 16 ms. The host finds the changed stretch
-  and its byte offsets without a scan of the whole text, since that scan, not the worker, cost most of
-  a keystroke at 1 MiB.
+- **Gate.** `web/speed-gate.ts` runs in the `web-runtime` CI job over `web/document.bench.ts`: 50
+  warm-up and 500 timed keystrokes (each a change and a caret move, both answered) into a 5 KB file and
+  a 1 MiB file, on a real thread. A change whose 95th percentiles are within 16 ms passes. One over it
+  in three runs in a row is measured against the previous commit on the same runner, fifteen runs each
+  in turn, and fails if a file size's best p95 is over 16 ms and over 1.25 times that commit's best
+  (2026-12-22: a fixed limit alone failed or passed the same code depending on the runner). The host
+  finds the changed stretch and its byte offsets without a scan of the whole text, since that scan, not
+  the worker, cost most of a keystroke at 1 MiB.
 
 ### Note (2026-12-21): the Apple editor engine (M7a)
 
