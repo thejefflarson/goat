@@ -15,7 +15,7 @@ use crate::hir::walk::for_each_node;
 use crate::hir::{Builtin, Expr, ExprKind, FileId};
 use crate::infer::{ProgramFacts, Typed, infer_partial};
 use crate::lower::{PreludeLowered, RECEIVER_NAME};
-use crate::ty::{Row, Scheme, Ty};
+use crate::ty::{Row, Scheme, Ty, surface_name};
 use crate::vocab::Vocab;
 use goat_parser::cst::{Child, Cst, Goat, Match, Node, TagCase};
 use goat_parser::interp::parse_recovering;
@@ -109,6 +109,7 @@ impl Analysis {
             let mut facts =
                 ProgramFacts::new(lowered.dot_calls, lowered.takes, healed.source.clone());
             facts.groups = lowered.groups;
+            facts.replaced = lowered.replaced;
             let (typed, _) = infer_partial(
                 &lowered.root,
                 lowered.interactive.as_ref(),
@@ -697,10 +698,19 @@ pub fn complete(
                 .clone()
                 .and_then(|span| analysis.type_of_span(span))
                 .map(|ty| ty.unfold_head());
-            let (known, open) = match &variant {
+            let (mut known, open) = match &variant {
                 Some(Ty::Variant(row)) => (row_fields(row), row_is_open(row)),
                 _ => (Vec::new(), true),
             };
+            // An arm can't name a goat tag the program's own has replaced.
+            let own = declared_tags(analysis.cst(), &mut 0);
+            known.retain(|(label, _)| {
+                surface_name(label) != *label || own.iter().all(|t| t.name != *label)
+            });
+            let known: Vec<_> = known
+                .into_iter()
+                .map(|(label, ty)| (surface_name(label), ty))
+                .collect();
             let declared = |tag: &TagInfo| {
                 let payload = known
                     .iter()

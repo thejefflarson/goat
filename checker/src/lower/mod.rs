@@ -12,7 +12,7 @@ use crate::hir::{
     Interactive, MatchArm, Param, Pattern, PatternPayload, Span, Symbol,
 };
 use crate::invariant::required;
-use crate::ty::{Group, Row, Ty, TypeVar};
+use crate::ty::{Group, Row, SHADOW_MARK, Ty, TypeVar, surface_name};
 use crate::vocab::{self, LIST_TAGS, Vocab};
 use goat_parser::cst::{Children, Goat, Node};
 use goat_parser::interp;
@@ -130,6 +130,8 @@ pub struct Lowered {
     pub tag_groups: Vec<Vec<String>>,
     /// The named groups, which a message calls their types by.
     pub groups: Vec<Arc<Group>>,
+    /// Each prelude tag the program replaces, with the program's group.
+    pub replaced: HashMap<String, Arc<Group>>,
 }
 
 /// Parse and lower `source` on its own, with no prelude and no host.
@@ -183,7 +185,9 @@ pub fn lower_prelude(prelude: &str, vocab: &Vocab) -> Result<PreludeLowered, Vec
     ctx.tags
         .groups
         .push(key.tags.iter().map(|(tag, _)| tag.clone()).collect());
+    ctx.tags.declared.push(key);
     let root = ctx.lower_source(prelude, FileId::Prelude)?;
+    ctx.tags.prelude = ctx.tags.by_name.clone();
     ctx.names.prelude_scope = defined_names(&root);
     Ok(PreludeLowered {
         ctx,
@@ -216,13 +220,12 @@ impl PreludeLowered {
             prelude_root
         };
         let interactive = ctx.make_interactive(&mut root, &self.vocab);
-        let mut groups: Vec<Arc<Group>> = Vec::new();
-        for group in ctx.tags.by_name.values().flatten() {
-            if !group.name.is_empty() && !groups.iter().any(|g| Arc::ptr_eq(g, group)) {
-                groups.push(group.clone());
-            }
-        }
+        let groups = ctx.tags.named_groups(self.ctx.tags.declared.len());
+        let diagnostics = ctx.diag.errors.iter_mut().chain(&mut ctx.diag.warnings);
+        diagnostics.for_each(GoatError::unmark_tags);
+        let replaced = ctx.tags.replacements();
         Ok(Lowered {
+            replaced,
             root,
             dot_calls: ctx.rewrites.dot_calls,
             takes: ctx.rewrites.takes,
@@ -349,9 +352,16 @@ struct Names {
 /// The tag namespace.
 #[derive(Clone, Default)]
 struct Tags {
-    /// Every declared tag, built-in and written: one flat namespace for the
-    /// whole program, each tag with the closed group it belongs to, if any.
+    /// Every tag the source being lowered can name, each with the closed group
+    /// it belongs to, if any. A program's own tag takes its name from the
+    /// prelude's.
     by_name: HashMap<String, Option<Arc<Group>>>,
+    /// The names as the prelude left them, which list syntax still means.
+    prelude: HashMap<String, Option<Arc<Group>>>,
+    /// The names whose program tag replaces a prelude tag (ADR 0016).
+    replaced: HashSet<String>,
+    /// Every declared group, the prelude's first, shadowed ones included.
+    declared: Vec<Arc<Group>>,
     /// The tags the host provides, which a program may not declare again.
     host: HashSet<String>,
     /// Each tag's place in declaration order, which `<` follows (ADR 0036).
@@ -363,6 +373,49 @@ impl Tags {
     fn rank(&mut self, tag: &str) {
         let next = self.ranks.len() as u32;
         self.ranks.entry(tag.to_string()).or_insert(next);
+    }
+
+    /// The label of the tag the source writes as `name`.
+    fn label(&self, name: &str) -> String {
+        match self.replaced.contains(name) {
+            true => format!("{name}{SHADOW_MARK}"),
+            false => name.to_string(),
+        }
+    }
+
+    /// The group of the list's tag `name`: the prelude's, whatever the program
+    /// calls its own tags, and the program's only where there is no prelude.
+    fn list_group(&self, name: &str) -> Option<Arc<Group>> {
+        self.prelude
+            .get(name)
+            .or_else(|| self.by_name.get(name))
+            .cloned()
+            .flatten()
+    }
+
+    fn replacements(&self) -> HashMap<String, Arc<Group>> {
+        let group = |name: &String| Some((name.clone(), self.by_name.get(name)?.clone()?));
+        self.replaced.iter().filter_map(group).collect()
+    }
+
+    /// The groups a message calls by name. One of the prelude's first
+    /// `built_in` whose name the program also uses is called goat's.
+    fn named_groups(&self, built_in: usize) -> Vec<Arc<Group>> {
+        let (prelude, program) = self.declared.split_at(built_in);
+        let taken: HashSet<&str> = program.iter().map(|g| g.name.as_str()).collect();
+        let prelude = prelude
+            .iter()
+            .map(|group| match taken.contains(group.name.as_str()) {
+                true => Arc::new(Group {
+                    name: format!("goat's {}", group.name),
+                    ..(**group).clone()
+                }),
+                false => group.clone(),
+            });
+        prelude
+            .chain(program.iter().cloned())
+            .filter(|g| !g.name.is_empty())
+            .collect()
     }
 }
 

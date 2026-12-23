@@ -340,6 +340,12 @@ handle every tag, with no `else`. Tags that go together are declared together,
 `tag Shape = Circle(Number) | Dot`, and a lone `tag Done` is a group of one. Two
 groups never mix, so `if c then Done else Dot done` is an error.
 
+A tag of yours may use a name the prelude uses, such as `Found`, `Missing`,
+`Empty` or `Link`. Throughout your program the name then means your tag, and you
+cannot name the prelude's one. The prelude's functions still answer their own,
+and `[..]`, list patterns and `for` still mean the built-in list. Within one
+program a name is declared once.
+
 A payload type is `Number`, `Int`, `Bool`, `Unit`, `String`, a record or list of
 those, the group's own name, or `_`. Each `_` leaves a type to each use, so a
 group with `_` is generic: `Disc(5)` and `Disc("big")` both work when `tag

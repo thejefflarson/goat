@@ -18,14 +18,34 @@ pub fn ty_of(boundary: Boundary) -> Ty {
     }
 }
 
+/// Ends the label of a program tag that replaces a prelude tag of the same
+/// name, so the two stay different constructors (ADR 0016). No source name can
+/// spell it, and it sorts just after the name it ends. No text a reader sees may
+/// carry it.
+pub const SHADOW_MARK: char = '\u{1}';
+
+/// The name a program writes for the tag `label`.
+pub fn surface_name(label: &str) -> &str {
+    label.strip_suffix(SHADOW_MARK).unwrap_or(label)
+}
+
+/// `text` with every tag label in it written as the program writes it.
+pub fn surface_text(mut text: String) -> String {
+    text.retain(|c| c != SHADOW_MARK);
+    text
+}
+
 /// `ty` as a reader sees it under `names`; both numeric types read `Number`.
 pub fn show(ty: &Ty, names: &Names) -> String {
-    goat_unify::types::show::show(&compact_handles(ty), names)
+    surface_text(goat_unify::types::show::show(&compact_handles(ty), names))
 }
 
 /// [`show`] with `Int` and `Float` kept apart.
 pub fn show_exact(ty: &Ty, names: &Names) -> String {
-    goat_unify::types::show::show_exact(&compact_handles(ty), names)
+    surface_text(goat_unify::types::show::show_exact(
+        &compact_handles(ty),
+        names,
+    ))
 }
 
 /// The labels of the records a channel or a task makes (ADR 0048).

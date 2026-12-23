@@ -190,15 +190,11 @@ fn a_tag_in_two_groups_is_a_spanned_duplicate_error() {
     for src in [
         "tag A | B tag B | C 1",
         "tag A | A 1",
-        "tag Empty | Full 1",
         "tag Pale | Full tag Full | Stop 1",
     ] {
         let (message, text) = spanned_error(LISTS_AND_PRINT, src);
         assert!(message.starts_with("duplicate tag"), "{src}: {message}");
-        assert!(
-            ["B", "A", "Empty", "Full"].contains(&text.as_str()),
-            "{text}"
-        );
+        assert!(["B", "A", "Full"].contains(&text.as_str()), "{text}");
     }
 }
 

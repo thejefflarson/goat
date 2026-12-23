@@ -7,8 +7,9 @@ use crate::invariant::required;
 /// group of one. A tag written without parentheses has no payload. Each `_`
 /// in a payload is a parameter of the group, a fresh type at each
 /// construction, so the group is generic; the group's own name marks where
-/// it holds itself, with the same parameters. Each tag belongs to one
-/// group only, and a tag the host provides can't be declared again.
+/// it holds itself, with the same parameters. A source declares a tag once,
+/// a program's tag replaces the prelude's of the same name, and a tag the
+/// host provides can't be declared again.
 pub(super) fn declare_tags(registry: &mut Tags, diag: &mut Diagnostics, file: FileId, decl: Node) {
     let mut group_name = None;
     let mut cases = Vec::new();
@@ -23,6 +24,7 @@ pub(super) fn declare_tags(registry: &mut Tags, diag: &mut Diagnostics, file: Fi
     let mut params = 0;
     let mut tags = Vec::new();
     let mut declared: Vec<String> = Vec::new();
+    let mut labels: Vec<String> = Vec::new();
     for case in cases {
         let mut parts = case.children();
         let name = required(parts.next(), "a tag case names its tag");
@@ -45,6 +47,7 @@ pub(super) fn declare_tags(registry: &mut Tags, diag: &mut Diagnostics, file: Fi
             _ => Ty::Record(Row::of(payload::positional(payload))),
         };
         let name = name.text().to_string();
+        let mut label = name.clone();
         if registry.host.contains(&name) {
             diag.errors.push(GoatError::new(
                 span,
@@ -52,14 +55,22 @@ pub(super) fn declare_tags(registry: &mut Tags, diag: &mut Diagnostics, file: Fi
                     "`{name}` is a tag the host already provides; use it as it is, or pick another name for yours"
                 ),
             ));
-        } else if declared.contains(&name) || registry.by_name.contains_key(&name) {
-            diag.errors.push(GoatError::new(
-                span,
-                format!("duplicate tag `{name}`; a tag belongs to exactly one declaration"),
-            ));
+        } else {
+            let replaces =
+                registry.prelude.contains_key(&name) && !registry.replaced.contains(&name);
+            if declared.contains(&name) || (!replaces && registry.by_name.contains_key(&name)) {
+                diag.errors.push(GoatError::new(
+                    span,
+                    format!("duplicate tag `{name}`; a tag belongs to exactly one declaration"),
+                ));
+            }
+            if registry.prelude.contains_key(&name) {
+                label.push(SHADOW_MARK);
+            }
         }
-        declared.push(name.clone());
-        tags.push((name, payload));
+        declared.push(name);
+        labels.push(label.clone());
+        tags.push((label, payload));
     }
     let group = Arc::new(Group {
         name: group_name.unwrap_or_default(),
@@ -67,13 +78,18 @@ pub(super) fn declare_tags(registry: &mut Tags, diag: &mut Diagnostics, file: Fi
         recursive,
         params,
     });
-    registry.groups.push(declared.clone());
-    for name in declared {
-        registry.rank(&name);
-        registry
-            .by_name
-            .entry(name)
-            .or_insert_with(|| Some(group.clone()));
+    registry.declared.push(group.clone());
+    registry.groups.push(labels.clone());
+    for (name, label) in declared.into_iter().zip(labels) {
+        registry.rank(&label);
+        if label != name && registry.replaced.insert(name.clone()) {
+            registry.by_name.insert(name, Some(group.clone()));
+        } else {
+            registry
+                .by_name
+                .entry(name)
+                .or_insert_with(|| Some(group.clone()));
+        }
     }
 }
 
@@ -138,16 +154,17 @@ pub(super) fn payload_ty(
     Ty::Unit
 }
 
+/// The payload the tag the source writes as `name` was declared with.
+fn declared_payload<'t>(tags: &'t Tags, name: &str) -> Option<&'t Ty> {
+    let group = tags.by_name.get(name)?.as_ref()?;
+    let label = tags.label(name);
+    let (_, payload) = group.tags.iter().find(|(tag, _)| *tag == label)?;
+    Some(payload)
+}
+
 /// A tag declared bare is written bare.
 pub(super) fn check_no_payload(tags: &Tags, diag: &mut Diagnostics, tag: &str, span: Span) {
-    let Some(Some(group)) = tags.by_name.get(tag) else {
-        return;
-    };
-    if group
-        .tags
-        .iter()
-        .any(|(name, payload)| name == tag && *payload == Ty::Unit)
-    {
+    if declared_payload(tags, tag) == Some(&Ty::Unit) {
         diag.errors.push(GoatError::new(
             span,
             format!("`{tag}` has no value: write `{tag}`, or declare it `{tag}(_)`"),
@@ -157,10 +174,7 @@ pub(super) fn check_no_payload(tags: &Tags, diag: &mut Diagnostics, tag: &str, s
 
 /// A tag declared with a payload is written with one.
 pub(super) fn check_not_bare(tags: &Tags, diag: &mut Diagnostics, tag: &str, span: Span) {
-    let Some(Some(group)) = tags.by_name.get(tag) else {
-        return;
-    };
-    let Some((_, payload)) = group.tags.iter().find(|(name, _)| name == tag) else {
+    let Some(payload) = declared_payload(tags, tag) else {
         return;
     };
     let message = match payload::payload_slots(payload).len() {
@@ -203,9 +217,28 @@ impl Lower {
         self.tag_node(span, name, args)
     }
 
+    /// The tag the source writes as `name`, with `args` as its payload.
+    pub(super) fn tag_node(&mut self, span: Span, name: String, args: Vec<Expr>) -> Expr {
+        let group = self.tags.by_name.get(&name).cloned().flatten();
+        let label = self.tags.label(&name);
+        self.build_tag(span, label, group, args)
+    }
+
+    /// `Empty` or `Link` as list syntax builds them.
+    pub(super) fn list_node(&mut self, span: Span, name: &str, args: Vec<Expr>) -> Expr {
+        let group = self.tags.list_group(name);
+        self.build_tag(span, name.to_string(), group, args)
+    }
+
     /// One argument is the payload as is; several become a record labelled
     /// `"0"`, `"1"`, ... in argument order.
-    pub(super) fn tag_node(&mut self, span: Span, name: String, mut args: Vec<Expr>) -> Expr {
+    fn build_tag(
+        &mut self,
+        span: Span,
+        name: String,
+        group: Option<Arc<Group>>,
+        mut args: Vec<Expr>,
+    ) -> Expr {
         let payload = match args.len() {
             0 => None,
             1 => args.pop(),
@@ -214,7 +247,6 @@ impl Lower {
                 Some(self.node(span, ExprKind::Record { fields }))
             }
         };
-        let group = self.tags.by_name.get(&name).cloned().flatten();
         self.node(
             span,
             ExprKind::Tag {

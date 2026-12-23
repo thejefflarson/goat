@@ -310,7 +310,15 @@ impl Inferer {
             }
         };
 
-        if is_variant
+        let clash = match is_variant {
+            true => self.shadow_clash(scrutinee, &scrut_ty, arms),
+            false => None,
+        };
+        // A clash is reported once, in place of what each arm would say of it.
+        let constrain = is_variant && clash.is_none();
+        self.solver.diag.errors.extend(clash);
+
+        if constrain
             && let Some(group) = arms.first().and_then(|arm| arm.pattern.group.as_ref())
             && !matches!(self.solver.resolve_head(&scrut_ty), Ty::Variant(row) if row_shape(&row).1.is_none())
         {
@@ -328,7 +336,7 @@ impl Inferer {
             let pattern = &arm.pattern;
             self.out.matched.insert(pattern.tag.clone());
             let payload_ty = self.bind_payload(&pattern.payload);
-            if is_variant {
+            if constrain {
                 self.solver.constrain_arm(
                     &scrut_ty,
                     pattern.span,
@@ -350,7 +358,7 @@ impl Inferer {
                 self.solver
                     .join_branch(&mut self.flows, &mut result, else_ty, else_expr.span);
             }
-            None if is_variant => self.solver.close_match(&scrut_ty, &handled, scrutinee.span),
+            None if constrain => self.solver.close_match(&scrut_ty, &handled, scrutinee.span),
             None => {}
         }
         result.map_or_else(|| self.solver.u.fresh(), |(ty, _)| ty)
