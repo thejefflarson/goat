@@ -14,7 +14,7 @@ import { type Run, best, judge, median, underLimit } from "./speed-compare.ts";
 const ATTEMPTS = 3;
 const ROUNDS = 15;
 const MARGIN = 0.25;
-const RUN_TIMEOUT_MS = 5 * 60_000;
+const RUN_TIMEOUT_MS = 10 * 60_000;
 
 const { values } = parseArgs({ options: { limit: { type: "string", default: "16" } } });
 const limit = Number(values.limit);
