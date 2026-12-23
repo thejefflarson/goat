@@ -31,6 +31,7 @@ mod quotient;
 mod records;
 mod scheme;
 mod settle;
+mod shadow;
 mod tasks;
 
 use crate::error::GoatError;
@@ -112,6 +113,8 @@ pub struct ProgramFacts {
     pub pruned_matches: HashSet<String>,
     /// The named groups, which a message calls their types by.
     pub groups: Vec<Arc<Group>>,
+    /// Each prelude tag the program replaces, with the program's group.
+    pub replaced: HashMap<String, Arc<Group>>,
 }
 
 impl ProgramFacts {
@@ -128,6 +131,7 @@ impl ProgramFacts {
             callees,
             pruned_matches: HashSet::new(),
             groups: Vec::new(),
+            replaced: HashMap::new(),
         }
     }
 }
@@ -166,6 +170,10 @@ pub fn infer_partial(
         let labels = error.labels.iter_mut().map(|label| &mut label.message);
         ty::name_variables(std::iter::once(&mut error.message).chain(labels));
     }
+    errors
+        .iter_mut()
+        .chain(&mut typed.warnings)
+        .for_each(GoatError::unmark_tags);
     (typed, errors)
 }
 
@@ -255,6 +263,8 @@ struct Diagnostics {
     /// How a message writes a type: variables as markers [`ty::name_variables`] later
     /// turns into letters, and groups by name.
     names: ty::Names,
+    /// The prelude's tag names the program has replaced.
+    replaced: HashSet<String>,
     /// The call whose arguments are being unified, the only place an error
     /// borrows an origin. An origin inside the call adds nothing.
     call: Option<Span>,

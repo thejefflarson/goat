@@ -153,7 +153,7 @@ impl Lower {
     pub(super) fn require_list(&mut self, span: Span) {
         if LIST_TAGS
             .iter()
-            .any(|tag| !self.tags.by_name.contains_key(*tag))
+            .any(|tag| self.tags.list_group(tag).is_none())
         {
             self.diag.errors.push(GoatError::new(
                 span,
@@ -176,10 +176,10 @@ impl Lower {
         self.budget.depth += items.len();
         let items: Vec<Expr> = items.into_iter().map(|a| self.lower_expr(a)).collect();
         self.budget.depth -= items.len();
-        let empty = self.tag_node(span, "Empty".into(), Vec::new());
+        let empty = self.list_node(span, "Empty", Vec::new());
         items.into_iter().rev().fold(empty, |tail, item| {
             let at = item.span;
-            self.tag_node(at, "Link".into(), vec![item, tail])
+            self.list_node(at, "Link", vec![item, tail])
         })
     }
 
@@ -343,7 +343,7 @@ impl Lower {
             let body = self.list_leaf(m, at);
             let pattern = Pattern {
                 tag: "Empty".into(),
-                group: self.tags.by_name.get("Empty").cloned().flatten(),
+                group: self.tags.list_group("Empty"),
                 span,
                 payload: PatternPayload::None,
             };
@@ -374,7 +374,7 @@ impl Lower {
             };
             let pattern = Pattern {
                 tag: "Link".into(),
-                group: self.tags.by_name.get("Link").cloned().flatten(),
+                group: self.tags.list_group("Link"),
                 span,
                 payload: PatternPayload::Fields(vec![
                     ("0".into(), binder(head, "head")),
@@ -575,10 +575,10 @@ impl Lower {
             bindings.push((self.bind(name), name.clone(), *name_span, value));
         }
         if let Some((name, name_span)) = &pattern.rest {
-            let empty = self.tag_node(*name_span, "Empty".into(), Vec::new());
+            let empty = self.list_node(*name_span, "Empty", Vec::new());
             let value = spare.iter().rev().fold(empty, |tail, from| {
                 let item = self.list_var(*name_span, *from);
-                self.tag_node(*name_span, "Link".into(), vec![item, tail])
+                self.list_node(*name_span, "Link", vec![item, tail])
             });
             bindings.push((self.bind(name), name.clone(), *name_span, value));
         }

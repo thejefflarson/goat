@@ -644,3 +644,46 @@ fn a_trap_while_carrying_the_model_over_resets_as_reshaped_on_both_backends() {
         host.commands
     );
 }
+
+/// A program whose model holds what a prelude lookup answered, under the
+/// declarations in `tags`.
+fn holding(tags: &str, held: &str, arms: &str) -> String {
+    format!(
+        "{tags}\n\
+         init = {{held: {held}, n: 1}}\n\
+         update = program(model, event) do match event do Tick(dt) then model done done\n\
+         draw = program(model) do\n\
+           r = match model.held do {arms} done\n\
+           [Circle({{x: r, y: 0, r: 1, color: \"red\"}})]\n\
+         done\n"
+    )
+}
+
+#[test]
+fn a_preludes_tag_is_never_taken_for_the_programs() {
+    let goats = holding("", "dict().get(1)", "Missing then 5 else 6");
+    let own = holding(
+        "tag Gap = Missing | Found(_)",
+        "Missing",
+        "Missing then 7 else 8",
+    );
+    let trace = agree(&[&goats, &own], &[Reload(1), Draw]);
+    assert_eq!(trace.outcomes, [reason("reshaped", &[])]);
+    assert_eq!(circles(&trace), [7.0]);
+    let trace = agree(&[&own, &goats], &[Reload(1), Draw]);
+    assert_eq!(trace.outcomes, [reason("reshaped", &[])]);
+    assert_eq!(circles(&trace), [5.0]);
+}
+
+#[test]
+fn a_programs_own_tag_survives_a_reload() {
+    let own = holding(
+        "tag Gap = Missing | Found(_)",
+        "Found(3)",
+        "Found(x) then x else 8",
+    );
+    let edited = own.replace("then x else 8", "then x + 1 else 8");
+    let trace = agree(&[&own, &edited], &[Reload(1), Draw]);
+    assert_eq!(trace.outcomes, [None]);
+    assert_eq!(circles(&trace), [4.0]);
+}

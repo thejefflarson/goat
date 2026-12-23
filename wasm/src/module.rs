@@ -41,7 +41,8 @@ pub(crate) fn emit_module(
         uses.note_trap(HEAP_BUDGET_EXHAUSTED);
         uses.note_trap(STACK_OVERFLOW);
     }
-    let needs_drop = uses.drops || program.interactive.is_some();
+    let needs_drop =
+        uses.drops || (uses.unpacks && (threads || locked)) || program.interactive.is_some();
     let mut types = Types::default();
     let print_number = types.intern(vec![ValType::F64], vec![]);
     let print_bool = types.intern(vec![ValType::I32], vec![]);
