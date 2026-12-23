@@ -741,8 +741,8 @@ loop:
   variant row to exactly the events handled. The host reads that from the
   compiled interface and enables only those listeners/interrupts — no
   declaration needed; saves power on microcontrollers.
-- **Bounded update time:** the host owns preemption (ADR 0021): an epoch
-  deadline natively, a terminable worker in the browser, a watchdog on a board.
+- **Update time is not bounded:** the host can end a call when the user asks
+  (ADR 0049), through an epoch or by terminating a worker; a board has its watchdog.
 - **Memory:** the old model is dropped after `update`; Perceus reuse makes
   spread updates in place.
 
@@ -772,8 +772,8 @@ bundle and a Tauri desktop shell.
 
 - [x] **In-process engine.** `goat_apple` wraps `goat_wasmtime::Interactive`
       behind the C header `goat_engine.h`, staged as `GoatEngine.xcframework`.
-      Reload keeps the model and epoch preemption bounds each frame (ADR 0021,
-      ADR 0035). Pulley needs no JIT, so the sandbox carries no JIT or network
+      Reload keeps the model, and Stop interrupts a spinning program through
+      wasmtime's epoch (ADR 0035, ADR 0049). Pulley needs no JIT, so the sandbox carries no JIT or network
       entitlement.
 - [x] **One renderer.** Frame, Painter and Color are the `GoatCanvas` SwiftPM
       target, shared by the editor, exported apps and `goat build --native`.

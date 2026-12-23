@@ -1,5 +1,5 @@
 // The editor's formatter, written in goat (editor/format.goat, ADR 0041), run
-// in a worker of its own under the supervisor (ADR 0021) like the highlighter.
+// in a worker of its own under the supervisor like the highlighter.
 // It cannot build text, so it answers with whitespace edits; this validates
 // them and turns them into CodeMirror changes in UTF-16 offsets.
 

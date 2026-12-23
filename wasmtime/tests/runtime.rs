@@ -2,8 +2,14 @@
 //! module through the native drivers.
 
 use goat::{Boundary, Host, HostInterface, HostValue, SceneSink};
-use goat_wasmtime::{Event, Interactive, Reloaded, ResetReason, run_to_end, run_to_end_within};
-use std::time::{Duration, Instant};
+use goat_wasmtime::{
+    Cutoff, Event, Interactive, Interrupted, Reloaded, ResetReason, build_engine, engine_config,
+    interruptible, pulley, run_to_end, run_to_end_in,
+};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+use wasmtime::Engine;
 
 #[derive(Default)]
 struct Synth {
@@ -69,36 +75,95 @@ fn a_trap_keeps_the_output_and_names_the_message() {
 
 const SPIN: &str = "spin = program(n) do if n < 0 then n else spin(n + 1) done done\nspin(0)";
 
-#[test]
-fn a_run_once_program_that_never_ends_is_stopped_by_its_timeout() {
-    let wasm = goat::compile(
-        SPIN,
-        goat::Target::Wasm(goat::Profile::Desktop),
-        &HostInterface::with_stdlib(""),
-    )
-    .map(|c| c.code)
-    .expect("compiles");
-    let started = Instant::now();
-    let finished = run_to_end_within(&wasm, goat::NoHost, Some(Duration::from_millis(100)))
-        .expect("instantiates");
-    let message = finished.result.unwrap_err().message;
-    assert!(message.contains("looks stuck"), "{message}");
-    assert!(started.elapsed() < Duration::from_secs(10));
+/// The Goat app's engine: Pulley, with the user able to end a call.
+fn app_engine() -> Engine {
+    let mut config = engine_config();
+    pulley(&mut config).expect("pulley");
+    interruptible(&mut config);
+    build_engine(&config).expect("an engine")
+}
+
+fn app_program(source: &str, target: goat::Target) -> Vec<u8> {
+    goat::compile(source, target, &HostInterface::of(goat::HostKind::Turtle))
+        .map(|c| c.code)
+        .expect("compiles")
+}
+
+/// A request the test makes from another thread, as a Stop button does.
+struct Stop(Arc<AtomicBool>, Engine);
+
+impl Stop {
+    fn new(engine: &Engine) -> (Stop, Interrupted) {
+        let asked = Arc::new(AtomicBool::new(false));
+        let read = Arc::clone(&asked);
+        let interrupted: Interrupted = Arc::new(move || read.load(Ordering::SeqCst));
+        (Stop(asked, engine.clone()), interrupted)
+    }
+
+    fn press(&self) {
+        self.0.store(true, Ordering::SeqCst);
+        self.1.increment_epoch();
+    }
+
+    fn press_soon(self) {
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            self.press();
+        });
+    }
 }
 
 #[test]
-fn a_timeout_does_not_disturb_a_program_that_finishes_in_time() {
-    let wasm = goat::compile(
-        "print(1 + 2)",
-        goat::Target::Wasm(goat::Profile::Desktop),
-        &HostInterface::with_stdlib(""),
-    )
-    .map(|c| c.code)
-    .expect("compiles");
+fn a_stop_ends_a_run_once_program_that_never_ends() {
+    let wasm = app_program(SPIN, goat::Target::Pulley);
+    let engine = app_engine();
+    let (stop, interrupted) = Stop::new(&engine);
+    stop.press_soon();
     let finished =
-        run_to_end_within(&wasm, goat::NoHost, Some(Duration::from_secs(60))).expect("runs");
+        run_to_end_in(&engine, &wasm, goat::NoHost, Some(interrupted), None).expect("instantiates");
+    let message = finished.result.unwrap_err().message;
+    assert!(message.contains("interrupt"), "{message}");
+}
+
+#[test]
+fn a_stop_made_before_a_call_ends_that_call() {
+    let wasm = app_program(SPIN, goat::Target::Pulley);
+    let engine = app_engine();
+    let (stop, interrupted) = Stop::new(&engine);
+    stop.press();
+    // The first call into the module is already interrupted, whichever one that is.
+    let ran = run_to_end_in(&engine, &wasm, goat::NoHost, Some(interrupted), None);
+    assert!(ran.map_or(true, |finished| finished.result.is_err()));
+}
+
+#[test]
+fn a_program_nobody_stops_is_not_disturbed_by_the_epoch() {
+    let wasm = app_program("print(1 + 2)", goat::Target::Pulley);
+    let engine = app_engine();
+    let (_stop, interrupted) = Stop::new(&engine);
+    engine.increment_epoch();
+    let finished =
+        run_to_end_in(&engine, &wasm, goat::NoHost, Some(interrupted), None).expect("runs");
     assert_eq!(finished.printed, ["3"]);
     assert_eq!(finished.result, Ok(0));
+}
+
+#[test]
+fn a_stop_ends_a_runaway_update_and_the_program_with_it() {
+    let engine = app_engine();
+    let (stop, interrupted) = Stop::new(&engine);
+    let mut program = Interactive::in_engine(
+        &engine,
+        &app_program(SPINNING, goat::Target::Reloadable),
+        Frames::default(),
+        Cutoff::Request(interrupted),
+        None,
+    )
+    .expect("starts");
+    stop.press_soon();
+    assert!(program.send(&Event::Tick(16.0).value()).is_err());
+    assert!(program.draw().is_err());
+    assert_eq!(program.into_sink().frames, 0);
 }
 
 type Line = ((f64, f64), (f64, f64), String);
@@ -145,18 +210,23 @@ impl SceneSink for Frames {
     }
 }
 
-/// Long enough that no ordinary call is near it; the runaway tests wait it out.
-const RUNAWAY_LIMIT: Duration = Duration::from_millis(500);
-
-fn interactive(source: &str) -> Interactive<Frames> {
-    let wasm = goat::compile(
+fn module(source: &str) -> Vec<u8> {
+    goat::compile(
         source,
         goat::Target::Wasm(goat::Profile::Desktop),
         &goat::HostInterface::of(goat::HostKind::Turtle),
     )
     .map(|c| c.code)
-    .expect("compiles");
-    Interactive::with_timeout(&wasm, Frames::default(), RUNAWAY_LIMIT).expect("starts")
+    .expect("compiles")
+}
+
+fn interactive(source: &str) -> Interactive<Frames> {
+    Interactive::new(&module(source), Frames::default()).expect("starts")
+}
+
+fn budgeted(wasm: &[u8]) -> Interactive<Frames> {
+    let budget = Duration::from_millis(500);
+    Interactive::with_timeout(wasm, Frames::default(), budget).expect("starts")
 }
 
 const EXAMPLE: &str = include_str!("../../examples/interactive.goat");
@@ -232,10 +302,10 @@ draw = program(model) do [] done
 "#;
 
 #[test]
-fn a_runaway_update_traps_as_stuck_and_stops_the_program() {
-    let mut program = interactive(SPINNING);
+fn a_helper_that_overruns_its_budget_traps_and_stops() {
+    let mut program = budgeted(&module(SPINNING));
     let error = program.send(&Event::Tick(16.0).value()).unwrap_err();
-    assert!(error.contains("looks stuck"), "{error}");
+    assert!(error.contains("ran for more than 500 ms"), "{error}");
     assert!(program.draw().is_err());
     assert!(program.send(&Event::Tick(16.0).value()).is_err());
     let frames = program.into_sink();
@@ -265,8 +335,7 @@ fn reloadable(source: &str) -> Vec<u8> {
 }
 
 fn live(source: &str) -> Interactive<Frames> {
-    Interactive::with_timeout(&reloadable(source), Frames::default(), RUNAWAY_LIMIT)
-        .expect("starts")
+    Interactive::new(&reloadable(source), Frames::default()).expect("starts")
 }
 
 /// A model of a number, a string and a list, all on the heap. `step` is the
@@ -414,7 +483,7 @@ fn a_reload_that_renumbers_a_tag_inside_the_model_keeps_it() {
 
 #[test]
 fn a_reload_rescues_a_program_the_runaway_update_stopped() {
-    let mut program = live(SPINNING);
+    let mut program = budgeted(&reloadable(SPINNING));
     assert!(program.send(&Event::Tick(16.0).value()).is_err());
 
     let fixed = counter(5, 1, "");

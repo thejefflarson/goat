@@ -50,8 +50,8 @@ Everything is imported from the `goat` crate root, except the runner, which is i
 | `Host`, `HostValue`, `Boundary`, `NoHost` | stable | The `foreign` boundary: implement `Host` to answer calls. Values crossing are `Number`, `Int`, `Bool`, `Unit` and `Str`; a string is copied. |
 | `SceneSink`, `Scene`, `SceneCommand`, `SceneHost`, `check_color` | experimental | Where an interactive program's frames go. |
 | `format_number`, `format_bool` | experimental | Format values the way `print` does. |
-| `goat_wasmtime::run_to_end`, `run_to_end_within` | experimental | Run a run-once program against a `Host`; a trap becomes `Finished.result`'s `Err(Stopped)`, with the source range to blame. |
-| `goat_wasmtime::Interactive` | experimental | Drive `init`/`update`/`draw`: `new`, `with_timeout`, `send`, `draw`, `reload`, `subscriptions`, `finish`. |
+| `goat_wasmtime::run_to_end`, `run_to_end_in` | experimental | Run a run-once program against a `Host`; a trap becomes `Finished.result`'s `Err(Stopped)`, with the source range to blame. |
+| `goat_wasmtime::Interactive` | experimental | Drive `init`/`update`/`draw`: `new`, `with_timeout`, `in_engine`, `send`, `draw`, `reload`, `subscriptions`, `finish`. |
 | `goat_wasmtime::Event` | experimental | The turtle vocabulary's events: `Tick`, `KeyDown`, `KeyUp`, `PointerMove`, `PointerDown`, `PointerUp`. |
 | `goat_wasmtime::EventValue`, `Payload` | experimental | An event as data: the `goat_event_<Tag>` tag and its constructor's arguments (`Float`, `Text`, `Point`, `TextInt`, `IntPair`). `Interactive::send` takes one; `Event::value` builds the turtle's. |
 | `goat_wasmtime::Guest` | experimental | The raw wasmtime instance the runners are built on. |
@@ -141,7 +141,9 @@ logged: ["hello from goat"]
 
 `finished.result` is `Ok(live_blocks)` on a clean finish (zero for a correct
 program) or `Err(Stopped)` if the script trapped; `printed` holds the output
-either way. Use `run_to_end_within` to stop a script that runs too long.
+either way. Nothing bounds how long a script runs (ADR 0049). To end one, build the
+engine with `interruptible`, pass `run_to_end_in` a closure that says whether to
+stop, and call `Engine::increment_epoch` after making it say so.
 
 ### 5. Interactive programs and hot reload
 
@@ -173,7 +175,8 @@ The steps, in order:
    blocks.
 
 A trap stops an `Interactive` for good, except that a reload rescues it.
-`Interactive::with_timeout` bounds each call into the script.
+`Interactive::with_timeout` gives each call into the script a time budget, and
+`Interactive::in_engine` with `Cutoff::Request` ends a call when you ask.
 
 ## Adding a turtle host call
 

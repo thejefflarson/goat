@@ -15,6 +15,10 @@
   decision to remove fuel is taken, before the implementation tickets below.
   **This ADR supersedes ADR 0015 §5.**
 
+> Superseded in part by [ADR 0049](0049-goat-does-not-limit-a-users-program.md): no host
+> puts a deadline or a watchdog on a user's program, and there is no `--timeout`. That
+> goat emits no fuel (§1) stands.
+
 ## Context
 
 goat injects a watchdog into every program it compiles. ADR 0015 §5 decided it

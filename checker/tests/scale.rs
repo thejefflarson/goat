@@ -22,6 +22,14 @@ const SHARED_STEPS_PER_BINDING: u64 = 8;
 /// revisits earlier bindings grows it with the count.
 const FAILING_STEPS_PER_BINDING: u64 = 655;
 
+/// The same for `many_functions_that_divide_a_whole_number`, over both runs of inference. Measured
+/// at 43.08; an operand or a numeral that waits past its function costs a step per later binding.
+const DIVIDING_STEPS_PER_BINDING: u64 = 44;
+
+/// Unifier steps one function may cost in `many_functions_that_pass_a_whole_number_to_a_float`,
+/// over both runs.
+const PASSING_STEPS_PER_BINDING: u64 = 46;
+
 struct Run {
     work: u64,
     steps: u64,
@@ -249,4 +257,62 @@ fn many_functions_that_spread_onto_a_parameter_scale_linearly() {
         },
         false,
     );
+}
+
+/// Each function's operand waits for a later statement to make it an `Int`, so the program is
+/// inferred twice, and every numeral and operand of the functions before it must stop waiting.
+#[test]
+fn many_functions_that_divide_a_whole_number_scale_linearly() {
+    let shape = |n| {
+        let functions = repeated(n, |i| {
+            format!("f{i} = fn(x, y) do b = x / 2 + x / (y + 1)\n item([1], x) + b done")
+        });
+        format!("{functions}\nf0(0, 1)")
+    };
+    assert_scales_linearly(shape, false);
+    let run = run(shape(LARGE));
+    assert_steps_within_budget(&run, LARGE, DIVIDING_STEPS_PER_BINDING);
+}
+
+/// Each function passes arguments to a `Float` parameter before a later statement makes one an
+/// `Int`, so the program is inferred twice. The arguments that are a numeral or a sum are
+/// variables no binding generalizes, which must not wait through the functions after theirs.
+#[test]
+fn many_functions_that_pass_a_whole_number_to_a_float_scale_linearly() {
+    let shape = |n| {
+        let functions = repeated(n, |i| {
+            format!(
+                "f{i} = fn(x, y) do b = sqrt(x) + sqrt(y + 1) + sqrt(2)\n item([1], x) + b done"
+            )
+        });
+        format!("{functions}\nf0(0, 1)")
+    };
+    assert_scales_linearly(shape, false);
+    let run = run(shape(LARGE));
+    assert_steps_within_budget(&run, LARGE, PASSING_STEPS_PER_BINDING);
+}
+
+/// Unifier steps one function may cost in the chains below, where every function waits for the
+/// one written after it. Measured at 9.0.
+const CHAIN_STEPS_PER_BINDING: u64 = 10;
+
+fn chain_of_functions(n: usize, after_the_first: &str) -> String {
+    let rest = repeated(n, |i| {
+        format!("f{} = program(x) do f{}(x) done", i + 1, i + 2)
+    });
+    format!(
+        "f0 = program(x) do f1(x) done\n{after_the_first}\n{rest}\n\
+         f{} = program(x) do x done\nf0(1)",
+        n + 1
+    )
+}
+
+#[test]
+fn a_chain_of_functions_defined_from_its_near_end_scales_linearly() {
+    for after_the_first in ["", "a = f0(2)"] {
+        let shape = |n| chain_of_functions(n, after_the_first);
+        assert_scales_linearly(shape, false);
+        let run = run(shape(LARGE));
+        assert_steps_within_budget(&run, LARGE, CHAIN_STEPS_PER_BINDING);
+    }
 }

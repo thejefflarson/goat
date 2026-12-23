@@ -246,7 +246,7 @@ fn a_trap_in_a_task_whose_handle_is_dropped_unheard_stops_the_program() {
 }
 
 #[test]
-fn tasks_past_the_limit_are_a_resource_trap() {
+fn goat_sets_no_cap_on_the_tasks_running_at_once() {
     need_clang!();
     let source = "gate = channel();
 wait = program() do gate.receive() done;
@@ -256,11 +256,9 @@ start = program(n) do
     start(n - 1)
   done
 done
-start(300)";
-    assert_eq!(
-        stopped(source),
-        "too many tasks are running at once (the most is 256)"
-    );
+start(300);
+gate.receive()";
+    assert_eq!(stopped(source), "waiting for a message nobody can send");
 }
 
 /// Tasks still running the program's code when the root traps must be parked before the run

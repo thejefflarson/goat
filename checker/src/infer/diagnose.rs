@@ -1,7 +1,9 @@
 use super::{Diagnostics, Inferer, Solver};
 use crate::error::{ErrorKind, GoatError, Label, mismatch_message};
 use crate::hir::{BinOp, Expr, ExprKind, Span, Symbol};
-use crate::kinds::{Kind, Kinds, Violation, describe_violation, violation_error};
+use crate::kinds::{
+    Kind, Kinds, Violation, WHOLE_FOR_FRACTION, describe_violation, violation_error,
+};
 use crate::ty::{Names, show, show_exact};
 use crate::ty::{Row, Ty, TypeVar};
 use goat_unify::budget::MAX_UNFOLDED_DEPTH;
@@ -28,6 +30,33 @@ pub(super) fn kind_of(ty: &Ty, names: &Names) -> String {
         Ty::Int | Ty::Float | Ty::Str | Ty::Bool | Ty::Unit => format!("a {text}"),
         _ => format!("`{text}`"),
     }
+}
+
+/// `ty` named closely enough to set it beside a type that [`show`] writes the same way.
+fn exact_name(ty: &Ty, names: &Names) -> String {
+    match ty {
+        Ty::Foreign(qualified) => (**qualified).to_owned(),
+        _ => show_exact(ty, names),
+    }
+}
+
+/// Words for two clashing types that [`show`] writes the same way, `None` when it tells them apart.
+pub(super) fn told_apart(a: &Ty, b: &Ty, names: &Names) -> Option<(String, String)> {
+    let text = show(a, names);
+    if text != show(b, names) {
+        return None;
+    }
+    let words = |ty: &Ty| match ty {
+        Ty::Int => "a whole number".to_string(),
+        Ty::Float => "a number with a fraction".to_string(),
+        _ => format!("`{}`", exact_name(ty, names)),
+    };
+    let (a, b) = (words(a), words(b));
+    Some(if a == b {
+        (a, format!("a different `{text}`"))
+    } else {
+        (a, b)
+    })
 }
 
 /// How `var` sits inside `ty`, outermost step first: `its argument`,
@@ -231,10 +260,9 @@ impl Solver {
     ) -> GoatError {
         let (here, there) = first_difference(&self.u.shown(found), &self.u.shown(needed));
         let is_function = matches!(self.u.resolve(found), Ty::Func(..));
-        let (here, there) = (
-            kind_of(&here, &self.diag.names),
-            kind_of(&there, &self.diag.names),
-        );
+        let names = &self.diag.names;
+        let (here, there) = told_apart(&here, &there, names)
+            .unwrap_or_else(|| (kind_of(&here, names), kind_of(&there, names)));
         let (thing, one_kind) = if is_function {
             ("a function", "take")
         } else {
@@ -330,13 +358,17 @@ impl Solver {
             ty,
             found_is_number,
         } => {
-            let shown = self.diag.text(&shown(ty));
-            let (found, expected) = if *found_is_number {
-                ("Number".to_string(), shown)
+            let message = if self.u.resolve(ty) == Ty::Int {
+                WHOLE_FOR_FRACTION.to_string()
             } else {
-                (shown, "Number".to_string())
+                let shown = self.diag.text(&shown(ty));
+                if *found_is_number {
+                    mismatch_message(&shown, "Number")
+                } else {
+                    mismatch_message("Number", &shown)
+                }
             };
-            self.error_with_origin(span, mismatch_message(&expected, &found), [ty])
+            self.error_with_origin(span, message, [ty])
                 .of_kind(ErrorKind::Mismatch)
         }
         UnifyFailure::Violation { violation, whole } => {
@@ -354,12 +386,12 @@ impl Solver {
             self.error_with_origin(span, message, [a, b])
         }
         UnifyFailure::Mismatch { a, b } => {
-            // Both numeric types read `Number`, so a clash between `Int`
-            // and `Float` has to name them.
+            // Both numeric types read `Number`, and two modules' foreign types can share a
+            // short name, so such a clash has to name them exactly.
             let (a, b) = (shown(a), shown(b));
             let (found, expected) = match (self.diag.text(&a), self.diag.text(&b)) {
                 (found, expected) if found == expected => {
-                    (show_exact(&a, &self.diag.names), show_exact(&b, &self.diag.names))
+                    (exact_name(&a, &self.diag.names), exact_name(&b, &self.diag.names))
                 }
                 shown => shown,
             };
@@ -531,11 +563,16 @@ impl Diagnostics {
     pub(super) fn forced_message(&self, why: &Forced, label: &str) -> (ErrorKind, String) {
         match why {
             Forced::Clash { a, b } => {
-                let (a, b) = (self.text(a), self.text(b));
+                let (a, b) = told_apart(a, b, &self.names).unwrap_or_else(|| {
+                    (
+                        format!("a `{}`", self.text(a)),
+                        format!("a `{}`", self.text(b)),
+                    )
+                });
                 (
                     ErrorKind::Other,
                     format!(
-                        "`{label}` is a `{a}` in one record and a `{b}` in the other, so neither can have it"
+                        "`{label}` is {a} in one record and {b} in the other, so neither can have it"
                     ),
                 )
             }

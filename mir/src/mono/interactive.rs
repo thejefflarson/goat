@@ -21,15 +21,8 @@ use goat_checker::ty::Ty;
 use goat_checker::vocab::{Leaf, SceneCalls, leaves, shape_leaves};
 use std::collections::HashMap;
 
-/// The most shapes plus vertices one frame may stream before it traps.
-const PICTURE_BUDGET: i64 = 100_000;
-
 fn local(l: Local) -> Expr {
     Expr::Local(l)
-}
-
-fn int(n: i64) -> Expr {
-    Expr::Const(Const::Int(n))
 }
 
 fn wires(leaves: &[Leaf]) -> Vec<Wire> {
@@ -52,20 +45,6 @@ fn put_record(calls: &mut Calls, name: &str, leaves: &[Leaf], locals: &[Local]) 
             Wire::Str => FrameItem::Str(x),
         });
     Expr::Frame(FrameOp::Put(std::iter::once(op).chain(values).collect()))
-}
-
-/// Take one from `budget`, trapping first if none is left.
-fn spend(budget: Local, body: impl FnOnce(Expr) -> Expr) -> Expr {
-    let left = Expr::BinInt(IntOp::Sub, Box::new(local(budget)), Box::new(int(1)));
-    Expr::If(
-        Box::new(Expr::Cmp(
-            CmpOp::Le,
-            Box::new(local(budget)),
-            Box::new(int(0)),
-        )),
-        Box::new(Expr::Trap("this picture has too many shapes".into())),
-        Box::new(body(left)),
-    )
 }
 
 /// `Switch` on `scrutinee`; the last arm doubles as the default.
@@ -271,7 +250,7 @@ impl Mono<'_> {
                 ),
                 (
                     cx.fresh(MTy::Unit),
-                    Expr::CallDirect(walk, vec![local(shapes), int(PICTURE_BUDGET)]),
+                    Expr::CallDirect(walk, vec![local(shapes)]),
                 ),
                 (cx.fresh(MTy::Unit), frame(FrameOp::Present)),
             ]);
@@ -286,7 +265,7 @@ impl Mono<'_> {
         ))
     }
 
-    /// `(shapes, budget) -> Unit`, if the picture can hold any shape.
+    /// `shapes -> Unit`, if the picture can hold any shape.
     fn shapes_walk(&mut self, shapes_ty: &Ty, calls: &mut Calls) -> Option<FuncId> {
         let (item, link) = self.list_item(shapes_ty)?;
         // An empty picture leaves the item type unconstrained.
@@ -298,32 +277,33 @@ impl Mono<'_> {
 
         let id = self.funcs.reserve();
         let mut cx = FnCx::new(Subst::new());
-        let (shapes, budget) = (cx.fresh(list), cx.fresh(MTy::Int));
+        let shapes = cx.fresh(list);
         let item_ty = self.lower_ty(&item);
-        let (head, rest, left) = (cx.fresh(item_ty), cx.fresh(list), cx.fresh(MTy::Int));
-        let step = spend(budget, |remaining| {
-            Expr::lets(
-                vec![
-                    (head, Expr::Payload(shapes, link, 0)),
-                    (rest, Expr::Payload(shapes, link, 1)),
-                    (left, Expr::CallDirect(shape, vec![local(head), remaining])),
-                ],
-                Expr::TailCall(Callee::Direct(id), vec![local(rest), local(left)]),
-            )
-        });
+        let (head, rest) = (cx.fresh(item_ty), cx.fresh(list));
+        let step = Expr::lets(
+            vec![
+                (head, Expr::Payload(shapes, link, 0)),
+                (rest, Expr::Payload(shapes, link, 1)),
+                (
+                    cx.fresh(MTy::Unit),
+                    Expr::CallDirect(shape, vec![local(head)]),
+                ),
+            ],
+            Expr::TailCall(Callee::Direct(id), vec![local(rest)]),
+        );
         let body = Expr::Switch(
             shapes,
             vec![(link, step)],
             Box::new(Expr::Const(Const::Unit)),
         );
-        let params = vec![(shapes, list), (budget, MTy::Int)];
-        self.funcs
-            .define(id, cx.into_func(params, None, MTy::Unit, body));
+        self.funcs.define(
+            id,
+            cx.into_func(vec![(shapes, list)], None, MTy::Unit, body),
+        );
         Some(id)
     }
 
-    /// `(shape, budget) -> budget`: encode one shape, returning what its
-    /// vertices left of the budget.
+    /// `shape -> Unit`: encode one shape.
     fn shape_func(&mut self, shape_ty: &Ty, calls: &mut Calls) -> FuncId {
         let vocab = self.src.vocab;
         let kind = self.lower_ty(shape_ty);
@@ -332,7 +312,7 @@ impl Mono<'_> {
             .collect();
         let id = self.funcs.reserve();
         let mut cx = FnCx::new(Subst::new());
-        let (shape, budget) = (cx.fresh(kind), cx.fresh(MTy::Int));
+        let shape = cx.fresh(kind);
         let mut arms = Vec::new();
         for (label, payload) in &payloads {
             let tag = self.layouts.tags[label];
@@ -344,11 +324,7 @@ impl Mono<'_> {
             let mut steps = vec![(record, Expr::Payload(shape, tag, 0))];
             let head = self.read_leaves(&mut cx, &mut steps, record, payload, &streamed.head);
             let body = match (&spec.scene, &streamed.list) {
-                (SceneCalls::Call(name), _) => {
-                    let put = put_record(calls, name, &streamed.head, &head);
-                    steps.push((cx.fresh(MTy::Unit), put));
-                    local(budget)
-                }
+                (SceneCalls::Call(name), _) => put_record(calls, name, &streamed.head, &head),
                 (
                     SceneCalls::Stream {
                         begin,
@@ -359,20 +335,16 @@ impl Mono<'_> {
                 ) => {
                     let points_ty = field_ty(payload, &list.field);
                     let points = cx.fresh(self.lower_ty(&points_ty));
-                    let left = cx.fresh(MTy::Int);
                     let walk = self.points_walk(&points_ty, element, &list.element, calls);
                     let slot = slot(payload, &list.field);
                     steps.push((points, Expr::Field(record, slot)));
                     let put = put_record(calls, begin, &streamed.head, &head);
                     steps.push((cx.fresh(MTy::Unit), put));
-                    let walked = match walk {
-                        Some(walk) => Expr::CallDirect(walk, vec![local(points), local(budget)]),
-                        None => local(budget),
-                    };
-                    steps.push((left, walked));
-                    let put = put_record(calls, end, &[], &[]);
-                    steps.push((cx.fresh(MTy::Unit), put));
-                    local(left)
+                    if let Some(walk) = walk {
+                        let walked = Expr::CallDirect(walk, vec![local(points)]);
+                        steps.push((cx.fresh(MTy::Unit), walked));
+                    }
+                    put_record(calls, end, &[], &[])
                 }
                 (SceneCalls::Stream { .. }, None) => {
                     unreachable!("a streamed shape holds a list")
@@ -380,15 +352,15 @@ impl Mono<'_> {
             };
             arms.push((tag, Expr::lets(steps, body)));
         }
-        let params = vec![(shape, kind), (budget, MTy::Int)];
+        let params = vec![(shape, kind)];
         self.funcs.define(
             id,
-            cx.into_func(params, None, MTy::Int, switch_on(shape, arms)),
+            cx.into_func(params, None, MTy::Unit, switch_on(shape, arms)),
         );
         id
     }
 
-    /// `(points, budget) -> budget`: one `<element>` record per element, if
+    /// `points -> Unit`: one `<element>` record per element, if
     /// the list can hold any.
     fn points_walk(
         &mut self,
@@ -401,7 +373,7 @@ impl Mono<'_> {
         let list = self.lower_ty(points_ty);
         let id = self.funcs.reserve();
         let mut cx = FnCx::new(Subst::new());
-        let (points, budget) = (cx.fresh(list), cx.fresh(MTy::Int));
+        let points = cx.fresh(list);
         let point_ty = self.lower_ty(&point);
         let (head, rest) = (cx.fresh(point_ty), cx.fresh(list));
         let mut steps = vec![
@@ -413,16 +385,16 @@ impl Mono<'_> {
             cx.fresh(MTy::Unit),
             put_record(calls, element, leaves, &args),
         ));
-        let step = spend(budget, |remaining| {
-            Expr::lets(
-                steps,
-                Expr::TailCall(Callee::Direct(id), vec![local(rest), remaining]),
-            )
-        });
-        let body = Expr::Switch(points, vec![(link, step)], Box::new(local(budget)));
-        let params = vec![(points, list), (budget, MTy::Int)];
-        self.funcs
-            .define(id, cx.into_func(params, None, MTy::Int, body));
+        let step = Expr::lets(steps, Expr::TailCall(Callee::Direct(id), vec![local(rest)]));
+        let body = Expr::Switch(
+            points,
+            vec![(link, step)],
+            Box::new(Expr::Const(Const::Unit)),
+        );
+        self.funcs.define(
+            id,
+            cx.into_func(vec![(points, list)], None, MTy::Unit, body),
+        );
         Some(id)
     }
 

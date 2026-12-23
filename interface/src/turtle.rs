@@ -120,7 +120,7 @@ pub fn vocab() -> Vocab {
     }
 }
 
-pub use goat_turtle::{Command, MAX_COMMANDS, Stroke, TurtleHost};
+pub use goat_turtle::{Command, Stroke, TurtleHost};
 
 #[cfg(test)]
 mod tests {

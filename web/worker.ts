@@ -24,7 +24,6 @@ const core = createWorkerCore({
       : (setTimeout(() => callback(performance.now()), FRAME_MS) as unknown as number),
   cancelRaf: (handle) =>
     scope.cancelAnimationFrame ? scope.cancelAnimationFrame(handle) : clearTimeout(handle),
-  now: () => performance.now(),
 });
 
 scope.onmessage = (event) => void core.handle(event.data);

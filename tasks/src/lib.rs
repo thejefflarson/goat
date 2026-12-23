@@ -27,10 +27,10 @@
 //! thread that polls hands its permit to the longest waiter, so a poller cannot starve a task.
 //!
 //! `I` is what the host keeps of a finished task to reuse for the next (its free lists hold the
-//! blocks other threads released into it); `T` is the host's handle on a running thread.
+//! blocks other threads released into it).
 
 use goat_abi::layout::{IMMORTAL, RC};
-use goat_abi::tasks::{MAX_TASKS, TOO_MANY_TASKS, WAITING_FOR_A_MESSAGE};
+use goat_abi::tasks::WAITING_FOR_A_MESSAGE;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
@@ -49,7 +49,7 @@ pub enum Halt {
     Stuck,
     /// A task nobody held trapped, or the root did: the program is over.
     Stopped(String),
-    /// A trap raised in the caller: a spawn past the limit, or a task's trap re-raised in the
+    /// A trap raised in the caller: a spawn that cannot start, or a task's trap re-raised in the
     /// thread that received from it.
     Trap(String),
 }
@@ -209,7 +209,7 @@ struct Permits {
     queue: VecDeque<Role>,
 }
 
-struct World<I, T> {
+struct World<I> {
     /// The baton, when the program runs deterministically.
     turns: Option<Turns>,
     /// The thread budget, when the program runs with one.
@@ -229,15 +229,13 @@ struct World<I, T> {
     parked: usize,
     /// The instances of finished tasks, ready for the next one.
     idle: Vec<I>,
-    /// Each running task's thread, for a watchdog to park.
-    threads: Vec<(u32, T)>,
 }
 
 type StopHook = Box<dyn Fn(&str) + Send + Sync>;
 
 /// The state of a program's tasks and channels, shared by all its threads.
-pub struct Tasks<I, T> {
-    world: Mutex<World<I, T>>,
+pub struct Tasks<I> {
+    world: Mutex<World<I>>,
     wake: Condvar,
     echo: bool,
     lines: Mutex<Vec<String>>,
@@ -253,14 +251,14 @@ enum Poll<T> {
     Busy,
 }
 
-impl<I, T> Default for Tasks<I, T> {
+impl<I> Default for Tasks<I> {
     fn default() -> Self {
         Tasks::new()
     }
 }
 
-impl<I, T> Tasks<I, T> {
-    pub fn new() -> Tasks<I, T> {
+impl<I> Tasks<I> {
+    pub fn new() -> Tasks<I> {
         Tasks {
             world: Mutex::new(World {
                 turns: None,
@@ -275,7 +273,6 @@ impl<I, T> Tasks<I, T> {
                 running: 0,
                 parked: 0,
                 idle: Vec::new(),
-                threads: Vec::new(),
             }),
             wake: Condvar::new(),
             echo: false,
@@ -285,20 +282,20 @@ impl<I, T> Tasks<I, T> {
     }
 
     /// Prints each line a task finishes to stdout, as the root's adapter does.
-    pub fn echoing(mut self) -> Tasks<I, T> {
+    pub fn echoing(mut self) -> Tasks<I> {
         self.echo = true;
         self
     }
 
     /// Calls `hook` on the thread of a task nobody held when it traps, with the trap's message,
     /// for a host that must end the process or report the stop at once.
-    pub fn on_stop(mut self, hook: impl Fn(&str) + Send + Sync + 'static) -> Tasks<I, T> {
+    pub fn on_stop(mut self, hook: impl Fn(&str) + Send + Sync + 'static) -> Tasks<I> {
         self.on_stop = Some(Box::new(hook));
         self
     }
 
     /// Runs one thread at a time, in a fixed order, so the program's output and traps repeat.
-    pub fn deterministic(self) -> Tasks<I, T> {
+    pub fn deterministic(self) -> Tasks<I> {
         self.lock().turns = Some(Turns {
             holder: None,
             order: Vec::new(),
@@ -307,7 +304,7 @@ impl<I, T> Tasks<I, T> {
     }
 
     /// Lets at most `limit` threads (at least one) compute at once; the rest wait for a permit.
-    pub fn thread_limit(self, limit: usize) -> Tasks<I, T> {
+    pub fn thread_limit(self, limit: usize) -> Tasks<I> {
         self.lock().permits = Some(Permits {
             limit: limit.max(1),
             holders: Vec::new(),
@@ -317,7 +314,7 @@ impl<I, T> Tasks<I, T> {
     }
 
     /// Takes turns as `schedule` says.
-    pub fn scheduled(self, schedule: Schedule) -> Tasks<I, T> {
+    pub fn scheduled(self, schedule: Schedule) -> Tasks<I> {
         match schedule {
             Schedule::Free => self,
             Schedule::Threads(limit) => self.thread_limit(limit),
@@ -337,13 +334,13 @@ impl<I, T> Tasks<I, T> {
         self.echo
     }
 
-    fn lock(&self) -> MutexGuard<'_, World<I, T>> {
+    fn lock(&self) -> MutexGuard<'_, World<I>> {
         // Every section leaves the counts consistent before it can panic, so a poisoned lock
         // still guards a usable world.
         self.world.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn pause<'a>(&self, world: MutexGuard<'a, World<I, T>>) -> MutexGuard<'a, World<I, T>> {
+    fn pause<'a>(&self, world: MutexGuard<'a, World<I>>) -> MutexGuard<'a, World<I>> {
         self.wake
             .wait(world)
             .unwrap_or_else(PoisonError::into_inner)
@@ -366,9 +363,9 @@ impl<I, T> Tasks<I, T> {
     /// Once the program is over no permit is handed out: the waiter leaves the queue and parks.
     fn acquire<'a>(
         &'a self,
-        mut world: MutexGuard<'a, World<I, T>>,
+        mut world: MutexGuard<'a, World<I>>,
         role: Role,
-    ) -> Result<MutexGuard<'a, World<I, T>>, Halt> {
+    ) -> Result<MutexGuard<'a, World<I>>, Halt> {
         match &mut world.permits {
             Some(permits) if !permits.holders.contains(&role) => permits.queue.push_back(role),
             _ => return Ok(world),
@@ -401,7 +398,7 @@ impl<I, T> Tasks<I, T> {
     }
 
     /// Gives up `role`'s permit, if it holds one.
-    fn release_permit(&self, world: &mut World<I, T>, role: Role) {
+    fn release_permit(&self, world: &mut World<I>, role: Role) {
         if let Some(permits) = &mut world.permits
             && let Some(at) = permits.holders.iter().position(|&held| held == role)
         {
@@ -411,7 +408,7 @@ impl<I, T> Tasks<I, T> {
     }
 
     /// Something a waiter might be waiting for happened.
-    fn changed(&self, world: &mut World<I, T>) {
+    fn changed(&self, world: &mut World<I>) {
         world.version += 1;
         world.waiting = 0;
         self.wake.notify_all();
@@ -499,24 +496,16 @@ impl<I, T> Tasks<I, T> {
         read(&self.lock().idle)
     }
 
-    /// Calls `visit` on each running task's thread handle, for the watchdog to park them
-    /// wherever they are (ADR 0021).
-    pub fn each_thread(&self, mut visit: impl FnMut(&T)) {
-        for (_, thread) in &self.lock().threads {
-            visit(thread);
-        }
-    }
-
     /// Blocks until `poll` says ready, counting the caller as waiting while it is blocked.
     fn wait_for<R>(
         &self,
         role: Role,
-        mut poll: impl FnMut(&mut World<I, T>) -> Result<Poll<R>, Halt>,
+        mut poll: impl FnMut(&mut World<I>) -> Result<Poll<R>, Halt>,
     ) -> Result<R, Halt> {
         let mut world = self.lock();
         let mut registered = None;
         let mut released = false;
-        let unregister = |world: &mut World<I, T>, at: Option<u64>| {
+        let unregister = |world: &mut World<I>, at: Option<u64>| {
             if at == Some(world.version) {
                 world.waiting -= 1;
             }
@@ -747,16 +736,12 @@ impl<I, T> Tasks<I, T> {
     }
 
     /// Reserves a thread for task `id`, whose cell is at `cell`: `Err` if the program has
-    /// stopped or `MAX_TASKS` tasks are running, otherwise the instance of a finished task for
-    /// the new thread to reuse, if there is one. The host then starts the thread and calls
-    /// [`Tasks::began`], or [`Tasks::unbegin`] if it could not.
+    /// stopped, otherwise the instance of a finished task for the new thread to reuse, if there
+    /// is one. The host then starts the thread, or calls [`Tasks::unbegin`] if it could not.
     pub fn begin(&self, id: u32, cell: usize) -> Result<Option<I>, Halt> {
         let mut world = self.lock();
         if let Some(message) = &world.stopped {
             return Err(Halt::Stopped(message.clone()));
-        }
-        if world.running >= MAX_TASKS {
-            return Err(Halt::Trap(TOO_MANY_TASKS.to_string()));
         }
         world.running += 1;
         world.live += 1;
@@ -767,15 +752,6 @@ impl<I, T> Tasks<I, T> {
             task.cell = cell;
         }
         Ok(world.idle.pop())
-    }
-
-    /// The thread for task `id` started; `thread` is the host's handle on it. A task that has
-    /// already ended keeps no handle.
-    pub fn began(&self, id: u32, thread: T) {
-        let mut world = self.lock();
-        if world.tasks.get(id).is_some_and(|task| !task.done) {
-            world.threads.push((id, thread));
-        }
     }
 
     /// The thread for task `id` could not start.
@@ -793,7 +769,6 @@ impl<I, T> Tasks<I, T> {
         let mut world = self.lock();
         world.running -= 1;
         world.live -= 1;
-        world.threads.retain(|&(task, _)| task != id);
         if let Some(turns) = &mut world.turns {
             turns.leave(Role::Task(id));
         }
@@ -816,7 +791,6 @@ impl<I, T> Tasks<I, T> {
             let mut world = self.lock();
             world.running -= 1;
             world.live -= 1;
-            world.threads.retain(|&(task, _)| task != id);
             if let Some(turns) = &mut world.turns {
                 turns.leave(Role::Task(id));
             }
@@ -903,7 +877,7 @@ pub unsafe fn retain(address: usize) {
 mod tests {
     use super::*;
 
-    type Plain = Tasks<(), ()>;
+    type Plain = Tasks<()>;
 
     fn tasks() -> Plain {
         let tasks = Plain::new();
@@ -1016,14 +990,12 @@ mod tests {
     }
 
     #[test]
-    fn a_task_past_the_limit_is_a_resource_trap() {
+    fn a_task_that_could_not_start_is_no_longer_running() {
         let tasks = tasks();
-        tasks.lock().running = MAX_TASKS;
         let task = new_task(&tasks);
-        match tasks.begin(task, 0) {
-            Err(Halt::Trap(message)) => assert_eq!(message, TOO_MANY_TASKS),
-            _ => panic!("the 257th task traps"),
-        }
+        tasks.begin(task, 0).ok().unwrap();
+        tasks.unbegin(task);
+        assert_eq!(tasks.running(), 0);
     }
 
     #[test]
@@ -1068,14 +1040,13 @@ mod tests {
 
     #[test]
     fn a_task_that_ends_hands_its_instance_to_the_next_one() {
-        let tasks: Tasks<u32, ()> = Tasks::new();
+        let tasks: Tasks<u32> = Tasks::new();
         tasks.enter_root();
         let task = match tasks.call(Role::Root, b"task-new", &[], |_, _, _| Ok(())) {
             Ok(Reply::Handle(id)) => id,
             _ => panic!("a task is made"),
         };
         assert_eq!(tasks.begin(task, 0).ok().flatten(), None);
-        tasks.began(task, ());
         tasks.finish(task, 7);
         assert_eq!(tasks.with_idle(<[u32]>::to_vec), vec![7]);
         let next = match tasks.call(Role::Root, b"task-new", &[], |_, _, _| Ok(())) {

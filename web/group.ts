@@ -1,10 +1,10 @@
 // The page's side of a threaded program (ADR 0048): the root's Worker and one Worker per task,
 // over one shared memory, with the tasks and channels (tasks.ts) run here, on the page's
 // thread, which never blocks. The group lives and dies as one: the supervisor kills every
-// Worker of it on a deadline, a trap or an error.
+// Worker of it on Stop, a trap or an error.
 
 import type { TaskPolicy } from "./policy.ts";
-import { type FromWorker, type GroupLink, Heartbeat, type Seat, type ToWorker } from "./protocol.ts";
+import { type FromWorker, type GroupLink, type Seat, type ToWorker } from "./protocol.ts";
 import { MAX_PAGES, newSharedMemory } from "./shared-memory.ts";
 import { FREE, Halted, type Outcome, type Reply, ROOT, type Role, type Schedule, Tasks } from "./tasks.ts";
 import { type Answer, CONTROL_BYTES, answer } from "./threaded.ts";
@@ -19,13 +19,13 @@ export interface GroupWorker {
 // What the group asks of the supervisor that owns it.
 export interface GroupHost {
   spawn(): GroupWorker;
-  // A worker the supervisor must watch for a call that never returns.
-  watch(heartbeat: Heartbeat): void;
   // The program stopped: a worker failed, or the page could not start one.
   fail(message: string): void;
   // Every line the program printed, in the order they arrived, once its tasks have settled.
   output(lines: string[]): void;
 }
+
+const refused = (why: string): string => `the computer wouldn't start a task: ${why}`;
 
 const ALIGNED = 4;
 const OBJECT_HEADER = 8;
@@ -49,7 +49,6 @@ export class WorkerGroup {
     this.#memory = newSharedMemory(module);
     this.#tasks = new Tasks<Seat>(
       { release: (address) => this.#releaseReference(address) },
-      { maxTasks: policy.maxTasks, tooManyTasks: policy.tooManyTasks },
       schedule,
     );
     this.#tasks.enterRoot();
@@ -167,16 +166,15 @@ export class WorkerGroup {
       worker = this.#host.spawn();
     } catch (e) {
       this.#tasks.unbegin(id);
-      const why = e instanceof Error ? e.message : String(e);
-      throw new Halted({ kind: "trap", message: `the computer wouldn't start a task: ${why}` });
+      throw new Halted({ kind: "trap", message: refused(e instanceof Error ? e.message : String(e)) });
     }
     // The task's own reference, which its job releases when it returns.
     this.#retain(job);
     const control = new SharedArrayBuffer(CONTROL_BYTES);
-    const heartbeat = new Heartbeat();
     this.#workers.add(worker);
-    this.#host.watch(heartbeat);
+    let started = false;
     worker.onmessage = (event) => {
+      started = true;
       if (!this.#route(id, control, event.data)) return;
       if (event.data.type.startsWith("task_")) {
         this.#workers.delete(worker);
@@ -184,7 +182,10 @@ export class WorkerGroup {
       }
     };
     worker.onerror = (event) => {
-      if (!this.#dead) this.#host.fail(`your program stopped: ${event.message ?? "a task's worker failed"}`);
+      if (this.#dead) return;
+      const why = event.message ?? "a task's worker failed";
+      // A browser out of threads reports it here, before the worker has said anything.
+      this.#host.fail(`your program stopped: ${started ? why : refused(why)}`);
     };
     worker.postMessage({
       type: "task",
@@ -192,7 +193,6 @@ export class WorkerGroup {
       job,
       seat: seat ?? null,
       module: this.#module,
-      heartbeat: heartbeat.buffer,
       group: this.#link(control),
     });
   }

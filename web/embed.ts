@@ -2,7 +2,6 @@
 // host sends source in and reads `EngineMessage`s back. There is no editor UI
 // here, only a canvas and the runtime.
 
-import { type BeatMessage, createBeat } from "./beat.ts";
 import { compile } from "./compile.ts";
 import { isInteractiveModule, runInteractive, type Loop } from "./loop.ts";
 import { createPolicy } from "./policy.ts";
@@ -22,8 +21,7 @@ export type EngineMessage =
   | { type: "ready" }
   | { type: "diagnostics"; diagnostics: Diagnostic[] }
   | { type: "output"; lines: string[] }
-  | { type: "state"; state: "running" | "finished" | "failed"; message?: string }
-  | BeatMessage;
+  | { type: "state"; state: "running" | "finished" | "failed"; message?: string };
 
 export interface Engine {
   run(source: string): Promise<void>;
@@ -35,18 +33,11 @@ export interface EngineEnv {
   compiler: WebAssembly.Module;
   post(message: EngineMessage): void;
   // When present, goat runs in a terminable worker that owns the drawing
-  // surface (ADR 0021); otherwise it runs on this thread against `canvas`.
+  // surface; otherwise it runs on this thread against `canvas`, where a program
+  // that never finishes takes the page with it (ADR 0049).
   runner?: Runner;
   focus?(): void;
-  // Posts a `beat` around every call into goat, for a host that watches the page
-  // from outside and tears it down when goat stops answering. Without a runner,
-  // this is the only thing that can stop a runaway program, so the engine
-  // declines to run without it.
-  heartbeat?: boolean;
 }
-
-export const UNPROTECTED_MESSAGE =
-  "goat will not run here: nothing could stop a program that never finishes. Serve the page cross-origin isolated, or open it from a host app that watches it.";
 
 const LOCATED = /^(in the prelude, )?(\d+):(\d+): /;
 const NOTE = /^\d+:\d+: note: /;
@@ -74,8 +65,7 @@ export function parseDiagnostics(rendered: string): Diagnostic[] {
   });
 }
 
-export function createEngine({ canvas, compiler, post, runner, heartbeat = false, focus = () => canvas.focus() }: EngineEnv): Engine {
-  const beat = heartbeat ? createBeat(post) : undefined;
+export function createEngine({ canvas, compiler, post, runner, focus = () => canvas.focus() }: EngineEnv): Engine {
   let loop: Loop | undefined;
   let generation = 0;
 
@@ -94,7 +84,6 @@ export function createEngine({ canvas, compiler, post, runner, heartbeat = false
     const fail = (message: string) => {
       if (current()) post({ type: "state", state: "failed", message });
     };
-    if (!runner && !heartbeat) return fail(UNPROTECTED_MESSAGE);
     if (!runner) canvas.getContext("2d")!.clearRect(0, 0, canvas.width, canvas.height);
     try {
       const compiled = await compile(compiler, source, "turtle", false, runner ? "threads" : "page");
@@ -128,23 +117,14 @@ export function createEngine({ canvas, compiler, post, runner, heartbeat = false
         return;
       }
       if (interactive) {
-        const started = await runInteractive(
-          compiled.module,
-          canvas,
-          fail,
-          createPolicy(compiler),
-          beat && ((call) => beat.around("frame", call)),
-        );
+        const started = await runInteractive(compiled.module, canvas, fail, createPolicy(compiler));
         if (!current()) return started.stop();
         loop = started;
         focus();
         return;
       }
       const lines: string[] = [];
-      const { commands } = await run(compiled.module, {
-        onOutput: (line) => lines.push(line),
-        around: beat && ((call) => beat.around("once", call)),
-      });
+      const { commands } = await run(compiled.module, { onOutput: (line) => lines.push(line) });
       if (!current()) return;
       post({ type: "output", lines });
       await animate(canvas, commands, {

@@ -180,11 +180,110 @@ certify.
 S1's host tags. A tag with no declared group (`Circle`, `Tick`, `Line`, the host's vocabulary) is
 typed by the checker as an open variant row. The exporter declares one closed group for all of a
 program's host tags, a parameter per tag that has a payload, and writes every open variant type
-as that group (the row variable is dropped; a tag the type does not name takes `Unit`). A `match`
+as that group. No row is written: a tag that a closed variant does not name takes `Unit`, and a tag
+that an open variant does not name takes a type variable fixed by the row variable and the tag, which
+is generalized, instantiated and sorted as the row variable is. So one host value can be used at two
+sets of tags. A `match`
 on host tags that does not name every tag of the group gets an `else` that is a `trap`, which the
 calculus types at any type, so the checker's "handle a subset" reading stays a total `match`. No
 rule changed: the calculus still has no open variant. The exporter's seam grows by this reading.
-One program fails: a host tag value used at two different tag sets (a `match` on `[Tick]` and
-another on `[Tick | PointerUp]` of the same value), which needs subsumption or row polymorphism over
-variants, so a calculus rule. Of the 29 programs that failed on a host tag, 28 now certify; 9 of the 10 that failed on an
-unwritable `match` arm also certify, since they matched host tags.
+Of the 29 programs that failed on a host tag, 28 certified
+when this reading was added, and the last, a value used at two tag sets, certifies since the open
+variants' type variables; 9 of the 10 that failed on an unwritable `match` arm also certify, since
+they matched host tags.
+
+### Re-measured, 2026-12-21
+
+`cargo run --release -p goat_testkit --bin corpus -- --certify`, over 32,481 distinct accepted
+programs. "Before" is `main` at `28032630`; "after" adds the exporter changes below. No typing
+rule or verifier code changed.
+
+| outcome | before | after | what the exporter now writes |
+|---|---:|---:|---|
+| certified | 32,378 | 32,407 | |
+| recursive type (#1086) | 74 | 74 | |
+| operands with no signature: `==` and ordering on tags, lists, records that hold them, and foreign values | 18 | 0 | the operands as they are; the verifier judges the signature |
+| numeral of 2^30 or more | 4 | 0 | the numeral (the bound is the differential's) |
+| rest pattern with no fields | 2 | 0 | the record itself |
+| function used before its binding | 1 | 0 | a `letrec` of one, placed after what it mentions |
+| several names against one declared slot (`tag Pair(_)`) | 1 | 0 | each name as a projection of that slot's record |
+| whole payload of several values passed back to its tag | 1 | 0 | one `let` of the payload and a `Con` of its projections |
+| a group parameter only inside a compound slot (`tag Bag([_])`) | 1 | 0 | `Unit` for the parameter, which no slot names |
+| one host tag value used at two tag sets | 1 | 0 | a type variable for each tag an open variant does not name |
+
+The 74 programs left all hold a recursive type the certificate cannot yet express.
+
+### Re-measured, 2026-12-22: the recursive-type remainder
+
+Same command and corpus. Of the 74 programs counted as `recursive type`, 18 needed only the
+exporter. The count labels any failure of a certificate that holds a `mu`, so some of them had no
+recursion of their own.
+
+| cause | programs | what the exporter now writes |
+|---|---:|---|
+| a value of a recursive type applied, spread, restricted or matched, and a function at one | 9 | `unfold` before the use, `fold` around the function |
+| records divided field by field | 5 | the variable only `/` constrains, when `Float` for it does not verify |
+| the rest of a record no `let` generalizes, spread again | 3 | (the first pass no longer stops at it) |
+| an `Int` in a list of `Float`s | 1 | `ToFloat` in the slot, where lowering widens it |
+
+The 56 left (32,425 of 32,481 certify) need a rule `vtyping` does not have:
+
+| cause | programs | rule |
+|---|---:|---|
+| a method: `V_Obj` wants each method's parameter to be `teq` to the receiver's record, and the checker's is the recursive type itself | 40 | `meths_shared` read up to `geq` |
+| the same type written two ways under an arrow (a channel or `spawn` as a value, a function reading its receiver) | 6 | `V_Conv` over `geq` |
+| the same, under a record field or a group's argument (a function that takes a handle, objects with several methods) | 9 | `geq` congruent under records and groups |
+| a `letrec` member of a recursive type, which is also the third kind once written as a function | 1 | the same |
+
+### Re-measured, 2026-12-22: object literals, without a rule change
+
+Same command, over 32,738 distinct accepted programs: 32,682 certified before these exporter
+changes and 32,712 after, with no program newly failing.
+
+The "a method" row above does not need `meths_shared` read up to `geq` for an object literal. The
+exporter puts the `mu` around each method's arrow instead of around the record, so each method
+unrolls to a function of the receiver's record itself. A `match` that joins an `Int` arm with a
+`Float` arm now writes `ToFloat` in the arm, as lowering widens it; no program of the corpus had
+one.
+
+The types grow steeply with the number of distinct method types, so the exporter does this for up
+to three. A record with more keeps its `mu` and does not certify. The 26 programs still failing
+are those, channel and task handles used as values, objects nested in or built from a method, and
+one recursive `letrec` member.
+
+### Re-measured, 2026-12-22: one spelling for each recursive type
+
+`main` at `8ec5b9b7` against the change below, over the 32,757 accepted programs of `main`'s
+corpus: 32,729 certified before and 32,750 after, with no program newly failing. No typing rule or
+verifier code changed.
+
+The checker's types are equal when their infinite unrollings are equal, and `V_Conv` compares them
+as written. The exporter now writes equal types alike (`checker/src/export/spelling.rs`), so that
+one unfold, conversion and fold at the root of a type relates any two readings of it. It takes the
+types as inferred first, which costs less and is enough for most programs.
+
+| cause | what the exporter now writes |
+|---|---|
+| a method called through a function's parameter, or a method that passes its receiver on | the one spelling |
+| a function generalized over a recursive type, all of whose uses agree | the function at that instance |
+| `channel`, `bounded_channel` or `spawn` as a value, and a function that takes a handle | the host function at its own type, unfolded where it is used |
+| an `Int` divided by, or into, a variable only `/` constrains | `ToFloat` on the `Int` |
+
+Seven programs are left. Six use `dict`, whose methods would need a type larger than the exporter
+writes (50,000 nodes); they need `meths_shared` read up to `geq`. In the seventh, `[x, w]` with
+`x: Float` and `w: Int` has the type `[Int]` in the checker's output, which the verifier refuses.
+
+A function over recursive types that a program uses at two different ones does not certify either;
+the corpus has no such program. Neither does an object of three methods that each return their
+receiver in three or more fields, which certified before this change (in 9 seconds).
+
+### Re-measured, 2026-12-22: a method's parameter written as the receiver folded
+
+`main` at `dd0dd133` against the change below, over the 32,761 accepted programs: 32,754 certified
+before and 32,760 after, with no program newly failing. No typing rule changed.
+
+`meth_receiver` now unrolls a leading `mu` on a method's parameter before comparing it with the
+shared row, which `unroll_eq` already allows (`proofs/Certificate/ReceiverUnroll.v`). So the
+exporter gives an object literal's record the first `mu` of its knot, where it kept that record
+without one, and `dict` is small enough to write. `meths_shared` did not need `geq` for it. The one
+program left is `[x, w]` above.

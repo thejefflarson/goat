@@ -64,6 +64,7 @@
     background: var(--accent); color: var(--accent-fg); cursor: pointer;
   }
   button:disabled { opacity: 0.5; cursor: progress; }
+  #stop:disabled { cursor: default; }
   label { margin-left: 12px; white-space: nowrap; }
   #status { margin-left: 12px; }
 </style>
@@ -75,6 +76,7 @@
     <div id="source"></div>
     <div id="problem-bar"></div>
     <button id="run" disabled>Run</button>
+    <button id="stop" type="button" disabled>Stop</button>
     <button id="format" type="button" disabled title="Format (Shift-Alt-F)">Format</button>
     <select id="example" aria-label="example program">
       <option value="arrow_draw">Arrow keys draw (interactive)</option>
@@ -117,6 +119,7 @@
   const $ = (id) => document.getElementById(id);
   const [sourceHost, button, canvas, problems, output, example, live, status, themeButton, resetTheme, formatButton] =
     ["source", "run", "canvas", "problem-text", "output", "example", "live", "status", "theme", "reset-theme", "format"].map($);
+  const stopButton = $("stop");
   const RELOAD_DELAY_MS = 400;
 
   // An example names its vocabulary: the turtle's, or the canvas host's.
@@ -540,12 +543,21 @@ print("done")
     show(status, "");
   });
 
+  stopButton.addEventListener("click", () => {
+    clearTimeout(reloadTimer);
+    page.supervisor.stop();
+    stopButton.disabled = true;
+    show(status, "Stopped");
+    button.focus();
+  });
+
   button.addEventListener("click", async () => {
     if (editingTheme) {
       clearTimeout(reloadTimer);
       return saveTheme();
     }
     page.supervisor.stop();
+    stopButton.disabled = true;
     clearTimeout(reloadTimer);
     button.disabled = true;
     show(problems, "");
@@ -566,9 +578,14 @@ print("done")
           onReloaded: (outcome) => show(status, reloadSays(compiler, outcome)),
           onReloadFailed: (message) => show(status, message),
           onOutput: (lines) => show(output, lines.join("\n")),
-          onFailed: (message) => show(problems, message),
+          onFinished: () => (stopButton.disabled = true),
+          onFailed: (message) => {
+            stopButton.disabled = true;
+            show(problems, message);
+          },
         },
       );
+      stopButton.disabled = false;
     } catch (e) {
       show(problems, String(e.message ?? e));
     } finally {

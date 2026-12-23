@@ -1,7 +1,7 @@
-// What runs inside the goat worker (ADR 0021). The worker owns the module, the
-// per-frame loop and the OffscreenCanvas, so `goat_update` and `goat_draw` stay
-// synchronous exactly as ADR 0015 defines them. Input arrives by message; the
-// heartbeat word tells the supervisor when goat is inside a call.
+// What runs inside the goat worker. The worker owns the module, the per-frame
+// loop and the OffscreenCanvas, so `goat_update` and `goat_draw` stay
+// synchronous exactly as ADR 0015 defines them. Input arrives by message; a
+// helper program's heartbeat word tells the supervisor when it is inside a call.
 
 import {
   type DomEvent,
@@ -27,7 +27,6 @@ export interface WorkerCoreEnv {
   post(message: FromWorker): void;
   raf(callback: (time: number) => void): number;
   cancelRaf(handle: number): void;
-  now(): number;
 }
 
 // Input comes from the page as host events, so the loop has no listeners to wire.
@@ -59,15 +58,14 @@ export function createWorkerCore(env: WorkerCoreEnv) {
   let loop: ReturnType<typeof startLoop> | undefined;
   let highlighter: Highlighter | undefined;
   let document: Document | undefined;
-  let reloadable: { ctx: DrawingContext; hosted: Hosted; heartbeat: Heartbeat } | undefined;
+  let reloadable: { ctx: DrawingContext; hosted: Hosted } | undefined;
 
   const runInteractiveProgram = async (message: Extract<ToWorker, { type: "run" }>) => {
-    const heartbeat = new Heartbeat(message.heartbeat);
     const { canvas } = message;
     const ctx = canvas.getContext("2d") as DrawingContext;
     const hosted = isReloadableModule(new WebAssembly.Module(message.module)) ? createHosted() : undefined;
     const exports = await instantiateInteractive(message.module, ctx, hosted);
-    reloadable = hosted && { ctx, hosted, heartbeat };
+    reloadable = hosted && { ctx, hosted };
     const surface: LoopCanvas = {
       ...NO_LISTENERS,
       width: canvas.width,
@@ -79,10 +77,8 @@ export function createWorkerCore(env: WorkerCoreEnv) {
       keys: NO_LISTENERS,
       raf: env.raf,
       cancelRaf: env.cancelRaf,
-      now: env.now,
       onError: (failure) => env.post({ type: "failed", message: failure }),
       policy: createPolicy(message.compiler),
-      around: (call) => heartbeat.during(call),
     });
     if (loop.running) env.post({ type: "ready", subscriptions: subscriptions(exports) });
   };
@@ -140,17 +136,10 @@ export function createWorkerCore(env: WorkerCoreEnv) {
     if (!loop?.running || !reloadable || !isReloadableModule(new WebAssembly.Module(module))) {
       return env.post({ type: "reload_failed", message: "press Run to start this version" });
     }
-    const { ctx, hosted, heartbeat } = reloadable;
+    const { ctx, hosted } = reloadable;
     try {
       const compiled = await WebAssembly.compile(module);
-      const instantiate = () => {
-        heartbeat.enter();
-        try {
-          return instantiateCompiled(compiled, new CanvasScene(ctx), hosted);
-        } finally {
-          heartbeat.leave();
-        }
-      };
+      const instantiate = () => instantiateCompiled(compiled, new CanvasScene(ctx), hosted);
       const next = instantiate();
       const reloaded = loop.reload(next, () => {
         resetHosted(hosted);
@@ -163,14 +152,7 @@ export function createWorkerCore(env: WorkerCoreEnv) {
   };
 
   const runOnceProgram = async (message: Extract<ToWorker, { type: "run" }>) => {
-    const heartbeat = new Heartbeat(message.heartbeat);
-    heartbeat.enter();
-    let result;
-    try {
-      result = await run(message.module);
-    } finally {
-      heartbeat.leave();
-    }
+    const result = await run(message.module);
     env.post({ type: "output", lines: result.output });
     await animate(message.canvas, result.commands, { raf: (frame) => void env.raf(frame) });
     env.post({ type: "finished" });
@@ -179,8 +161,7 @@ export function createWorkerCore(env: WorkerCoreEnv) {
   // The root of a threaded program: its tasks' lines reach the page as they print, and the
   // page answers `settle` once the tasks have ended.
   const runThreadedRoot = async (message: Extract<ToWorker, { type: "run" }> & { group: GroupLink }) => {
-    const heartbeat = new Heartbeat(message.heartbeat);
-    const { commands, liveAllocs } = await runRoot(message.module, { post: env.post, heartbeat, link: message.group });
+    const { commands, liveAllocs } = await runRoot(message.module, { post: env.post, link: message.group });
     await animate(message.canvas, commands, { raf: (frame) => void env.raf(frame) });
     env.post({ type: "finished", liveAllocs });
   };
@@ -189,15 +170,17 @@ export function createWorkerCore(env: WorkerCoreEnv) {
     async handle(message: ToWorker): Promise<void> {
       try {
         if (message.type === "task") {
-          const heartbeat = new Heartbeat(message.heartbeat);
-          return await runTask(message.module, { post: env.post, heartbeat, link: message.group }, message);
+          return await runTask(message.module, { post: env.post, link: message.group }, message);
         }
         if (message.type === "input") {
           if (highlighter) return highlight(highlighter, message.event, message.ticket);
           if (document) return answer(document, message.event, message.ticket);
           return loop?.send(message.event);
         }
-        if (message.type === "reload") return await reloadProgram(message.module);
+        if (message.type === "reload") {
+          env.post({ type: "reloading" });
+          return await reloadProgram(message.module);
+        }
         if (message.mode === "highlight") return await runHighlighter(message);
         if (message.mode === "document") return await runDocument(message);
         if (message.mode === "theme") return await runTheme(message);

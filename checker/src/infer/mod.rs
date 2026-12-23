@@ -27,6 +27,7 @@ mod diagnose;
 mod expr;
 mod held;
 mod numbers;
+mod quotient;
 mod records;
 mod scheme;
 mod tasks;
@@ -35,12 +36,12 @@ use crate::error::GoatError;
 use crate::hir::{Expr, ExprId, Interactive, Span, Symbol};
 use crate::kinds::Kinds;
 use crate::lower::{DotCall, Take};
-use crate::partition::Partition;
 use crate::ty::{self, Group, Scheme, Ty, TypeVar};
 use crate::vocab::Vocab;
 use goat_unify::env::track::EnvTracker;
 use goat_unify::stats::Stats;
 use goat_unify::unifier::{Held, IdMap, Unifier};
+use quotient::{Division, Quotients};
 use scheme::infer_with_variable_markers;
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -157,8 +158,21 @@ pub fn infer_partial(
     stats: &mut Stats,
 ) -> (Typed, Vec<GoatError>) {
     let groups = dots.groups.clone();
-    let (mut typed, mut errors) =
-        infer_with_variable_markers(root, interactive, vocab, dots, stats);
+    let now = Quotients::deciding(Division::Now, false);
+    let mut pass = infer_with_variable_markers(root, interactive, vocab, dots, now, stats);
+    if !pass.errors.is_empty() && pass.forced_at_a_division {
+        let divisions_wait = Quotients::deciding(Division::Later, false);
+        pass = pass.again(root, interactive, vocab, divisions_wait, stats);
+    }
+    if !pass.errors.is_empty() && pass.forced_at_a_call {
+        let all_wait = Quotients::deciding(Division::Later, true);
+        pass = pass.again(root, interactive, vocab, all_wait, stats);
+    }
+    let Pass {
+        mut typed,
+        mut errors,
+        ..
+    } = pass;
     typed.groups = groups;
     for error in &mut errors {
         let labels = error.labels.iter_mut().map(|label| &mut label.message);
@@ -167,52 +181,34 @@ pub fn infer_partial(
     (typed, errors)
 }
 
-/// A function binding being inferred, and the pending members of its block
-/// its body mentions so far.
-struct MemberFrame {
-    block: u32,
-    member: Symbol,
-    uses: Vec<Symbol>,
-    seen: HashSet<Symbol>,
+/// What one run of inference over a program found.
+struct Pass {
+    typed: Typed,
+    errors: Vec<GoatError>,
+    forced_at_a_division: bool,
+    forced_at_a_call: bool,
+    dots: ProgramFacts,
 }
 
-/// The pending function bindings of one block, grouped. Two members are in one
-/// group when one mentions the other, directly or through a third. A group
-/// counts the members it has seen mentioned but not yet inferred, and is ready
-/// to generalize when that count is zero.
-#[derive(Default)]
-struct Deferred {
-    node: HashMap<Symbol, usize>,
-    groups: Partition,
-    /// Per group root: the members mentioned but not yet inferred.
-    uninferred: Vec<usize>,
-    /// Per group root: all its members.
-    members: Vec<Vec<Symbol>>,
-}
-
-impl Deferred {
-    fn add(&mut self, member: Symbol, uninferred: usize) -> usize {
-        let at = self.groups.push();
-        self.uninferred.push(uninferred);
-        self.members.push(vec![member]);
-        self.node.insert(member, at);
-        at
-    }
-
-    fn union(&mut self, a: usize, b: usize) {
-        let (a, b) = (self.groups.find(a), self.groups.find(b));
-        if a == b {
-            return;
+impl Pass {
+    /// Infer the program over, keeping the new answer when its errors are fewer of these.
+    fn again(
+        mut self,
+        root: &Expr,
+        interactive: Option<&Interactive>,
+        vocab: &Vocab,
+        quotients: Quotients,
+        stats: &mut Stats,
+    ) -> Pass {
+        let next =
+            infer_with_variable_markers(root, interactive, vocab, self.dots, quotients, stats);
+        let is_fewer = next.errors.len() < self.errors.len();
+        if is_fewer && next.errors.iter().all(|e| self.errors.contains(e)) {
+            (self.typed, self.errors) = (next.typed, next.errors);
         }
-        let (big, small) = if self.members[a].len() >= self.members[b].len() {
-            (a, b)
-        } else {
-            (b, a)
-        };
-        self.groups.attach(small, big);
-        self.uninferred[big] += self.uninferred[small];
-        let moved = std::mem::take(&mut self.members[small]);
-        self.members[big].extend(moved);
+        self.forced_at_a_call |= next.forced_at_a_call;
+        self.dots = next.dots;
+        self
     }
 }
 
@@ -227,6 +223,8 @@ struct Flow {
 struct Carried {
     held: Vec<Held>,
     reheld: bool,
+    /// Variables of `held` that another scheme of the same recursive group quantifies.
+    siblings: Vec<TypeVar>,
 }
 
 /// The unifier and the diagnostics its failures become: the pair every unification writes to,
@@ -236,6 +234,7 @@ struct Carried {
 struct Solver {
     u: Unifier,
     diag: Diagnostics,
+    quotients: Quotients,
 }
 
 /// The inferer's state, one part per responsibility. A function takes the parts it reads or
@@ -248,7 +247,6 @@ struct Inferer {
     /// method is finished once and shared.
     finished: RefCell<IdMap<TypeVar, Option<Ty>>>,
     scope: Scope,
-    blocks: Blocks,
     flows: Flows,
     dots: ProgramFacts,
     methods: Methods,
@@ -270,18 +268,6 @@ struct Scope {
     /// Computed `=` bindings that keep a monotype where a value would have
     /// been generalized, by their name.
     restricted: HashMap<Symbol, String>,
-}
-
-/// The function bindings of a block that are inferred together.
-#[derive(Default)]
-struct Blocks {
-    /// The function bindings of the blocks being inferred that are seeded but
-    /// not generalized yet, by the block they belong to.
-    pending: HashMap<Symbol, u32>,
-    /// The blocks seeded so far, to name the next one.
-    seeded: u32,
-    /// The function bindings whose bodies are being inferred, innermost last.
-    frames: Vec<MemberFrame>,
 }
 
 /// The scalar joins (ADR 0040).

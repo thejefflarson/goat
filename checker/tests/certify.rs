@@ -1,7 +1,9 @@
 //! Certified acceptance (ADR 0045): every accepted example is exported to a certificate and
 //! verified by `goat_cert`, and the programs the calculus has no rule for are pinned by count.
 
+use goat_checker::Checked;
 use goat_checker::export::{Failure, certify};
+use goat_checker::hir::{Expr, ExprKind};
 use goat_testkit::turtle::check;
 use std::path::Path;
 
@@ -69,10 +71,376 @@ fn host_tags_certify() {
     }
 }
 
+fn assert_certifies(sources: &[&str]) {
+    for source in sources {
+        if let Err(failure) = certified(source) {
+            panic!("{source:?} does not certify: {failure}");
+        }
+    }
+}
+
 #[test]
-fn an_open_variant_used_at_two_tag_sets_does_not_certify() {
-    let source = "s = Tick(5)\nnarrow = program(v) do match v do Tick(r) then r done done\nwide = program(v) do match v do Tick(r) then r PointerUp(p) then p.x done done\nnarrow(s) + wide(s)";
-    assert!(matches!(certified(source), Err(Failure::Verify(_))));
+fn methods_certify() {
+    assert_certifies(&[
+        "o = {x: 1, get: program(self) do self.x done}\no.get()",
+        "o = {get: program(self) do 1 done}\no",
+        "{x: 1, add: program(self, n) do self.x + n done}.add(2)",
+        "o = {x: 1, down: program(self, n) do if n < 1 then self.x else self.down(n - 1) done done}\no.down(3)",
+        "o = {x: 1, get: program(self) do self.x done, twice: program(self) do self.get() * 2 done}\no.twice()",
+        "o = {x: 1, me: program(self) do self done}\no.me().me().x",
+        "o = {x: 1, moved: program(self) do {...self, x: self.x + 1} done}\no.moved().moved().x",
+        "xs = [{x: 1, get: program(self) do self.x done}, {x: 2, get: program(self) do self.x done}]\nitem(xs, 1).get()",
+        "o = {inner: {x: 4, get: program(self) do self.x done}}\no.inner.get()",
+        "o = {x: 1, get: program(self) do self.x done}\np = {...o, z: 5}\np.get() + p.z",
+        "o = {x: 1, get: program(self) do self.x done}\nread = program(b) do b.get() done\nread(o)",
+        "o = {x: 1, a: program(self) do self.x done, b: program(self) do true done, c: program(self) do \"s\" done}\no.a()",
+    ]);
+}
+
+#[test]
+fn methods_certify_beside_a_channel() {
+    assert_certifies(&[
+        "c = channel();\no = {x: 1, get: program(self) do self.x done};\nc.send(o.get());\nc.receive()",
+    ]);
+}
+
+#[test]
+fn four_methods_of_different_types_certify() {
+    assert_certifies(&[
+        "o = {a: program(self) do 1 done, b: program(self) do true done, c: program(self) do \"s\" done, d: program(self) do 1.5 done}\no.a()",
+    ]);
+}
+
+#[test]
+fn eight_methods_of_different_types_certify() {
+    let methods: Vec<String> = (0..8)
+        .map(|m| format!("m{m}: program(self) do {{r{m}: self.x}} done"))
+        .collect();
+    let source = format!("o = {{x: 1, {}}}\no.m0()", methods.join(", "));
+    assert_certifies(&[&source]);
+}
+
+const BALL: &str = "ball = {x: 1, moved: program(self) do {...self, x: self.x + 1} done}";
+
+#[test]
+fn a_function_that_calls_a_method_of_its_parameter_certifies() {
+    for rest in [
+        "step = program(b) do b.moved() done\nstep(ball).x",
+        "step = program(b) do b.moved().x done\nstep(ball) + step({...ball, x: 5})",
+        "change_each([ball, ball.moved()], program(b) do b.moved().x done)",
+    ] {
+        assert_certifies(&[&format!("{BALL}\n{rest}")]);
+    }
+}
+
+#[test]
+fn a_method_that_passes_its_receiver_on_certifies() {
+    assert_certifies(&[
+        "go = program(c) do c.twice() done\ncounter = {n: 0, three: program(self) do go(self).bump() done, twice: program(self) do self.bump().bump() done, bump: program(self) do {...self, n: self.n + 1} done}\ncounter.three().n",
+    ]);
+}
+
+#[test]
+fn a_method_that_adds_a_field_certifies() {
+    assert_certifies(&[
+        "counter = {n: 0, wider: program(self) do {...self, extra: 1} done, bad: program(self) do self.wider().n + self.n done}\ncounter.wider().extra",
+    ]);
+}
+
+#[test]
+fn an_object_a_method_builds_certifies() {
+    assert_certifies(&[
+        "outer = {n: 1, make: program(self) do {m: self.n, get: program(self) do self.m done} done}\nouter.make().get()",
+    ]);
+}
+
+#[test]
+fn a_function_whose_argument_holds_it_certifies() {
+    assert_certifies(&[
+        "h = program(r) do if r.stop then 0 else (r.g)({stop: true, g: h}) done done\nh({stop: false, g: h})",
+    ]);
+}
+
+#[test]
+fn a_whole_number_beside_an_open_operand_of_a_division_certifies() {
+    assert_certifies(&[
+        "f = program(x, y) do\n  q = x / y\n  i = item([1, 2], y)\n  0\ndone\nf(1, 2)",
+        "f = program(x, y) do\n  q = y / x\n  i = item([1, 2], y)\n  0\ndone\nf(1, 2)",
+    ]);
+}
+
+#[test]
+fn a_recursive_function_at_two_instances_certifies() {
+    assert_certifies(&[
+        "g1 = program(a) do g2(a) done; g2 = program(b) do (g6 = program(c) do (g10 = program(d) do {l: d, r: g8(d)} done; g10) done; g7 = program(e) do g1(g7((8 // 1))) done; g8 = program(f) do {l: f, r: g7(f)} done; g8) done; 1",
+    ]);
+}
+
+#[test]
+fn three_methods_that_each_return_their_receiver_certify() {
+    assert_certifies(&[
+        "o = {x: 1, a: program(self) do {r: self.x, me: self} done, b: program(self) do {s: self.x, me: self} done, c: program(self) do {t: self.x, me: self} done}\no.a().me.x",
+    ]);
+}
+
+#[test]
+fn a_function_over_two_recursive_types_is_left_uncertified() {
+    let source = format!(
+        "{BALL}\nkite = {{x: 1, tail: true, moved: program(self) do {{...self, x: self.x + 2}} done}}\nstep = program(b) do b.moved().x done\nstep(ball) + step(kite)"
+    );
+    assert!(matches!(certified(&source), Err(Failure::Recursive(_))));
+}
+
+#[test]
+fn a_dictionary_certifies() {
+    assert_certifies(&["dict().set(1, 2).size()"]);
+}
+
+#[test]
+fn a_match_that_joins_a_fraction_with_a_whole_number_certifies() {
+    for whole in ["w = round(2.5)", "w = truncate(2.5)"] {
+        for join in [
+            "match Found(1.5) do Found(q) then q Missing then w done",
+            "match Found(1.5) do Missing then w Found(q) then q done",
+            "match Found(1.5) do Found(q) then w Missing then 0.5 done",
+            "match Found(1.5) do Found(q) then q else w done",
+            "match Found(1.5) do Found(q) then w else 0.5 done",
+            "match Found(Found(1.5)) do Found(r) then match r do Found(q) then q Missing then w done Missing then w done",
+            "x = match Found(1.5) do Found(q) then q Missing then w done\n[x, w]",
+        ] {
+            assert_certifies(&[&format!("{whole}\n{join}")]);
+        }
+    }
+}
+
+#[test]
+fn a_rest_pattern_with_no_fields_certifies() {
+    assert_certifies(&["{...rest} = {x: 1}\nrest.x"]);
+}
+
+#[test]
+fn a_function_called_before_its_binding_certifies() {
+    assert_certifies(&[
+        "g = program() do 0 done\nm = 5\nx = f()\nf = program() do m done\nx",
+        "id = program(a) do a done\nm = 5\nx = f(1)\nf = program(a) do m + id(a) done\n{a: x, b: id(true), c: f(2)}",
+    ]);
+}
+
+#[test]
+fn several_names_against_one_slot_certify() {
+    assert_certifies(&[
+        "tag Pair(_)\nmatch Pair(1, true) do Pair(a, b) then if b then a else 0 done done",
+    ]);
+}
+
+#[test]
+fn one_name_against_several_slots_is_the_whole_payload() {
+    assert_certifies(&[
+        "tag T = Pair(Number, Bool)\nmatch Pair(4, true) do Pair(p) then p == p done",
+    ]);
+}
+
+const SPREAD_OF_A_PAYLOAD: &str =
+    "tag T = Pair(Bool, Number)\nmatch Pair(true, 4) do Pair(p) then {...p, x: false}.x done";
+
+#[test]
+fn a_whole_payload_spread_with_a_named_field_certifies() {
+    assert_certifies(&[
+        SPREAD_OF_A_PAYLOAD,
+        "tag T = Pair(Number, Bool)\nadd = program(r) do {...r, x: \"s\"} done\nmatch Pair(4, true) do Pair(p) then add(p).x done",
+        "tag T = Pair(Number, Bool)\nmatch Pair(4, true) do Pair(p) then {...p, x: \"s\"} done",
+    ]);
+}
+
+fn result_mut(expr: &mut Expr) -> &mut Expr {
+    if !matches!(expr.kind, ExprKind::Let { rest: Some(_), .. }) {
+        return expr;
+    }
+    match &mut expr.kind {
+        ExprKind::Let {
+            rest: Some(rest), ..
+        } => result_mut(rest),
+        _ => unreachable!("the guard found a binding with a rest"),
+    }
+}
+
+#[test]
+fn a_named_field_read_off_a_whole_payload_does_not_certify_as_a_slot() {
+    let mut checked = check(SPREAD_OF_A_PAYLOAD).expect("the program is accepted");
+    let ExprKind::Match { arms, .. } = &mut result_mut(&mut checked.root).kind else {
+        panic!("the program ends in a match");
+    };
+    let ExprKind::Field { record, .. } = &mut result_mut(&mut arms[0].body).kind else {
+        panic!("the arm reads a field");
+    };
+    let ExprKind::Spread { base, .. } = &record.kind else {
+        panic!("the field is read off a spread");
+    };
+    *record = base.clone();
+    assert!(certify(&checked).is_err(), "`p.x` certified as a slot of p");
+}
+
+#[test]
+fn a_parameter_only_inside_a_compound_slot_certifies() {
+    assert_certifies(&[
+        "tag Bag([_])\nBag([1, 2])",
+        "tag Bag([_], _)\nmatch Bag([1], \"a\") do Bag(xs, y) then {xs: xs, y: y} done",
+        "tag Bag([_])\nwrap = program(x) do Bag([x]) done\nunwrap = program(b) do match b do Bag(xs) then xs done done\n{a: unwrap(wrap(1)), b: unwrap(wrap(\"t\"))}",
+    ]);
+}
+
+#[test]
+fn a_compound_slot_of_another_element_type_does_not_certify() {
+    let mut numbers = check("tag Bag([_])\nBag([1])").expect("the program is accepted");
+    let texts = check("tag Bag([_])\nBag([\"a\"])").expect("the program is accepted");
+    let text_bag = texts.typed.node_types[&texts.root.id].clone();
+    numbers.typed.node_types.insert(numbers.root.id, text_bag);
+    numbers.typed.root_ty = texts.typed.root_ty;
+    let failure = certify(&numbers).expect_err("a bag of numbers typed as a bag of texts");
+    assert!(
+        !matches!(failure, Failure::Internal(_) | Failure::Gap(_)),
+        "the verifier did not judge it: {failure}"
+    );
+}
+
+#[test]
+fn a_numeral_of_any_size_certifies() {
+    assert_certifies(&["9223372036854775807", "x = 1073741824\nx + x"]);
+}
+
+#[test]
+fn an_operator_on_records_tags_lists_and_foreign_values_certifies() {
+    assert_certifies(&[
+        "{x: 1, y: 2} + {x: 10, y: 20} * {x: 2, y: 2}",
+        "{x: 7} // {x: 2} % {x: 2}",
+        "[1, 2] == [1, 3]",
+        "{a: [\"goat\"], b: true} <= {a: [], b: false}",
+        "tag Size = Small | Large\nSmall < Large",
+        "image = foreign type \"canvas\" \"image\"\nload = foreign \"canvas\" \"load_image\" (String) -> image\nload(\"a\") == load(\"b\")",
+    ]);
+}
+
+const TAG_SETS: &str = "narrow = program(v) do match v do Tick(r) then r else 0 done done\nwide = program(v) do match v do Tick(r) then r PointerUp(p) then p.x else 0 done done\n";
+
+#[test]
+fn a_host_value_used_at_two_tag_sets_certifies() {
+    let exact = "narrow = program(v) do match v do Tick(r) then r done done\nwide = program(v) do match v do Tick(r) then r PointerUp(p) then p.x done done\n";
+    for functions in [exact, TAG_SETS] {
+        for uses in [
+            "s = Tick(5)\nnarrow(s) + wide(s)",
+            "s = Tick(5)\nwide(s) + narrow(s)",
+            "id = program(a) do a done\ns = Tick(5)\nnarrow(id(s)) + wide(id(s))",
+            "make = program(n) do Tick(n) done\nwide(make(5)) + narrow(make(1))",
+            "s = Tick(5)\nboth = program(n) do narrow(s) + wide(s) + n done\nboth(1)",
+        ] {
+            assert_certifies(&[&format!("{functions}{uses}")]);
+        }
+    }
+}
+
+#[test]
+fn a_host_value_certifies_at_tag_sets_with_different_payload_types() {
+    assert_certifies(&[
+        "s = Tick(5)\nnumber = program(v) do match v do Tick(r) then r PointerUp(p) then p else 0 done done\ntext = program(v) do match v do Tick(r) then r PointerUp(p) then if p == \"a\" then 1 else 2 done else 0 done done\nnumber(s) + text(s)",
+        "s = Circle\nshows = program(v) do match v do Tick(r) then r else 0 done done\nsame = s == s\n{n: shows(s), same: same, other: s == Tick(1)}",
+    ]);
+}
+
+#[test]
+fn an_open_variant_stays_open_through_the_values_that_hold_it() {
+    for program in [
+        "xs = [Tick(5)]\nnarrow(item(xs, 0)) + wide(item(xs, 0))",
+        "r = {e: Tick(5)}\nnarrow(r.e) + wide(r.e)",
+        "outer = program(v) do g = program() do v done; narrow(g()) + wide(g()) done\nouter(Tick(1))",
+        "loop = program(v, n) do if n < 1 then narrow(v) else loop(v, n - 1) done done\ns = Tick(5)\nloop(s, 3) + wide(s)",
+        "eq = program(a, b) do a == b done\ns = Tick(1)\n{a: eq(s, Circle), b: eq(s, PointerUp({x: 1}))}",
+        "same = program(v) do v == Tick(1) done\ns = Circle\n{a: same(s), b: same(Tick(2)), c: wide(s)}",
+    ] {
+        assert_certifies(&[&format!("{TAG_SETS}{program}")]);
+    }
+}
+
+#[test]
+fn a_host_payload_of_another_type_than_the_values_does_not_certify() {
+    let source = |payload: &str| format!("{TAG_SETS}s = Tick({payload})\ns");
+    let mut numbers = check(&source("5")).expect("the program is accepted");
+    let texts = check(&source("\"a\"")).expect("the program is accepted");
+    numbers.typed.root_ty = texts.typed.root_ty;
+    let failure = certify(&numbers).expect_err("a tick of a number typed as a tick of a text");
+    assert!(
+        !matches!(failure, Failure::Internal(_) | Failure::Gap(_)),
+        "the verifier did not judge it: {failure}"
+    );
+}
+
+const RECURSIVE_CALLEE: &str = "program(v1) do v1({lab1: v1}) done";
+
+#[test]
+fn a_value_of_a_recursive_type_is_unfolded_where_it_is_used() {
+    assert_certifies(&[
+        RECURSIVE_CALLEE,
+        "program(v1) do (v1.lab0)(v1).lab4 done",
+        "g1 = program(p2) do (g3 = program(p4) do {lab0: p4, lab1: g1(p4)} done; g3) done; g1(g1((1 // 1)))",
+    ]);
+}
+
+#[test]
+fn a_recursive_callee_passed_a_record_of_another_type_does_not_certify() {
+    let mut recursive = check(RECURSIVE_CALLEE).expect("the program is accepted");
+    let other = check("program(v1) do v1({lab1: 1}) done").expect("the program is accepted");
+    recursive.typed.root_ty = other.typed.root_ty;
+    assert_rejected(
+        &recursive,
+        "a function applied to itself typed as applied to a number",
+    );
+}
+
+#[test]
+fn a_spread_of_the_rest_of_an_unnamed_record_certifies() {
+    assert_certifies(&[
+        "program(p) do {x, ...r} = p\n{...r, x: 2} done",
+        "program(p) do\n  {x, ...r} = p\n  {...r, x: 1}\ndone",
+    ]);
+}
+
+#[test]
+fn a_record_divided_field_by_field_certifies() {
+    assert_certifies(&[
+        "f = program(a) do a / a done\nf({x: 1.0})",
+        "f = program(a) do a / a done\n{p: f(2.0), q: f({x: 1.0})}",
+    ]);
+}
+
+#[test]
+fn a_record_of_texts_typed_as_divided_does_not_certify() {
+    let source = |field: &str| format!("f = program(a) do a / a done\nf({{x: {field}}})");
+    let mut numbers = check(&source("1.0")).expect("the program is accepted");
+    let texts = check("{x: \"a\"}").expect("the program is accepted");
+    numbers.typed.root_ty = texts.typed.root_ty;
+    assert_rejected(&numbers, "a quotient of numbers typed as a record of texts");
+}
+
+const WIDENED_ITEM: &str = "w = floor(3.7)\n[w, 2.5]";
+
+#[test]
+fn an_int_beside_a_float_in_a_list_is_widened() {
+    assert_certifies(&[WIDENED_ITEM, "w = floor(3.7)\n[2.5, w, w]"]);
+}
+
+#[test]
+fn a_widened_list_item_typed_as_an_int_does_not_certify() {
+    let mut floats = check(WIDENED_ITEM).expect("the program is accepted");
+    let ints = check("w = floor(3.7)\n[w, w]").expect("the program is accepted");
+    floats.typed.root_ty = ints.typed.root_ty;
+    assert_rejected(&floats, "a list holding 2.5 typed as a list of Ints");
+}
+
+fn assert_rejected(checked: &Checked, what: &str) {
+    let failure = certify(checked).expect_err(what);
+    assert!(
+        !matches!(failure, Failure::Internal(_) | Failure::Gap(_)),
+        "the verifier did not judge it: {failure}"
+    );
 }
 
 #[test]
@@ -102,4 +470,4 @@ fn the_examples_certify_by_count() {
 }
 
 /// accepted, certified, no rule or recursive type, and any other failure.
-const PINNED_EXAMPLES: (usize, usize, usize, usize) = (40, 31, 9, 0);
+const PINNED_EXAMPLES: (usize, usize, usize, usize) = (40, 40, 0, 0);

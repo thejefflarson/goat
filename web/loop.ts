@@ -4,11 +4,9 @@
 // the model, and every animation frame `goat_draw` streams the picture through
 // the scene renderer.
 //
-// The module carries no execution bound; the host owns preemption (ADR 0021).
-// Inside the worker (worker-core.ts) the supervisor's wall-clock deadline stops a
-// runaway call. On the main thread (a native host's web view) the host's own
-// watchdog does, fed by `around`. A call that returns but took longer than a
-// frame budget stops the loop too.
+// Nothing bounds how long a call runs (ADR 0049). Inside the worker
+// (worker-core.ts) Stop terminates it; on the main thread a call that never
+// returns takes the page with it.
 
 import type { Policy } from "./policy.ts";
 import { createHost, readString, stopMessage } from "./runtime.ts";
@@ -23,7 +21,6 @@ import {
   subscriptions,
 } from "./scene.ts";
 
-export const FRAME_BUDGET_MS = 1000;
 export const NOT_RUNNING_MESSAGE = "the program is not running";
 
 export interface DomEvent {
@@ -50,12 +47,9 @@ export interface LoopEnv {
   keys: ListenerTarget;
   raf(callback: (time: number) => void): number;
   cancelRaf(handle: number): void;
-  now(): number;
   onError(message: string): void;
-  // The frame step and the stuck message, which goat decides (ADR 0018).
-  policy: Pick<Policy, "clampStep" | "stuckMessage">;
-  // Wraps every call into goat, so a host can mark when goat is running.
-  around?<T>(call: () => T): T;
+  // The frame step, which goat decides (ADR 0018).
+  policy: Pick<Policy, "clampStep">;
 }
 
 export interface InteractiveExports extends WebAssembly.Exports {
@@ -152,16 +146,10 @@ export function startLoop(initial: InteractiveExports, env: LoopEnv): Loop {
   let healthy = true;
   let last: number | undefined;
 
-  // One call into goat: run it, and stop the loop if it traps or overruns.
+  // One call into goat: run it, and stop the loop if it traps.
   const guarded = <T>(call: () => T): T | undefined => {
-    const started = env.now();
     try {
-      const result = env.around ? env.around(call) : call();
-      if (env.now() - started > FRAME_BUDGET_MS) {
-        fail(env.policy.stuckMessage);
-        return undefined;
-      }
-      return result;
+      return call();
     } catch (e) {
       fail(`your program stopped: ${stopMessage(e)}`);
       return undefined;
@@ -210,20 +198,18 @@ export function startLoop(initial: InteractiveExports, env: LoopEnv): Loop {
 
   const reload = (first: InteractiveExports, restart: () => InteractiveExports): Reloaded => {
     if (!running) throw new Error(NOT_RUNNING_MESSAGE);
-    const call = <T>(f: () => T): T => (env.around ? env.around(f) : f());
     let next = first;
     // A new module that cannot start throws here, and the old one keeps running.
-    let fresh = call(() => next.goat_setup());
+    let fresh = next.goat_setup();
     const old = exports;
-    const started = env.now();
 
     // A trap or a 0 from here on is a reset, never a stop: the snapshot has
     // already taken the old model apart, so the new `init` is the model left.
     let rebuilt = 0;
     let trapped = false;
     try {
-      const image = call(() => old.goat_snapshot(model));
-      rebuilt = call(() => next.goat_refresh(image, fresh));
+      const image = old.goat_snapshot(model);
+      rebuilt = next.goat_refresh(image, fresh);
     } catch {
       trapped = true;
     }
@@ -231,7 +217,7 @@ export function startLoop(initial: InteractiveExports, env: LoopEnv): Loop {
     if (trapped) {
       try {
         next = restart();
-        fresh = call(() => next.goat_setup());
+        fresh = next.goat_setup();
       } catch (e) {
         fail(e instanceof Error ? e.message : String(e));
         return { outcome: "reset", reason: { kind: "reshaped", args: [] } };
@@ -239,7 +225,7 @@ export function startLoop(initial: InteractiveExports, env: LoopEnv): Loop {
       model = fresh;
       outcome = { outcome: "reset", reason: { kind: "reshaped", args: [] } };
     } else if (rebuilt !== 0) {
-      call(() => next.goat_release_model(fresh));
+      next.goat_release_model(fresh);
       model = rebuilt;
       outcome = { outcome: "refreshed" };
     } else {
@@ -254,7 +240,6 @@ export function startLoop(initial: InteractiveExports, env: LoopEnv): Loop {
         old.goat_free_static();
       });
     }
-    if (running && env.now() - started > FRAME_BUDGET_MS) fail(env.policy.stuckMessage);
     return outcome;
   };
 
@@ -373,7 +358,6 @@ export async function runInteractive(
   canvas: HTMLCanvasElement,
   onError: (message: string) => void,
   policy: LoopEnv["policy"],
-  around?: LoopEnv["around"],
 ): Promise<Loop> {
   const exports = await instantiateInteractive(moduleBytes, canvas.getContext("2d") as DrawingContext);
   return startLoop(exports, {
@@ -381,9 +365,7 @@ export async function runInteractive(
     keys: canvas,
     raf: (callback) => requestAnimationFrame(callback),
     cancelRaf: (handle) => cancelAnimationFrame(handle),
-    now: () => performance.now(),
     onError,
     policy,
-    around,
   });
 }

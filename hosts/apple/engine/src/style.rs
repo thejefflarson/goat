@@ -5,7 +5,7 @@
 //! text it answers. It is the Rust lexer by default, because the goat
 //! highlighter (`editor/highlight.goat`) on Pulley is slower than a keystroke
 //! can wait (`examples/highlight_bench.rs`; ADR 0047). The goat programs run
-//! under the epoch budget a user program does, and what they say is untrusted:
+//! under the editor's epoch budget, and what they say is untrusted:
 //! the host checks spans and colours before it paints them.
 
 use crate::editor::EditorBudgets;
@@ -14,7 +14,7 @@ use crate::worker::wasm_engine;
 use goat::hosts::detect::{DetectedHost, detect};
 use goat::{EventValue, HostInterface, HostKind, Leaf, Payload, SceneSink, Target};
 use goat_parser::lexer::{TokenKind, declared_tags, highlight as lex, tokenize};
-use goat_wasmtime::Interactive;
+use goat_wasmtime::{Cutoff, Interactive};
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashSet};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -85,7 +85,7 @@ fn start(
         &wasm,
         &compiled.code,
         StyleSink::default(),
-        budgets.call,
+        Cutoff::Budget(budgets.call),
         Some(budgets.heap),
     )
 }

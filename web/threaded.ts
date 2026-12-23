@@ -3,7 +3,7 @@
 // channels (tasks.ts); a worker's call into them blocks in `Atomics.wait` on its control block
 // until the page answers. The page never blocks, so it can always kill the whole group.
 
-import { Heartbeat, type FromWorker, type GroupLink, type Seat } from "./protocol.ts";
+import { type FromWorker, type GroupLink, type Seat } from "./protocol.ts";
 import { type Command, createHost, stopMessage } from "./runtime.ts";
 import { PAGE_BYTES } from "./shared-memory.ts";
 
@@ -33,18 +33,17 @@ export function answer(control: SharedArrayBuffer, reply: Answer): void {
   Atomics.notify(words, STATE);
 }
 
-// A task that finds the program over or stuck ends where it is, without saying why.
+// A task that finds the program over or every thread waiting ends where it is, without saying why.
 class Silent extends Error {}
 
 const signed = (arg: number | bigint): number => (typeof arg === "bigint" ? Number(BigInt.asIntN(64, arg)) : arg);
 
 interface Channel {
   post(message: FromWorker): void;
-  heartbeat: Heartbeat;
   link: GroupLink;
 }
 
-// Calls into the page. The worker is idle, not computing, while it waits.
+// Calls into the page.
 class Calls {
   #channel: Channel;
   #words: Int32Array;
@@ -55,13 +54,10 @@ class Calls {
   }
 
   call(name: string, args: Array<number | bigint> = []): number {
-    const { post, heartbeat, link } = this.#channel;
+    const { post, link } = this.#channel;
     Atomics.store(this.#words, STATE, PENDING);
     post({ type: "call", name, args: args.map(signed) });
-    const computing = Heartbeat.busy(heartbeat.read());
-    if (computing) heartbeat.leave();
     while (Atomics.load(this.#words, STATE) === PENDING) Atomics.wait(this.#words, STATE, PENDING);
-    if (computing) heartbeat.enter();
     const state = Atomics.load(this.#words, STATE);
     if (state === SILENT) throw new Silent();
     if (state === TRAP) {
@@ -152,16 +148,14 @@ export interface RootRun {
 // behind. The page answers `settle` with what the finished tasks left allocated, or traps it
 // with what stopped the program.
 export async function runRoot(bytes: Uint8Array<ArrayBuffer>, channel: Channel): Promise<RootRun> {
-  const { link, heartbeat } = channel;
+  const { link } = channel;
   const { exports, commands } = await instantiate(bytes, channel, true);
   const calls = new Calls(channel);
   const table = exports.goat_table.value as number;
   Atomics.store(new Int32Array(link.heap), 0, table + link.policy.tableBytes);
-  const settled = heartbeat.during(() => {
-    exports.goat_load_data();
-    exports.goat_entry();
-    return calls.call("settle");
-  });
+  exports.goat_load_data();
+  exports.goat_entry();
+  const settled = calls.call("settle");
   return { commands, liveAllocs: (exports.goat_live_allocs() + settled) >>> 0 };
 }
 
@@ -172,13 +166,13 @@ export async function runTask(
   channel: Channel,
   { job, seat }: { job: number; seat: Seat | null },
 ): Promise<void> {
-  const { link, post, heartbeat } = channel;
+  const { link, post } = channel;
   try {
     new Calls(channel).call("enter-task");
     const { exports } = await instantiate(bytes, channel, false);
     const table = seat?.table ?? refill(link, link.policy.tableBytes);
     exports.goat_table.value = table;
-    heartbeat.during(() => exports.goat_task_main(job));
+    exports.goat_task_main(job);
     post({ type: "task_finished", table, live: ((seat?.live ?? 0) + exports.goat_live_allocs()) >>> 0 });
   } catch (e) {
     post(e instanceof Silent ? { type: "task_ended" } : { type: "task_trapped", message: stopMessage(e) });

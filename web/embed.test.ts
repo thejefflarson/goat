@@ -5,7 +5,7 @@ import { dirname, resolve } from "node:path";
 import test from "node:test";
 import { assemble } from "./bundle.ts";
 import { compile } from "./compile.ts";
-import { type EngineMessage, UNPROTECTED_MESSAGE, createEngine, parseDiagnostics } from "./embed.ts";
+import { type EngineMessage, createEngine, parseDiagnostics } from "./embed.ts";
 import type { Job, Runner, RunSink } from "./supervisor.ts";
 
 const compilerUrl = new URL("../target/wasm32-unknown-unknown/release/goat_web.wasm", import.meta.url);
@@ -35,19 +35,16 @@ function fakeCanvas() {
   };
 }
 
-function engine(heartbeat = true) {
+function engine() {
   const canvas = fakeCanvas();
   const messages: EngineMessage[] = [];
   const built = createEngine({
     canvas: canvas as unknown as HTMLCanvasElement,
     compiler,
     post: (message) => messages.push(message),
-    heartbeat,
   });
   return { canvas, messages, ...built };
 }
-
-const unbeaten = (messages: EngineMessage[]) => messages.filter((m) => m.type !== "beat");
 
 globalThis.requestAnimationFrame = (frame) => setTimeout(() => frame(0), 0) as unknown as number;
 globalThis.cancelAnimationFrame = (handle) => clearTimeout(handle);
@@ -93,7 +90,7 @@ test("a compile error posts diagnostics then fails", async () => {
 test("a run-once program posts its output and finishes", async () => {
   const { messages, run } = engine();
   await run('print("hello");\nforward(10)');
-  assert.deepEqual(unbeaten(messages), [
+  assert.deepEqual(messages, [
     { type: "state", state: "running" },
     { type: "output", lines: ["hello"] },
     { type: "state", state: "finished" },
@@ -103,7 +100,7 @@ test("a run-once program posts its output and finishes", async () => {
 test("an interactive program keeps running until stopped", async () => {
   const { canvas, messages, run, stop } = engine();
   await run(ARROWS);
-  assert.deepEqual(unbeaten(messages), [{ type: "state", state: "running" }]);
+  assert.deepEqual(messages, [{ type: "state", state: "running" }]);
   stop();
   assert.equal(canvas.listenerCount(), 0);
 });
@@ -168,12 +165,12 @@ test("the runner's results become engine messages", async () => {
   const { sink } = started[0]!;
   sink.onReady?.();
   sink.onOutput(["a", "b"]);
-  sink.onFailed("your program got stuck");
+  sink.onFailed("your program stopped: boom");
   sink.onReady?.();
   sink.onFinished?.();
   assert.deepEqual(messages.slice(1), [
     { type: "output", lines: ["a", "b"] },
-    { type: "state", state: "failed", message: "your program got stuck" },
+    { type: "state", state: "failed", message: "your program stopped: boom" },
     { type: "state", state: "running" },
     { type: "state", state: "finished" },
   ]);
@@ -192,44 +189,6 @@ test("stopping the engine stops the runner, and a stopped run's results are drop
   sink.onReady?.();
   sink.onFinished?.();
   assert.deepEqual(messages, [{ type: "state", state: "running" }]);
-});
-
-const beats = (messages: EngineMessage[]) => messages.flatMap((m) => (m.type === "beat" ? [m] : []));
-
-test("a run-once program is bracketed by one odd and one even beat", async () => {
-  const { messages, run } = engine(true);
-  await run('print("hello");\nforward(10)');
-  assert.deepEqual(beats(messages), [
-    { type: "beat", count: 1, call: "once" },
-    { type: "beat", count: 2, call: "once" },
-  ]);
-  const enter = messages.findIndex((m) => m.type === "beat");
-  assert.deepEqual(messages[enter - 1], { type: "state", state: "running" });
-  assert.equal(messages[enter + 2]!.type, "output");
-});
-
-test("every call into an interactive program is bracketed, and the page ends idle", async () => {
-  const { messages, run, stop } = engine(true);
-  await run(ARROWS);
-  stop();
-  const seen = beats(messages);
-  assert.ok(seen.length >= 2 && seen.length % 2 === 0, "setup alone is one enter and one leave");
-  seen.forEach((m, i) => {
-    assert.equal(m.count, i + 1);
-    assert.equal(m.call, "frame");
-  });
-});
-
-test("with neither a runner nor a heartbeat the engine refuses to run anything", async () => {
-  const { messages, run } = engine(false);
-  await run('print("hello")');
-  assert.deepEqual(messages, [{ type: "state", state: "failed", message: UNPROTECTED_MESSAGE }]);
-});
-
-test("with a runner and no heartbeat the page posts no beats", async () => {
-  const { messages, run } = supervised();
-  await run('print("hello")');
-  assert.equal(beats(messages).length, 0);
 });
 
 test("the embed bundle is the canvas page, relative and self-contained", async () => {

@@ -178,13 +178,24 @@ fn started(source: &str) -> (Engine, Log) {
     (engine, log)
 }
 
-fn quick() -> Budgets {
+/// No run ends a call in progress within a test's wait, so only Stop can.
+fn only_stop_interrupts() -> Budgets {
     Budgets {
-        frame: Duration::from_millis(300),
-        once: Duration::from_secs(5),
+        reload_grace: Duration::from_secs(600),
         ..Budgets::default()
     }
 }
+
+/// A program that spins for ever once a key is pressed.
+fn spins_on_a_key() -> String {
+    presses(1, "").replace(
+        "KeyDown(key) then {...model, n: model.n + 1}",
+        "KeyDown(key) then {...model, n: spin(0)}",
+    ) + "\nspin = program(n) do if n < 0 then n else spin(n + 1) done done\n"
+}
+
+const SPINS_AT_ONCE: &str =
+    "print(\"off\");\nspin = program(n) do if n < 0 then n else spin(n + 1) done done\nspin(0)";
 
 #[test]
 fn the_engine_says_ready_and_then_runs_a_program_to_frames() {
@@ -194,13 +205,6 @@ fn the_engine_says_ready_and_then_runs_a_program_to_frames() {
     log.frame_ending_at(0.0);
     press(&engine, 2);
     log.frame_ending_at(2.0);
-}
-
-#[test]
-fn the_default_budgets_are_a_second_a_frame_and_ten_for_setup() {
-    let budgets = Budgets::default();
-    assert_eq!(budgets.frame, Duration::from_secs(1));
-    assert_eq!(budgets.once, Duration::from_secs(10));
 }
 
 #[test]
@@ -271,54 +275,67 @@ fn nothing_running_and_a_program_with_errors_is_a_failed_state() {
     assert!(failed["message"].as_str().unwrap().contains("problems"));
 }
 
+/// Long enough for the program to be well inside its endless call.
+const SPINNING_FOR: Duration = Duration::from_millis(1500);
+
+fn has_failed(log: &Log) -> bool {
+    log.heard()
+        .iter()
+        .any(|h| matches!(h, Heard::Control(m) if m["state"] == "failed"))
+}
+
 #[test]
-fn a_call_that_never_returns_is_stopped_within_its_budget() {
-    let spinning = presses(1, "").replace(
-        "KeyDown(key) then {...model, n: model.n + 1}",
-        "KeyDown(key) then {...model, n: spin(0)}",
-    ) + "\nspin = program(n) do if n < 0 then n else spin(n + 1) done done\n";
+fn stop_ends_a_spinning_program_and_run_works_again() {
     let log = Log::default();
-    let engine = Engine::with_budgets(log.clone(), quick());
-    engine.run(&spinning);
+    let engine = Engine::with_budgets(log.clone(), only_stop_interrupts());
+    engine.run(&spins_on_a_key());
     log.frame_ending_at(0.0);
-
-    let started = Instant::now();
     press(&engine, 1);
-    let failed = log.state("failed");
-    let took = started.elapsed();
-    assert!(
-        took < quick().frame + Duration::from_millis(100),
-        "{took:?}"
-    );
-    let message = failed["message"].as_str().unwrap();
-    assert_eq!(message, goat::STUCK_MESSAGE);
+    std::thread::sleep(SPINNING_FOR);
+    assert!(!has_failed(&log), "nothing stops it but the user");
 
+    engine.stop();
     log.clear();
     engine.run(&presses(1, ""));
     log.frame_ending_at(0.0);
     press(&engine, 1);
     log.frame_ending_at(1.0);
+    assert!(
+        !has_failed(&log),
+        "a stop the user asked for is not a failure"
+    );
 }
 
 #[test]
-fn a_run_once_program_that_never_ends_is_stopped_within_its_budget() {
-    let budgets = Budgets {
-        once: Duration::from_millis(300),
-        ..Budgets::default()
-    };
+fn stop_ends_a_run_once_program_that_never_ends() {
     let log = Log::default();
-    let engine = Engine::with_budgets(log.clone(), budgets);
-    log.control(json!({"type": "ready"}));
-    let started = Instant::now();
-    engine.run("spin = program(n) do if n < 0 then n else spin(n + 1) done done\nspin(0)");
-    let failed = log.state("failed");
-    assert!(started.elapsed() < budgets.once + Duration::from_millis(100) + COMPILE_SLACK);
-    assert_eq!(failed["message"], goat::STUCK_MESSAGE);
+    let engine = Engine::with_budgets(log.clone(), only_stop_interrupts());
+    engine.run(SPINS_AT_ONCE);
+    log.state("running");
+    std::thread::sleep(SPINNING_FOR);
+    engine.stop();
+    log.clear();
+    engine.run("print(\"again\")");
+    log.control(json!({"type": "output", "lines": ["again"]}));
+    assert!(!has_failed(&log));
 }
 
-/// Compiling the program and the module to Pulley happen inside the budget's
-/// window in this test, though the budget itself starts after them.
-const COMPILE_SLACK: Duration = Duration::from_secs(2);
+#[test]
+fn a_new_run_replaces_a_spinning_program() {
+    let log = Log::default();
+    let engine = Engine::new(log.clone());
+    engine.run(&spins_on_a_key());
+    log.frame_ending_at(0.0);
+    press(&engine, 1);
+    std::thread::sleep(SPINNING_FOR);
+
+    log.clear();
+    engine.run(&presses(10, ""));
+    log.frame_ending_at(0.0);
+    press(&engine, 1);
+    log.frame_ending_at(10.0);
+    assert!(!has_failed(&log));
+}
 
 #[test]
 fn a_goat_trap_stops_the_program_with_its_message() {
