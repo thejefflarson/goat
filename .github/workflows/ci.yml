@@ -652,7 +652,7 @@ jobs:
       # clearly slower. Only a change to the editor wakes it.
       - name: Gate the document round trip
         if: needs.changes.outputs.editor == 'true'
-        run: node web/speed-gate.ts --limit 16
+        run: node web/speed-gate.ts --limit 0.05
 
       - name: sccache stats
         if: always()
