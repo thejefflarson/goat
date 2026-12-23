@@ -77,7 +77,7 @@
 | `nfT`, `nfR` | `nf_typ`, `nf_row` | |
 | `teq` (inductive, with `trans` and `sym`) | `teq` | **Decision procedure, not the relation.** Equal canonical forms: rows sorted by label (stable), a present `Maybe` written as the field, congruence under every type constructor. It accepts only pairs `teq` relates (`req_swap`, `req_swap_em`, `req_swap_mm`, `req_pre`, congruence) and not all of them (it ignores `req_absf`). `canon_teq` in `proofs/Certificate/CanonicalForms.v` proves equal canonical forms are `teq`, over a Rocq `canon_typ`/`canon_row` that mirror the Verus spec clause for clause. |
 | `teqD D T T'` | `teq_d` | `teq` of the two `nf`s, as in Coq. |
-| `unroll_eq`, `unroll_row`, `meths_shared` | `unroll_receiver`, `meths_shared` | `exists n, unroll_receiver n T Rs` is `T` after at most `n` unrollings of a leading `mu`, a function from the receiver up to `teq`. It implies `exists n Rr, unroll_eq n T (Arrow (Record Rs) Rr)` (`UE_unfold`, `UE_trans`, `UE_arrow`, `UE_teq`) and is not equivalent: `unroll_eq` can unroll inside the argument and the result. |
+| `unroll_eq`, `unroll_row`, `meths_shared` | `unroll_receiver`, `meths_shared` | `exists n, unroll_receiver n T Rs` is `T` after at most `n` unrollings of a leading `mu`, a function whose parameter is the receiver up to `teq`, as written or unrolled once from a `mu` (`receives`). It implies `exists m Rr, unroll_eq m T (Arrow (Record Rs) Rr)` (`UE_unfold`, `UE_trans`, `UE_arrow`, `UE_teq`) and is not equivalent: `unroll_eq` can unroll inside the argument and the result. |
 | `bin_sig` (inductive) | `bin_sig` | `sig_ring`, `sig_whole`, `sig_quot`, `sig_cmp` as one disjunction; `kind o` as `kind_ring`, `kind_whole`, `kind_cmp`. |
 | `rm` / `rmf` | `rm` / `rmf` | |
 | `row_tail_with` | `row_tail_with` | |
@@ -135,7 +135,7 @@ atom is fresh for the opened body because the term is closed over the host names
 | `VF_nil`, `VF_cons`, `VF_meth` (`vfield_typing`) | proved | `Checker::infer_fields_from`, `derivable_fields`, `lemma_fields_nil`, `lemma_fields_cons`, `lemma_fields_meth`; `V_Obj` reuses the walk |
 | `V_Con`, `V_Match` | proved | `Checker::infer_tags`, with `tag_payload`, `slot_ty`, `slots_from`, `spine`, `arms_wf_from`, `lemma_con`, `lemma_match` |
 | `VA_nil`, `VA_else`, `VA_cons` (`varms`) | proved | `Checker::infer_arms_from`, `derivable_arms`, `lemma_arms_nil`, `lemma_arms_else`, `lemma_arms_cons`, `lemma_op_arms_shape` |
-| `V_Obj`, `V_Fold`, `V_Unfold` | proved | `Checker::infer_objects`, with `meths_from`, `meth_receiver`, `row_tail_with`, `open_typ`, `guarded`, `lemma_obj`, `lemma_fold`, `lemma_unfold`, `lemma_meths_op` |
+| `V_Obj`, `V_Fold`, `V_Unfold` | proved | `Checker::infer_objects`, with `meths_from`, `meth_receiver`, `receives`, `row_tail_with`, `open_typ`, `guarded`, `lemma_obj`, `lemma_fold`, `lemma_unfold`, `lemma_meths_op` |
 
 The exec `Deriv` has no `V_Diverge`/`V_Trap` constructors, and neither does `vtyping`; there is
 nothing to prove for them.
@@ -148,7 +148,7 @@ nothing to prove for them.
    above), with two side conditions decided where Rocq states relations:
    - `teq`: equal canonical forms imply `teq` (`canon_teq`, `proofs/Certificate/CanonicalForms.v`).
    - `unroll_eq` on a method receiver: `unroll_receiver n T Rs` implies
-     `unroll_eq n T (Arrow (Record Rs) Rr)` for some `Rr` (`unroll_receiver_unroll_eq`,
+     `unroll_eq (n + 1) T (Arrow (Record Rs) Rr)` for some `Rr` (`unroll_receiver_unroll_eq`,
      `proofs/Certificate/ReceiverUnroll.v`), which gives `meths_shared`.
 3. `vtyping` implies `typing` (`proofs/Certificate/VTyping.v`).
 

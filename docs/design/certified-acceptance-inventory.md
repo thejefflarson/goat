@@ -276,3 +276,14 @@ writes (50,000 nodes); they need `meths_shared` read up to `geq`. In the seventh
 A function over recursive types that a program uses at two different ones does not certify either;
 the corpus has no such program. Neither does an object of three methods that each return their
 receiver in three or more fields, which certified before this change (in 9 seconds).
+
+### Re-measured, 2026-12-22: a method's parameter written as the receiver folded
+
+`main` at `dd0dd133` against the change below, over the 32,761 accepted programs: 32,754 certified
+before and 32,760 after, with no program newly failing. No typing rule changed.
+
+`meth_receiver` now unrolls a leading `mu` on a method's parameter before comparing it with the
+shared row, which `unroll_eq` already allows (`proofs/Certificate/ReceiverUnroll.v`). So the
+exporter gives an object literal's record the first `mu` of its knot, where it kept that record
+without one, and `dict` is small enough to write. `meths_shared` did not need `geq` for it. The one
+program left is `[x, w]` above.
