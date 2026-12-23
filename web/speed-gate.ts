@@ -59,7 +59,7 @@ function fail(message: string): never {
   process.exit(1);
 }
 
-function attempt<T>(what: string, run: () => T): T {
+function orFail<T>(what: string, run: () => T): T {
   try {
     return run();
   } catch (error) {
@@ -79,12 +79,12 @@ rmSync(scratch, { recursive: true, force: true });
 mkdirSync(scratch, { recursive: true });
 
 for (let i = 1; i <= ATTEMPTS; i++) {
-  if (underLimit(attempt("the change could not be measured", () => bench(root)), limit)) process.exit(0);
+  if (underLimit(orFail("the change could not be measured", () => bench(root)), limit)) process.exit(0);
   console.log(`attempt ${i} passed ${limit} ms`);
 }
 
 console.log("measuring the previous commit on this machine to compare");
-attempt("the base commit could not be built, so there is nothing to compare with", buildBase);
+orFail("the base commit could not be built, so there is nothing to compare with", buildBase);
 
 const branch: Run[] = [];
 const base: Run[] = [];
@@ -96,7 +96,7 @@ for (let round = 0; round < ROUNDS; round++) {
   // Which side goes first alternates, so a runner that is speeding up or slowing down favors neither.
   for (const side of round % 2 ? [...sides].reverse() : sides) {
     console.log(`round ${round + 1} of ${ROUNDS}, ${side.name}`);
-    side.runs.push(attempt(`the ${side.name} could not be measured`, () => bench(side.tree)));
+    side.runs.push(orFail(`the ${side.name} could not be measured`, () => bench(side.tree)));
   }
 }
 
