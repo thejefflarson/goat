@@ -193,8 +193,23 @@ pub fn row_tail_with(r: &Row, rt: &Row) -> (x: Row)
     }
 }
 
+/// `receives`: `unroll_eq` relates a parameter to the row by `teq`, not `teqD`.
+fn receives(a: &Typ, rs: &Row) -> (r: bool)
+    ensures
+        r ==> spec::receives(a@, rs@),
+{
+    let shared = Typ::record(rs.clone());
+    match a {
+        Typ::Mu(b) => match open_typ(0, a, b) {
+            Some(unrolled) => teq(&unrolled, &shared),
+            None => false,
+        },
+        _ => teq(a, &shared),
+    }
+}
+
 /// `unroll_receiver`: `t` is a function from the receiver after at most `fuel` unrollings of a
-/// leading `mu`. `unroll_eq` relates its argument by `teq`, not `teqD`.
+/// leading `mu`. Unrolling the parameter takes no fuel.
 pub fn meth_receiver(fuel: u32, t: &Typ, rs: &Row) -> (r: bool)
     ensures
         r ==> spec::unroll_receiver(fuel as nat, t@, rs@),
@@ -211,7 +226,7 @@ pub fn meth_receiver(fuel: u32, t: &Typ, rs: &Row) -> (r: bool)
         decreases n,
     {
         match &cur {
-            Typ::Arrow(a, _) => return teq(a, &Typ::record(rs.clone())),
+            Typ::Arrow(a, _) => return receives(a, rs),
             Typ::Mu(b) => {
                 if n == 0 {
                     return false;

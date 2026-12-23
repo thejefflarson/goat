@@ -186,17 +186,27 @@ fn programs_that_use_handles_certify() {
 }
 
 #[test]
-fn a_built_in_used_as_a_value_has_no_certificate_yet() {
-    for source in ["channel", "spawn", "make = bounded_channel;\nmake(1)"] {
-        assert!(
-            matches!(certified(source), Err(Failure::Recursive(_))),
-            "{source:?}"
-        );
+fn a_built_in_used_as_a_value_certifies() {
+    for source in [
+        "channel",
+        "spawn",
+        "make = bounded_channel;\nmake(1)",
+        "make = channel;\na = make();\nb = make();\na.send(1);\nb.send(\"one\");\nb.receive()",
+    ] {
+        if let Err(failure) = certified(source) {
+            panic!("{source:?} does not certify: {failure}");
+        }
     }
 }
 
 #[test]
-fn a_function_that_takes_a_handle_has_a_recursive_receiver_type() {
-    let source = "ping = program(c) do c.send(1) done;\nc = channel();\nping(c);\nc.receive()";
-    assert!(matches!(certified(source), Err(Failure::Recursive(_))));
+fn a_function_that_takes_a_handle_certifies() {
+    for source in [
+        "ping = program(c) do c.send(1) done;\nc = channel();\nping(c);\nc.receive()",
+        "print(change_together([1, 2], program(n) do n * n done))",
+    ] {
+        if let Err(failure) = certified(source) {
+            panic!("{source:?} does not certify: {failure}");
+        }
+    }
 }

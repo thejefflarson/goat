@@ -168,6 +168,8 @@ const SLICE_TRAPS: [&str; 4] = [
 pub(crate) struct Uses {
     /// Some `Drop` exists, so the module needs the `drop_loop` runtime.
     pub(crate) drops: bool,
+    /// Some `Unpack` exists, which needs `drop_loop` when other threads hold cells.
+    pub(crate) unpacks: bool,
     /// Some `Write` exists, so the module imports the host's `write_*`.
     pub(crate) writes: bool,
     /// Some `Frame` exists, so the module imports the host's `scene.frame`.
@@ -189,6 +191,7 @@ impl Uses {
             Expr::Drop(_) | Expr::ReuseRecord(..) | Expr::Hollow(_) | Expr::SetField(..) => {
                 self.drops = true;
             }
+            Expr::Unpack(..) => self.unpacks = true,
             Expr::Write(_) => self.writes = true,
             Expr::Frame(_) => {
                 self.frames = true;

@@ -454,7 +454,35 @@ fn the_worker_pipeline_agrees_everywhere(runtime: Runtime) {
     agrees_with_the_interpreter(runtime, &worker_pipeline());
 }
 
-conformance::suite!(Wasmtime Wamr Native; mandelbrot_agrees_everywhere creatures_agree_everywhere the_background_job_agrees_everywhere the_increment_pipeline_agrees_everywhere the_filter_pipeline_agrees_everywhere the_worker_pipeline_agrees_everywhere);
+/// Tasks walk the same list at once, so each cell is unpacked while others hold it.
+fn shared_walk() -> Program {
+    Program {
+        name: "shared walk",
+        source: format!(
+            "{NOTE}build = program(i, acc) do
+  if i == 0 then acc else build(i - 1, link({{v: i}}, acc)) done
+done
+walk = program(xs, sum) do
+  match xs do
+    [q, ...later] then walk(later, sum + q.v)
+    [] then sum
+  done
+done
+xs = build(500, [])
+walker = program() do walk(xs, 0) done
+one = spawn(walker)
+two = spawn(walker)
+three = spawn(walker)
+note(walk(xs, 0) + one.receive() + two.receive() + three.receive())"
+        ),
+    }
+}
+
+fn a_list_walked_by_several_tasks_agrees_everywhere(runtime: Runtime) {
+    agrees_with_the_interpreter(runtime, &shared_walk());
+}
+
+conformance::suite!(Wasmtime Wamr Native; mandelbrot_agrees_everywhere creatures_agree_everywhere the_background_job_agrees_everywhere the_increment_pipeline_agrees_everywhere the_filter_pipeline_agrees_everywhere the_worker_pipeline_agrees_everywhere a_list_walked_by_several_tasks_agrees_everywhere);
 
 /// Two tasks that each poll for a message only the other sends, while the root waits on the
 /// first. Stuck detection counts a thread as blocked only inside `receive` or a task's `receive`,

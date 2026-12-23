@@ -436,3 +436,22 @@ the `goat` command line, so a binary from before an engine or flag existed recor
 3. **What atomic counts cost** (M1, measured on an Apple M1 Pro against M1's parent commit, minimum wall
    time over `particles` and `rc_list`, geometric mean): wasmtime +24%, Pulley +262%, native +127%. The
    per-cell numbers, load averages and ranges are in `bench/README.md`.
+
+**Amendment (2026-12-21, #1326, M9a): a variant cell that dies in a tail match hands its payload over.**
+
+The reference-count pass already moves a value at its last use, borrows a scrutinee, field and payload,
+and reuses a dying cell for a new one of the same shape. It still paid three atomic operations for each
+element of a list that a walk consumed without building another (`total`, `length`): a retain of the
+tail as it was loaded, then a release of the cell, whose death released the tail again.
+
+1. **The rule.** An arm of a tail-position `match` that loads its payload and names the scrutinee nowhere
+   below the loads is an `Unpack`. Where no allocation on the straight line below can take the cell,
+   `Free` returns it at once. A cell held once costs an acquire load and no read-modify-write. A shared
+   cell retains its pointer fields and drops its reference, as before, plus one retain and release for a
+   pointer field the arm never loads.
+2. **A shared cell's release is a full one.** Another holder may let go between the uniqueness test and
+   the drop, so a threaded module releases through `drop_loop`, which frees the cell when that drop was
+   the last. Native code already did. A plain module has one holder at a time and only decrements.
+3. **Not elided.** A closure's captured environment is still retained at each call of a closure the
+   caller keeps, a match outside tail position still releases its cell, and no parameter is borrowed
+   across a call: each needs a calling-convention change (ADR 0004).

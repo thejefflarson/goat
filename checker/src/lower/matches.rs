@@ -218,7 +218,7 @@ impl Lower {
         pattern: &Pattern,
         first: &mut Option<(String, Option<Arc<Group>>)>,
     ) {
-        if !self.tags.by_name.contains_key(&pattern.tag) {
+        if !self.tags.by_name.contains_key(surface_name(&pattern.tag)) {
             return;
         }
         let Some((first_tag, first_group)) = first else {
@@ -230,8 +230,19 @@ impl Lower {
             (None, None) => true,
             _ => false,
         };
-        if !same {
-            let tag_span = Span::new(pattern.span.start, pattern.span.start + pattern.tag.len());
+        // A program's tag beside the goat tags it replaced is the checker's to
+        // explain, once it knows what the scrutinee is.
+        let replaces = |tag: &str, other: &Option<Arc<Group>>| {
+            let goats = surface_name(tag);
+            goats != tag
+                && other
+                    .as_ref()
+                    .is_some_and(|g| g.tags.iter().any(|(t, _)| t == goats))
+        };
+        let clash = replaces(&pattern.tag, first_group) || replaces(first_tag, &pattern.group);
+        if !same && !clash {
+            let written = surface_name(&pattern.tag).len();
+            let tag_span = Span::new(pattern.span.start, pattern.span.start + written);
             self.diag.errors.push(GoatError::new(
                 tag_span,
                 format!(
@@ -303,7 +314,7 @@ impl Lower {
         };
         let group = self.tags.by_name.get(&tag).cloned().flatten();
         Pattern {
-            tag,
+            tag: self.tags.label(&tag),
             group,
             span,
             payload,

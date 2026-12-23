@@ -250,3 +250,40 @@ The types grow steeply with the number of distinct method types, so the exporter
 to three. A record with more keeps its `mu` and does not certify. The 26 programs still failing
 are those, channel and task handles used as values, objects nested in or built from a method, and
 one recursive `letrec` member.
+
+### Re-measured, 2026-12-22: one spelling for each recursive type
+
+`main` at `8ec5b9b7` against the change below, over the 32,757 accepted programs of `main`'s
+corpus: 32,729 certified before and 32,750 after, with no program newly failing. No typing rule or
+verifier code changed.
+
+The checker's types are equal when their infinite unrollings are equal, and `V_Conv` compares them
+as written. The exporter now writes equal types alike (`checker/src/export/spelling.rs`), so that
+one unfold, conversion and fold at the root of a type relates any two readings of it. It takes the
+types as inferred first, which costs less and is enough for most programs.
+
+| cause | what the exporter now writes |
+|---|---|
+| a method called through a function's parameter, or a method that passes its receiver on | the one spelling |
+| a function generalized over a recursive type, all of whose uses agree | the function at that instance |
+| `channel`, `bounded_channel` or `spawn` as a value, and a function that takes a handle | the host function at its own type, unfolded where it is used |
+| an `Int` divided by, or into, a variable only `/` constrains | `ToFloat` on the `Int` |
+
+Seven programs are left. Six use `dict`, whose methods would need a type larger than the exporter
+writes (50,000 nodes); they need `meths_shared` read up to `geq`. In the seventh, `[x, w]` with
+`x: Float` and `w: Int` has the type `[Int]` in the checker's output, which the verifier refuses.
+
+A function over recursive types that a program uses at two different ones does not certify either;
+the corpus has no such program. Neither does an object of three methods that each return their
+receiver in three or more fields, which certified before this change (in 9 seconds).
+
+### Re-measured, 2026-12-22: a method's parameter written as the receiver folded
+
+`main` at `dd0dd133` against the change below, over the 32,761 accepted programs: 32,754 certified
+before and 32,760 after, with no program newly failing. No typing rule changed.
+
+`meth_receiver` now unrolls a leading `mu` on a method's parameter before comparing it with the
+shared row, which `unroll_eq` already allows (`proofs/Certificate/ReceiverUnroll.v`). So the
+exporter gives an object literal's record the first `mu` of its knot, where it kept that record
+without one, and `dict` is small enough to write. `meths_shared` did not need `geq` for it. The one
+program left is `[x, w]` above.

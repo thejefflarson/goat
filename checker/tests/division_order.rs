@@ -112,32 +112,11 @@ fn an_int_field_is_refused_where_a_quotient_type_is_needed() {
     );
 }
 
-/// Whether the certificate checks. It does not where an operand of `/` is a parameter nothing
-/// else uses and its function is generalized over it: the exporter does not convert the other
-/// operand beside a variable. An inner function is generalized over it only when the division
-/// comes after what makes the other operand an `Int`.
-#[derive(Clone, Copy, PartialEq)]
-enum Certificate {
-    Checks,
-    Fails,
-    ChecksDivisionFirst,
-}
-use Certificate::{Checks, ChecksDivisionFirst, Fails};
-
-fn assert_both_orders(
-    params: &str,
-    first: &str,
-    second: &str,
-    result: &str,
-    shown: &str,
-    certificate: Certificate,
-) {
-    for (division_first, a, b) in [(true, first, second), (false, second, first)] {
+fn assert_both_orders(params: &str, first: &str, second: &str, result: &str, shown: &str) {
+    for (a, b) in [(first, second), (second, first)] {
         let source = format!("f = program({params}) do\n{a}\n{b}\n{result}\ndone\nf");
         let checked = check(&source).unwrap_or_else(|e| panic!("{source}: {e:?}"));
-        let certifies =
-            certificate == Checks || certificate == ChecksDivisionFirst && division_first;
-        assert_eq!(certify(&checked).is_ok(), certifies, "{source}");
+        certify(&checked).unwrap_or_else(|e| panic!("{source}: {e}"));
         assert_eq!(
             exact_type_or_error(PRELUDE, &source).as_deref(),
             Ok(shown),
@@ -150,49 +129,29 @@ const WHOLE_X: &str = "a = item([1, 2], x)";
 
 #[test]
 fn a_whole_number_is_divided_in_either_statement_order() {
-    for (division, certificate) in [
-        ("b = x / 2", Checks),
-        ("b = 2 / x", Checks),
-        ("x / 2;\nb = 1.5", Checks),
-        ("b = x / x", Checks),
-        ("g = program() do x / 2 done\nb = g()", Checks),
-        ("g = program() do x / x done\nb = g()", Checks),
-        (
-            "g = program(y) do y / x done\nb = g(2.0)",
-            ChecksDivisionFirst,
-        ),
-        (
-            "g = program(y) do x / y done\nb = g(2)",
-            ChecksDivisionFirst,
-        ),
-        (
-            "h = program(n) do n / x done\nb = h(x)",
-            ChecksDivisionFirst,
-        ),
-        ("n = x\nb = n / 2", Checks),
+    for division in [
+        "b = x / 2",
+        "b = 2 / x",
+        "x / 2;\nb = 1.5",
+        "b = x / x",
+        "g = program() do x / 2 done\nb = g()",
+        "g = program() do x / x done\nb = g()",
+        "g = program(y) do y / x done\nb = g(2.0)",
+        "g = program(y) do x / y done\nb = g(2)",
+        "h = program(n) do n / x done\nb = h(x)",
+        "n = x\nb = n / 2",
     ] {
-        assert_both_orders(
-            "x",
-            division,
-            WHOLE_X,
-            "a + b",
-            "(Int) -> Float",
-            certificate,
-        );
+        assert_both_orders("x", division, WHOLE_X, "a + b", "(Int) -> Float");
     }
 }
 
 #[test]
 fn either_open_operand_of_a_division_may_be_a_whole_number() {
-    for (whole, shown, certificate) in [
-        (WHOLE_X, "(Int, Float) -> Float", Fails),
-        (
-            "a = item([1, 2], x) + item([1], y)",
-            "(Int, Int) -> Float",
-            Checks,
-        ),
+    for (whole, shown) in [
+        (WHOLE_X, "(Int, Float) -> Float"),
+        ("a = item([1, 2], x) + item([1], y)", "(Int, Int) -> Float"),
     ] {
-        assert_both_orders("x, y", "b = x / y", whole, "a + b", shown, certificate);
+        assert_both_orders("x, y", "b = x / y", whole, "a + b", shown);
     }
 }
 
@@ -216,7 +175,6 @@ fn chained_and_shared_divisions_take_a_whole_number_in_either_order() {
         "a = item([1, 2], x) + item([1], z)",
         "a + b",
         "(Int, Float, Int) -> Float",
-        Fails,
     );
     assert_both_orders(
         "x, y, z",
@@ -224,7 +182,6 @@ fn chained_and_shared_divisions_take_a_whole_number_in_either_order() {
         WHOLE_X,
         "a + b + c",
         "(Int, Float, Float) -> Float",
-        Fails,
     );
 }
 
@@ -236,7 +193,6 @@ fn a_quotient_used_as_a_number_leaves_its_operands_free_to_be_whole() {
         WHOLE_X,
         "a + c",
         "(Int, Float) -> Float",
-        Fails,
     );
 }
 
@@ -260,7 +216,7 @@ fn a_record_divided_by_a_record_is_typed_alike_in_either_order() {
         ("x", "a = [x, {p: 1.0}]", "({p: Float}) -> {p: Float}"),
         ("x", "a = [x, {p: 1}]", "({p: Float}) -> {p: Float}"),
     ] {
-        assert_both_orders(params, "b = x / x", other, "b", shown, Checks);
+        assert_both_orders(params, "b = x / x", other, "b", shown);
     }
     for other in ["a = [x, {p: 1.0}]", "a = [y, {p: 1}]"] {
         assert_both_orders(
@@ -269,7 +225,6 @@ fn a_record_divided_by_a_record_is_typed_alike_in_either_order() {
             other,
             "b",
             "({p: Float}, {p: Float}) -> {p: Float}",
-            Checks,
         );
     }
 }

@@ -105,9 +105,95 @@ fn methods_certify_beside_a_channel() {
 }
 
 #[test]
-fn a_record_with_too_many_method_types_is_left_uncertified() {
-    let source = "o = {a: program(self) do 1 done, b: program(self) do true done, c: program(self) do \"s\" done, d: program(self) do 1.5 done}\no.a()";
-    assert!(matches!(certified(source), Err(Failure::Recursive(_))));
+fn four_methods_of_different_types_certify() {
+    assert_certifies(&[
+        "o = {a: program(self) do 1 done, b: program(self) do true done, c: program(self) do \"s\" done, d: program(self) do 1.5 done}\no.a()",
+    ]);
+}
+
+#[test]
+fn eight_methods_of_different_types_certify() {
+    let methods: Vec<String> = (0..8)
+        .map(|m| format!("m{m}: program(self) do {{r{m}: self.x}} done"))
+        .collect();
+    let source = format!("o = {{x: 1, {}}}\no.m0()", methods.join(", "));
+    assert_certifies(&[&source]);
+}
+
+const BALL: &str = "ball = {x: 1, moved: program(self) do {...self, x: self.x + 1} done}";
+
+#[test]
+fn a_function_that_calls_a_method_of_its_parameter_certifies() {
+    for rest in [
+        "step = program(b) do b.moved() done\nstep(ball).x",
+        "step = program(b) do b.moved().x done\nstep(ball) + step({...ball, x: 5})",
+        "change_each([ball, ball.moved()], program(b) do b.moved().x done)",
+    ] {
+        assert_certifies(&[&format!("{BALL}\n{rest}")]);
+    }
+}
+
+#[test]
+fn a_method_that_passes_its_receiver_on_certifies() {
+    assert_certifies(&[
+        "go = program(c) do c.twice() done\ncounter = {n: 0, three: program(self) do go(self).bump() done, twice: program(self) do self.bump().bump() done, bump: program(self) do {...self, n: self.n + 1} done}\ncounter.three().n",
+    ]);
+}
+
+#[test]
+fn a_method_that_adds_a_field_certifies() {
+    assert_certifies(&[
+        "counter = {n: 0, wider: program(self) do {...self, extra: 1} done, bad: program(self) do self.wider().n + self.n done}\ncounter.wider().extra",
+    ]);
+}
+
+#[test]
+fn an_object_a_method_builds_certifies() {
+    assert_certifies(&[
+        "outer = {n: 1, make: program(self) do {m: self.n, get: program(self) do self.m done} done}\nouter.make().get()",
+    ]);
+}
+
+#[test]
+fn a_function_whose_argument_holds_it_certifies() {
+    assert_certifies(&[
+        "h = program(r) do if r.stop then 0 else (r.g)({stop: true, g: h}) done done\nh({stop: false, g: h})",
+    ]);
+}
+
+#[test]
+fn a_whole_number_beside_an_open_operand_of_a_division_certifies() {
+    assert_certifies(&[
+        "f = program(x, y) do\n  q = x / y\n  i = item([1, 2], y)\n  0\ndone\nf(1, 2)",
+        "f = program(x, y) do\n  q = y / x\n  i = item([1, 2], y)\n  0\ndone\nf(1, 2)",
+    ]);
+}
+
+#[test]
+fn a_recursive_function_at_two_instances_certifies() {
+    assert_certifies(&[
+        "g1 = program(a) do g2(a) done; g2 = program(b) do (g6 = program(c) do (g10 = program(d) do {l: d, r: g8(d)} done; g10) done; g7 = program(e) do g1(g7((8 // 1))) done; g8 = program(f) do {l: f, r: g7(f)} done; g8) done; 1",
+    ]);
+}
+
+#[test]
+fn three_methods_that_each_return_their_receiver_certify() {
+    assert_certifies(&[
+        "o = {x: 1, a: program(self) do {r: self.x, me: self} done, b: program(self) do {s: self.x, me: self} done, c: program(self) do {t: self.x, me: self} done}\no.a().me.x",
+    ]);
+}
+
+#[test]
+fn a_function_over_two_recursive_types_is_left_uncertified() {
+    let source = format!(
+        "{BALL}\nkite = {{x: 1, tail: true, moved: program(self) do {{...self, x: self.x + 2}} done}}\nstep = program(b) do b.moved().x done\nstep(ball) + step(kite)"
+    );
+    assert!(matches!(certified(&source), Err(Failure::Recursive(_))));
+}
+
+#[test]
+fn a_dictionary_certifies() {
+    assert_certifies(&["dict().set(1, 2).size()"]);
 }
 
 #[test]
@@ -384,4 +470,4 @@ fn the_examples_certify_by_count() {
 }
 
 /// accepted, certified, no rule or recursive type, and any other failure.
-const PINNED_EXAMPLES: (usize, usize, usize, usize) = (40, 36, 4, 0);
+const PINNED_EXAMPLES: (usize, usize, usize, usize) = (40, 40, 0, 0);

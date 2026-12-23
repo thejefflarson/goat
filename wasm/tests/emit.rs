@@ -1,6 +1,6 @@
 use goat_mir::*;
 use goat_testkit::mir_build::*;
-use goat_wasm::{EmitError, EmitOptions, emit, emit_with_options};
+use goat_wasm::{EmitError, EmitOptions, emit, emit_threaded, emit_with_options};
 
 fn emit_valid(p: &Program) -> Vec<u8> {
     assert_eq!(verify(p), Ok(()));
@@ -217,16 +217,7 @@ fn memory_covers_data_segments_past_one_page() {
 }
 
 #[test]
-fn unsupported_heap_objects_and_bad_callees_are_rejected() {
-    let reuse = program(vec![func(
-        MTy::Int,
-        let_(
-            0,
-            Expr::AllocVariant(VARIANT, 0, vec![]),
-            Expr::Free(Local(0)),
-        ),
-    )]);
-    assert!(matches!(emit(&reuse), Err(EmitError::Unsupported(..))));
+fn bad_callees_are_rejected() {
     let not_a_closure = program(vec![func(MTy::Int, call_closure(int(0), vec![]))]);
     assert!(matches!(emit(&not_a_closure), Err(EmitError::Malformed(_))));
 }
@@ -785,4 +776,27 @@ fn int_arithmetic_can_overflow_so_it_imports_trap() {
 fn matching_a_variant_branches_on_its_tag_through_a_table() {
     let text = wat(&mono_program(&format!("{LENGTH} length(Link(1, Empty))")));
     assert!(text.contains("br_table"), "{text}");
+}
+
+/// Another thread can drop its reference between an unpack's uniqueness test and its release, so
+/// a threaded module's release must see what the decrement left and free the cell at zero.
+#[test]
+fn a_threaded_unpack_tests_what_its_release_left() {
+    let p = mono_program(
+        "walk = program(xs, sum) do match xs do Empty then sum \
+         Link(x, rest) then walk(rest, sum + x) done done \
+         walk(Link(1, Empty), 0)",
+    );
+    let text = wasmprinter::print_bytes(emit_threaded(&p).expect("emits")).unwrap();
+    // A trap on a count already at zero (`i32.eqz`) would leave a dead cell allocated.
+    let after: Vec<&str> = text
+        .split("i32.atomic.rmw.sub")
+        .skip(1)
+        .map(|rest| rest.lines().nth(1).unwrap_or_default().trim())
+        .collect();
+    assert!(!after.is_empty(), "{text}");
+    assert!(
+        after.iter().all(|&next| next == "i32.const 1"),
+        "{after:?}\n{text}"
+    );
 }

@@ -81,7 +81,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             let (ty, warnings) = goat::check(&source, &host)
                 .map_err(|errors| render_errors(file, &source, host.prelude(), &errors))?;
             print_warnings(file, &source, host.prelude(), &warnings);
-            println!("{ty}");
+            println!("{}", goat_checker::ty::surface_text(ty.to_string()));
             Ok(ExitCode::SUCCESS)
         }
         Some("build") => {

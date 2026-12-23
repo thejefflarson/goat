@@ -111,6 +111,7 @@ pub(super) fn infer_with_variable_markers(
         solver: Solver {
             diag: Diagnostics {
                 names: ty::Names::for_messages(&dots.groups),
+                replaced: dots.replaced.keys().cloned().collect(),
                 ..Diagnostics::default()
             },
             quotients,

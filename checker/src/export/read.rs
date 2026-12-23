@@ -9,7 +9,7 @@ use crate::hir::{
 };
 use crate::lower::payload::index_of;
 use crate::ty::{Group, Ty, TypeVar};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Reads lowered HIR as a core term, or says it is outside the fragment.
@@ -46,8 +46,8 @@ pub struct Reader<'a> {
     pub host_sigs: Vec<HostSig>,
     /// The node the reader stopped at, when it was one the calculus has no rule for.
     pub stuck: Option<&'static str>,
-    /// Whether a record literal has a method, whose receiver's type is recursive.
-    pub has_method: bool,
+    /// The labels of each record literal with a method, whose receiver's type is recursive.
+    pub(super) objects: Vec<Vec<String>>,
 }
 
 /// The type of a host name in a certificate: a function over the boundary types, or one of the
@@ -68,10 +68,60 @@ enum Binder {
 
 /// One step of a block once its groups are placed: a value binding, by its
 /// position in the block, or a group, by its position among the block's groups.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Unit {
     Value(usize),
     Group(usize),
+}
+
+/// The units placed so far, and the groups that wait for one still to come.
+struct Placing {
+    units: Vec<Unit>,
+    placed: HashSet<Unit>,
+    /// The groups that need each unit not yet placed, once per need.
+    waiters: HashMap<Unit, Vec<usize>>,
+    /// How many needs of each group are not yet placed.
+    waiting: Vec<usize>,
+    /// The groups with none, the first of which is placed next.
+    ready: BTreeSet<usize>,
+}
+
+impl Placing {
+    fn new(group_needs: Vec<Vec<Unit>>) -> Self {
+        let mut waiters: HashMap<Unit, Vec<usize>> = HashMap::new();
+        let mut waiting = Vec::with_capacity(group_needs.len());
+        for (g, needs) in group_needs.into_iter().enumerate() {
+            waiting.push(needs.len());
+            for need in needs {
+                waiters.entry(need).or_default().push(g);
+            }
+        }
+        let ready = (0..waiting.len()).filter(|&g| waiting[g] == 0).collect();
+        Placing {
+            units: Vec::new(),
+            placed: HashSet::new(),
+            waiters,
+            waiting,
+            ready,
+        }
+    }
+
+    fn place(&mut self, unit: Unit) {
+        self.units.push(unit);
+        self.placed.insert(unit);
+        for g in self.waiters.remove(&unit).unwrap_or_default() {
+            self.waiting[g] -= 1;
+            if self.waiting[g] == 0 {
+                self.ready.insert(g);
+            }
+        }
+    }
+
+    fn place_ready_groups(&mut self) {
+        while let Some(g) = self.ready.pop_first() {
+            self.place(Unit::Group(g));
+        }
+    }
 }
 
 /// Named labels are numbered from here, past every slot index: a spread of a whole payload
@@ -100,12 +150,16 @@ impl<'a> Reader<'a> {
             certify,
             host_sigs: Vec::new(),
             stuck: None,
-            has_method: false,
+            objects: Vec::new(),
         }
     }
 }
 
 impl Reader<'_> {
+    pub(super) fn has_method(&self) -> bool {
+        !self.objects.is_empty()
+    }
+
     /// Declares the group of the host's tags: each tag that has no declared group in `root`,
     /// with one parameter for its payload when some use gives it one. A host tag is open in the
     /// checker (any other tag may join it) and a certificate has no open variants, so the
@@ -301,16 +355,24 @@ impl Reader<'_> {
         used: &[HashSet<Symbol>],
         groups: &[Vec<usize>],
     ) -> Option<Vec<Unit>> {
-        let grouped: HashSet<usize> = groups.iter().flatten().copied().collect();
+        let position: HashMap<Symbol, usize> = bindings
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(at, b)| (b.0, at))
+            .collect();
+        let mut group_of = vec![None; bindings.len()];
+        for (g, members) in groups.iter().enumerate() {
+            for &at in members {
+                group_of[at] = Some(g);
+            }
+        }
         let owner = |symbol: &Symbol| {
-            let at = bindings.iter().position(|b| b.0 == *symbol)?;
-            Some(match groups.iter().position(|g| g.contains(&at)) {
-                Some(g) => Unit::Group(g),
-                None => Unit::Value(at),
-            })
+            let at = *position.get(symbol)?;
+            Some(group_of[at].map_or(Unit::Value(at), Unit::Group))
         };
         let needs = |at: usize| used[at].iter().filter_map(&owner).collect::<Vec<_>>();
-        let group_needs: Vec<Vec<Unit>> = groups
+        let group_needs = groups
             .iter()
             .enumerate()
             .map(|(g, members)| {
@@ -319,26 +381,20 @@ impl Reader<'_> {
                 needed
             })
             .collect();
-        let mut units = Vec::new();
-        let done = |units: &mut Vec<Unit>| {
-            while let Some(g) = (0..groups.len()).find(|&g| {
-                !units.contains(&Unit::Group(g)) && group_needs[g].iter().all(|u| units.contains(u))
-            }) {
-                units.push(Unit::Group(g));
-            }
-        };
-        done(&mut units);
-        for i in (0..bindings.len()).filter(|i| !grouped.contains(i)) {
-            if !needs(i).iter().all(|u| units.contains(u)) {
+        let mut placing = Placing::new(group_needs);
+        placing.place_ready_groups();
+        for i in (0..bindings.len()).filter(|&i| group_of[i].is_none()) {
+            if !needs(i).iter().all(|u| placing.placed.contains(u)) {
                 return None;
             }
-            units.push(Unit::Value(i));
-            done(&mut units);
+            placing.place(Unit::Value(i));
+            placing.place_ready_groups();
         }
-        if units.len() != groups.len() + bindings.len() - grouped.len() {
+        let grouped = group_of.iter().flatten().count();
+        if placing.units.len() != groups.len() + bindings.len() - grouped {
             return None;
         }
-        Some(units)
+        Some(placing.units)
     }
 
     fn chain(
@@ -400,7 +456,7 @@ impl Reader<'_> {
             self.stuck.get_or_insert("a tag payload with no slot");
             return None;
         };
-        let name = match self.groups.iter().position(|g| Arc::ptr_eq(g, group)) {
+        let name = match self.groups.iter().position(|g| g.tags == group.tags) {
             Some(name) => name,
             None => {
                 self.groups.push(group.clone());
@@ -697,6 +753,15 @@ impl Reader<'_> {
                         && [lhs, rhs]
                             .iter()
                             .any(|e| matches!(self.node_ty(e), Some(Ty::Var(_))));
+                    if generic && self.certify && *op == BinOp::Div {
+                        // The open operand is written `Float`, so a whole one beside it widens.
+                        if self.node_ty(lhs) == Some(&Ty::Int) {
+                            a = to_float(a);
+                        }
+                        if self.node_ty(rhs) == Some(&Ty::Int) {
+                            b = to_float(b);
+                        }
+                    }
                     if !generic {
                         let division = *op == BinOp::Div;
                         let (x, y) = (
@@ -829,7 +894,6 @@ impl Reader<'_> {
                     seen.push(label.clone());
                     let label = self.label(label);
                     let body = self.read(value)?;
-                    self.has_method |= is_method(value);
                     out.push((
                         label,
                         if is_method(value) {
@@ -838,6 +902,9 @@ impl Reader<'_> {
                             body
                         },
                     ));
+                }
+                if fields.iter().any(|(_, value)| is_method(value)) {
+                    self.objects.push(seen);
                 }
                 Some(Core::Rec(out))
             }

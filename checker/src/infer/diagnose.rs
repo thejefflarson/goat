@@ -4,7 +4,7 @@ use crate::hir::{BinOp, Expr, ExprKind, Span, Symbol};
 use crate::kinds::{
     Kind, Kinds, Violation, WHOLE_FOR_FRACTION, describe_violation, violation_error,
 };
-use crate::ty::{Names, show, show_exact};
+use crate::ty::{Names, show, show_exact, surface_name};
 use crate::ty::{Row, Ty, TypeVar};
 use goat_unify::budget::MAX_UNFOLDED_DEPTH;
 use goat_unify::unifier::{Forced, Raised, RowKind, Unifier, UnifyFailure, row_shape};
@@ -405,7 +405,8 @@ impl Solver {
             let message = match kind {
                 RowKind::Record => format!("record has an unexpected field `{label}`"),
                 RowKind::Variant => format!(
-                    "the tag `{label}` is not allowed here; the other side never has it"
+                    "the tag `{label}` is not allowed here; the other side never has it{}",
+                    self.diag.own_tag_note(label)
                 ),
             };
             self.error_with_row_origin(span, message, rows)
@@ -414,7 +415,10 @@ impl Solver {
             let (message, field) = match kind {
                 RowKind::Record => (format!("record is missing field `{label}`"), Some(label)),
                 RowKind::Variant => (
-                    format!("the tag `{label}` is expected here, but this value is never `{label}`"),
+                    format!(
+                        "the tag `{label}` is expected here, but this value is never `{label}`{}",
+                        self.diag.own_tag_note(label)
+                    ),
                     None,
                 ),
             };
@@ -535,6 +539,16 @@ impl Solver {
 }
 
 impl Diagnostics {
+    /// What tells a program's own tag apart from the goat tag of its name,
+    /// when `label` is either.
+    fn own_tag_note(&self, label: &str) -> String {
+        let name = surface_name(label);
+        match name != label || self.replaced.contains(name) {
+            true => format!(". Your `{name}` and goat's `{name}` are different tags."),
+            false => String::new(),
+        }
+    }
+
     /// `ty` as a message writes it.
     pub(super) fn text(&self, ty: &Ty) -> String {
         show(ty, &self.names)

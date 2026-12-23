@@ -3,13 +3,16 @@
 //! built over the same term.
 
 mod cert;
-mod knot;
+mod instances;
 mod read;
+mod receiver;
 mod sexp;
 mod slots;
+mod spelling;
+mod subst;
 
 pub(crate) use cert::shadow;
-pub use cert::{Failure, certify, export, shadow_counts};
+pub use cert::{Failure, Work, certify, certify_counting, shadow_counts};
 pub use read::{HostSig, Reader};
 pub use sexp::{Core, GroupDecl, Meta};
 pub use slots::read_params;
