@@ -24,7 +24,6 @@ pub(super) fn declare_tags(registry: &mut Tags, diag: &mut Diagnostics, file: Fi
     let mut params = 0;
     let mut tags = Vec::new();
     let mut declared: Vec<String> = Vec::new();
-    let mut labels: Vec<String> = Vec::new();
     for case in cases {
         let mut parts = case.children();
         let name = required(parts.next(), "a tag case names its tag");
@@ -69,7 +68,6 @@ pub(super) fn declare_tags(registry: &mut Tags, diag: &mut Diagnostics, file: Fi
             }
         }
         declared.push(name);
-        labels.push(label.clone());
         tags.push((label, payload));
     }
     let group = Arc::new(Group {
@@ -79,10 +77,9 @@ pub(super) fn declare_tags(registry: &mut Tags, diag: &mut Diagnostics, file: Fi
         params,
     });
     registry.declared.push(group.clone());
-    registry.groups.push(labels.clone());
-    for (name, label) in declared.into_iter().zip(labels) {
-        registry.rank(&label);
-        if label != name && registry.replaced.insert(name.clone()) {
+    for (name, (label, _)) in declared.into_iter().zip(&group.tags) {
+        registry.rank(label);
+        if *label != name && registry.replaced.insert(name.clone()) {
             registry.by_name.insert(name, Some(group.clone()));
         } else {
             registry

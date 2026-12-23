@@ -382,7 +382,8 @@ Proof.
     - intros d. exact (@clean_nm _ CL0 d).
     - intros d i. exact (@clean_gm _ CL0 d i). }
   assert (HT : @TableOf (mk_tables (tab D) (tynames 0 Ts)) D)
-    by (intros w tg Hin Htg; exact (lookup_cn D w tg Hwft Hin Htg)).
+    by (intros w tg Hin Htg; unfold mk_tables; rewrite tags_one;
+        exact (lookup_cn D w tg Hwft Hin Htg)).
   pose proof (proj1 (@print_den (mk_tables (tab D) (tynames 0 Ts)) CL no_host var_of (labels t) Hdistinct (conj (incl_nil_l _) (fun n H => False_ind _ H)) D HT)
                 e [] (length Ts) (fun L m H => ltac:(discriminate H)) Hscoped Htags Hlabels)
     as Hbase.

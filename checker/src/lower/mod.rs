@@ -182,9 +182,6 @@ pub fn lower_prelude(prelude: &str, vocab: &Vocab) -> Result<PreludeLowered, Vec
         ctx.tags.rank(tag);
         ctx.tags.host.insert(tag.clone());
     }
-    ctx.tags
-        .groups
-        .push(key.tags.iter().map(|(tag, _)| tag.clone()).collect());
     ctx.tags.declared.push(key);
     let root = ctx.lower_source(prelude, FileId::Prelude)?;
     ctx.tags.prelude = ctx.tags.by_name.clone();
@@ -224,6 +221,7 @@ impl PreludeLowered {
         let diagnostics = ctx.diag.errors.iter_mut().chain(&mut ctx.diag.warnings);
         diagnostics.for_each(GoatError::unmark_tags);
         let replaced = ctx.tags.replacements();
+        let tag_groups = ctx.tags.group_labels();
         Ok(Lowered {
             replaced,
             root,
@@ -233,7 +231,7 @@ impl PreludeLowered {
             warnings: ctx.diag.warnings,
             interactive,
             tag_ranks: ctx.tags.ranks,
-            tag_groups: ctx.tags.groups,
+            tag_groups,
             groups,
         })
     }
@@ -366,7 +364,6 @@ struct Tags {
     host: HashSet<String>,
     /// Each tag's place in declaration order, which `<` follows (ADR 0036).
     ranks: HashMap<String, u32>,
-    groups: Vec<Vec<String>>,
 }
 
 impl Tags {
@@ -391,6 +388,12 @@ impl Tags {
             .or_else(|| self.by_name.get(name))
             .cloned()
             .flatten()
+    }
+
+    /// The labels of each declared group.
+    fn group_labels(&self) -> Vec<Vec<String>> {
+        let labels = |g: &Arc<Group>| g.tags.iter().map(|(label, _)| label.clone()).collect();
+        self.declared.iter().map(labels).collect()
     }
 
     fn replacements(&self) -> HashMap<String, Arc<Group>> {

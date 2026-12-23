@@ -60,6 +60,8 @@ struct Known {
 struct Program {
     root: Expr,
     typed: Typed,
+    /// The prelude's tag names the program has replaced.
+    replaced: HashSet<String>,
 }
 
 /// A buffer made checkable: its text, and where the fills went.
@@ -109,6 +111,7 @@ impl Analysis {
             let mut facts =
                 ProgramFacts::new(lowered.dot_calls, lowered.takes, healed.source.clone());
             facts.groups = lowered.groups;
+            let replaced = lowered.replaced.keys().cloned().collect();
             facts.replaced = lowered.replaced;
             let (typed, _) = infer_partial(
                 &lowered.root,
@@ -120,6 +123,7 @@ impl Analysis {
             Program {
                 root: lowered.root,
                 typed,
+                replaced,
             }
         });
         let (binders, prelude_names) = program.as_ref().map(read_binders).unwrap_or_default();
@@ -703,10 +707,8 @@ pub fn complete(
                 _ => (Vec::new(), true),
             };
             // An arm can't name a goat tag the program's own has replaced.
-            let own = declared_tags(analysis.cst(), &mut 0);
-            known.retain(|(label, _)| {
-                surface_name(label) != *label || own.iter().all(|t| t.name != *label)
-            });
+            let replaced = analysis.program.as_ref().map(|p| &p.replaced);
+            known.retain(|(label, _)| replaced.is_none_or(|r| !r.contains(*label)));
             let known: Vec<_> = known
                 .into_iter()
                 .map(|(label, ty)| (surface_name(label), ty))

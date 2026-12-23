@@ -436,8 +436,7 @@ Qed.
 (* ---- the tag table: declarations read first, tags resolved by name ---- *)
 
 (* A tag name to the group it belongs to (its slot codes, Calculus/Defs.v) and its
-   position there. The first entry for a name wins, as in lowering, so the
-   prelude's tags precede the program's. *)
+   position there. The first entry for a name wins. *)
 Definition tagtab := list (string * (gdecl * nat)).
 
 Fixpoint tag_lookup (tt : tagtab) (x : string) : option (gdecl * nat) :=
@@ -451,16 +450,56 @@ Fixpoint tag_lookup (tt : tagtab) (x : string) : option (gdecl * nat) :=
    by its host name, the module and the name together: [fcanon] sends each
    declared name to the first name that declares the same host name, so two
    declarations of one host name are one type. *)
-Class TagTable := { tags : tagtab; ftys : list string; fcanon : string -> string }.
+(* The names a program declares as foreign types (`image = foreign type "m"
+   "n"`), which a foreign signature may then name. A foreign type is identified
+   by its host name, the module and the name together: [fcanon] sends each
+   declared name to the first name that declares the same host name, so two
+   declarations of one host name are one type.
 
-#[global] Instance no_tags : TagTable := {| tags := []; ftys := []; fcanon := fun n => n |}.
+   The tags come from two tables: [own], the program's declarations, and [base],
+   the prelude's. *)
+Class TagTable := { own : tagtab; base : tagtab; ftys : list string; fcanon : string -> string }.
 
+(* A program resolves a tag it writes with its own declarations first (ADR 0016). *)
+Definition tags `{TagTable} : tagtab := (own ++ base)%list.
+
+(* List syntax resolves with the prelude's first, so a program's own [Empty] or
+   [Link] leaves [[a]] meaning the prelude's list. *)
+Definition ltags `{TagTable} : tagtab := (base ++ own)%list.
+
+Lemma tag_lookup_app_known : forall a b x,
+  tag_lookup (a ++ b)%list x <> None <-> tag_lookup a x <> None \/ tag_lookup b x <> None.
+Proof.
+  induction a as [| [y v] a IH]; intros b x; simpl.
+  - split; [ intros H; right; exact H | intros [H | H]; [ destruct (H eq_refl) | exact H ] ].
+  - destruct (String.eqb x y).
+    + split; intros _; [ left | ]; discriminate.
+    + apply IH.
+Qed.
+
+(* Both orders declare the same names. *)
+Lemma same_names : forall `{TagTable} x, tag_lookup ltags x <> None -> tag_lookup tags x <> None.
+Proof.
+  intros TT x. unfold tags, ltags. rewrite !tag_lookup_app_known. apply or_comm.
+Qed.
+
+#[global] Instance no_tags : TagTable :=
+  {| own := []; base := []; ftys := []; fcanon := fun n => n |}.
+
+Definition mk_tables_p (ptbl decls : tagtab) (ft : list string) (canon : string -> string)
+  : TagTable :=
+  {| own := decls; base := ptbl; ftys := ft; fcanon := canon |}.
+
+(* One table, with no prelude for a program's tags to replace. *)
 Definition mk_tables_c (tt : tagtab) (ft : list string) (canon : string -> string) : TagTable :=
-  {| tags := tt; ftys := ft; fcanon := canon |}.
+  mk_tables_p [] tt ft canon.
 
 Definition mk_tables (tt : tagtab) (ft : list string) : TagTable := mk_tables_c tt ft (fun n => n).
 
 Definition mk_tags (tt : tagtab) : TagTable := mk_tables tt [].
+
+Lemma tags_one : forall tt ft canon, @tags (mk_tables_c tt ft canon) = tt.
+Proof. intros tt ft canon. apply List.app_nil_r. Qed.
 
 (* The foreign type names [ft] the table lists, each its own type. *)
 Definition FtsOk `{TT : TagTable} (ft : list string) : Prop :=
@@ -1608,8 +1647,8 @@ Section Denotation.
         Den_fn fcs T ->
         Den_ty (Node R_fn_type fcs) T
     | DT_list : forall t T w tge tgl,
-        tag_lookup tags "Empty" = Some (w, tge) ->
-        tag_lookup tags "Link" = Some (w, tgl) ->
+        tag_lookup ltags "Empty" = Some (w, tge) ->
+        tag_lookup ltags "Link" = Some (w, tgl) ->
         Den_ty t T ->
         Den_ty (Node R_list_type [sym "["; t; sym "]"]) (typ_Grp w (spine [T]))
     | DT_record : forall fs R,
@@ -1780,11 +1819,11 @@ Section Denotation.
         Den (Node R_negation [op_tree bop_sub; Node R_negation cs])
             (e_bin (e_num 0) bop_sub e)
     | D_list_nil : forall we tge,
-        tag_lookup tags "Empty" = Some (we, tge) ->
+        tag_lookup ltags "Empty" = Some (we, tge) ->
         Den (Node R_list [sym "["; sym "]"]) (e_con we tge e_unit)
     | D_list : forall args es we tge wl tgl,
-        tag_lookup tags "Empty" = Some (we, tge) ->
-        tag_lookup tags "Link" = Some (wl, tgl) ->
+        tag_lookup ltags "Empty" = Some (we, tge) ->
+        tag_lookup ltags "Link" = Some (wl, tgl) ->
         Den_args args es ->
         Den (Node R_list [sym "["; Node R_arguments args; sym "]"])
             (list_of we tge wl tgl es)
@@ -1855,8 +1894,8 @@ Section Denotation.
             (counted s t g (var_of x) a z bop_lte b)
     | D_each : forall x ki cl xs bs b w tge tgl g r sp tp,
         word_tok "in" ki ->
-        tag_lookup tags "Empty" = Some (w, tge) ->
-        tag_lookup tags "Link" = Some (w, tgl) ->
+        tag_lookup ltags "Empty" = Some (w, tge) ->
+        tag_lookup ltags "Link" = Some (w, tgl) ->
         Den (Node R_expr cl) xs ->
         Den_body bs b ->
         apart (fv_exp xs `union` fv_exp b) (var_of x) [g; r; sp; tp] ->
@@ -1867,8 +1906,8 @@ Section Denotation.
     | D_match_list : forall cs1 e a rest rows other w tge tgl fs s,
         Den (Node R_expr cs1) e ->
         Den_larms (a :: rest) rows other ->
-        tag_lookup tags "Empty" = Some (w, tge) ->
-        tag_lookup tags "Link" = Some (w, tgl) ->
+        tag_lookup ltags "Empty" = Some (w, tge) ->
+        tag_lookup ltags "Link" = Some (w, tgl) ->
         fresh_apart (fv_exp e `union` lr_fv rows `union` opt_fv other
                        `union` atoms_of (List.map var_of (lr_names rows))) (s :: fs) ->
         length fs = 3 * S (lr_longest rows) ->
@@ -1880,8 +1919,8 @@ Section Denotation.
         (semi = [] \/ semi = [sym ";"]) ->
         Den (Node R_value vs) v ->
         Den_body bs body ->
-        tag_lookup tags "Empty" = Some (w, tge) ->
-        tag_lookup tags "Link" = Some (w, tgl) ->
+        tag_lookup ltags "Empty" = Some (w, tge) ->
+        tag_lookup ltags "Link" = Some (w, tgl) ->
         (forall es, lit_items w tge tgl v = Some es ->
                     fits_b (List.length es) (List.length xs) (has_rest ro) = false) ->
         fresh_apart (fv_exp body `union` atoms_of (List.map var_of (xs ++ match ro with Some r => [r] | None => [] end)))
@@ -1897,8 +1936,8 @@ Section Denotation.
         (semi = [] \/ semi = [sym ";"]) ->
         Den (Node R_value vs) v ->
         Den_body bs body ->
-        tag_lookup tags "Empty" = Some (w, tge) ->
-        tag_lookup tags "Link" = Some (w, tgl) ->
+        tag_lookup ltags "Empty" = Some (w, tge) ->
+        tag_lookup ltags "Link" = Some (w, tgl) ->
         lit_items w tge tgl v = Some es ->
         fits_b (List.length es) (List.length xs) (has_rest ro) = true ->
         fresh_apart (fv_exp v `union` fv_exp body
@@ -1912,8 +1951,8 @@ Section Denotation.
         Den_prms ps prms ->
         has_list prms = true ->
         Den_body bs body ->
-        tag_lookup tags "Empty" = Some (w, tge) ->
-        tag_lookup tags "Link" = Some (w, tgl) ->
+        tag_lookup ltags "Empty" = Some (w, tge) ->
+        tag_lookup ltags "Link" = Some (w, tgl) ->
         fresh_apart (fv_exp body `union` atoms_of (List.map var_of (lp_names prms)))
                     (lp_sources prms ++ fs) ->
         length fs = 3 * S (lp_longest prms) ->

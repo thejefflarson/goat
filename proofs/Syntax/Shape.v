@@ -1583,10 +1583,10 @@ Section Totality.
             | Node R_pattern _ :: _ => exists w tg b, Den_arm var_of tbl t w tg b
             | Node R_literal_pattern _ :: _ => exists l b, Den_lit_arm var_of tbl t l b
             | Node R_list_pattern _ :: _ =>
-                list_tags_in tags /\ exists row, Den_larm var_of tbl t row
+                list_tags_in ltags /\ exists row, Den_larm var_of tbl t row
             | _ => True
             end
-        | R_list_pattern => list_tags_in tags /\ exists xs ro, Den_lpat cs xs ro
+        | R_list_pattern => list_tags_in ltags /\ exists xs ro, Den_lpat cs xs ro
         | R_pattern => exists t' xs, Den_tpat cs t' xs
         | R_labels => exists xs, Den_labels cs xs
         | R_literal_pattern => exists c e, cs = [c] /\ Den var_of tbl c e
@@ -1604,7 +1604,7 @@ Section Totality.
                  /\ Den_args var_of tbl args es
         | R_arguments => exists es, Den_args var_of tbl cs es
         | R_params =>
-            exists prms, Den_prms cs prms /\ (has_list prms = true -> list_tags_in tags)
+            exists prms, Den_prms cs prms /\ (has_list prms = true -> list_tags_in ltags)
         | R_record_pattern =>
             exists ps xs ro, cs = sym "{" :: ps /\ Den_pat_start ps xs ro
         | _ => True
@@ -2076,11 +2076,11 @@ Section Totality.
 
   Definition param_head (h : list tree) : Prop :=
     (exists x, h = [ident x])
-    \/ (exists ps xs ro, h = [Node R_list_pattern ps] /\ Den_lpat ps xs ro /\ list_tags_in tags)
+    \/ (exists ps xs ro, h = [Node R_list_pattern ps] /\ Den_lpat ps xs ro /\ list_tags_in ltags)
     \/ (exists ps xs ro, h = [Node R_record_pattern (sym "{" :: ps)] /\ Den_pat_start ps xs ro).
 
   Definition params_read (ps : list tree) : Prop :=
-    exists prms, Den_prms ps prms /\ (has_list prms = true -> list_tags_in tags).
+    exists prms, Den_prms ps prms /\ (has_list prms = true -> list_tags_in ltags).
 
   Lemma param_head_of : forall t,
     ((exists x, t = [ident x])
@@ -2375,7 +2375,7 @@ Section Steps.
 
   Definition Step (r : rule) : Prop :=
     forall cs,
-      gen_shape (body r) cs -> complete_node r cs -> known_node tags ftys r cs ->
+      gen_shape (body r) cs -> complete_node r cs -> known_node ltags ftys r cs ->
       accepted_node r cs ->
       Forall (TotKind var_of tbl) cs -> TotKind var_of tbl (Node r cs).
 
@@ -2643,7 +2643,7 @@ Section Steps.
   Qed.
 
   Lemma foreign_type_names : forall x c,
-    known_node tags ftys R_declaration [ident x; sym "="; Node R_foreign_decl c] ->
+    known_node ltags ftys R_declaration [ident x; sym "="; Node R_foreign_decl c] ->
     accepted_node R_declaration [ident x; sym "="; Node R_foreign_decl c] ->
     Den_foreign_type c -> boundary_typ x = None /\ In x ftys.
   Proof.
@@ -2673,7 +2673,7 @@ Section Steps.
       simpl in Hv; destruct Hv as [(T & Hden) | Hty].
       + exists x, (e_fvar_f (var_of (host_name x))).
         apply (DD_foreign_semi var_of tbl x c T). exact Hden.
-      + assert (Hk' : known_node tags ftys R_declaration [ident x; sym "="; Node R_foreign_decl c])
+      + assert (Hk' : known_node ltags ftys R_declaration [ident x; sym "="; Node R_foreign_decl c])
           by exact Hk.
         assert (Ha' : accepted_node R_declaration [ident x; sym "="; Node R_foreign_decl c])
           by exact Ha.
@@ -2826,7 +2826,7 @@ Section Steps.
     apply String.eqb_eq in H. subst. reflexivity.
   Qed.
 
-  Lemma foreign_ok_den : forall cs, foreign_ok cs = true -> known_node tags ftys R_foreign_decl cs ->
+  Lemma foreign_ok_den : forall cs, foreign_ok cs = true -> known_node ltags ftys R_foreign_decl cs ->
     (exists T, Den_foreign tbl cs T) \/ Den_foreign_type cs.
   Proof.
     intros cs H Hk. unfold foreign_ok in H.
@@ -2917,8 +2917,8 @@ Section Steps.
   Lemma step_list : Step R_list.
   Proof.
     intros cs H _ Hknown _ Hkids. destruct Hknown as [HE HL].
-    destruct (tag_lookup tags "Empty") as [[we tge] | ] eqn:Hempty; [ | exfalso; exact (HE eq_refl) ].
-    destruct (tag_lookup tags "Link") as [[wl tgl] | ] eqn:Hlink; [ | exfalso; exact (HL eq_refl) ].
+    destruct (tag_lookup ltags "Empty") as [[we tge] | ] eqn:Hempty; [ | exfalso; exact (HE eq_refl) ].
+    destruct (tag_lookup ltags "Link") as [[wl tgl] | ] eqn:Hlink; [ | exfalso; exact (HL eq_refl) ].
     destruct (shape_list cs H) as [-> | (args & ->)].
     - simpl. exists (e_con we tge e_unit). apply D_list_nil. exact Hempty.
     - rewrite Forall_forall in Hkids.
@@ -2954,7 +2954,8 @@ Section Steps.
       simpl in Hp, Hb. destruct Hp as (t & xs & Hpat). destruct Hb as (body & Hbody).
       destruct (Den_tpat_head _ _ _ Hpat) as (rest & ->).
       simpl in Hknown.
-      destruct (tag_lookup tags t) as [[w tg] | ] eqn:Hlook; [ | exfalso; exact (Hknown eq_refl) ].
+      destruct (tag_lookup tags t) as [[w tg] | ] eqn:Hlook;
+      [ | exfalso; exact (same_names t Hknown Hlook) ].
       destruct (fresh_source var_of body xs) as (s & Hfresh & Hdistinct).
       simpl. exists w, tg, (close_exp s (slot_lets var_of s 0 xs body)).
       apply DArm with (t := t) (xs := xs) (cs := b) (body := body) (s := s); assumption.
@@ -3301,9 +3302,9 @@ Section Steps.
   Qed.
 
   Theorem tot : forall t,
-    valid t -> Complete t -> Known tags ftys t -> Accepted t -> TotKind var_of tbl t.
+    valid t -> Complete t -> Known ltags ftys t -> Accepted t -> TotKind var_of tbl t.
   Proof.
-    apply (tree_ind' (fun t => valid t -> Complete t -> Known tags ftys t -> Accepted t -> TotKind var_of tbl t)).
+    apply (tree_ind' (fun t => valid t -> Complete t -> Known ltags ftys t -> Accepted t -> TotKind var_of tbl t)).
     - intros k _ _ _ _. exact I.
     - intros r cs IH Hvalid Hcomplete Hknown Haccepted.
       destruct (silent r) eqn:Hsilent.

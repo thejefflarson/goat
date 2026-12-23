@@ -40,11 +40,11 @@ impl Inferer {
             goats.iter().any(|tag| tag == name).then_some((arm, goats))
         })?;
         let name = surface_name(&yours.pattern.tag);
-        let replacements: Vec<_> = goats
+        let replacements: Option<Vec<_>> = goats
             .iter()
             .map(|tag| self.dots.replaced.get(tag))
             .collect();
-        let message = match replacements.into_iter().collect::<Option<Vec<_>>>() {
+        let message = match replacements {
             Some(groups) => {
                 let mut declarations: Vec<String> = Vec::new();
                 for group in groups {
