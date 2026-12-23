@@ -68,3 +68,13 @@ fn many_functions_that_spread_onto_a_parameter_certify_linearly() {
         format!("{functions}\nf0({{a: 1}})")
     });
 }
+
+#[test]
+fn a_run_of_recursive_functions_certifies_linearly() {
+    assert_certifies_linearly(|n| {
+        let functions = repeated(n, |i| {
+            format!("f{i} = program(x) do if x > 0 then f{i}(x - 1) else 0 done done")
+        });
+        format!("{functions}\nf0(1)")
+    });
+}

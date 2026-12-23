@@ -88,9 +88,6 @@ impl Fixed {
     }
 
     pub(super) fn apply(&self, t: Typ) -> Typ {
-        if self.types.is_empty() && self.rows.is_empty() {
-            return t;
-        }
         ap_typ(&self.types, &self.rows, &t)
     }
 
