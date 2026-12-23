@@ -46,8 +46,8 @@ pub struct Reader<'a> {
     pub host_sigs: Vec<HostSig>,
     /// The node the reader stopped at, when it was one the calculus has no rule for.
     pub stuck: Option<&'static str>,
-    /// Whether a record literal has a method, whose receiver's type is recursive.
-    pub has_method: bool,
+    /// The labels of each record literal with a method, whose receiver's type is recursive.
+    pub(super) objects: Vec<Vec<String>>,
 }
 
 /// The type of a host name in a certificate: a function over the boundary types, or one of the
@@ -100,12 +100,16 @@ impl<'a> Reader<'a> {
             certify,
             host_sigs: Vec::new(),
             stuck: None,
-            has_method: false,
+            objects: Vec::new(),
         }
     }
 }
 
 impl Reader<'_> {
+    pub(super) fn has_method(&self) -> bool {
+        !self.objects.is_empty()
+    }
+
     /// Declares the group of the host's tags: each tag that has no declared group in `root`,
     /// with one parameter for its payload when some use gives it one. A host tag is open in the
     /// checker (any other tag may join it) and a certificate has no open variants, so the
@@ -697,6 +701,15 @@ impl Reader<'_> {
                         && [lhs, rhs]
                             .iter()
                             .any(|e| matches!(self.node_ty(e), Some(Ty::Var(_))));
+                    if generic && self.certify && *op == BinOp::Div {
+                        // The open operand is written `Float`, so a whole one beside it widens.
+                        if self.node_ty(lhs) == Some(&Ty::Int) {
+                            a = to_float(a);
+                        }
+                        if self.node_ty(rhs) == Some(&Ty::Int) {
+                            b = to_float(b);
+                        }
+                    }
                     if !generic {
                         let division = *op == BinOp::Div;
                         let (x, y) = (
@@ -829,7 +842,6 @@ impl Reader<'_> {
                     seen.push(label.clone());
                     let label = self.label(label);
                     let body = self.read(value)?;
-                    self.has_method |= is_method(value);
                     out.push((
                         label,
                         if is_method(value) {
@@ -838,6 +850,9 @@ impl Reader<'_> {
                             body
                         },
                     ));
+                }
+                if fields.iter().any(|(_, value)| is_method(value)) {
+                    self.objects.push(seen);
                 }
                 Some(Core::Rec(out))
             }
