@@ -491,13 +491,21 @@ pub open spec fn row_tail_with(r: SRow, rt: SRow) -> SRow
     }
 }
 
-/// `exists Rr, unroll_eq n T (Arrow (Record Rs) Rr)`, read as `T` after at most `n` unrollings of
-/// a leading `mu`, a function from the receiver up to `teq`. It implies the relation.
+/// A method's parameter is the receiver `rs` up to `teq`, as written or unrolled once from a `mu`.
+pub open spec fn receives(a: STyp, rs: SRow) -> bool {
+    match a {
+        STyp::Mu(b) => teq(open_typ(0, a, *b), STyp::Record(Box::new(rs))),
+        _ => teq(a, STyp::Record(Box::new(rs))),
+    }
+}
+
+/// `exists m Rr, unroll_eq m T (Arrow (Record Rs) Rr)`, read as `T` after at most `n` unrollings of
+/// a leading `mu`, a function whose parameter `receives` the row. It implies the relation.
 pub open spec fn unroll_receiver(n: nat, t: STyp, rs: SRow) -> bool
     decreases n,
 {
     match t {
-        STyp::Arrow(a, _) => teq(*a, STyp::Record(Box::new(rs))),
+        STyp::Arrow(a, _) => receives(*a, rs),
         STyp::Mu(b) => n > 0 && unroll_receiver((n - 1) as nat, open_typ(0, t, *b), rs),
         _ => false,
     }

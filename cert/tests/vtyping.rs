@@ -374,6 +374,66 @@ fn a_method_without_the_fuel_to_unroll_is_rejected() {
     rejected(&obj_cert(0), "V_Obj");
 }
 
+/// `mu s. {l0: (s) -> a, l1: (s) -> b}` for the given results, one field per result.
+fn object(results: &[Typ]) -> Typ {
+    let row = results
+        .iter()
+        .zip([L0, L1])
+        .rev()
+        .fold(Row::Empty, |rest, (result, l)| {
+            Row::ext(l, Typ::arrow(Typ::Bvar(0), result.clone()), rest)
+        });
+    Typ::mu(Typ::record(row))
+}
+
+/// A literal of methods returning `1`, the `i`th one's parameter written as `params[i]`.
+fn mu_receiver_cert(params: &[Typ]) -> Cert {
+    let labels = [L0, L1];
+    let fields = params.iter().zip(labels).map(|(_, label)| Field {
+        label,
+        value: Exp::Abs(bx(Exp::Num(1))),
+        method: true,
+    });
+    let row = params
+        .iter()
+        .zip(labels)
+        .rev()
+        .fold(Row::Empty, |rest, (p, l)| {
+            Row::ext(l, Typ::arrow(p.clone(), Typ::Int), rest)
+        });
+    let derivs = params.iter().map(|p| Deriv::Abs {
+        x: XA,
+        t1: p.clone(),
+        body: bx(Deriv::Num(Typ::Int)),
+    });
+    let deriv = Deriv::Obj {
+        rt: Row::Empty,
+        fuel: vec![0; params.len()],
+        fields: derivs.collect(),
+    };
+    no_host(Exp::Rec(fields.collect()), Typ::record(row), deriv)
+}
+
+#[test]
+fn a_method_parameter_may_be_the_receiver_folded() {
+    let one = object(&[Typ::Int]);
+    assert_eq!(check(&mu_receiver_cert(std::slice::from_ref(&one))), Ok(()));
+    let two = object(&[Typ::Int, Typ::Int]);
+    assert_eq!(check(&mu_receiver_cert(&[two.clone(), two])), Ok(()));
+}
+
+#[test]
+fn a_folded_parameter_that_unrolls_to_another_record_is_rejected() {
+    rejected(&mu_receiver_cert(&[object(&[Typ::Bool])]), "V_Obj");
+}
+
+#[test]
+fn methods_whose_folded_receivers_disagree_are_rejected() {
+    let right = object(&[Typ::Int, Typ::Int]);
+    let wrong = object(&[Typ::Int, Typ::Bool]);
+    rejected(&mu_receiver_cert(&[right, wrong]), "V_Obj");
+}
+
 /// `let o = {m: program(self) do 1 done} in ()`, the receiver read as `{l1 ^ Bool: Int; m: o; r}`
 /// where the generalized row variable `r` lacks `l1` in the kinding environment. `teq` alone does
 /// not drop that absent entry, so the receiver is not the shared row `{m: o; r}`.
