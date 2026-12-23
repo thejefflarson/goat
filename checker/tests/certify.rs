@@ -112,12 +112,12 @@ fn four_methods_of_different_types_certify() {
 }
 
 #[test]
-fn a_record_with_too_many_method_types_is_left_uncertified() {
+fn eight_methods_of_different_types_certify() {
     let methods: Vec<String> = (0..8)
         .map(|m| format!("m{m}: program(self) do {{r{m}: self.x}} done"))
         .collect();
     let source = format!("o = {{x: 1, {}}}\no.m0()", methods.join(", "));
-    assert!(matches!(certified(&source), Err(Failure::Recursive(_))));
+    assert_certifies(&[&source]);
 }
 
 const BALL: &str = "ball = {x: 1, moved: program(self) do {...self, x: self.x + 1} done}";
@@ -192,11 +192,8 @@ fn a_function_over_two_recursive_types_is_left_uncertified() {
 }
 
 #[test]
-fn a_dictionary_is_left_uncertified() {
-    assert!(matches!(
-        certified("dict().set(1, 2).size()"),
-        Err(Failure::Recursive(_))
-    ));
+fn a_dictionary_certifies() {
+    assert_certifies(&["dict().set(1, 2).size()"]);
 }
 
 #[test]
@@ -473,4 +470,4 @@ fn the_examples_certify_by_count() {
 }
 
 /// accepted, certified, no rule or recursive type, and any other failure.
-const PINNED_EXAMPLES: (usize, usize, usize, usize) = (40, 39, 1, 0);
+const PINNED_EXAMPLES: (usize, usize, usize, usize) = (40, 40, 0, 0);

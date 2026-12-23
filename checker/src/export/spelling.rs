@@ -61,8 +61,8 @@ pub(super) struct Spellings {
 impl Spellings {
     /// The spelling of the closed type `t`, or `None` when it would pass `LARGEST_SPELLING`.
     /// `objects` holds the labels of each literal with methods, and is the same at every call:
-    /// `V_Obj` compares a method's parameter with the literal's record, so such a record is
-    /// written without a `mu` of its own.
+    /// Such a record gets a `mu` before any other type does: every method's parameter is that
+    /// record, so one `mu` there keeps the spelling small, and `V_Obj` unfolds it.
     pub(super) fn of(&self, t: &CTyp, objects: &[Vec<Label>]) -> Option<CTyp> {
         let mut nodes = Vec::new();
         let root = read(t, &mut nodes, &mut Vec::new(), None)?;
@@ -270,40 +270,25 @@ fn recurs(graph: &[Node], knot: &BTreeSet<usize>, bound: &BTreeSet<usize>) -> bo
 /// Where a `mu` goes in a knot of types that recur through each other, the most wanted first.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Place {
-    Method,
+    Object,
     Record,
     Group,
-    Object,
     Function,
 }
 
-const PLACES: [Place; 5] = [
-    Place::Method,
-    Place::Record,
-    Place::Group,
-    Place::Object,
-    Place::Function,
-];
+const PLACES: [Place; 4] = [Place::Object, Place::Record, Place::Group, Place::Function];
 
-fn place(graph: &[Node], node: usize, objects: &[Vec<Label>]) -> Place {
-    let is_object = |n: usize| match &graph[n].head {
-        Head::Record { entries, .. } => objects
-            .iter()
-            .any(|o| o.iter().all(|l| entries.iter().any(|(e, _)| e == l))),
-        _ => false,
-    };
-    match &graph[node].head {
-        Head::Record { .. } if is_object(node) => Place::Object,
+fn place(node: &Node, objects: &[Vec<Label>]) -> Place {
+    match &node.head {
+        Head::Record { entries, .. }
+            if objects
+                .iter()
+                .any(|o| o.iter().all(|l| entries.iter().any(|(e, _)| e == l))) =>
+        {
+            Place::Object
+        }
         Head::Record { .. } => Place::Record,
         Head::Group { .. } => Place::Group,
-        Head::Arrow => {
-            let receiver = graph[node].parts[0];
-            if is_object(receiver) && graph[receiver].parts.contains(&node) {
-                Place::Method
-            } else {
-                Place::Function
-            }
-        }
         _ => Place::Function,
     }
 }
@@ -311,13 +296,13 @@ fn place(graph: &[Node], node: usize, objects: &[Vec<Label>]) -> Place {
 /// The types of `knot` that get a `mu`, in the order they are solved.
 fn binders_of(graph: &[Node], knot: &BTreeSet<usize>, objects: &[Vec<Label>]) -> Vec<usize> {
     let mut ranked: Vec<usize> = knot.iter().copied().collect();
-    ranked.sort_by_cached_key(|n| (place(graph, *n, objects), description(graph, *n)));
+    ranked.sort_by_cached_key(|n| (place(&graph[*n], objects), description(graph, *n)));
     let mut bound = BTreeSet::new();
     for wanted in PLACES {
         bound.extend(
             ranked
                 .iter()
-                .filter(|n| place(graph, **n, objects) == wanted),
+                .filter(|n| place(&graph[**n], objects) == wanted),
         );
         if !recurs(graph, knot, &bound) {
             break;
@@ -490,22 +475,15 @@ mod tests {
     }
 
     #[test]
-    fn an_object_is_written_without_a_mu_of_its_own() {
-        assert!(matches!(spelling(&counter(), &[]), Some(CTyp::Mu(_))));
-        let object = spelling(&counter(), &[vec![1, 2]]);
-        assert!(matches!(object, Some(CTyp::Record(_))));
-    }
-
-    #[test]
-    fn a_knot_whose_spelling_would_explode_has_none() {
-        let methods: Vec<(Label, CTyp)> = (1..=9)
-            .map(|l| {
-                let result = record(&[(l, CTyp::Int)]);
-                (l, CTyp::arrow(CTyp::Bvar(0), result))
-            })
+    fn an_object_gets_the_mu() {
+        let result = |l| record(&[(l, CTyp::Int), (50, CTyp::Bvar(0))]);
+        let labels: Vec<Label> = (101..110).collect();
+        let methods: Vec<(Label, CTyp)> = labels
+            .iter()
+            .map(|l| (*l, CTyp::arrow(CTyp::Int, result(*l - 100))))
             .collect();
         let object = CTyp::mu(record(&methods));
-        assert!(spelling(&object, &[(1..=9).collect()]).is_none());
-        assert!(spelling(&object, &[]).is_some());
+        assert!(matches!(spelling(&object, &[labels]), Some(CTyp::Mu(_))));
+        assert!(spelling(&object, &[]).is_none());
     }
 }
