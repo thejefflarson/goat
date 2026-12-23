@@ -91,10 +91,10 @@ Proof.
     unfold entries_of in Hin. apply List.in_map_iff in Hin. destruct Hin as (tg & Hv & _).
     injection Hv as <- _. exists w, tg. reflexivity. }
   constructor.
-  - intros d. cbn [tags mk_tags]. apply tag_lookup_none. intros k v Hin Heq.
+  - intros d. unfold mk_tags, mk_tables. rewrite tags_one. apply tag_lookup_none. intros k v Hin Heq.
     destruct (Hkeys k v Hin) as (w & tg & ->). unfold cn, nm in Heq. cbn in Heq.
     injection Heq as H1 _. discriminate H1.
-  - intros d i. cbn [tags mk_tags]. apply tag_lookup_none. intros k v Hin Heq.
+  - intros d i. unfold mk_tags, mk_tables. rewrite tags_one. apply tag_lookup_none. intros k v Hin Heq.
     destruct (Hkeys k v Hin) as (w & tg & ->). unfold cn, gm in Heq. cbn in Heq.
     injection Heq as H1 _. discriminate H1.
 Qed.
@@ -127,7 +127,8 @@ Proof.
     - intros d. exact (@clean_nm _ CL0 d).
     - intros d i. exact (@clean_gm _ CL0 d i). }
   assert (HT : @TableOf (mk_tables (tab D) host_ft) D)
-    by (intros w tg Hin Htg; exact (lookup_cn D w tg Hwft Hin Htg)).
+    by (intros w tg Hin Htg; unfold mk_tables; rewrite tags_one;
+        exact (lookup_cn D w tg Hwft Hin Htg)).
   assert (Hexpr0 : @Den (mk_tables (tab D) host_ft) var_of (labels t)
                      (Node R_expr (block [] 0 e)) (inst_instantiate var_of [] 0 e))
     by exact (proj1 (proj1 (@print_den (mk_tables (tab D) host_ft) CL HS var_of (labels t) Hdistinct (conj (fun y Hy => Hy) (fun n _ => eq_refl)) D HT)

@@ -2,6 +2,7 @@
 //! so they can be rendered with a caret pointing at the offending text.
 
 use crate::hir::Span;
+use crate::ty::surface_text;
 use std::fmt;
 
 /// What an error is about, for the callers that treat a class of errors
@@ -59,6 +60,14 @@ impl GoatError {
             kind: ErrorKind::Other,
             subject: None,
             labels: Vec::new(),
+        }
+    }
+
+    /// Write every tag in the messages as the program writes it.
+    pub(crate) fn unmark_tags(&mut self) {
+        let labels = self.labels.iter_mut().map(|label| &mut label.message);
+        for message in std::iter::once(&mut self.message).chain(labels) {
+            *message = surface_text(std::mem::take(message));
         }
     }
 

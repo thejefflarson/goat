@@ -456,7 +456,7 @@ impl Reader<'_> {
             self.stuck.get_or_insert("a tag payload with no slot");
             return None;
         };
-        let name = match self.groups.iter().position(|g| Arc::ptr_eq(g, group)) {
+        let name = match self.groups.iter().position(|g| g.tags == group.tags) {
             Some(name) => name,
             None => {
                 self.groups.push(group.clone());
