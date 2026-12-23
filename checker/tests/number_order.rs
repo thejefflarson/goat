@@ -2,6 +2,7 @@
 //! of its statements changes neither a verdict, a type nor a message (ADR 0012, ADR 0040).
 //! `conformance/tests/numbers.rs` holds what these programs print.
 
+use goat_checker::hir::ExprKind;
 use goat_checker::ty;
 use goat_testkit::turtle::check;
 
@@ -33,14 +34,31 @@ fn every_order(params: &str, statements: &[&str], result: &str) -> Vec<String> {
         .collect()
 }
 
+/// The type of `f` as bound, before any use of it settles its numbers.
+fn type_of_f(source: &str) -> String {
+    let checked = check(source).unwrap_or_else(|e| panic!("{source}: {e:?}"));
+    let mut at = &checked.root;
+    while let ExprKind::Let {
+        name, value, rest, ..
+    } = &at.kind
+    {
+        if name == "f" {
+            let names = ty::Names::for_messages(&checked.typed.groups);
+            let mut text = ty::show_exact(&checked.typed.node_types[&value.id], &names);
+            ty::name_variables([&mut text]);
+            return text;
+        }
+        at = rest
+            .as_deref()
+            .unwrap_or_else(|| panic!("no `f`: {source}"));
+    }
+    panic!("no `f`: {source}")
+}
+
 fn assert_typed_in_every_order(params: &str, statements: &[&str], result: &str, shown: &str) {
     for function in every_order(params, statements, result) {
         let source = format!("{function}f");
-        let checked = check(&source).unwrap_or_else(|e| panic!("{source}: {e:?}"));
-        let names = ty::Names::for_messages(&checked.typed.groups);
-        let mut text = ty::show_exact(&checked.typed.root_ty, &names);
-        ty::name_variables([&mut text]);
-        assert_eq!(text, shown, "{source}");
+        assert_eq!(type_of_f(&source), shown, "{source}");
     }
 }
 
@@ -66,23 +84,18 @@ fn a_named_value_does_not_settle_an_outer_parameter_early() {
     }
 }
 
+/// A parameter that nothing but `/` uses shows as a letter; it can only be a `Float`.
 #[test]
 fn a_divisor_that_is_also_an_index_is_a_whole_number() {
     for (statements, shown) in [
-        (
-            ["b = x / y", "a = item([1, 2], y)"],
-            "(Float, Int) -> Float",
-        ),
-        (
-            ["b = y / x", "a = item([1, 2], y)"],
-            "(Float, Int) -> Float",
-        ),
+        (["b = x / y", "a = item([1, 2], y)"], "(a, Int) -> Float"),
+        (["b = y / x", "a = item([1, 2], y)"], "(a, Int) -> Float"),
         (
             [
                 "g = program() do x / y done\nb = g()",
                 "a = item([1, 2], y)",
             ],
-            "(Float, Int) -> Float",
+            "(a, Int) -> Float",
         ),
     ] {
         assert_typed_in_every_order("x, y", &statements, "a + b", shown);
@@ -121,4 +134,16 @@ fn an_item_of_a_divided_parameters_list_is_not_a_whole_number_in_either_order() 
         let taken = format!("{function}print(f(2.5))");
         check(&taken).unwrap_or_else(|e| panic!("{taken}: {e:?}"));
     }
+}
+
+/// `x` and `y` are compared, listed and divided: whether `y` is yet known to be a number when
+/// `x` is divided by itself depends on the order, and their types must not.
+#[test]
+fn how_a_division_learns_its_operands_are_numbers_does_not_change_their_types() {
+    let statements = ["a = 2 / y", "b = [x, y]", "c = x == y", "d = x / x"];
+    let shown: Vec<String> = every_order("x, y", &statements, "x")
+        .into_iter()
+        .map(|function| type_of_f(&format!("{function}0")))
+        .collect();
+    assert!(shown.iter().all(|ty| *ty == shown[0]), "{shown:?}");
 }

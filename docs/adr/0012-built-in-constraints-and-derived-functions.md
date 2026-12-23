@@ -210,8 +210,10 @@ statement order changes no verdict, type or message.
   operands or whose result is already a number is divided at once, since nothing later changes
   that.
 - **A divided parameter nothing makes whole is a `Float`.** A variable that reaches a `/` and that
-  no number flows into takes kind `Quot`, which a scalar can only satisfy as a `Float`, so a whole
-  number given for it where it cannot be converted is refused with the message about `/`.
+  no number flows into is a `Float`. One that no flow but `/`'s own touches is left a variable of
+  kind `Quot`, which a scalar can only satisfy as a `Float`. So it still shows as a letter, as in
+  `(a) -> Number`, and a whole number given where it cannot be converted is refused with the
+  message about `/`.
 
 The typing rules are unchanged; which of their typings the checker picks changes.
 

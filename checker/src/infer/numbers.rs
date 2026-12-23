@@ -242,6 +242,7 @@ impl Solver {
             .collect();
         let divided = divided_parameters(&flows, &edges);
         edges.extend(divided.iter().map(|&var| float_into(var)));
+        let only_divided = &divided - &used_beside_division(&flows, &edges);
         let mut solution = flow::solve(&edges);
         let mut spans: HashMap<TypeVar, Span> = HashMap::new();
         for (flow, edge) in flows.iter().zip(&edges) {
@@ -264,7 +265,7 @@ impl Solver {
         for (var, scalar) in solution.bound {
             // Left a variable of kind `Quot`, which is a `Float`, so that a whole number given
             // for it later is refused by a message about `/`.
-            if divided.contains(&var) {
+            if only_divided.contains(&var) {
                 self.require(&Ty::Var(var), Kind::Quot, BinOp::Div, spans[&var]);
                 continue;
             }
@@ -423,6 +424,18 @@ fn float_into(var: TypeVar) -> Edge {
         producer: End::Fixed(Scalar::Float),
         slot: End::Var(var),
     }
+}
+
+/// The variables of the flows other than the ones `/` asked for.
+fn used_beside_division(flows: &[Flow], edges: &[Edge]) -> BTreeSet<TypeVar> {
+    let others = flows.iter().zip(edges).filter(|(flow, _)| !flow.divided);
+    others
+        .flat_map(|(_, edge)| [edge.producer, edge.slot])
+        .filter_map(|end| match end {
+            End::Var(var) => Some(var),
+            End::Fixed(_) => None,
+        })
+        .collect()
 }
 
 /// The variables that reach an operand of `/` and that no number flows into: each a `Float`.
