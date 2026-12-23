@@ -449,11 +449,6 @@ Fixpoint tag_lookup (tt : tagtab) (x : string) : option (gdecl * nat) :=
    "n"`), which a foreign signature may then name. A foreign type is identified
    by its host name, the module and the name together: [fcanon] sends each
    declared name to the first name that declares the same host name, so two
-   declarations of one host name are one type. *)
-(* The names a program declares as foreign types (`image = foreign type "m"
-   "n"`), which a foreign signature may then name. A foreign type is identified
-   by its host name, the module and the name together: [fcanon] sends each
-   declared name to the first name that declares the same host name, so two
    declarations of one host name are one type.
 
    The tags come from two tables: [own], the program's declarations, and [base],
