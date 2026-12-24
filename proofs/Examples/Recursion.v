@@ -241,6 +241,38 @@ Proof.
              | apply inst_mono_self | reflexivity | exact I ].
 Qed.
 
+(* A parameter that is divided is a Float, and so is what it joins with: the
+   checker types [program(x) do s = x / 2; if true then x else 3 done done] at
+   [Float -> Float], writing [float(e)] at the Ints, the caller's included. *)
+
+Example divided_parameter_types :
+  typing d_any nil
+    (e_app (e_abs (e_let (e_bin (e_fvar_b 0) bop_div (e_tofloat (e_num 2)))
+                     (e_ite e_true (e_fvar_b 1) (e_tofloat (e_num 3)))))
+           (e_tofloat (e_num 1)))
+    typ_Float.
+Proof.
+  eapply T_App;
+    [ | apply T_ToFloat with (A := typ_Int); [ apply T_Num; [ solve_uniq | exact I ] | exact I ] ].
+  apply T_Abs with (L := {}). intros x Hx.
+  cbn [open_exp_wrt_exp open_exp_wrt_exp_rec].
+  apply T_LetMono with (L := {{x}}) (T1 := typ_Float).
+  - eapply T_Bin;
+      [ eapply T_Var
+      | apply T_ToFloat with (A := typ_Int); [ apply T_Num; [ solve_uniq | exact I ] | exact I ]
+      | apply sig_quot ].
+    all: first [ solve_uniq
+               | (unfold binds; simpl; destruct (x == x); [ reflexivity | congruence ])
+               | apply inst_mono_self | constructor ].
+  - intros s Hs. cbn [open_exp_wrt_exp open_exp_wrt_exp_rec].
+    apply T_If; [ apply T_True; solve_uniq | eapply T_Var
+                | apply T_ToFloat with (A := typ_Int); [ apply T_Num; [ solve_uniq | exact I ] | exact I ] ].
+    all: first [ solve_uniq
+               | (unfold binds; simpl; destruct (x == s); [ congruence | ];
+                  destruct (x == x); [ reflexivity | congruence ])
+               | apply inst_mono_self ].
+Qed.
+
 (* A group member must be a function: a member that is a literal has no
    derivation, because the group would not unroll to a record of values. *)
 Example group_member_must_be_a_function : forall e2 T,
