@@ -28,6 +28,7 @@ mod known;
 mod lists;
 mod loops;
 mod matches;
+pub(crate) use matches::is_program_literal;
 mod nested;
 pub mod payload;
 mod prune;
@@ -346,6 +347,9 @@ struct Names {
     /// binding's name: `Some` is its reserved symbol, `None` a repeat of an
     /// earlier name in the group, which shadows it.
     grouped: HashMap<usize, Option<Symbol>>,
+    /// The starts of the expressions that continue a block whose functions
+    /// are already bound.
+    continuations: HashSet<usize>,
     /// Every binding some use has resolved to.
     used: HashSet<Symbol>,
     /// The hidden name each chained list destructuring holds its list in.
@@ -495,7 +499,7 @@ impl Lower {
             Goat::cast(recovered.cst.root()),
             "the root is the goat node",
         );
-        debug_assert!(self.names.grouped.is_empty());
+        debug_assert!(self.names.grouped.is_empty() && self.names.continuations.is_empty());
         for decl in goat.tag_decls() {
             tags::declare_tags(&mut self.tags, &mut self.diag, file, decl.node());
         }

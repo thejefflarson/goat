@@ -14,7 +14,7 @@
 use crate::hir::walk::for_each_node;
 use crate::hir::{Builtin, Expr, ExprKind, FileId};
 use crate::infer::{ProgramFacts, Typed, infer_partial};
-use crate::lower::{PreludeLowered, RECEIVER_NAME};
+use crate::lower::{PreludeLowered, RECEIVER_NAME, is_program_literal};
 use crate::ty::{Row, Scheme, Ty, surface_name};
 use crate::vocab::Vocab;
 use goat_parser::cst::{Child, Cst, Goat, Match, Node, TagCase};
@@ -433,8 +433,35 @@ fn passed(cst: &Cst, node: Node, word: &str, offset: usize) -> bool {
     })
 }
 
-/// The names bound before `offset` that are still in scope there, outermost
-/// binding first, each with the offset of its name.
+/// The functions of `block` and of what follows its destructurings, the last
+/// first, each with the offset of its name.
+fn block_functions(block: Node) -> Vec<(String, usize)> {
+    let mut found = Vec::new();
+    let mut next = Some(block);
+    while let Some(links) = next.take() {
+        for link in links.children() {
+            match link.rule() {
+                Some(Rule::Declaration)
+                    if link
+                        .child(Rule::Value)
+                        .is_some_and(|value| is_program_literal(&value)) =>
+                {
+                    if let Some(name) = link.child(Rule::Name) {
+                        found.push((name.text().to_string(), name.span().start));
+                    }
+                }
+                Some(Rule::Destructure) => next = link.child(Rule::Expr),
+                _ => {}
+            }
+        }
+    }
+    found.reverse();
+    found
+}
+
+/// The names in scope at `offset`, a later entry shadowing an earlier one, each
+/// with the offset of its name: what is bound above, and every function of the
+/// blocks around.
 fn visible_names(cst: &Cst, offset: usize) -> Vec<(String, usize)> {
     let path = cst.enclosing_path(offset);
     let mut found = Vec::new();
@@ -445,6 +472,10 @@ fn visible_names(cst: &Cst, offset: usize) -> Vec<(String, usize)> {
                 && !(child.is_open() && Some(child.span()) == unfinished)
         };
         let Some(rule) = node.rule() else { continue };
+        let continues = i > 0 && path[i - 1].is_rule(Rule::Destructure);
+        if rule == Rule::Expr && !continues {
+            found.extend(block_functions(*node));
+        }
         match rule {
             Rule::Expr | Rule::Local => {
                 for decl in node.children_of(Rule::Declaration).filter(before) {
@@ -482,7 +513,22 @@ fn visible_names(cst: &Cst, offset: usize) -> Vec<(String, usize)> {
             _ => {}
         }
     }
+    if let Some(block) = path.last().and_then(|node| block_ahead(cst, *node, offset)) {
+        found.extend(block_functions(block));
+    }
     found
+}
+
+/// The block `node` holds that only trivia separates from a cursor before it.
+fn block_ahead<'a>(cst: &Cst, node: Node<'a>, offset: usize) -> Option<Node<'a>> {
+    let tokens = cst.root().tokens();
+    node.children_of(Rule::Expr).find(|block| {
+        let start = block.trimmed_span().start;
+        offset <= start
+            && tokens
+                .iter()
+                .all(|t| t.is_trivia() || t.end <= offset || t.start >= start)
+    })
 }
 
 /// Whether `expected`, a `MISSING` node's label, is text the grammar spells

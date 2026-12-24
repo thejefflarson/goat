@@ -92,9 +92,9 @@ Proof.
   apply DBo_some. apply D_expr.
   set (f := var_of "forward"). set (host := e_fvar_f (var_of (host_name "forward"))).
   set (body := e_app (e_fvar_f f) (e_num (z_of_nat 10))).
-  assert (Hterm : assemble [L_val f host] body = e_let host (close_exp f body)).
+  assert (Hterm : assemble [L_host f host] body = e_let host (close_exp f body)).
   { apply assemble_in_order. split; [ repeat constructor; intros [] | ].
-    split; [ intros H; discriminate H | exact I ]. }
+    split; [ intros y _; cbn; fsetdec | exact I ]. }
   rewrite <- Hterm. apply DB_top.
   eapply DK_decl.
   - eapply DD_foreign. apply forward_entry.

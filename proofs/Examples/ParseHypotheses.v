@@ -450,7 +450,7 @@ Section CountdownDenotation.
     apply (DB_in_order var_of [] (countdown_decl :: countdown_rest)
              [L_fn c (curry [n] inner)] (e_app (e_fvar_f c) (e_num 2))).
     2: { split; [ repeat constructor; intros [] | ].
-         split; [ intros _ y [] | exact I ]. }
+         split; [ intros y [] | exact I ]. }
     2: reflexivity.
     eapply DK_decl.
     - exact countdown_member_den.

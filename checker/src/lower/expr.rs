@@ -79,6 +79,10 @@ impl Lower {
     pub(super) fn lower_expr(&mut self, pair: Node) -> Expr {
         let scopes = self.names.scopes.len();
         let end = self.span_of(&pair);
+        if !self.names.continuations.remove(&end.start) {
+            self.names.scopes.push();
+            self.reserve_block(pair, &mut HashSet::new());
+        }
         let mut inner = pair.children().peekable();
         let mut spine = Vec::new();
         let mut tail = None;
@@ -103,7 +107,7 @@ impl Lower {
             self.budget.depth += added;
             if is_binding {
                 let declaration = required(inner.next(), "a declaration was peeked");
-                let mut binding = self.lower_declaration_head(declaration, inner.clone());
+                let mut binding = self.lower_declaration_head(declaration);
                 binding.span = binding.span.to(end);
                 spine.push(binding);
                 self.budget.depth -= added;

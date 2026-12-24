@@ -115,6 +115,16 @@ pub(super) fn cycle_route(var: TypeVar, ty: &Ty) -> Vec<String> {
     }
 }
 
+pub(super) fn cycle_message(var: TypeVar, ty: &Ty) -> String {
+    let route = cycle_route(var, ty).join(", then ");
+    let through = if route.is_empty() {
+        String::new()
+    } else {
+        format!(" (through {route})")
+    };
+    format!("this value would have to contain itself{through}, which can't be built")
+}
+
 /// Where the open end of `ty` was created: a record or variant's row
 /// variable, or a function's result variable.
 pub(super) fn origin_of(u: &Unifier, ty: &Ty) -> Option<Span> {
@@ -290,8 +300,12 @@ impl Solver {
     }
 
     pub(super) fn unify(&mut self, a: &Ty, b: &Ty, span: Span) {
+        let before = self.diag.errors.len();
         self.u.unify(a, b, span);
         self.settle_unified();
+        if self.diag.errors.len() > before {
+            self.explain_flowed_cycle(before, a, b);
+        }
     }
 
     /// Write the failures the unifier raised. The variables it bound reach the environment index
@@ -334,17 +348,7 @@ impl Solver {
             "program too complex: these types grow too large to unify",
         ),
         UnifyFailure::Cycle { var, ty } => {
-            let route = cycle_route(*var, &self.u.resolve(ty)).join(", then ");
-            let through = if route.is_empty() {
-                String::new()
-            } else {
-                format!(" (through {route})")
-            };
-            GoatError::new(
-                span,
-                format!("this value would have to contain itself{through}, which can't be built"),
-            )
-            .of_kind(ErrorKind::Cycle)
+            GoatError::new(span, cycle_message(*var, &self.u.resolve(ty))).of_kind(ErrorKind::Cycle)
         }
         UnifyFailure::RowCycle(kind) => GoatError::new(
             span,

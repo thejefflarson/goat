@@ -146,6 +146,8 @@ impl Solver {
             let resolved = self.u.resolve(&slot_ty);
             require_number(&mut self.u, &resolved);
         }
+        self.apply_tag_type(&item, span);
+        self.note_flow(&item, &slot_ty);
         flows.pending.flows.push(Flow {
             producer: item,
             slot: slot_ty.clone(),
@@ -160,6 +162,7 @@ impl Solver {
     /// so the flows on a variable are looked at again when it is bound; this
     /// visits each flow once per variable it waits on, not once per pass.
     pub(super) fn unify_flows_without_numbers(&mut self, flows: &mut Vec<Flow>) {
+        let mut cycles = HashSet::new();
         let mut removed = vec![false; flows.len()];
         let mut waiting: HashMap<TypeVar, Vec<usize>> = HashMap::new();
         let mut queue: Vec<usize> = (0..flows.len()).rev().collect();
@@ -187,7 +190,7 @@ impl Solver {
                 .collect();
             let span = flows[i].span;
             let (producer, slot) = (flows[i].producer.clone(), flows[i].slot.clone());
-            self.unify(&producer, &slot, span);
+            self.unify_flow(&producer, &slot, span, &mut cycles);
             for v in vars {
                 queue.extend(waiting.remove(&v).into_iter().flatten());
             }
@@ -209,7 +212,7 @@ impl Solver {
                     {
                         return Some(f);
                     }
-                    self.unify(&f.producer, &f.slot, f.span);
+                    self.unify_flow(&f.producer, &f.slot, f.span, &mut cycles);
                     None
                 })
                 .collect();
@@ -398,6 +401,7 @@ impl Solver {
             }
         }
         for (producer, span) in [(a, a_span), (b, b_span)] {
+            self.note_flow(producer, &slot);
             flows.pending.flows.push(Flow {
                 producer: producer.clone(),
                 slot: slot.clone(),

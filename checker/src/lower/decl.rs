@@ -33,22 +33,34 @@ impl Lower {
         let mut inner = pair.children();
         let declaration = required(inner.next(), "a local begins with a declaration");
         let rest = inner.next();
-        let following = rest.into_iter().flat_map(|node| node.children());
-        let mut binding = self.lower_declaration_head(declaration, following);
+        self.names.scopes.push();
+        self.reserve_local(&declaration, rest);
+        let mut binding = self.lower_declaration_head(declaration);
         binding.span = span;
         let rest = rest.map(|p| self.lower_expr(p));
+        self.names.scopes.pop();
         self.names.scopes.pop();
         self.bound(binding, rest)
     }
 
+    /// A function that is an operand is in one group with the block after it.
+    fn reserve_local(&mut self, declaration: &Node, rest: Option<Node>) {
+        let mut parts = declaration.children();
+        let head = required(parts.next(), "a declaration starts with a name");
+        if !is_program_literal(&required(parts.next(), "a declaration has a value")) {
+            return;
+        }
+        let mut seen = HashSet::new();
+        self.reserve(&head, &mut seen);
+        if let Some(rest) = rest {
+            self.names.continuations.insert(self.span_of(&rest).start);
+            self.reserve_block(rest, &mut seen);
+        }
+    }
+
     /// Bind the declaration's name in a new scope, which the caller pops once
     /// the bindings and statements after it are lowered, and lower its value.
-    /// `following` is what comes after it in its block.
-    pub(super) fn lower_declaration_head<'i>(
-        &mut self,
-        pair: Node<'i>,
-        following: impl Iterator<Item = Node<'i>> + 'i,
-    ) -> Binding {
+    pub(super) fn lower_declaration_head(&mut self, pair: Node) -> Binding {
         let span = self.span_of(&pair);
         let mut inner = pair.children();
         let name_pair = required(inner.next(), "declaration starts with a name");
@@ -67,9 +79,6 @@ impl Lower {
         self.names.scopes.push();
         let (symbol, value) = if is_program_literal(&value_pair) {
             let start = self.span_of(&name_pair).start;
-            if !self.names.grouped.contains_key(&start) {
-                self.bind_function_group(&name_pair, following);
-            }
             let symbol = match self.names.grouped.remove(&start).flatten() {
                 Some(symbol) => {
                     self.bind_as(&name, symbol);
@@ -209,23 +218,18 @@ impl Lower {
         Boundary::Unit
     }
 
-    /// Bind every function name in the declaration chain starting at `first`
-    /// before any body is lowered, so bodies can call each other in any order.
-    pub(super) fn bind_function_group<'i>(
-        &mut self,
-        first: &Node,
-        following: impl Iterator<Item = Node<'i>> + 'i,
-    ) {
-        let mut seen = HashSet::new();
-        self.reserve(first, &mut seen);
-        let mut rest = self.reserve_links(following, &mut seen);
+    /// Bind every function name of a block before any of it is lowered, so the
+    /// whole block can call each of them.
+    pub(super) fn reserve_block(&mut self, block: Node, seen: &mut HashSet<String>) {
+        let mut rest = self.reserve_links(block.children(), seen);
         while let Some(chain) = rest {
-            rest = self.reserve_links(chain.children(), &mut seen);
+            self.names.continuations.insert(self.span_of(&chain).start);
+            rest = self.reserve_links(chain.children(), seen);
         }
     }
 
-    /// Reserves the function declarations at the head of `links`; returns the
-    /// chain a destructure continues into, if that is what ended them.
+    /// Reserves the function declarations of `links`; returns the chain a
+    /// destructure continues into, if that is what ended them.
     fn reserve_links<'i>(
         &mut self,
         links: impl Iterator<Item = Node<'i>>,

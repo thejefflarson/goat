@@ -205,6 +205,8 @@ Ltac den :=
   | |- Den_blk _ _ _ [] _ _ => apply DK_end
   | |- Den_blk _ _ _ (Node R_declaration ?d :: ?rest) _ _ => eapply DK_decl; den
   | |- Den_blk _ _ _ (?c :: Node R_sequel [_] :: ?rest) _ _ => eapply (DK_seq _ _ _ [c]); den
+  | |- Den_blk _ _ _ (?c :: ?d :: Node R_sequel [_] :: ?rest) _ _ =>
+      eapply (DK_seq _ _ _ [c; d]); den
   | |- Den_blk _ _ _ _ _ _ => apply DK_chain; den
   | |- Den_decl _ _ _ _ _ => apply DD_plain; den
   | |- Den _ _ (Node R_value _) _ => apply D_value; den
@@ -535,14 +537,62 @@ Definition gives (toks : list tok) (v : exp) : Prop :=
     parse_fuel 200 toks = Some (Ok [t] []) /\
     Den_goat var_of [] t e /\ multistep e v.
 
-(* A function over an earlier value of its name: [a] reads the function [x], so
-   calling what it gives back gives 2.
-   `x = 1  a = program() do x done  y = 0  x = program() do 2 done  a()()` *)
-Example function_over_value :
+(* A value shadows a later function of its name from where it is written, so [a]
+   reads the value.
+   `x = 1  a = program() do x done  y = 0  x = program() do 2 done
+    {a: a(), b: x()}` *)
+Example value_over_later_function :
   gives (bind "x" [TNum 1] ++ bind "a" (thunk [TName "x"]) ++ bind "y" [TNum 0] ++
-         bind "x" (thunk [TNum 2]) ++ call "a" ++ [TSym "("; TSym ")"])
-        (e_num (z_of_nat 2)).
+         bind "x" (thunk [TNum 2]) ++ pair "a" (call "a") "b" (call "x"))
+        (two 1 2).
 Proof. intros var_of Hinj. evaluates Hinj ["x"; "a"; "y"]. Qed.
+
+(* A value calls a function written below it, with no function above.
+   `x = b()  b = program() do 2 done  x` *)
+Example value_calls_a_later_function :
+  gives (bind "x" (call "b") ++ bind "b" (thunk [TNum 2]) ++ [TName "x"])
+        (e_num (z_of_nat 2)).
+Proof. intros var_of Hinj. evaluates Hinj ["x"; "b"]. Qed.
+
+(* An unrelated function above changes nothing.
+   `a = program() do 9 done  x = b()  b = program() do 2 done  x` *)
+Example value_calls_a_later_function_below_another :
+  gives (bind "a" (thunk [TNum 9]) ++ bind "x" (call "b") ++
+         bind "b" (thunk [TNum 2]) ++ [TName "x"])
+        (e_num (z_of_nat 2)).
+Proof. intros var_of Hinj. evaluates Hinj ["a"; "x"; "b"]. Qed.
+
+(* A statement calls a function written below it, which reads a value above the
+   call.
+   `k = 1  b();  y = b()  b = program() do k done  y` *)
+Example statement_calls_a_later_function :
+  gives (bind "k" [TNum 1] ++ stmt (call "b") ++ bind "y" (call "b") ++
+         bind "b" (thunk [TName "k"]) ++ [TName "y"])
+        (e_num (z_of_nat 1)).
+Proof. intros var_of Hinj. evaluates Hinj ["k"; "b"; "y"]. Qed.
+
+(* A function of the block wins over one of an enclosing block above its first
+   function too.
+   `b = program() do 1 done
+    outer = program() do x = b()  b = program() do 2 done  x done
+    outer()` *)
+Example later_function_over_outer_from_the_top :
+  gives (bind "b" (thunk [TNum 1]) ++
+         bind "outer" (thunk (bind "x" (call "b") ++ bind "b" (thunk [TNum 2]) ++
+                              [TName "x"])) ++
+         call "outer")
+        (e_num (z_of_nat 2)).
+Proof. intros var_of Hinj. evaluates Hinj ["b"; "outer"; "x"]. Qed.
+
+(* A value above a function of its name is read until then, and the function
+   above the value.
+   `p = x()  x = 1  q = x  x = program() do 2 done  {a: p + q, b: x()}` *)
+Example value_between_uses_of_a_function :
+  gives (bind "p" (call "x") ++ bind "x" [TNum 1] ++ bind "q" [TName "x"] ++
+         bind "x" (thunk [TNum 2]) ++
+         pair "a" [TName "p"; TSym "+"; TName "q"] "b" (call "x"))
+        (two 3 2).
+Proof. intros var_of Hinj. evaluates Hinj ["p"; "x"; "q"]. Qed.
 
 (* A name two functions take: each use reads the latest definition above it.
    `f = program() do 1 done  p = f()  f = program() do 2 done  {a: p, b: f()}` *)
@@ -631,14 +681,14 @@ Proof.
       end; discriminate.
 Qed.
 
-(* `a` reads the function [x], which the checker refuses: `+` needs numbers. The
-   term adds 1 to a function and is stuck.
-   `x = 1  a = program() do x + 1 done  r = a()  x = program() do 2 done
+(* Above every definition of [x] in its block, [x] is the block's function, which
+   the checker refuses to add to. The term adds 1 to a function and is stuck.
+   `a = program() do x + 1 done  r = a()  x = program() do 2 done
     {p: r, q: x()}` *)
 Example adding_to_a_later_function : forall var_of, injective var_of ->
   exists t e e',
     parse_fuel 200
-      (bind "x" [TNum 1] ++ bind "a" (thunk [TName "x"; TSym "+"; TNum 1]) ++
+      (bind "a" (thunk [TName "x"; TSym "+"; TNum 1]) ++
        bind "r" (call "a") ++ bind "x" (thunk [TNum 2]) ++
        pair "p" [TName "r"] "q" (call "x")) = Some (Ok [t] []) /\
     Den_goat var_of [] t e /\ multistep e e' /\ stuck e'.
