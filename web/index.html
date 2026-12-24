@@ -57,7 +57,8 @@
   .visually-hidden {
     position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
   }
-  #output { white-space: pre-wrap; overflow-wrap: anywhere; }
+  #output { white-space: pre-wrap; overflow-wrap: anywhere; max-height: min(20rem, 50vh); }
+  #output:focus-visible { outline: 2px solid var(--accent); }
   [hidden] { display: none; }
   button {
     font: inherit; padding: 8px 20px; border: 0; border-radius: 6px; margin-top: 8px;
@@ -100,7 +101,7 @@
     <ol id="problem-list"></ol>
     <pre id="problem-text" hidden></pre>
   </section>
-  <pre id="output" aria-label="printed output" hidden></pre>
+  <pre id="output" role="region" aria-label="printed output" tabindex="0" hidden></pre>
 </main>
 <script type="module">
   import { compile, compileLive, loadCompiler } from "./v/__BUILD__/dist/compile.js";
@@ -108,6 +109,7 @@
   import { GoatFormatter } from "./v/__BUILD__/dist/formatter.js";
   import { GoatHighlighter } from "./v/__BUILD__/dist/highlighter.js";
   import { isInteractiveModule } from "./v/__BUILD__/dist/loop.js";
+  import { elementView, OutputBox } from "./v/__BUILD__/dist/output-box.js";
   import { PrintLog } from "./v/__BUILD__/dist/printed.js";
   import { reloadSays } from "./v/__BUILD__/dist/reload-says.js";
   import { ThemeEngine, themeApplier, themeStore } from "./v/__BUILD__/dist/theme.js";
@@ -362,7 +364,8 @@ print("done")
     el.hidden = text === "";
   }
 
-  const printLog = new PrintLog((text) => show(output, text), (draw) => requestAnimationFrame(draw));
+  const outputBox = new OutputBox(elementView(output));
+  const printLog = new PrintLog((text, moved) => outputBox.show(text, moved), (draw) => requestAnimationFrame(draw));
 
   // goat runs in a worker the page can terminate; without cross-origin isolation
   // there is no safe way to run it, so the page refuses to start.

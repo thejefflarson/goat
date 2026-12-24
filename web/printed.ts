@@ -2,6 +2,7 @@
 // both places. Only what is kept for display is bounded; the program prints what it likes.
 
 import type { Reloaded } from "./loop.ts";
+import type { Moved } from "./output-box.ts";
 import { Printer } from "./runtime.ts";
 
 // As many as the Goat app keeps (hosts/apple/GoatKit's Engine.swift).
@@ -114,12 +115,14 @@ export class Outbox {
 
 // The page's side: what the output area shows, redrawn at most once per frame of the page's.
 export class PrintLog {
-  #show: (text: string) => void;
+  #show: (text: string, moved?: Moved) => void;
   #frame: (draw: () => void) => void;
   #tail = new Tail();
   #stale = false;
+  // How many lines had been dropped when the output was last drawn.
+  #drawnDropped = 0;
 
-  constructor(show: (text: string) => void, frame: (draw: () => void) => void) {
+  constructor(show: (text: string, moved?: Moved) => void, frame: (draw: () => void) => void) {
     this.#show = show;
     this.#frame = frame;
   }
@@ -137,6 +140,7 @@ export class PrintLog {
   replace(lines: string[]): void {
     this.#tail = new Tail();
     this.#stale = false;
+    this.#drawnDropped = 0;
     this.#show(lines.join("\n"));
   }
 
@@ -154,6 +158,10 @@ export class PrintLog {
     this.#stale = false;
     const { lines, dropped } = this.#tail.read();
     const notice = dropped === 1 ? "(1 older line not shown)" : `(${dropped} older lines not shown)`;
-    this.#show((dropped > 0 ? [notice, ...lines] : lines).join("\n"));
+    // The notice is a line of its own above the lines it counts.
+    const above = (count: number) => (count > 0 ? 1 : 0);
+    const moved = { was: above(this.#drawnDropped) + dropped - this.#drawnDropped, is: above(dropped) };
+    this.#drawnDropped = dropped;
+    this.#show((dropped > 0 ? [notice, ...lines] : lines).join("\n"), moved);
   }
 }
