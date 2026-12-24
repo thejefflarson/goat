@@ -102,6 +102,7 @@ impl Mono<'_> {
                 vec![local(model_local), local(event_local)],
             ),
             locals: BTreeMap::new(),
+            borrowed: Default::default(),
         });
         let events = self.event_ctors(&update_args[1]);
         let draw = self.draw_func(draw_closure, model, shapes_ty);

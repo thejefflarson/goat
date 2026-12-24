@@ -170,7 +170,8 @@ fn a_branch_that_consumes_a_local_does_not_drop_it() {
 
 #[test]
 fn a_local_needed_after_a_branch_is_dupped_where_the_branch_consumes_it() {
-    let consume = func_with(vec![(0, record_ty())], MTy::Int, Expr::Field(Local(0), 0));
+    let moved = let_(1, local(0), Expr::Field(Local(1), 0));
+    let consume = func_with(vec![(0, record_ty())], MTy::Int, moved);
     let body = let_(
         0,
         alloc_record(5),

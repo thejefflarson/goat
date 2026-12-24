@@ -522,6 +522,29 @@ fn records_read_by_several_tasks_agree_everywhere(runtime: Runtime) {
     agrees_with_the_interpreter(runtime, &shared_records());
 }
 
+/// Tasks lend the same records to a leaf function at once, so none of them counts what it reads.
+fn shared_lenders() -> Program {
+    Program {
+        name: "shared lenders",
+        source: format!(
+            "{NOTE}norm = program(r) do r.v.x + r.w.x done
+walk = program(n, sum, r) do
+  if n == 0 then sum else walk(n - 1, sum + norm(r), r) done
+done
+r = {{v: {{x: 1}}, w: {{x: 2}}}}
+walker = program() do walk(20000, 0, r) done
+one = spawn(walker)
+two = spawn(walker)
+three = spawn(walker)
+note(walk(20000, 0, r) + unwrap(one.receive()) + unwrap(two.receive()) + unwrap(three.receive()))"
+        ),
+    }
+}
+
+fn records_lent_by_several_tasks_agree_everywhere(runtime: Runtime) {
+    agrees_with_the_interpreter(runtime, &shared_lenders());
+}
+
 fn a_failed_task_does_what_its_host_says(runtime: Runtime) {
     let (source, printed, first) = failures::contained();
     match on_failure(task_host(runtime)) {
@@ -554,7 +577,7 @@ fn a_failed_task_that_must_stop_the_program_does(runtime: Runtime) {
     }
 }
 
-conformance::suite!(Wasmtime Wamr Native; a_failed_task_does_what_its_host_says a_failed_task_that_must_stop_the_program_does mandelbrot_agrees_everywhere creatures_agree_everywhere the_background_job_agrees_everywhere the_increment_pipeline_agrees_everywhere the_filter_pipeline_agrees_everywhere the_worker_pipeline_agrees_everywhere a_list_walked_by_several_tasks_agrees_everywhere records_read_by_several_tasks_agree_everywhere);
+conformance::suite!(Wasmtime Wamr Native; a_failed_task_does_what_its_host_says a_failed_task_that_must_stop_the_program_does mandelbrot_agrees_everywhere creatures_agree_everywhere the_background_job_agrees_everywhere the_increment_pipeline_agrees_everywhere the_filter_pipeline_agrees_everywhere the_worker_pipeline_agrees_everywhere a_list_walked_by_several_tasks_agrees_everywhere records_read_by_several_tasks_agree_everywhere records_lent_by_several_tasks_agree_everywhere);
 
 /// Two tasks that each poll for a message only the other sends, while the root waits on the
 /// first. Stuck detection counts a thread as blocked only inside `receive` or a task's `receive`,
