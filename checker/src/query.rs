@@ -769,14 +769,14 @@ fn payload_detail(analysis: &Analysis, payload: &Ty) -> String {
 /// the rest of a statement at a forgotten `;`, so one reading can hide the next.
 const PUNCTUATION_ROUNDS: usize = 8;
 
-/// The tree of the buffer with each forgotten `;` written in, and `offset` in
-/// that text: nothing is known about what follows such a gap.
+/// The tree of the buffer with each `;` forgotten before `offset` written in,
+/// and `offset` in that text: nothing is known about what follows such a gap.
 fn punctuate(mut cst: Cst, mut offset: usize) -> (Cst, usize) {
     for _ in 0..PUNCTUATION_ROUNDS {
         let mut gaps = Vec::new();
         let mut pending = vec![cst.root()];
         while let Some(node) = pending.pop() {
-            if node.expected() == Some(";") {
+            if node.expected() == Some(";") && node.span().start < offset {
                 gaps.push(node.span().start);
             }
             pending.extend(node.children());
@@ -789,7 +789,7 @@ fn punctuate(mut cst: Cst, mut offset: usize) -> (Cst, usize) {
         for &gap in gaps.iter().rev() {
             source.insert(gap, ';');
         }
-        offset += gaps.iter().filter(|&&gap| gap < offset).count();
+        offset += gaps.len();
         cst = parse_recovering(&source).cst;
     }
     (cst, offset)
