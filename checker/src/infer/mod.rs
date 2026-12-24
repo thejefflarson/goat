@@ -89,6 +89,9 @@ pub struct Typed {
     /// How many entries were decided absent because the record would have to
     /// contain itself (`Forced::Cycle`).
     pub cycle_cuts: usize,
+    /// A use of a name that had no type to read, which only a program that
+    /// did not lower cleanly has.
+    untyped_use: Option<Span>,
 }
 
 impl Typed {
@@ -151,7 +154,10 @@ pub fn infer_program(
     stats: &mut Stats,
 ) -> Result<Typed, Vec<GoatError>> {
     match infer_partial(root, interactive, vocab, dots, stats) {
-        (typed, errors) if errors.is_empty() => Ok(typed),
+        (typed, errors) if errors.is_empty() => {
+            debug_assert_eq!(typed.untyped_use, None, "a use is typed before its binding");
+            Ok(typed)
+        }
         (_, errors) => Err(errors),
     }
 }
@@ -293,6 +299,7 @@ struct Outputs {
     binders: HashMap<Symbol, Ty>,
     constructed: Vec<(String, Span)>,
     matched: HashSet<String>,
+    untyped_use: Option<Span>,
 }
 
 #[cfg(test)]

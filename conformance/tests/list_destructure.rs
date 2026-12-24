@@ -111,4 +111,56 @@ fn a_list_parameter_pattern_stops_the_program_on_a_wrong_length(runtime: Runtime
     );
 }
 
-conformance::suite!(Wasmtime Native; a_list_of_the_right_length_is_taken_apart a_list_parameter_pattern_is_taken_apart a_list_that_is_too_long_stops_the_program a_list_that_is_too_short_stops_the_program an_empty_list_stops_the_program a_list_parameter_pattern_stops_the_program_on_a_wrong_length);
+fn a_function_is_called_across_a_destructuring(runtime: Runtime) {
+    for source in [
+        "a = program() do b() done\nxs = [3]\n[m] = xs\nb = program() do 2 done\nprint(a())",
+        "o = program() do\n  a = program() do b() done\n  xs = [3]\n  [m] = xs\n  \
+         b = program() do 2 done\n  a()\ndone\nprint(o())",
+        "a = program() do b() done\nxs = [3, 4]\n[m, ...r] = xs\nb = program() do 2 done\nprint(a())",
+        "a = program() do f = b\n f() done\nxs = [2]\n[m] = xs\nb = program() do m done\nprint(a())",
+    ] {
+        assert_eq!(run(runtime, source), "2", "{source}");
+    }
+    for (answer, printed) in [("\"two\"", "two"), ("[2, 3]", "[2, 3]")] {
+        let source = format!(
+            "a = program() do b() done\nxs = [\"x\", \"y\"]\n[m, ...r] = xs\n\
+             b = program() do c() done\nys = [r, r]\n[p, q] = ys\n\
+             c = program() do {answer} done\nprint(a())"
+        );
+        assert_eq!(run(runtime, &source), printed, "{source}");
+    }
+    assert_eq!(
+        run(
+            runtime,
+            "a = program() do b() done\nxs = [[1], [2]]\n[m, n] = xs\n\
+             b = program() do [m, n] done\nprint(a())"
+        ),
+        "[[1], [2]]"
+    );
+}
+
+fn a_list_that_does_not_fit_stops_a_program_that_calls_across_it(runtime: Runtime) {
+    let across = |list: &str, pattern: &str| {
+        format!(
+            "a = program() do b() done\nxs = {list}\n{pattern} = xs\n\
+             b = program() do 2 done\nprint(a())"
+        )
+    };
+    assert_traps(
+        runtime,
+        &across("[\"x\", \"y\"]", "[m]"),
+        "this list has more than 1 items but the pattern takes 1",
+    );
+    assert_traps(
+        runtime,
+        &across("[\"x\"]", "[m, n]"),
+        "this list has 1 item but the pattern takes 2",
+    );
+    assert_traps(
+        runtime,
+        &across("keep([1], program(n) do n > 5 done)", "[m, ...r]"),
+        "this list is empty but the pattern takes at least 1",
+    );
+}
+
+conformance::suite!(Wasmtime Native; a_list_of_the_right_length_is_taken_apart a_list_parameter_pattern_is_taken_apart a_list_that_is_too_long_stops_the_program a_list_that_is_too_short_stops_the_program an_empty_list_stops_the_program a_list_parameter_pattern_stops_the_program_on_a_wrong_length a_function_is_called_across_a_destructuring a_list_that_does_not_fit_stops_a_program_that_calls_across_it);

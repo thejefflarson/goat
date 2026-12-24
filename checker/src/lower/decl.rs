@@ -248,6 +248,29 @@ impl Lower {
         None
     }
 
+    /// Whether code lowered so far uses a function that `chain` goes on to declare.
+    fn declares_a_used_function(&self, chain: Node) -> bool {
+        let mut chains = vec![chain];
+        while let Some(chain) = chains.pop() {
+            for link in chain.children() {
+                match link.rule() {
+                    Some(Rule::Declaration) => {
+                        let head = required(link.first_child(), "a declaration starts with a name");
+                        let start = self.span_of(&head).start;
+                        if let Some(Some(symbol)) = self.names.grouped.get(&start)
+                            && self.names.used.contains(symbol)
+                        {
+                            return true;
+                        }
+                    }
+                    Some(Rule::Destructure) => chains.extend(link.children().nth(2)),
+                    _ => break,
+                }
+            }
+        }
+        false
+    }
+
     pub(super) fn reserve(&mut self, name_pair: &Node, seen: &mut HashSet<String>) {
         let name = name_pair.text();
         let reserved = seen.insert(name.to_string()).then(|| {
@@ -466,7 +489,13 @@ impl Lower {
                     .errors
                     .push(GoatError::new(pattern.span, leftover.too_short(len)));
             }
-            let unpacked = self.bind_list_pattern(source, pattern, Then::Rest(rest_pair));
+            let unpacked = match rest_pair {
+                Some(rest) if self.declares_a_used_function(rest) => {
+                    self.names.list_sources.insert(source);
+                    self.chain_list_pattern(source, pattern, rest)
+                }
+                _ => self.bind_list_pattern(source, pattern, Then::Rest(rest_pair)),
+            };
             return self.node(
                 span,
                 ExprKind::Let {

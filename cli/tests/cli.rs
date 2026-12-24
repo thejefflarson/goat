@@ -399,6 +399,17 @@ fn a_users_own_trap_is_blamed_where_it_is_written() {
 }
 
 #[test]
+fn a_list_that_does_not_fit_is_blamed_on_the_pattern_of_a_program_that_calls_across_it() {
+    let (_, stderr) = failure_of(
+        "a = program() do b() done\nxs = [3]\n[m, n] = xs\nb = program() do 2 done\nprint(a())",
+    );
+    assert!(
+        stderr.contains("trap: 3:1: this list has 1 item but the pattern takes 2"),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn a_number_that_gets_too_big_is_blamed_on_the_operation() {
     let (_, stderr) = failure_of("x = 9223372036854775807\nprint(x + 1)");
     assert!(

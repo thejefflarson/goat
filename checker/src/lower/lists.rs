@@ -304,13 +304,9 @@ impl Lower {
             .map(|(p, ..)| 2 * p.items.len() + 2)
             .max()
             .unwrap_or(0);
-        if self.budget.depth + extra > MAX_DEPTH {
-            self.diag
-                .errors
-                .push(GoatError::new(span, "list pattern nested too deeply"));
+        if !self.enter_list_pattern(span, extra) {
             return self.node(span, ExprKind::Unit);
         }
-        self.budget.depth += extra;
         let live = (0..m.rows.len())
             .map(|row| Progress {
                 row,
@@ -322,6 +318,18 @@ impl Lower {
         self.lower_unreached_arms(&mut m);
         self.budget.depth -= extra;
         tree.unwrap_or_else(|| self.node(span, ExprKind::Unit))
+    }
+
+    fn enter_list_pattern(&mut self, span: Span, extra: usize) -> bool {
+        let fits = self.budget.depth + extra <= MAX_DEPTH;
+        if fits {
+            self.budget.depth += extra;
+        } else {
+            self.diag
+                .errors
+                .push(GoatError::new(span, "list pattern nested too deeply"));
+        }
+        fits
     }
 
     /// The match on `scrutinee` for the arms in `live`, in order. `None` when
@@ -553,6 +561,124 @@ impl Lower {
             source,
             ListMatch::new(rows, None, Some(leftover)),
         )
+    }
+
+    /// [`Self::bind_list_pattern`] as links of the block's own chain: each
+    /// cell is checked and read in turn, and `rest` follows the names rather
+    /// than sitting inside a `match` arm. Inference types one chain at a time,
+    /// so a function named above the pattern needs this to be typed with its
+    /// definition below.
+    pub(super) fn chain_list_pattern(
+        &mut self,
+        source: Symbol,
+        pattern: ListPattern,
+        rest: Node,
+    ) -> Expr {
+        let span = pattern.span;
+        let takes = pattern.items.len();
+        let extra = 2 * takes + 2;
+        if !self.enter_list_pattern(span, extra) {
+            return self.node(span, ExprKind::Unit);
+        }
+        let leftover = Leftover {
+            takes,
+            at_least: pattern.rest.is_some(),
+        };
+        let mut links = Vec::new();
+        let mut list = self.list_var(span, source);
+        self.names.scopes.push();
+        for (has, (name, name_span)) in pattern.items.iter().enumerate() {
+            let cell = self.fresh_symbol();
+            let value = self.checked_cell(span, list, leftover.too_short(has));
+            links.push((cell, LIST_NAME.to_string(), span, value));
+            let item = self.cell_part(span, cell, 0);
+            links.push((self.bind(name), name.clone(), *name_span, item));
+            list = self.cell_part(span, cell, 1);
+        }
+        match &pattern.rest {
+            Some((name, name_span)) => {
+                links.push((self.bind(name), name.clone(), *name_span, list));
+            }
+            None => {
+                let value = self.checked_end(span, list, leftover.too_long());
+                links.push((self.fresh_symbol(), DISCARD_NAME.to_string(), span, value));
+            }
+        }
+        let body = self.lower_expr(rest);
+        self.names.scopes.pop();
+        self.budget.depth -= extra;
+        links
+            .into_iter()
+            .rev()
+            .fold(body, |rest, (symbol, name, span, value)| {
+                let value = Box::new(value);
+                let rest = Some(Box::new(rest));
+                self.node(
+                    span,
+                    ExprKind::Let {
+                        symbol,
+                        name,
+                        value,
+                        rest,
+                    },
+                )
+            })
+    }
+
+    /// The head and tail of `list` as the record `{0, 1}`, or stop with `message`.
+    fn checked_cell(&mut self, span: Span, list: Expr, message: String) -> Expr {
+        let parts = [self.fresh_symbol(), self.fresh_symbol()];
+        let fields = parts
+            .iter()
+            .enumerate()
+            .map(|(i, &part)| (payload::label(i), self.list_var(span, part)))
+            .collect();
+        let binders = parts
+            .into_iter()
+            .enumerate()
+            .map(|(i, symbol)| {
+                let name = LIST_NAME.into();
+                (payload::label(i), Param { symbol, name, span })
+            })
+            .collect();
+        let body = self.node(span, ExprKind::Record { fields });
+        let payload = PatternPayload::Fields(binders);
+        self.sole_arm(span, list, ("Link", payload, body), message)
+    }
+
+    fn checked_end(&mut self, span: Span, list: Expr, message: String) -> Expr {
+        let body = self.node(span, ExprKind::Unit);
+        self.sole_arm(span, list, ("Empty", PatternPayload::None, body), message)
+    }
+
+    fn sole_arm(
+        &mut self,
+        span: Span,
+        scrutinee: Expr,
+        (tag, payload, body): (&str, PatternPayload, Expr),
+        message: String,
+    ) -> Expr {
+        let pattern = Pattern {
+            tag: tag.into(),
+            group: self.tags.list_group(tag),
+            span,
+            payload,
+        };
+        let trap = self.node(span, ExprKind::Trap(message));
+        self.node(
+            span,
+            ExprKind::Match {
+                scrutinee: Box::new(scrutinee),
+                arms: vec![MatchArm { pattern, body }],
+                else_branch: Some(Box::new(trap)),
+            },
+        )
+    }
+
+    fn cell_part(&mut self, span: Span, cell: Symbol, index: usize) -> Expr {
+        let record = Box::new(self.list_var(span, cell));
+        let label = payload::label(index);
+        self.node(span, ExprKind::Field { record, label })
     }
 
     /// `[a, b] = [x, y]`: a list literal's length is known, so each name takes
