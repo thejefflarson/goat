@@ -45,7 +45,9 @@ Owner-gated infrastructure this needs: a dedicated amd64 runner set and an Apple
 
 ## Updating a baseline
 
-Download `bench-result.json` from a nightly run on the target machine (or run the harness there), copy it to `bench/baseline/<platform>.json`, and open a PR that says why the numbers moved. `x86_64-linux.json` is a placeholder with no results: until the first nightly run produces one, `compare.py` reports that there is nothing to compare and exits 0.
+Download `bench-result.json` from a nightly run on the target machine (or run the harness there), copy it to `bench/baseline/<platform>.json`, and open a PR that says why the numbers moved.
+
+`x86_64-linux.json` is the nightly run of 2026-12-24 on the shared runner (AMD Ryzen 5 7640HS, 12 threads), at a load average of 3.8, 8.7 and 14.9 when it started. The night before, on the same kind of machine, `rc_list` took up to 29% less time on wasmtime and 25% less on Pulley, so a difference of that size between two nights says nothing by itself. It has no instruction counts, because `perf` is not installed on the runner, so the Linux job only reports for now.
 
 `aarch64-darwin.json` was produced on an Apple M1 Pro (10 cores) at a load average of 2.9, 8.6 and 13.0 (1, 5 and 15 minutes) when it started, 2.7 at the 1-minute mark when it ended, on a laptop other agents were also building on. Treat its wall times as indicative, and replace it with a run from a quiet runner when one exists.
 
@@ -94,4 +96,4 @@ The M1 Pro has 8 performance and 2 efficiency cores, which is why 4 to 8 threads
 
 ### Linux
 
-Not measured: the development machine is macOS. The first nightly produces `x86_64-linux.json`, including instructions retired where `perf` works on the runner; where it does not, the field is `null` and the artifact says why.
+The comparison above was not made on Linux, so what atomic counts cost there is not known. `baseline/x86_64-linux.json` holds the current build's times.
