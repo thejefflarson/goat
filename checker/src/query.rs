@@ -60,6 +60,8 @@ struct Known {
 
 struct Program {
     root: Expr,
+    /// Whether it binds what makes it a window program.
+    interactive: bool,
     typed: Typed,
     /// The prelude's tag names the program has replaced.
     replaced: HashSet<String>,
@@ -104,30 +106,33 @@ impl Analysis {
     pub fn new(prelude: &str, lowered: &PreludeLowered, cst: Cst, cursor: usize) -> Analysis {
         let vocab = lowered.vocab();
         let mut healed = heal(&cst, cursor);
-        let lowered = lowered.lower_user(&healed.source).or_else(|_| {
+        let user = lowered.lower_user(&healed.source).or_else(|_| {
             healed = Healed::default();
             lowered.lower_user("")
         });
-        let program = lowered.ok().map(|lowered| {
-            let mut facts =
-                ProgramFacts::new(lowered.dot_calls, lowered.takes, healed.source.clone());
-            facts.groups = lowered.groups;
-            let replaced = lowered.replaced.keys().cloned().collect();
-            facts.replaced = lowered.replaced;
+        let program = user.ok().map(|user| {
+            let mut facts = ProgramFacts::new(user.dot_calls, user.takes, healed.source.clone());
+            facts.groups = user.groups;
+            let replaced = user.replaced.keys().cloned().collect();
+            facts.replaced = user.replaced;
             let (typed, _) = infer_partial(
-                &lowered.root,
-                lowered.interactive.as_ref(),
+                &user.root,
+                user.interactive.as_ref(),
                 vocab,
                 facts,
                 &mut Stats::default(),
             );
             Program {
-                root: lowered.root,
+                interactive: user.interactive.is_some(),
+                root: user.root,
                 typed,
                 replaced,
             }
         });
-        let (binders, prelude_names) = program.as_ref().map(read_binders).unwrap_or_default();
+        let (binders, prelude_names) = program
+            .as_ref()
+            .map(|program| read_binders(program, lowered))
+            .unwrap_or_default();
         Analysis {
             tags: tags(prelude, vocab, &cst),
             cst,
@@ -253,8 +258,11 @@ fn known(typed: &Typed, symbol: &u32, value: &Expr) -> Known {
 }
 
 /// The program's binders with their types, keyed by name and start offset, and
-/// the names the prelude defines.
-fn read_binders(program: &Program) -> (HashMap<(String, usize), Known>, Vec<Binding>) {
+/// the names the prelude defines for it.
+fn read_binders(
+    program: &Program,
+    lowered: &PreludeLowered,
+) -> (HashMap<(String, usize), Known>, Vec<Binding>) {
     let typed = &program.typed;
     let mut binders = HashMap::new();
     for_each_node(&program.root, &mut |e| {
@@ -315,7 +323,8 @@ fn read_binders(program: &Program) -> (HashMap<(String, usize), Known>, Vec<Bind
         if span.file != FileId::Prelude {
             break;
         }
-        if name != "_" {
+        let refused = program.interactive && lowered.is_run_once(*symbol);
+        if name != "_" && !refused {
             let known = known(typed, symbol, value);
             prelude.push(Binding {
                 name: name.clone(),
@@ -544,7 +553,6 @@ fn fill(expected: &str) -> String {
         return format!(" {expected} ");
     }
     match expected {
-        "name" => " _hole ",
         "tag_case" => " Hole ",
         "number" => " 0 ",
         "string" => " \"\" ",
