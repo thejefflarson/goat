@@ -91,8 +91,9 @@ impl Cst {
         let previous_text = previous.map(|t| &source[t.start..t.end]);
         let role = if opaque {
             Role::Nothing
-        } else if matches!(previous_text, Some("." | "::")) {
-            field(&path)
+        } else if let Some(dot) = previous.filter(|_| matches!(previous_text, Some("." | "::"))) {
+            // A `;` that starts at the cursor would end a path to the cursor.
+            field(&path_at(self, &tokens, dot.start))
         } else if let Some(arm) = arm_pattern(&path, previous, source, prefix.start, offset) {
             arm
         } else if binder_position(&path, &tokens, source, previous_text, prefix.start)

@@ -508,3 +508,126 @@ fn completing_never_panics_on_any_prefix_of_a_program() {
     }
     let _ = complete(PRELUDE, lowered(), "é = 1\né.", 7);
 }
+
+const RECORD: &str = "p = {x: 1, y: 2};\n";
+
+fn assert_offers_the_fields(sites: &[&str]) {
+    let returned = "make = program() do {x: 1, y: 2} done;\np = make();\n";
+    for record in [RECORD, returned] {
+        for site in sites {
+            let marked = format!("{record}{site}");
+            assert_eq!(
+                complete_at(&marked).map(|c| c.items.into_iter().map(|i| i.label).collect()),
+                Some(vec!["x".to_string(), "y".to_string()]),
+                "{marked:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_field_completes_before_a_semicolon() {
+    assert_offers_the_fields(&[
+        "p.|;",
+        "p. |;",
+        "p::|;",
+        "f = program() do p.|; forward(1) done; f();",
+        "q = p.|;\nforward(1);",
+    ]);
+}
+
+#[test]
+fn a_field_completes_wherever_a_value_goes() {
+    assert_offers_the_fields(&[
+        "q = [p.|",
+        "q = [p.|]",
+        "q = [p.|, 2]",
+        "q = [1, p.|]",
+        "forward(p.|, 2)",
+        "forward(p.|);",
+        "q = 1 + p.| * 2",
+        "q = -p.|",
+        "q = not p.|",
+        "if p.| then forward(1) done;",
+        "match p.| do 1 then 2 else 3 done",
+        "q = {a: p.|, b: 2}",
+        "repeat p.| times do forward(1) done",
+        "for i from p.| to 3 do done",
+    ]);
+}
+
+#[test]
+fn a_loop_variable_completes_in_a_body_that_is_a_unit() {
+    assert_offers_the_fields(&[
+        "for v in [p] do v.| done",
+        "for v in [p] do\n  v.|\ndone",
+        "for v in [p] do v.|; done",
+        "for v in [p] do v.x; v.| done",
+        "repeat 2 times do p.| done",
+        "for v in [p] do for w in [v] do w.| done done",
+        "xs = [p];\nfor v in xs do forward(v.x); v.| done",
+    ]);
+}
+
+#[test]
+fn a_half_typed_dot_call_and_a_field_before_a_call_complete() {
+    assert_offers_the_fields(&["p.|(1);", "p.|\nforward(2)"]);
+    let marked = "p = {x: 1, moved: program(self) do self.x done};\np.mo|(1);";
+    assert_eq!(labels(marked), ["moved"]);
+}
+
+#[test]
+fn a_field_of_a_chain_completes_before_a_semicolon() {
+    let marked = "w = {pos: {x: 1, y: 2}};\nw.pos.|;";
+    assert_eq!(labels(marked), ["x", "y"]);
+    assert_eq!(
+        labels("w = {pos: {x: 1, y: 2}};\nq = [w.pos.|]"),
+        ["x", "y"]
+    );
+}
+
+#[test]
+fn a_field_completes_after_a_statement_with_no_semicolon() {
+    assert_offers_the_fields(&[
+        "print(1)\np.|",
+        "print(1)\np.|;",
+        "print(1)\np.|\nforward(2)",
+        "print(1)\nforward(2)\np.|",
+        "f = program() do\n  print(1)\n  p.|\ndone",
+    ]);
+    let marked = "p = {heading: 1};\nprint(1)\np.he|";
+    let found = complete_at(marked).unwrap();
+    assert_eq!(found.from, marked.len() - 3);
+}
+
+#[test]
+fn a_parameter_offers_the_fields_its_body_uses() {
+    assert_eq!(labels("f = program(v) do forward(v.x); v.| done;"), ["x"]);
+    assert_eq!(labels("for v in [] do v.x; v.| done"), ["x"]);
+}
+
+#[test]
+fn text_comments_numbers_and_values_without_fields_offer_no_fields() {
+    for site in [
+        "print(\"at p.|\");",
+        "print(\"at {p.|}\")",
+        "# p.|;",
+        "q = 1.|;",
+        "n = 3;\nn.|;",
+        "n = 3\nprint(1)\nn.|",
+        "for v in [1] do v.| done",
+    ] {
+        let marked = format!("{RECORD}{site}");
+        assert_eq!(complete_at(&marked).map(|c| c.items), None, "{marked:?}");
+    }
+}
+
+#[test]
+fn completing_never_panics_on_any_prefix_of_a_program_with_fields() {
+    let source = "p = {x: 1, y: [1, 2]}\nprint(1)\np.x;\nq = [p.x, -p.x + 2];\n\
+        for v in [p] do v.y::x; done\nprint(\"é {p.x}\")\nif p.x.z(1) then 1 done # p.\n";
+    for end in (0..=source.len()).filter(|&i| source.is_char_boundary(i)) {
+        let _ = complete(PRELUDE, lowered(), &source[..end], end);
+        let _ = complete(PRELUDE, lowered(), source, end);
+    }
+}
