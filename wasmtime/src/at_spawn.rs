@@ -130,6 +130,7 @@ fn run<H: 'static>(
     caller.data_mut().raised = Stop::Program;
     if let Err(error) = main.call(&mut *caller, job) {
         let failure = contained(caller, &error).ok_or(error)?;
+        caller.data_mut().raised = Stop::Program;
         caller
             .data_mut()
             .tasks

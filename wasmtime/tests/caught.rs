@@ -128,6 +128,41 @@ print(\"on\")"
     }
 }
 
+/// The outer task (job 64) starts an inner one (job 128) that a host call refuses, then faults.
+const FAULT_AFTER_A_REFUSAL: &str = r#"(module
+  (import "goat" "task-new" (func $new (result i32)))
+  (import "goat" "task-start" (func $start (param i32 i64 i64)))
+  (import "goat" "task-wait" (func $wait (param i32)))
+  (import "synth" "beep" (func $beep (param f64)))
+  (memory (export "memory") 1)
+  (func (export "goat_live_allocs") (result i32) (i32.const 0))
+  (func $spawn (param $job i64)
+    (local $task i32)
+    (local.set $task (call $new))
+    (call $start (local.get $task) (local.get $job) (i64.const 256))
+    (call $wait (local.get $task)))
+  (func (export "goat_task_main") (param $job i32)
+    (if (i32.eq (local.get $job) (i32.const 128)) (then (call $beep (f64.const 1)) (return)))
+    (call $spawn (i64.const 128))
+    (unreachable))
+  (func (export "goat_entry") (call $spawn (i64.const 64))))"#;
+
+#[test]
+fn a_fault_after_a_contained_refusal_still_stops_the_program() {
+    let wasm = wat::parse_str(FAULT_AFTER_A_REFUSAL).unwrap();
+    for (engine, _) in engines() {
+        let finished = run_to_end_in(&engine, &wasm, Refusing, Some(never()), None).unwrap();
+        let stopped = finished
+            .result
+            .expect_err("the fault is not the task's to keep");
+        assert!(
+            stopped.message.contains("unreachable"),
+            "{}",
+            stopped.message
+        );
+    }
+}
+
 #[test]
 fn ten_thousand_failed_tasks_leave_a_few_blocks_each_and_no_depth_behind() {
     let source = format!(
