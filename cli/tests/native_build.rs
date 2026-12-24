@@ -167,6 +167,25 @@ fn build_native_reads_the_vocabulary_from_the_program_and_obeys_the_flags() {
     assert!(forced.contains("error(s)"), "{forced}");
 }
 
+#[test]
+fn a_task_nobody_hears_fail_is_reported_once() {
+    needs_clang!();
+    let dir = tempfile::tempdir().unwrap();
+    let source = "always = program() do true done
+fail = program(why) do spawn(program() do if always() then trap(why) else 1 done done) done
+fail(\"dropped\");
+for i from 1 to 3 do ignored = spawn(program() do 1 done).receive() done;
+print(\"maybe\")
+";
+    let exe = build_native(dir.path(), "dropped", source).unwrap_or_else(|e| panic!("{e}"));
+    for _ in 0..30 {
+        let out = Command::new(&exe).output().unwrap();
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{said}");
+        assert_eq!(said.matches("dropped").count(), 1, "{said}");
+    }
+}
+
 #[cfg(not(target_os = "macos"))]
 #[test]
 fn an_app_is_refused_off_macos() {
