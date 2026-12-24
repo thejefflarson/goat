@@ -175,11 +175,13 @@ pub fn to_svg(picture: &[SceneCommand]) -> String {
                 number(origin.1),
                 escape(text)
             ),
+            SceneCommand::PolylineBegin(color) => {
+                write!(svg, "<polyline fill=\"none\" stroke=\"{color}\" points=\"")
+            }
+            SceneCommand::Vertex(x, y) => write!(svg, "{},{} ", number(*x), number(*y)),
+            SceneCommand::PolylineEnd => writeln!(svg, "\"/>"),
             SceneCommand::Begin
             | SceneCommand::End
-            | SceneCommand::PolylineBegin(_)
-            | SceneCommand::Vertex(..)
-            | SceneCommand::PolylineEnd
             | SceneCommand::Span { .. }
             | SceneCommand::Edit { .. }
             | SceneCommand::Swatch { .. }

@@ -27,11 +27,14 @@
 //! - `goat run FILE [-o OUT.svg]`  compile and run under
 //!   wasmtime; `-o` saves the turtle's drawing as an SVG. A program runs as
 //!   long as it likes; `Ctrl-C` stops it.
-//!   A canvas program is sent 60 `Frame` events and drawn once; it prints the
-//!   frame count, and `-o` saves that last picture as an SVG.
+//!   An interactive program runs with no window: it is drawn, then sent 60 frame
+//!   events (`Frame` or `Tick`) and drawn after each, and no key or pointer
+//!   events. What it prints goes to stdout as it runs, the frame count to
+//!   stderr, and `-o` saves the last picture as an SVG.
 //!
 //! - `goat run FILE --interpret`  run a program that prints on the MIR reference interpreter
-//!   instead of compiling it; the benchmark harness (`bench/`) uses it as an engine.
+//!   instead of compiling it (not an interactive one); the benchmark harness (`bench/`) uses it
+//!   as an engine.
 //! - `goat fmt [--check] FILE...`  lay each file out in the one house style
 //!   (ADR 0041), rewriting it in place; with `--check`, change nothing and
 //!   fail if a file is not already formatted.
@@ -45,13 +48,14 @@
 //! (ADR 0029).
 
 use goat::hosts::detect::detect;
-use goat::{EmbeddedLimits, HostInterface, HostKind, Profile, Target};
+use goat::{Compiled, EmbeddedLimits, HostInterface, HostKind, Profile, Target};
 use goat_cli::board_build::BoardTarget;
 use goat_cli::native_build::Platform;
 use goat_cli::turtle::TurtleHost;
-use goat_wasmtime::canvas::{Canvas, Event, to_svg};
+use goat_wasmtime::canvas::{self, to_svg};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::{env, fs};
 
 fn main() -> ExitCode {
@@ -80,7 +84,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             let host = HostInterface::of(HostKind::Turtle);
             let (ty, warnings) = goat::check(&source, &host)
                 .map_err(|errors| render_errors(file, &source, host.prelude(), &errors))?;
-            print_warnings(file, &source, host.prelude(), &warnings);
+            print_warnings(file, &source, HostKind::Turtle, &warnings);
             println!("{}", goat_checker::ty::surface_text(ty.to_string()));
             Ok(ExitCode::SUCCESS)
         }
@@ -101,17 +105,17 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             let file = args.get(2).ok_or(RUN_USAGE)?;
             check_run_flags(&args[3..])?;
             let source = read(file)?;
+            let host = choose_host(file, &source, &args[3..])?;
             if args[3..].iter().any(|a| a == "--interpret") {
-                for line in goat_cli::interpret::run(&source)? {
+                for line in goat_cli::interpret::run(&source, host)? {
                     println!("{line}");
                 }
                 return Ok(ExitCode::SUCCESS);
             }
-            if choose_host(file, &source, &args[3..])? == HostKind::Canvas {
-                return run_canvas(file, &source, parse_out_flag(&args[3..]));
-            }
-            let wasm = build(
+            let compiled = build(
                 file,
+                &source,
+                host,
                 parse_target_flag(&args[3..])?,
                 parse_board_flag(&args[3..])?,
                 if goat_wasmtime::threads_available() {
@@ -120,7 +124,13 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                     Runtime::Pulley
                 },
             )?;
-            run_program(&wasm, &source, parse_out_flag(&args[3..]))
+            let out = parse_out_flag(&args[3..]);
+            if compiled.interactive {
+                run_window(&source, host, &compiled.code, out)
+            } else {
+                print_warnings(file, &source, host, &compiled.warnings);
+                run_program(&compiled.code, &source, out)
+            }
         }
         Some("fmt") => format_files(&args[2..]),
         Some("wit") => {
@@ -273,13 +283,17 @@ fn parse_native_platform(flags: &[String]) -> Result<Platform, String> {
 /// `goat build --wasm`: write the program as a WebAssembly module.
 fn build_wasm(file: &str, flags: &[String]) -> Result<ExitCode, String> {
     let out = parse_out_flag(flags).unwrap_or_else(|| default_output(file));
-    let wasm = build(
+    let source = read(file)?;
+    let compiled = build(
         file,
+        &source,
+        HostKind::Turtle,
         parse_target_flag(flags)?,
         parse_board_flag(flags)?,
         Runtime::Anywhere,
     )?;
-    fs::write(&out, wasm).map_err(|e| format!("cannot write {}: {e}", out.display()))?;
+    print_warnings(file, &source, HostKind::Turtle, &compiled.warnings);
+    fs::write(&out, compiled.code).map_err(|e| format!("cannot write {}: {e}", out.display()))?;
     eprintln!("goat: wrote {}", out.display());
     Ok(ExitCode::SUCCESS)
 }
@@ -331,28 +345,30 @@ fn choose_host(file: &str, source: &str, flags: &[String]) -> Result<HostKind, S
     }
 }
 
-/// Run a canvas program headlessly: `FRAMES` `Frame` events, then one `draw`.
-/// It prints the frame count; with `out`, the last picture is written there as
-/// an SVG.
-fn run_canvas(file: &str, source: &str, out: Option<PathBuf>) -> Result<ExitCode, String> {
+/// Run an interactive program with no window for `FRAMES` frames. With `out`,
+/// the last picture is written there as an SVG.
+fn run_window(
+    source: &str,
+    host: HostKind,
+    wasm: &[u8],
+    out: Option<PathBuf>,
+) -> Result<ExitCode, String> {
     const FRAMES: u32 = 60;
     const FRAME_MS: f64 = 16.0;
-    let host = HostInterface::of(HostKind::Canvas);
-    let compiled = goat::compile(source, Target::Wasm(Profile::Desktop), &host)
-        .map_err(|errors| render_errors(file, source, host.prelude(), &errors))?;
-    let mut canvas = Canvas::new(&compiled.code)?;
-    for _ in 0..FRAMES {
-        canvas.send(&Event::Frame(FRAME_MS))?;
-    }
-    let picture = canvas.draw()?;
-    let leaked = canvas.finish()?;
-    if leaked != 0 {
-        return Err(format!("the program leaked {leaked} heap blocks"));
-    }
-    println!("ran {FRAMES} frames");
+    let frame = if host == HostKind::Canvas {
+        canvas::Event::Frame(FRAME_MS).value()
+    } else {
+        goat::Event::Tick(FRAME_MS).value()
+    };
+    let print = Arc::new(|line: String| println!("{line}"));
+    let run = goat_wasmtime::run_headless(wasm, &frame, FRAMES, print)?;
+    run.result
+        .map_err(|stopped| goat::render_trap(source, &stopped.message, stopped.site))?;
+    eprintln!("goat: ran {} frames", run.frames);
     if let Some(path) = out {
-        fs::write(&path, to_svg(&picture))
+        fs::write(&path, to_svg(&run.picture))
             .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+        eprintln!("goat: wrote {}", path.display());
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -420,7 +436,9 @@ fn render_errors(file: &str, source: &str, prelude: &str, errors: &[goat::GoatEr
     )
 }
 
-fn print_warnings(file: &str, source: &str, prelude: &str, warnings: &[goat::GoatError]) {
+fn print_warnings(file: &str, source: &str, host: HostKind, warnings: &[goat::GoatError]) {
+    let host = HostInterface::of(host);
+    let prelude = host.prelude();
     for warning in warnings {
         eprintln!("warning in {file}: {}", warning.render(source, prelude));
     }
@@ -437,28 +455,28 @@ enum Runtime {
     Pulley,
 }
 
-/// Compiles `file` to wasm for `runtime`; a desktop program only, since a board takes its own target.
+/// Compiles `source`, the text of `file`, to wasm for `host` and `runtime`; a desktop program only,
+/// since a board takes its own target.
 fn build(
     file: &str,
+    source: &str,
+    host: HostKind,
     profile: Profile,
     board: Option<EmbeddedLimits>,
     runtime: Runtime,
-) -> Result<Vec<u8>, String> {
+) -> Result<Compiled, String> {
     if board.is_some() && profile != Profile::Embedded {
         return Err("--board needs --target embedded".to_string());
     }
-    let source = read(file)?;
     let target = match board {
         Some(limits) => Target::Embedded(limits),
         None if runtime == Runtime::Threads && profile == Profile::Desktop => Target::WasmThreads,
         None if runtime == Runtime::Pulley && profile == Profile::Desktop => Target::Pulley,
         None => Target::Wasm(profile),
     };
-    let host = HostInterface::of(HostKind::Turtle);
-    let compiled = goat::compile(&source, target, &host)
-        .map_err(|errors| render_errors(file, &source, host.prelude(), &errors))?;
-    print_warnings(file, &source, host.prelude(), &compiled.warnings);
-    Ok(compiled.code)
+    let host = HostInterface::of(host);
+    goat::compile(source, target, &host)
+        .map_err(|errors| render_errors(file, source, host.prelude(), &errors))
 }
 
 fn parse_out_flag(args: &[String]) -> Option<PathBuf> {

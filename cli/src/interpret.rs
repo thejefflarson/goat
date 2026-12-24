@@ -5,8 +5,8 @@ use goat::{HostInterface, HostKind, Profile};
 use goat_mir::{Piece, Value};
 
 /// Run `source` under the interpreter and return the lines it prints, then its final value.
-pub fn run(source: &str) -> Result<Vec<String>, String> {
-    let host = HostInterface::of(HostKind::Turtle);
+pub fn run(source: &str, host: HostKind) -> Result<Vec<String>, String> {
+    let host = HostInterface::of(host);
     let render = |errors: Vec<goat::GoatError>| {
         let rendered: Vec<String> = errors
             .iter()
@@ -15,6 +15,12 @@ pub fn run(source: &str) -> Result<Vec<String>, String> {
         rendered.join("\n")
     };
     let checked = host.check(source).map_err(render)?;
+    if checked.interactive.is_some() {
+        return Err(
+            "--interpret runs a program once through: drop it to run an interactive program"
+                .to_string(),
+        );
+    }
     let tasks = goat_mir::Tasks::Caught;
     let program = goat_mir::mono_with(&checked, Profile::Desktop, tasks).map_err(render)?;
     let outcome = goat_mir::run(&program).map_err(|e| format!("trap: {e:?}"))?;

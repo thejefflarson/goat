@@ -740,6 +740,12 @@ new model, and `draw(model)`, which returns a list of shapes. Only the events
 `update` names are sent. See `examples/interactive.goat`, `examples/shapes.goat`
 and `examples/canvas/` for the events and shapes each host knows.
 
+`goat run` runs an interactive program with no window, to check what it prints and draws: it calls
+`draw`, then sends 60 frame events (`Tick` or `Frame`, 16 milliseconds each) and calls `draw` after
+each, with no key or pointer events. What the program prints goes to stdout, `goat: ran 60 frames`
+goes to stderr, and `-o OUT.svg` saves the last picture. A program whose `update` names no frame
+event is drawn once. `--interpret` does not run interactive programs.
+
 ```goat
 init = {ticks: 0}
 

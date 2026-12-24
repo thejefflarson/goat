@@ -90,7 +90,8 @@ fn goat_run_draws_a_canvas_program_without_a_flag() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    assert_eq!(String::from_utf8_lossy(&out.stdout), "ran 60 frames\n");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("goat: ran 60 frames\n"));
     let svg = fs::read_to_string(svg).unwrap();
     assert!(
         svg.contains("<circle") && svg.contains("fill=\"gold\""),

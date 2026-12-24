@@ -799,3 +799,169 @@ fn every_benchmark_workload_type_checks() {
     }
     assert!(checked >= 3, "found {checked} workloads");
 }
+
+/// A window program whose frame is named `tick`, printing from all three parts.
+fn window_program(tick: &str, update: &str, draw: &str) -> String {
+    format!(
+        "print(\"init\");
+init = {{n: 0}};
+update = program(m, e) do match e do {tick}(dt) then {update}; {{n: m.n + 1}} done done
+draw = program(m) do {draw} done"
+    )
+}
+
+fn frames(last: u32) -> String {
+    let each: String = (0..last)
+        .map(|n| format!("update\n{n}\ndraw\n{}\n", n + 1))
+        .collect();
+    format!("init\ndraw\n0\n{each}")
+}
+
+const PRINTS_N: &str = "print(\"update\"); print(m.n)";
+const DRAWS_N: &str = "print(\"draw\"); print(m.n); []";
+
+#[test]
+fn goat_run_prints_what_a_window_program_prints_as_the_frames_pass() {
+    for tick in ["Tick", "Frame"] {
+        let out = run_source("w.goat", &window_program(tick, PRINTS_N, DRAWS_N));
+        assert!(out.status.success(), "{tick}: {}", stderr(&out));
+        assert_eq!(stdout(&out), frames(60), "{tick}");
+        assert_eq!(stderr(&out), "goat: ran 60 frames\n", "{tick}");
+    }
+}
+
+#[test]
+fn goat_run_keeps_what_a_window_program_printed_before_it_stopped() {
+    for tick in ["Tick", "Frame"] {
+        let update = format!("{PRINTS_N}; print(10 // (2 - m.n))");
+        let out = run_source("w.goat", &window_program(tick, &update, DRAWS_N));
+        assert_eq!(out.status.code(), Some(1), "{tick}");
+        assert_eq!(
+            stdout(&out),
+            "init\ndraw\n0\nupdate\n0\n5\ndraw\n1\nupdate\n1\n10\ndraw\n2\nupdate\n2\n",
+            "{tick}"
+        );
+        assert!(
+            stderr(&out).starts_with("goat: trap: 3:") && stderr(&out).contains("division by zero"),
+            "{tick}: {}",
+            stderr(&out)
+        );
+    }
+}
+
+#[test]
+fn goat_run_reports_where_setup_and_draw_stopped() {
+    let setup = "print(\"first\");
+x = 1 // 0;
+init = {n: x};
+update = program(m, e) do match e do Tick(dt) then m done done
+draw = program(m) do [] done";
+    let out = run_source("w.goat", setup);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(stdout(&out), "first\n");
+    assert!(
+        stderr(&out).starts_with("goat: trap: 2:5: division by zero"),
+        "{}",
+        stderr(&out)
+    );
+
+    let draw = window_program("Tick", "0", "print(\"drawing\"); print(1 // m.n); []");
+    let out = run_source("w.goat", &draw);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(stdout(&out), "init\ndrawing\n");
+    assert!(
+        stderr(&out).starts_with("goat: trap: 4:"),
+        "{}",
+        stderr(&out)
+    );
+}
+
+#[test]
+fn goat_run_draws_a_window_program_that_takes_no_frames_once() {
+    let source = "init = {n: 0};
+update = program(m, e) do match e do KeyDown(key) then m done done
+draw = program(m) do print(\"drawn\"); [] done";
+    let out = run_source("w.goat", source);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "drawn\n");
+    assert_eq!(stderr(&out), "goat: ran 0 frames\n");
+}
+
+#[test]
+fn a_task_that_fails_in_a_window_program_answers_err() {
+    let source =
+        "init = {job: spawn(program() do trap(\"boom\") done), good: spawn(program() do 7 done)};
+update = program(m, e) do match e do Tick(dt) then m done done
+draw = program(m) do print(m.job.receive()); print(m.good.receive()); [] done";
+    for runtime in ["cranelift", "pulley"] {
+        let out = run_with_env(source, "GOAT_RUNTIME", runtime);
+        assert!(out.status.success(), "{runtime}: {}", stderr(&out));
+        assert_eq!(
+            stdout(&out),
+            "Err(\"boom\")\nOk(7)\n".repeat(61),
+            "{runtime}"
+        );
+    }
+}
+
+#[test]
+fn a_window_program_stops_for_a_failed_task_nobody_hears() {
+    let source = "init = {job: spawn(program() do trap(\"boom\") done)};
+update = program(m, e) do match e do Tick(dt) then m done done
+draw = program(m) do print(\"drawn\"); [] done";
+    let out = run_source("w.goat", source);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(stdout(&out), "drawn\n".repeat(61));
+    assert!(
+        stderr(&out).starts_with("goat: trap: 1:") && stderr(&out).contains("boom"),
+        "{}",
+        stderr(&out)
+    );
+}
+
+#[test]
+fn goat_run_saves_the_last_picture_of_a_window_program() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let (path, svg) = (dir.path().join("w.goat"), dir.path().join("w.svg"));
+    let source = "init = {x: 0};
+update = program(m, e) do match e do Tick(dt) then {x: m.x + 1} done done
+draw = program(m) do
+  [Line({x1: 0, y1: 0, x2: m.x, y2: 2, color: \"red\"}),
+   Polyline({points: [{x: 1, y: 2}, {x: m.x, y: 4}], color: \"blue\"})]
+done";
+    fs::write(&path, source).unwrap();
+    let out = goat(&["run", path.to_str().unwrap(), "-o", svg.to_str().unwrap()]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert!(
+        stderr(&out).contains("goat: ran 60 frames\ngoat: wrote "),
+        "{}",
+        stderr(&out)
+    );
+    let svg = fs::read_to_string(svg).unwrap();
+    assert!(
+        svg.contains("<line x1=\"0\" y1=\"0\" x2=\"60\" y2=\"2\" stroke=\"red\"/>"),
+        "{svg}"
+    );
+    assert!(
+        svg.contains("<polyline fill=\"none\" stroke=\"blue\" points=\"1,2 60,4 \"/>"),
+        "{svg}"
+    );
+}
+
+#[test]
+fn goat_run_interpret_refuses_a_window_program() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    for tick in ["Tick", "Frame"] {
+        let path = dir.path().join(format!("{tick}.goat"));
+        fs::write(&path, window_program(tick, PRINTS_N, DRAWS_N)).unwrap();
+        let out = goat(&["run", path.to_str().unwrap(), "--interpret"]);
+        assert_eq!(out.status.code(), Some(1), "{tick}");
+        assert_eq!(stdout(&out), "", "{tick}");
+        assert_eq!(
+            stderr(&out),
+            "goat: --interpret runs a program once through: drop it to run an interactive program\n",
+            "{tick}"
+        );
+    }
+}
