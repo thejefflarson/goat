@@ -208,6 +208,25 @@ fn a_function_over_two_recursive_types_is_left_uncertified() {
 }
 
 #[test]
+fn an_object_used_both_alone_and_under_a_spread_certifies() {
+    assert_certifies(&["a = {me: program(self) do self done}\n\
+         b = {...a, u: program(self) do 1 done}\n\
+         a.me(); b.me().u()"]);
+}
+
+#[test]
+fn methods_a_spread_adds_that_hand_back_and_read_the_receiver_certify() {
+    assert_certifies(&[
+        "a = {x: 1}\n\
+         b = {...a, me: program(self) do self done, peek: program(self) do self.x done}\n\
+         b.me().peek()",
+        "a = {x: 1}\n\
+         b = {...a, both: program(self, o) do {...self, x: o.x} done}\n\
+         b.both(a).x",
+    ]);
+}
+
+#[test]
 fn a_dictionary_certifies() {
     assert_certifies(&["dict().set(1, 2).size()"]);
 }

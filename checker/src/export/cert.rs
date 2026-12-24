@@ -19,6 +19,7 @@ use goat_cert::env::{
 };
 use goat_cert::syntax::{self as cx, Atom, Bop, Exp, Field, Label, open_typ};
 use goat_cert::{CertError, check};
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -176,12 +177,14 @@ enum Recursion {
 }
 
 /// What a later attempt changes when no usual way of writing the types verifies: a row's blank
-/// instances yield to its others, and the entries a spread adds to an object get a `mu`. Some
-/// programs verify only this way and some only the usual way.
+/// instances yield to its others, and the entries a spread adds to an object get a `mu`.
+/// `ExtendedTypes` also lets a type variable's blank instances yield. Each of these three verifies
+/// some programs the others do not.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Reach {
     Usual,
     Extended,
+    ExtendedTypes,
 }
 
 /// The choices only the verifier can judge.
@@ -960,7 +963,12 @@ impl<'a> Exporter<'a> {
             .map(|want| (ap_typ(&cs, &cr, pattern), want));
         if let Some((used, want)) = used {
             let fits = self.fit((Exp::Unit, Deriv::Unit, used), Some(want)).2 == *want;
-            self.instances.record(&cs, &cr, fits);
+            let mut said = Cow::Borrowed(&cs);
+            if self.instances.yields_types() {
+                let scheme = &self.scope[at].scheme;
+                said.to_mut().retain(|a, t| *t != self.witness(scheme, *a));
+            }
+            self.instances.record(&said, &cr, fits);
         }
         let dv = Deriv::Var {
             cs: cs.into_iter().collect(),
@@ -1652,7 +1660,10 @@ fn run(
         left_open: BTreeSet::new(),
         assumed_lacks: false,
         fixed,
-        instances: Instances::new(writing.reach == Reach::Extended),
+        instances: match writing.reach {
+            Reach::ExtendedTypes => Instances::yielding_types(),
+            reach => Instances::new(reach == Reach::Extended),
+        },
     };
     for labels in &reader.objects {
         let labels = labels.iter().map(|l| ex.label(l)).collect();
@@ -1871,15 +1882,17 @@ impl Certifying<'_> {
         Err(failure.unwrap_or_else(|| Failure::Internal("no way to write the types".into())))
     }
 
-    /// One more attempt, for a recursive type that no usual writing verifies.
+    /// The last attempts, for a recursive type that no usual writing verifies.
     fn certify_extended(&mut self) -> Result<(), Failure> {
         self.usual_spellings = self.spellings.count();
         self.spellings = Spellings::binding_extensions();
-        self.certify_as(Writing {
+        let extended = |reach| Writing {
             quot: Quot::Float,
             recursion: Recursion::OneSpelling,
-            reach: Reach::Extended,
-        })
+            reach,
+        };
+        self.certify_as(extended(Reach::Extended))
+            .or_else(|_| self.certify_as(extended(Reach::ExtendedTypes)))
     }
 }
 
