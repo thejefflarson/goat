@@ -447,13 +447,13 @@ Section CountdownDenotation.
                 (bind_group [c] (e_app (e_fvar_f c) (e_num 2)))).
   Proof.
     apply expr_of_block.
-    apply (DB_top var_of [] (countdown_decl :: countdown_rest) ["countdown"] [curry [n] inner]
-             (e_app (e_fvar_f c) (e_num 2))).
-    eapply DK_hoist.
+    apply (DB_in_order var_of [] (countdown_decl :: countdown_rest)
+             [L_fn c (curry [n] inner)] (e_app (e_fvar_f c) (e_num 2))).
+    2: { split; [ repeat constructor; intros [] | ].
+         split; [ intros _ y [] | exact I ]. }
+    2: reflexivity.
+    eapply DK_decl.
     - exact countdown_member_den.
-    - reflexivity.
-    - reflexivity.
-    - reflexivity.
     - unfold countdown_rest. apply DK_chain. apply DM_chain.
       eapply DC_head; [ apply name_of | ].
       eapply DP_call with (es := [e_num 2]); [ | apply DP_nil ].

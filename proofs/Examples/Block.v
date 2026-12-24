@@ -48,12 +48,11 @@ Example trailing_binding : forall var_of,
   exists e,
     Den var_of [] (Node R_expr [bind_tree "x" (num_tree 1)]) e /\ lc e.
 Proof.
-  intros var_of.
-  assert (H : Den var_of [] (Node R_expr [bind_tree "x" (num_tree 1)])
-                (e_let (e_num (z_of_nat 1)) (close_exp (var_of "x") (e_fvar_f (var_of "x"))))).
-  { apply D_expr. apply (DB_top var_of [] _ [] [] _).
-    eapply DK_value; [ apply DD_plain; apply num_den | reflexivity | apply DK_end ]. }
-  eexists. split; [ exact H | eapply den_lc_of; exact H ].
+  intros var_of. eexists.
+  assert (H : Den_block var_of [] [bind_tree "x" (num_tree 1)]
+                (assemble [L_val (var_of "x") (e_num (z_of_nat 1))] (e_fvar_f (var_of "x")))).
+  { apply DB_top. eapply DK_decl; [ apply DD_plain; apply num_den | apply DK_end ]. }
+  split; [ exact (D_expr _ _ _ _ H) | eapply den_lc_of; exact (D_expr _ _ _ _ H) ].
 Qed.
 
 (* `a; b` runs `a`, drops its value, and continues with `b`. *)
@@ -68,8 +67,9 @@ Proof.
   { apply DM_chain. eapply DC_head; [ apply D_name; reflexivity | apply DP_nil ]. }
   assert (H : Den var_of [] (Node R_expr [ident "a"; Node R_sequel [sym ";"]; ident "b"])
                 (e_let (e_fvar_f (var_of "a")) (e_fvar_f (var_of "b")))).
-  { apply D_expr. apply (DB_top var_of [] _ [] [] _).
-    apply (DK_seq var_of [] [] e_unit [ident "a"] _ [ident "b"]);
+  { apply D_expr.
+    apply (DB_top var_of [] _ [L_run (e_fvar_f (var_of "a"))] (e_fvar_f (var_of "b"))).
+    apply (DK_seq var_of [] e_unit [ident "a"] _ [ident "b"]);
       [ exact Ha | apply DK_chain; exact Hb ]. }
   eexists. split; [ exact H | eapply den_lc_of; exact H ].
 Qed.
@@ -97,8 +97,8 @@ Proof.
   eapply DC_head; [ apply D_name; reflexivity | apply DP_call_unit; apply DP_nil ].
 Qed.
 
-(* `x = 1  g = program(y) do x done  g(2)`: [g] uses the value [x], so it stays
-   where it is written, a plain binding after [x]; the group is not hoisted. *)
+(* `x = 1  g = program(y) do x done  g(2)`: [g] is written below the value [x],
+   so its group opens after [x]. *)
 Example function_after_a_value : forall var_of,
   var_of "x" <> var_of "y" ->
   exists e,
@@ -115,7 +115,7 @@ Example function_after_a_value : forall var_of,
 Proof.
   intros var_of Hne.
   assert (Hx : Den var_of [] (Node R_expr [ident "x"]) (e_fvar_f (var_of "x"))).
-  { apply D_expr_g. intros ctx fin. apply DK_chain. apply DM_chain.
+  { apply D_expr_g. intros fin. apply DK_chain. apply DM_chain.
     eapply DC_head; [ apply D_name; reflexivity | apply DP_nil ]. }
   assert (Hg : Den_decl var_of []
                  (Node R_declaration
@@ -129,37 +129,23 @@ Proof.
     apply (D_function var_of [] (TSym "program") [ident "y"] ["y"] [ident "x"]
              (e_fvar_f (var_of "x")));
       [ apply DPa_one | exact Hx ]. }
-  assert (Hcaptures : mentions_any [var_of "x"] (curry [var_of "y"] (e_fvar_f (var_of "x"))) = true).
-  { unfold mentions_any. simpl. rewrite orb_false_r. unfold mentions.
-    apply AtomSetImpl.mem_1.
-    unfold curry. simpl. unfold close_exp. simpl.
-    destruct (var_of "x" == var_of "y") as [Heq | _]; [ exfalso; exact (Hne Heq) | ].
-    simpl. fsetdec. }
-  assert (Hcall : Den_blk var_of [] [var_of "g"; var_of "x"] (e_fvar_f (var_of "g"))
-                    [ident "g"; Node R_call [sym "("; Node R_arguments [number_expr 2]; sym ")"]]
-                    [] [] (e_app (e_fvar_f (var_of "g")) (e_num (z_of_nat 2)))).
-  { apply DK_chain. apply DM_chain.
+  assert (Hcall : forall fin,
+            Den_blk var_of [] fin
+              [ident "g"; Node R_call [sym "("; Node R_arguments [number_expr 2]; sym ")"]]
+              [] (e_app (e_fvar_f (var_of "g")) (e_num (z_of_nat 2)))).
+  { intros fin. apply DK_chain. apply DM_chain.
     eapply DC_head; [ apply D_name; reflexivity | ].
     eapply DP_call with (es := [e_num (z_of_nat 2)]); [ | apply DP_nil ].
     apply DA_last. apply number_expr_den. }
-  assert (Hblk : Den_blk var_of [] [] e_unit
-                   [bind_tree "x" (num_tree 1);
-                    Node R_declaration
-                      [ident "g"; sym "=";
-                       value_of (Node R_function
-                                   [Leaf (TSym "program"); sym "("; Node R_params [ident "y"]; sym ")";
-                                    sym "do"; Node R_expr [ident "x"]; sym "done"])];
-                    ident "g"; Node R_call [sym "("; Node R_arguments [number_expr 2]; sym ")"]]
-                   [] []
-                   (e_let (e_num (z_of_nat 1))
-                      (close_exp (var_of "x")
-                         (fn_place (var_of "g") (curry [var_of "y"] (e_fvar_f (var_of "x")))
-                            (e_app (e_fvar_f (var_of "g")) (e_num (z_of_nat 2))))))).
-  { eapply DK_value.
-    - apply DD_plain. apply num_den.
-    - reflexivity.
-    - eapply DK_late; [ exact Hg | reflexivity | exact Hcaptures | reflexivity | exact Hcall ]. }
-  eexists. split.
-  - apply D_expr. apply (DB_top var_of [] _ [] [] _ Hblk).
-  - eapply den_lc_of. apply D_expr. apply (DB_top var_of [] _ [] [] _ Hblk).
+  eexists.
+  match goal with |- Den _ _ (Node R_expr ?cs) _ /\ _ =>
+    assert (H : Den_block var_of [] cs
+                  (assemble [L_val (var_of "x") (e_num (z_of_nat 1));
+                             L_fn (var_of "g") (curry [var_of "y"] (e_fvar_f (var_of "x")))]
+                     (e_app (e_fvar_f (var_of "g")) (e_num (z_of_nat 2)))))
+  end.
+  { apply DB_top.
+    eapply DK_decl; [ apply DD_plain; apply num_den | ].
+    eapply DK_decl; [ exact Hg | apply Hcall ]. }
+  split; [ exact (D_expr _ _ _ _ H) | eapply den_lc_of; exact (D_expr _ _ _ _ H) ].
 Qed.

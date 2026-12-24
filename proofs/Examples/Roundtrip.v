@@ -161,8 +161,7 @@ Proof.
 Qed.
 
 (* x = 1; f = program(n) do x + f(n) done; f(2). The function uses the binding
-   before it, so the group stays after it (the late placement of [DK_late]);
-   one that did not would move ahead of the binding when read back. *)
+   before it, so its group opens after the binding when read back. *)
 Definition sample_late : exp :=
   e_let (e_num 1)
     (e_letrec

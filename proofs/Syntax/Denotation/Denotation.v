@@ -16,294 +16,9 @@ Require Import Goat.Calculus.Num.
 Require Import Goat.Syntax.Grammar.
 Require Import Goat.Syntax.Peg.Peg.
 Require Import Goat.Syntax.Precedence.Precedence.
+Require Export Goat.Syntax.Denotation.Closing.
+Require Export Goat.Syntax.Denotation.Blocks.
 Open Scope string_scope.
-
-(* ---- closing a variable, and the n-ary forms curried ---- *)
-
-Fixpoint close_exp_rec (k : nat) (x : termvar) (e : exp) {struct e} : exp :=
-  match e with
-  | e_fvar_b i => e_fvar_b i
-  | e_fvar_f y => if y == x then e_fvar_b k else e_fvar_f y
-  | e_num n => e_num n
-  | e_dec d => e_dec d
-  | e_true => e_true
-  | e_false => e_false
-  | e_abs b => e_abs (close_exp_rec (S k) x b)
-  | e_app a b => e_app (close_exp_rec k x a) (close_exp_rec k x b)
-  | e_let a b => e_let (close_exp_rec k x a) (close_exp_rec (S k) x b)
-  | e_letrec fs b => e_letrec (close_fields_rec (S k) x fs) (close_exp_rec (S k) x b)
-  | e_rec fs => e_rec (close_fields_rec k x fs)
-  | e_proj a l => e_proj (close_exp_rec k x a) l
-  | e_unit => e_unit
-  | e_str q => e_str q
-  | e_ite a b c => e_ite (close_exp_rec k x a) (close_exp_rec k x b) (close_exp_rec k x c)
-  | e_bin a o b => e_bin (close_exp_rec k x a) o (close_exp_rec k x b)
-  | e_tofloat a => e_tofloat (close_exp_rec k x a)
-  | e_con w tg a => e_con w tg (close_exp_rec k x a)
-  | e_match w a ars => e_match w (close_exp_rec k x a) (close_arms_rec k x ars)
-  | e_spread a l b => e_spread (close_exp_rec k x a) l (close_exp_rec k x b)
-  | e_restrict a l => e_restrict (close_exp_rec k x a) l
-  | e_fold a => e_fold (close_exp_rec k x a)
-  | e_unfold a => e_unfold (close_exp_rec k x a)
-  end
-with close_fields_rec (k : nat) (x : termvar) (fs : fields) {struct fs} : fields :=
-  match fs with
-  | fs_nil => fs_nil
-  | fs_cons l e fs' => fs_cons l (close_exp_rec k x e) (close_fields_rec k x fs')
-  | fs_meth l e fs' => fs_meth l (close_exp_rec k x e) (close_fields_rec k x fs')
-  end
-with close_arms_rec (k : nat) (x : termvar) (ars : arms) {struct ars} : arms :=
-  match ars with
-  | arms_nil => arms_nil
-  | arms_else e => arms_else (close_exp_rec k x e)
-  | arms_cons tg e ars' => arms_cons tg (close_exp_rec (S k) x e) (close_arms_rec k x ars')
-  end.
-
-Definition close_exp (x : termvar) (e : exp) : exp := close_exp_rec 0 x e.
-
-(* program(x1, ..., xk) do b done *)
-Definition curry (xs : list termvar) (b : exp) : exp :=
-  fold_right (fun x acc => e_abs (close_exp x acc)) b xs.
-
-(* f(a1, ..., ak) *)
-Definition apps (f : exp) (args : list exp) : exp := fold_left e_app args f.
-
-(* A recursive group's name is one binder over its members and its body: each
-   free occurrence of a member's name becomes the projection of that member
-   from the group (ADR 0003). A member's label is its position in the group. *)
-Fixpoint index_in (y : termvar) (names : list termvar) : option nat :=
-  match names with
-  | [] => None
-  | n :: rest => if y == n then Some 0 else option_map S (index_in y rest)
-  end.
-
-Fixpoint bind_group_rec (k : nat) (names : list termvar) (e : exp) {struct e} : exp :=
-  match e with
-  | e_fvar_b i => e_fvar_b i
-  | e_fvar_f y =>
-      match index_in y names with
-      | Some i => e_proj (e_fvar_b k) i
-      | None => e_fvar_f y
-      end
-  | e_num n => e_num n
-  | e_dec d => e_dec d
-  | e_true => e_true
-  | e_false => e_false
-  | e_abs b => e_abs (bind_group_rec (S k) names b)
-  | e_app a b => e_app (bind_group_rec k names a) (bind_group_rec k names b)
-  | e_let a b => e_let (bind_group_rec k names a) (bind_group_rec (S k) names b)
-  | e_letrec fs b => e_letrec (bind_group_fields (S k) names fs) (bind_group_rec (S k) names b)
-  | e_rec fs => e_rec (bind_group_fields k names fs)
-  | e_proj a l => e_proj (bind_group_rec k names a) l
-  | e_unit => e_unit
-  | e_str q => e_str q
-  | e_ite a b c =>
-      e_ite (bind_group_rec k names a) (bind_group_rec k names b) (bind_group_rec k names c)
-  | e_bin a o b => e_bin (bind_group_rec k names a) o (bind_group_rec k names b)
-  | e_tofloat a => e_tofloat (bind_group_rec k names a)
-  | e_con w tg a => e_con w tg (bind_group_rec k names a)
-  | e_match w a ars => e_match w (bind_group_rec k names a) (bind_group_arms k names ars)
-  | e_spread a l b => e_spread (bind_group_rec k names a) l (bind_group_rec k names b)
-  | e_restrict a l => e_restrict (bind_group_rec k names a) l
-  | e_fold a => e_fold (bind_group_rec k names a)
-  | e_unfold a => e_unfold (bind_group_rec k names a)
-  end
-with bind_group_fields (k : nat) (names : list termvar) (fs : fields) {struct fs} : fields :=
-  match fs with
-  | fs_nil => fs_nil
-  | fs_cons l e fs' => fs_cons l (bind_group_rec k names e) (bind_group_fields k names fs')
-  | fs_meth l e fs' => fs_meth l (bind_group_rec k names e) (bind_group_fields k names fs')
-  end
-with bind_group_arms (k : nat) (names : list termvar) (ars : arms) {struct ars} : arms :=
-  match ars with
-  | arms_nil => arms_nil
-  | arms_else e => arms_else (bind_group_rec k names e)
-  | arms_cons tg e ars' => arms_cons tg (bind_group_rec (S k) names e) (bind_group_arms k names ars')
-  end.
-
-Definition bind_group (names : list termvar) (e : exp) : exp := bind_group_rec 0 names e.
-
-(* The record of a group's members, labelled by position. *)
-Fixpoint group_fields_from (names : list termvar) (i : nat) (vs : list exp) : fields :=
-  match vs with
-  | [] => fs_nil
-  | v :: rest => fs_cons i (bind_group names v) (group_fields_from names (S i) rest)
-  end.
-
-Definition group_fields (names : list termvar) (vs : list exp) : fields :=
-  group_fields_from names 0 vs.
-
-(* ---- closing preserves local closure ---- *)
-
-Lemma lc_close_mut :
-  (forall e k x, lc_at k e -> lc_at (S k) (close_exp_rec k x e)) /\
-  (forall fs k x, lcf_at k fs -> lcf_at (S k) (close_fields_rec k x fs)) /\
-  (forall ars k x, lca_at k ars -> lca_at (S k) (close_arms_rec k x ars)).
-Proof.
-  apply exp_fields_mutind.
-  - (* bound index: below k, so below S k *)
-    intros i k x Hi. simpl in *. lia.
-  - (* free variable: x becomes index k, below S k; any other stays *)
-    intros y k x _. simpl. destruct (y == x); simpl; [ lia | exact I ].
-  - intros n k x _. exact I.
-  - intros d k x _. exact I.
-  - intros k x _. exact I.
-  - intros k x _. exact I.
-  - (* abs: the body is one level deeper *)
-    intros b IH k x Hb. simpl in *. exact (IH (S k) x Hb).
-  - (* app *)
-    intros a IHa b IHb k x [Ha Hb]. simpl.
-    split; [ exact (IHa k x Ha) | exact (IHb k x Hb) ].
-  - (* let: the body is one level deeper, the value is not *)
-    intros a IHa b IHb k x [Ha Hb]. simpl.
-    split; [ exact (IHa k x Ha) | exact (IHb (S k) x Hb) ].
-  - (* letrec: the group and the body are one level deeper *)
-    intros fs IHfs b IHb k x [Hfs Hb]. simpl.
-    split; [ exact (IHfs (S k) x Hfs) | exact (IHb (S k) x Hb) ].
-  - (* record *)
-    intros fs IH k x Hfs. simpl in *. exact (IH k x Hfs).
-  - (* projection *)
-    intros a IH l k x Ha. simpl in *. exact (IH k x Ha).
-  - intros k x _. exact I.
-  - intros q k x _. exact I.
-  - (* conditional *)
-    intros a IHa b IHb c IHc k x [Ha [Hb Hc]]. simpl.
-    split; [ exact (IHa k x Ha) | split; [ exact (IHb k x Hb) | exact (IHc k x Hc) ] ].
-  - (* binary operation *)
-    intros a IHa o b IHb k x [Ha Hb]. simpl.
-    split; [ exact (IHa k x Ha) | exact (IHb k x Hb) ].
-  - (* coercion *)
-    intros a IH k x Ha. simpl in *. exact (IH k x Ha).
-  - (* tag construction *)
-    intros w tg a IH k x Ha. simpl in *. exact (IH k x Ha).
-  - (* match: each arm is one level deeper *)
-    intros w a IHa ars IHars k x [Ha Hars]. simpl.
-    split; [ exact (IHa k x Ha) | exact (IHars k x Hars) ].
-  - (* spread *)
-    intros a IHa l b IHb k x [Ha Hb]. simpl.
-    split; [ exact (IHa k x Ha) | exact (IHb k x Hb) ].
-  - (* restrict *)
-    intros a IH l k x Ha. simpl in *. exact (IH k x Ha).
-  - intros a IH k x Ha. simpl in *. exact (IH k x Ha).
-  - intros a IH k x Ha. simpl in *. exact (IH k x Ha).
-  - intros k x _. exact I.
-  - (* field list *)
-    intros l e IHe fs IHfs k x [He Hfs]. simpl.
-    split; [ exact (IHe k x He) | exact (IHfs k x Hfs) ].
-  - (* method field *)
-    intros l e IHe fs IHfs k x [He Hfs]. simpl.
-    split; [ exact (IHe k x He) | exact (IHfs k x Hfs) ].
-  - intros k x _. exact I.
-  - (* else *)
-    intros e IH k x He. simpl in *. exact (IH k x He).
-  - (* arm *)
-    intros tg e IHe ars IHars k x [He Hars]. simpl.
-    split; [ exact (IHe (S k) x He) | exact (IHars k x Hars) ].
-Qed.
-
-Lemma lc_bind_group_mut :
-  (forall e k names, lc_at k e -> lc_at (S k) (bind_group_rec k names e)) /\
-  (forall fs k names, lcf_at k fs -> lcf_at (S k) (bind_group_fields k names fs)) /\
-  (forall ars k names, lca_at k ars -> lca_at (S k) (bind_group_arms k names ars)).
-Proof.
-  apply exp_fields_mutind.
-  - intros i k names Hi. simpl in *. lia.
-  - intros y k names _. simpl. destruct (index_in y names); simpl; [ lia | exact I ].
-  - intros n k names _. exact I.
-  - intros d k names _. exact I.
-  - intros k names _. exact I.
-  - intros k names _. exact I.
-  - intros b IH k names Hb. simpl in *. exact (IH (S k) names Hb).
-  - intros a IHa b IHb k names [Ha Hb]. simpl.
-    split; [ exact (IHa k names Ha) | exact (IHb k names Hb) ].
-  - intros a IHa b IHb k names [Ha Hb]. simpl.
-    split; [ exact (IHa k names Ha) | exact (IHb (S k) names Hb) ].
-  - intros fs IHfs b IHb k names [Hfs Hb]. simpl.
-    split; [ exact (IHfs (S k) names Hfs) | exact (IHb (S k) names Hb) ].
-  - intros fs IH k names Hfs. simpl in *. exact (IH k names Hfs).
-  - intros a IH l k names Ha. simpl in *. exact (IH k names Ha).
-  - intros k names _. exact I.
-  - intros q k names _. exact I.
-  - intros a IHa b IHb c IHc k names [Ha [Hb Hc]]. simpl.
-    split; [ exact (IHa k names Ha) | split; [ exact (IHb k names Hb) | exact (IHc k names Hc) ] ].
-  - intros a IHa o b IHb k names [Ha Hb]. simpl.
-    split; [ exact (IHa k names Ha) | exact (IHb k names Hb) ].
-  - intros a IH k names Ha. simpl in *. exact (IH k names Ha).
-  - intros w tg a IH k names Ha. simpl in *. exact (IH k names Ha).
-  - intros w a IHa ars IHars k names [Ha Hars]. simpl.
-    split; [ exact (IHa k names Ha) | exact (IHars k names Hars) ].
-  - intros a IHa l b IHb k names [Ha Hb]. simpl.
-    split; [ exact (IHa k names Ha) | exact (IHb k names Hb) ].
-  - intros a IH l k names Ha. simpl in *. exact (IH k names Ha).
-  - intros a IH k names Ha. simpl in *. exact (IH k names Ha).
-  - intros a IH k names Ha. simpl in *. exact (IH k names Ha).
-  - intros k names _. exact I.
-  - intros l e IHe fs IHfs k names [He Hfs]. simpl.
-    split; [ exact (IHe k names He) | exact (IHfs k names Hfs) ].
-  - intros l e IHe fs IHfs k names [He Hfs]. simpl.
-    split; [ exact (IHe k names He) | exact (IHfs k names Hfs) ].
-  - intros k names _. exact I.
-  - intros e IH k names He. simpl in *. exact (IH k names He).
-  - intros tg e IHe ars IHars k names [He Hars]. simpl.
-    split; [ exact (IHe (S k) names He) | exact (IHars k names Hars) ].
-Qed.
-
-Lemma lcf_group_fields_from : forall names vs i,
-  Forall lc vs -> lcf_at 1 (group_fields_from names i vs).
-Proof.
-  intros names vs i Hvs. revert i.
-  induction Hvs as [| v vs Hv Hvs IH]; intros i; simpl; [ exact I | ].
-  split.
-  - exact (proj1 lc_bind_group_mut v 0 names Hv).
-  - exact (IH (S i)).
-Qed.
-
-Lemma lcf_group_fields : forall names vs,
-  Forall lc vs -> lcf_at 1 (group_fields names vs).
-Proof. intros names vs Hvs. exact (lcf_group_fields_from names vs 0 Hvs). Qed.
-
-Lemma lc_curry : forall xs b, lc b -> lc (curry xs b).
-Proof.
-  intros xs b Hb. induction xs as [| x xs IH]; simpl.
-  - exact Hb.
-  - assert (Hclose : lc_at 1 (close_exp x (curry xs b)))
-      by (apply (proj1 lc_close_mut); exact IH).
-    exact Hclose.
-Qed.
-
-(* A block's hoisted functions are one recursive group around the rest of the
-   block (ADR 0003); with none hoisted the block stands as it is. *)
-Definition wrap_group (xs : list termvar) (gs : list exp) (b : exp) : exp :=
-  match xs with
-  | [] => b
-  | _ => e_letrec (group_fields xs gs) (bind_group xs b)
-  end.
-
-Lemma lc_wrap_group : forall xs gs b,
-  lc b -> Forall lc gs -> lc (wrap_group xs gs b).
-Proof.
-  intros xs gs b Hb Hgs. unfold wrap_group. destruct xs as [| x xs']; [ exact Hb | ].
-  split.
-  - exact (lcf_group_fields _ _ Hgs).
-  - exact (proj1 lc_bind_group_mut b 0 _ Hb).
-Qed.
-
-Definition mentions (x : termvar) (e : exp) : bool := AtomSetImpl.mem x (fv_exp e).
-
-Definition mentions_any (ctx : list termvar) (e : exp) : bool :=
-  existsb (fun y => mentions y e) ctx.
-
-(* A function binding that stays where it is written: a recursive one is a
-   group of one, any other a plain [let]. *)
-Definition fn_place (x : termvar) (v b : exp) : exp :=
-  if mentions x v then wrap_group [x] [v] b else e_let v (close_exp x b).
-
-Lemma lc_fn_place : forall x v b, lc v -> lc b -> lc (fn_place x v b).
-Proof.
-  intros x v b Hv Hb. unfold fn_place. destruct (mentions x v).
-  - apply lc_wrap_group; [ exact Hb | apply Forall_cons; [ exact Hv | apply Forall_nil ] ].
-  - exact (conj Hv (proj1 lc_close_mut b 0 x Hb)).
-Qed.
 
 (* A function with no parameters takes one hidden parameter, pinned to the unit
    value by comparing it with it, so its type is [Unit -> t], as the checker's
@@ -700,17 +415,6 @@ Qed.
 (* The words the lexer reads as names: a rule that spells one out takes the name
    token, and the generated grammar also takes the keyword token of that spelling. *)
 Definition word_tok (w : string) (k : tok) : Prop := k = TName w \/ k = TSym w.
-
-Definition atoms_of (ns : list termvar) : atoms :=
-  fold_right (fun n acc => singleton n `union` acc) empty ns.
-
-Lemma in_atoms_of : forall ns n, List.In n ns -> AtomSetImpl.In n (atoms_of ns).
-Proof.
-  intros ns n. induction ns as [| m ns IH]; intros Hn; [ destruct Hn | ].
-  simpl. destruct Hn as [<- | Hn].
-  - fsetdec.
-  - specialize (IH Hn). fsetdec.
-Qed.
 
 (* The names a loop makes up are distinct, avoid the atoms [a] (the free
    variables of the parts the loop wraps) and the counter or item [i]. Lowering
@@ -1466,34 +1170,6 @@ Section Denotation.
   Definition sym (s : string) : tree := Leaf (TSym s).
   Definition ident (x : string) : tree := Node R_name [Leaf (TName x)].
 
-  (* The names of the function declarations that open [cs], up to the first
-     tree that is not one: the functions a block's next function may mention
-     ahead of their declarations. *)
-  Definition fn_decl_name (d : tree) : option string :=
-    match d with
-    | Node R_declaration (Node R_name [Leaf (TName x)] :: _) =>
-        if is_fn_decl d then Some x else None
-    | _ => None
-    end.
-
-  Fixpoint fn_run_names (cs : list tree) : list termvar :=
-    match cs with
-    | d :: cs' => match fn_decl_name d with
-                  | Some x => var_of x :: fn_run_names cs'
-                  | None => []
-                  end
-    | [] => []
-    end.
-
-  (* A run_precedence of function declarations is one group when every cut between two of
-     its members is crossed by a mention: a member before the cut names one
-     after it. *)
-  Definition cut_linked (ns : list termvar) (vs : list exp) (j : nat) : bool :=
-    existsb (mentions_any (skipn j ns)) (firstn j vs).
-
-  Definition run_linked (ns : list termvar) (vs : list exp) : Prop :=
-    forall j, 0 < j -> j < length ns -> cut_linked ns vs j = true.
-
   Definition rest_node (r : string) : tree := Node R_rest_binding [sym "..."; ident r].
 
   (* The children of a record pattern after its brace: the names, then an
@@ -1765,25 +1441,15 @@ Section Denotation.
         Den (Node R_destructure
                ([Node R_record_pattern (sym "{" :: ps); sym "="; Node R_value vs] ++ semi))
             (e_let v (close_exp s (unpack s xs ro (e_fvar_f (var_of (last_name xs ro))))))
-    | D_local : forall d x v cs body,
+    | D_local : forall d x v cs ls t,
         Den_decl d x v ->
-        is_fn_decl d = false ->
-        Den (Node R_expr cs) body ->
+        Den_blk e_unit cs ls t ->
         Den (Node R_local [d; Node R_expr cs])
-            (e_let v (close_exp (var_of x) body))
+            (assemble (decl_link (is_fn_decl d) (var_of x) v :: ls) t)
     | D_local_end : forall d x v,
         Den_decl d x v ->
-        is_fn_decl d = false ->
-        Den (Node R_local [d]) (e_let v (close_exp (var_of x) (e_fvar_f (var_of x))))
-    | D_local_fn : forall d x v cs body,
-        Den_decl d x v ->
-        is_fn_decl d = true ->
-        Den (Node R_expr cs) body ->
-        Den (Node R_local [d; Node R_expr cs]) (fn_place (var_of x) v body)
-    | D_local_fn_end : forall d x v,
-        Den_decl d x v ->
-        is_fn_decl d = true ->
-        Den (Node R_local [d]) (fn_place (var_of x) v (e_fvar_f (var_of x)))
+        Den (Node R_local [d])
+            (assemble [decl_link (is_fn_decl d) (var_of x) v] (e_fvar_f (var_of x)))
     | D_str : forall q s,
         Den (Node R_string [Leaf (TStr s)]) (e_str q)
     | D_cond : forall cs1 cs2 cs3 e1 e2 e3,
@@ -1990,65 +1656,31 @@ Section Denotation.
         In x ftys ->
         Den_foreign_type fc ->
         Den_decl (Node R_declaration [ident x; sym "="; Node R_foreign_decl fc; sym ";"]) x e_unit
+  (* A block is read into its links and its result; [assemble] says what they
+     mean together (Blocks.v). *)
   with Den_block : list tree -> exp -> Prop :=
-    | DB_top : forall cs xs gs b,
-        Den_blk [] e_unit cs xs gs b ->
-        Den_block cs (wrap_group (List.map var_of xs) gs b)
-  with Den_blk : list termvar -> exp -> list tree -> list string -> list exp -> exp -> Prop :=
-    | DK_chain : forall ctx fin cs e,
+    | DB_top : forall cs ls t,
+        Den_blk e_unit cs ls t ->
+        Den_block cs (assemble ls t)
+  (* [Den_blk fin cs ls t]: [cs] has the links [ls] and the result [t], where
+     [fin] is the result if [cs] ends without an expression. *)
+  with Den_blk : exp -> list tree -> list link -> exp -> Prop :=
+    | DK_chain : forall fin cs e,
         Den_math cs e ->
-        Den_blk ctx fin cs [] [] e
-    | DK_end : forall ctx fin,
-        Den_blk ctx fin [] [] [] fin
-    | DK_skip : forall ctx fin rest xs gs b,
-        Den_blk ctx fin rest xs gs b ->
-        Den_blk ctx fin (Node R_sequel [sym ";"] :: rest) xs gs b
-    | DK_seq : forall ctx fin c1 e1 rest xs gs b,
+        Den_blk fin cs [] e
+    | DK_end : forall fin,
+        Den_blk fin [] [] fin
+    | DK_skip : forall fin rest ls t,
+        Den_blk fin rest ls t ->
+        Den_blk fin (Node R_sequel [sym ";"] :: rest) ls t
+    | DK_seq : forall fin c1 e1 rest ls t,
         Den_math c1 e1 ->
-        Den_blk ctx e_unit rest xs gs b ->
-        Den_blk ctx fin (c1 ++ Node R_sequel [sym ";"] :: rest) xs gs (e_let e1 b)
-    | DK_value : forall ctx fin d rest x v xs gs b,
+        Den_blk e_unit rest ls t ->
+        Den_blk fin (c1 ++ Node R_sequel [sym ";"] :: rest) (L_run e1 :: ls) t
+    | DK_decl : forall fin d rest x v ls t,
         Den_decl d x v ->
-        is_fn_decl d = false ->
-        Den_blk (var_of x :: ctx) (e_fvar_f (var_of x)) rest xs gs b ->
-        Den_blk ctx fin (d :: rest) xs gs (e_let v (close_exp (var_of x) b))
-    | DK_hoist : forall ctx fin d rest x v xs gs b,
-        Den_decl d x v ->
-        is_fn_decl d = true ->
-        mentions_any ctx v = false ->
-        mentions_any (fn_run_names rest) v = false ->
-        Den_blk ctx (e_fvar_f (var_of x)) rest xs gs b ->
-        Den_blk ctx fin (d :: rest) (x :: xs) (v :: gs) b
-    | DK_late : forall ctx fin d rest x v xs gs b,
-        Den_decl d x v ->
-        is_fn_decl d = true ->
-        mentions_any ctx v = true ->
-        mentions_any (fn_run_names rest) v = false ->
-        Den_blk (var_of x :: ctx) (e_fvar_f (var_of x)) rest xs gs b ->
-        Den_blk ctx fin (d :: rest) xs gs (fn_place (var_of x) v b)
-    | DK_group_hoist : forall ctx fin ds rest xs vs ys gs b,
-        Den_fdecls ds xs vs ->
-        1 < length ds ->
-        run_linked (List.map var_of xs) vs ->
-        existsb (mentions_any (fn_run_names rest)) vs = false ->
-        existsb (mentions_any ctx) vs = false ->
-        Den_blk ctx (e_fvar_f (var_of (List.last xs ""))) rest ys gs b ->
-        Den_blk ctx fin (ds ++ rest) (xs ++ ys) (vs ++ gs) b
-    | DK_group_late : forall ctx fin ds rest xs vs ys gs b,
-        Den_fdecls ds xs vs ->
-        1 < length ds ->
-        run_linked (List.map var_of xs) vs ->
-        existsb (mentions_any (fn_run_names rest)) vs = false ->
-        existsb (mentions_any ctx) vs = true ->
-        Den_blk (List.map var_of xs ++ ctx) (e_fvar_f (var_of (List.last xs ""))) rest ys gs b ->
-        Den_blk ctx fin (ds ++ rest) ys gs (wrap_group (List.map var_of xs) vs b)
-  with Den_fdecls : list tree -> list string -> list exp -> Prop :=
-    | DF_nil : Den_fdecls [] [] []
-    | DF_cons : forall d x v ds xs vs,
-        Den_decl d x v ->
-        is_fn_decl d = true ->
-        Den_fdecls ds xs vs ->
-        Den_fdecls (d :: ds) (x :: xs) (v :: vs)
+        Den_blk (e_fvar_f (var_of x)) rest ls t ->
+        Den_blk fin (d :: rest) (decl_link (is_fn_decl d) (var_of x) v :: ls) t
   with Den_math : list tree -> exp -> Prop :=
     | DM_run : forall cs is e,
         Den_run cs is ->
@@ -2228,22 +1860,32 @@ Section Denotation.
 
 End Denotation.
 
-(* A block that needs no group and no placement, whatever the bindings before it. *)
+(* A block that binds nothing, whatever the bindings before it. *)
 Definition BlkG `{TT : TagTable} var_of tbl cs e : Prop :=
-  forall ctx fin, Den_blk var_of tbl ctx fin cs [] [] e.
+  forall fin, Den_blk var_of tbl fin cs [] e.
 
 Lemma D_expr_g : forall `{TT : TagTable} var_of tbl cs e,
   BlkG var_of tbl cs e -> Den var_of tbl (Node R_expr cs) e.
 Proof.
   intros TT var_of tbl cs e H.
-  exact (D_expr var_of tbl cs e (DB_top var_of tbl cs [] [] e (H [] e_unit))).
+  exact (D_expr var_of tbl cs e (DB_top var_of tbl cs [] e (H e_unit))).
 Qed.
 
 Lemma DB_chain : forall `{TT : TagTable} var_of tbl cs e,
   Den_math var_of tbl cs e -> Den_block var_of tbl cs e.
 Proof.
   intros TT var_of tbl cs e H.
-  exact (DB_top var_of tbl cs [] [] e (DK_chain var_of tbl [] e_unit cs e H)).
+  exact (DB_top var_of tbl cs [] e (DK_chain var_of tbl e_unit cs e H)).
+Qed.
+
+(* A block that names nothing ahead of a value and nothing twice denotes its
+   links read top to bottom. *)
+Lemma DB_in_order : forall `{TT : TagTable} var_of tbl cs ls t e,
+  Den_blk var_of tbl e_unit cs ls t -> InOrder ls -> straight ls t = e ->
+  Den_block var_of tbl cs e.
+Proof.
+  intros TT var_of tbl cs ls t e H Hord <-. rewrite <- (assemble_in_order ls t Hord).
+  exact (DB_top var_of tbl cs ls t H).
 Qed.
 
 (* A chain, and one infix operator between two chains, read as before. *)
@@ -2272,7 +1914,6 @@ Scheme Den_ind' := Induction for Den Sort Prop
 with Den_decl_ind' := Induction for Den_decl Sort Prop
 with Den_block_ind' := Induction for Den_block Sort Prop
 with Den_blk_ind' := Induction for Den_blk Sort Prop
-with Den_fdecls_ind' := Induction for Den_fdecls Sort Prop
 with Den_math_ind' := Induction for Den_math Sort Prop
 with Den_opd_ind' := Induction for Den_opd Sort Prop
 with Den_run_ind' := Induction for Den_run Sort Prop
@@ -2291,7 +1932,7 @@ with Den_body_ind' := Induction for Den_body Sort Prop
 with Den_larm_ind' := Induction for Den_larm Sort Prop
 with Den_larms_ind' := Induction for Den_larms Sort Prop.
 Combined Scheme Den_mutind from Den_ind', Den_decl_ind', Den_block_ind',
-  Den_blk_ind', Den_fdecls_ind', Den_math_ind', Den_opd_ind', Den_run_ind', Den_chain_ind', Den_posts_ind', Den_args_ind', Den_params_ind',
+  Den_blk_ind', Den_math_ind', Den_opd_ind', Den_run_ind', Den_chain_ind', Den_posts_ind', Den_args_ind', Den_params_ind',
   Den_items_ind', Den_sep_ind', Den_field_ind', Den_arm_ind', Den_arms_ind',
   Den_lit_arm_ind', Den_lit_arms_ind', Den_body_ind', Den_larm_ind', Den_larms_ind'.
 
@@ -2301,8 +1942,8 @@ Lemma den_lc : forall `{TT : TagTable} var_of tbl,
   (forall t e, Den var_of tbl t e -> lc e) /\
   (forall d x v, Den_decl var_of tbl d x v -> lc v) /\
   (forall cs e, Den_block var_of tbl cs e -> lc e) /\
-  (forall ctx fin cs xs gs b, Den_blk var_of tbl ctx fin cs xs gs b -> lc fin -> lc b /\ Forall lc gs) /\
-  (forall ds xs vs, Den_fdecls var_of tbl ds xs vs -> Forall lc vs) /\
+  (forall fin cs ls t, Den_blk var_of tbl fin cs ls t -> lc fin ->
+     Forall (fun l => lc (term l)) ls /\ lc t) /\
   (forall cs e, Den_math var_of tbl cs e -> lc e) /\
   (forall cs is, Den_opd var_of tbl cs is -> Forall item_lc is) /\
   (forall cs is, Den_run var_of tbl cs is -> Forall item_lc is) /\
@@ -2357,19 +1998,11 @@ Proof.
       by (apply (proj1 lc_close_mut); exact (lc_unpack var_of tbl s xs ro (e_fvar_f (var_of (last_name xs ro))) I)).
     exact (conj IHv Hclose).
   - (* local *)
-    intros d x v cs body Hd IHd _ Hbody IHbody.
-    assert (Hclose : lc_at 1 (close_exp (var_of x) body))
-      by (apply (proj1 lc_close_mut); exact IHbody).
-    exact (conj IHd Hclose).
+    intros d x v cs ls t Hd IHd Hblk IHblk. destruct (IHblk I) as [IHls IHt].
+    apply lc_assemble; [ constructor; [ destruct (is_fn_decl d); exact IHd | exact IHls ] | exact IHt ].
   - (* local, no body: its value *)
-    intros d x v Hd IHd _.
-    exact (conj IHd (proj1 lc_close_mut (e_fvar_f (var_of x)) 0 (var_of x) I)).
-  - (* local function *)
-    intros d x v cs body Hd IHd _ Hbody IHbody.
-    exact (lc_fn_place (var_of x) v body IHd IHbody).
-  - (* local function, no body: its value *)
-    intros d x v Hd IHd _.
-    exact (lc_fn_place (var_of x) v (e_fvar_f (var_of x)) IHd I).
+    intros d x v Hd IHd. apply lc_assemble; [ | exact I ].
+    constructor; [ destruct (is_fn_decl d); exact IHd | constructor ].
   - (* string *) intros q s. exact I.
   - (* conditional *)
     intros cs1 cs2 cs3 e1 e2 e3 H1 IH1 H2 IH2 H3 IH3. exact (conj IH1 (conj IH2 IH3)).
@@ -2446,41 +2079,19 @@ Proof.
   - (* decl, a foreign function with semicolon *) intros x fc T Hf. exact I.
   - (* decl, a foreign type *) intros x fc Hb Hi Hf. exact I.
   - (* decl, a foreign type with semicolon *) intros x fc Hb Hi Hf. exact I.
-  - (* block, the group around its body *)
-    intros cs xs gs b Hblk IH. destruct (IH I) as [IHb IHgs]. exact (lc_wrap_group _ gs b IHb IHgs).
-  - (* block, a chain *) intros ctx fin cs e Hmath IH Hfin. split; [ exact IH | apply Forall_nil ].
-  - (* block, nothing left *) intros ctx fin Hfin. split; [ exact Hfin | apply Forall_nil ].
+  - (* block, its links put together *)
+    intros cs ls t Hblk IH. destruct (IH I) as [IHls IHt]. exact (lc_assemble ls t IHls IHt).
+  - (* block, a chain *) intros fin cs e Hmath IH Hfin. split; [ constructor | exact IH ].
+  - (* block, nothing left *) intros fin Hfin. split; [ constructor | exact Hfin ].
   - (* block, a stray semicolon *)
-    intros ctx fin rest xs gs b Hrest IH Hfin. exact (IH Hfin).
+    intros fin rest ls t Hrest IH Hfin. exact (IH Hfin).
   - (* block, a statement *)
-    intros ctx fin c1 e1 rest xs gs b Hmath IHmath Hrest IHrest Hfin.
-    destruct (IHrest I) as [IHb IHgs].
-    split; [ exact (conj IHmath (lc_at_mono b 0 1 (Nat.le_0_l 1) IHb)) | exact IHgs ].
-  - (* block, a value binding *)
-    intros ctx fin d rest x v xs gs b Hd IHd _ Hrest IHrest Hfin.
-    destruct (IHrest I) as [IHb IHgs].
-    assert (Hclose : lc_at 1 (close_exp (var_of x) b))
-      by (apply (proj1 lc_close_mut); exact IHb).
-    split; [ exact (conj IHd Hclose) | exact IHgs ].
-  - (* block, a function joins the group *)
-    intros ctx fin d rest x v xs gs b Hd IHd _ _ _ Hrest IHrest Hfin.
-    destruct (IHrest I) as [IHb IHgs].
-    split; [ exact IHb | exact (Forall_cons v IHd IHgs) ].
-  - (* block, a function after a value it uses *)
-    intros ctx fin d rest x v xs gs b Hd IHd _ _ _ Hrest IHrest Hfin.
-    destruct (IHrest I) as [IHb IHgs].
-    split; [ exact (lc_fn_place (var_of x) v b IHd IHb) | exact IHgs ].
-  - (* block, a group of functions that use no earlier value *)
-    intros ctx fin ds rest xs vs ys gs b Hds IHds _ _ _ _ Hrest IHrest Hfin.
-    destruct (IHrest I) as [IHb IHgs].
-    split; [ exact IHb | apply Forall_app; split; [ exact IHds | exact IHgs ] ].
-  - (* block, a group of functions, one of which uses an earlier value *)
-    intros ctx fin ds rest xs vs ys gs b Hds IHds _ _ _ _ Hrest IHrest Hfin.
-    destruct (IHrest I) as [IHb IHgs].
-    split; [ exact (lc_wrap_group _ vs b IHb IHds) | exact IHgs ].
-  - (* function declarations, none *) exact (Forall_nil _).
-  - (* function declarations, one more *)
-    intros d x v ds xs vs Hd IHd _ _ IHds. exact (Forall_cons v IHd IHds).
+    intros fin c1 e1 rest ls t Hmath IHmath Hrest IHrest Hfin.
+    destruct (IHrest I) as [IHls IHt]. split; [ constructor; assumption | exact IHt ].
+  - (* block, a binding *)
+    intros fin d rest x v ls t Hd IHd Hrest IHrest Hfin.
+    destruct (IHrest I) as [IHls IHt]. split; [ | exact IHt ].
+    constructor; [ destruct (is_fn_decl d); exact IHd | exact IHls ].
   - (* math: the run_precedence resolved *)
     intros cs is e Hrun IH Hres. exact (resolve_lc is e IH Hres).
   - (* operand, a chain *)
@@ -2655,44 +2266,6 @@ Proof.
   - reflexivity.
   - (* else *) rewrite H. reflexivity.
   - (* arm *) rewrite H, H0. reflexivity.
-Qed.
-
-Lemma open_lc_at_mut :
-  (forall e n x, lc_at (S n) e -> lc_at n (open_exp_wrt_exp_rec n (e_fvar_f x) e)) /\
-  (forall fs n x, lcf_at (S n) fs -> lcf_at n (open_fields_wrt_exp_rec n (e_fvar_f x) fs)) /\
-  (forall ars n x, lca_at (S n) ars -> lca_at n (open_arms_wrt_exp_rec n (e_fvar_f x) ars)).
-Proof.
-  apply exp_fields_mutind; simpl; intros.
-  - (* bound index *)
-    destruct (lt_eq_lt_dec n n0) as [[Hlt | Heq] | Hgt]; simpl; [ exact Hlt | exact I | lia ].
-  - exact I.
-  - exact I.
-  - exact I.
-  - exact I.
-  - exact I.
-  - (* abs *) apply H. assumption.
-  - (* app *) destruct H1 as [Ha Hb]. split; [ apply H | apply H0 ]; assumption.
-  - (* let *) destruct H1 as [Ha Hb]. split; [ apply H | apply H0 ]; assumption.
-  - (* letrec *) destruct H1 as [Ha Hb]. split; [ apply H | apply H0 ]; assumption.
-  - (* rec *) apply H. assumption.
-  - (* proj *) apply H. assumption.
-  - exact I.
-  - exact I.
-  - (* ite *) destruct H2 as [Ha [Hb Hc]]. split; [ apply H | split; [ apply H0 | apply H1 ] ]; assumption.
-  - (* bin *) destruct H1 as [Ha Hb]. split; [ apply H | apply H0 ]; assumption.
-  - (* tofloat *) apply H. assumption.
-  - (* con *) apply H. assumption.
-  - (* match *) destruct H1 as [Ha Hb]. split; [ apply H | apply H0 ]; assumption.
-  - (* spread *) destruct H1 as [Ha Hb]. split; [ apply H | apply H0 ]; assumption.
-  - (* restrict *) apply H. assumption.
-  - (* fold *) apply H. assumption.
-  - (* unfold *) apply H. assumption.
-  - exact I.
-  - (* cons *) destruct H1 as [He Hfs]. split; [ apply H | apply H0 ]; assumption.
-  - (* cons *) destruct H1 as [He Hfs]. split; [ apply H | apply H0 ]; assumption.
-  - exact I.
-  - (* else *) apply H. assumption.
-  - (* arm *) destruct H1 as [He Hars]. split; [ apply H | apply H0 ]; assumption.
 Qed.
 
 Lemma lc_lc_exp_bounded : forall m,

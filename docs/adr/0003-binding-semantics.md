@@ -92,10 +92,11 @@ moving one definition could accept or reject the program.
 - Value bindings are still inferred in source order. A value pulls up the
   functions it uses, with what those read, and nothing else.
 
-The Rocq denotation (`proofs/Syntax/Denotation/`) still writes a run of
-functions linked by forward mentions as one `letrec`. It states which term a
-program denotes and evaluates alike; typing of accepted programs rests on the
-certificate (ADR 0045), which is read with the finer groups.
+The Rocq denotation (`proofs/Syntax/Denotation/`) does not group by call cycle:
+it puts every function whose group opens at the same place into one `letrec`. It
+states which term a program denotes and evaluates alike; typing of accepted
+programs rests on the certificate (ADR 0045), which is read with the finer
+groups.
 
 ## Amendment (2026-12-22): a statement does not end the group
 
@@ -116,15 +117,13 @@ The group's names are bound at the scope's first function:
   what follows.
 - A later function also wins over a name from an enclosing scope or the prelude.
 
-The Rocq denotation does not follow this rule everywhere. Each of these differs
-from the checker:
-
-- A function and an earlier value of one name, with a value binding or a
-  statement between the function's user and the function: the denotation reads
-  the value.
-- A name defined by two functions: the denotation gives every use the first.
-- A function calling one written after a value binding or a statement, when both
-  read an earlier value: the denotation leaves the callee's name free.
+The Rocq denotation follows the same rules (`proofs/Syntax/Denotation/Blocks.v`).
+It reads a block as a list of bindings and statements, decides which definition
+each name is, and opens each function's group above the values it can be, as
+`proofs/Examples/FunctionGroups.v` works through on the programs above. One
+difference remains: the checker also binds the functions written after a
+destructuring (`{n} = r`), and the denotation does not, so it leaves a call from
+above the destructuring to a function below it unbound.
 
 Typing of accepted programs rests on the certificate (ADR 0045), not on the
 denotation.
