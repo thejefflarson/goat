@@ -530,7 +530,6 @@ fn a_field_completes_before_a_semicolon() {
     assert_offers_the_fields(&[
         "p.|;",
         "p. |;",
-        "p::|;",
         "f = program() do p.|; forward(1) done; f();",
         "q = p.|;\nforward(1);",
     ]);
@@ -543,12 +542,12 @@ fn a_field_completes_wherever_a_value_goes() {
         "q = [p.|]",
         "q = [p.|, 2]",
         "q = [1, p.|]",
-        "forward(p.|, 2)",
+        "add = program(a, b) do a + b done;\nadd(p.|, 2);",
         "forward(p.|);",
         "q = 1 + p.| * 2",
         "q = -p.|",
-        "q = not p.|",
-        "if p.| then forward(1) done;",
+        "q = not (p.| == 1)",
+        "if p.| > 0 then forward(1) done;",
         "match p.| do 1 then 2 else 3 done",
         "q = {a: p.|, b: 2}",
         "repeat p.| times do forward(1) done",
@@ -570,10 +569,20 @@ fn a_loop_variable_completes_in_a_body_that_is_a_unit() {
 }
 
 #[test]
-fn a_half_typed_dot_call_and_a_field_before_a_call_complete() {
-    assert_offers_the_fields(&["p.|(1);", "p.|\nforward(2)"]);
-    let marked = "p = {x: 1, moved: program(self) do self.x done};\np.mo|(1);";
-    assert_eq!(labels(marked), ["moved"]);
+fn a_half_typed_dot_call_and_a_take_complete_before_a_semicolon() {
+    let record = "p = {x: 1, moved: program(self) do self.x done};\n";
+    assert_eq!(labels(&format!("{record}p.mo|();")), ["moved"]);
+    assert_eq!(labels(&format!("{record}p.|moved();")), ["x", "moved"]);
+    let record = "m = {twice: program(n) do n * 2 done};\n";
+    assert_eq!(labels(&format!("{record}m::|;")), ["twice"]);
+}
+
+#[test]
+fn a_field_that_is_a_condition_completes_before_then() {
+    assert_eq!(
+        labels("b = {on: true};\nif b.| then forward(1) done;"),
+        ["on"]
+    );
 }
 
 #[test]
@@ -590,6 +599,7 @@ fn a_field_of_a_chain_completes_before_a_semicolon() {
 fn a_field_completes_after_a_statement_with_no_semicolon() {
     assert_offers_the_fields(&[
         "print(1)\np.|",
+        "p.|\nforward(2)",
         "print(1)\np.|;",
         "print(1)\np.|\nforward(2)",
         "print(1)\nforward(2)\np.|",
@@ -611,6 +621,13 @@ fn text_comments_numbers_and_values_without_fields_offer_no_fields() {
     for site in [
         "print(\"at p.|\");",
         "print(\"at {p.|}\")",
+        "print(\"at |{p.x}\")",
+        "print(\"at {|p.x}\")",
+        "print(\"at {p|.x}\")",
+        "print(\"at {p.x|}\")",
+        "print(\"at {p.x}|\")",
+        "q = [\"{p.|}\"]",
+        "for v in [p] do print(\"{v.|}\") done",
         "# p.|;",
         "q = 1.|;",
         "n = 3;\nn.|;",
