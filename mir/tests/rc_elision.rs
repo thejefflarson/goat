@@ -182,7 +182,7 @@ fn a_tail_sent_on_a_channel_and_a_tail_handed_to_a_task_survive() {
     assert_eq!(sent.value, Value::Int(910));
     let spawned = outcome(&format!(
         "{LISTS}xs = build(4, [])\nrest = tail_of(xs)\n\
-         job = spawn(program() do walk(rest, 0) done)\njob.receive() * 100 + walk(xs, 0)"
+         job = spawn(program() do walk(rest, 0) done)\nunwrap(job.receive()) * 100 + walk(xs, 0)"
     ));
     assert_eq!(spawned.value, Value::Int(910));
 }
@@ -243,7 +243,7 @@ fn a_scrutinee_that_escapes_below_the_loads_is_not_unpacked() {
         ("sent on a channel", "talk.send(xs);\n      x", "false"),
         (
             "passed to spawn",
-            "spawn(program() do {all: xs, first: x} done).receive().first",
+            "unwrap(spawn(program() do {all: xs, first: x} done).receive()).first",
             "false",
         ),
     ] {

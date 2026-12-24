@@ -834,7 +834,7 @@ would in `change_each`. It is written in goat on top of `spawn`; see `prelude/pr
 `agent(inbox, state, update)` is the other helper: a task that owns `state` and changes it one
 message at a time. Messages go to `inbox`, a `channel()`. For each one the task asks
 `update(state, message)`, which answers `Some(new_state)` to go on or `None` to stop; the
-handle's `receive()` is then the state it stopped with. A message can carry a reply channel for the
+handle's `receive()` is then `Ok` of the state it stopped with. A message can carry a reply channel for the
 agent to answer on. See `examples/creatures.goat`, and `examples/canvas/mandelbrot.goat` for
 `change_together`.
 
@@ -842,13 +842,17 @@ agent to answer on. See `examples/creatures.goat`, and `examples/canvas/mandelbr
 
 ```goat
 job = spawn(program() do 6 * 7 done);
-print(job.receive())                   # 42
+print(job.receive());                  # Ok(42)
+print(unwrap(job.receive()) + 1)       # 43
 ```
 
 `spawn(task)` runs `task`, a program with no parameters, and gives back a handle whose
-`receive()` is the task's result, waiting for it if it is not done. `spawn(work())` is rejected:
-`spawn` takes the program to run, `spawn(program() do work() done)`. A trap in a task comes out of
-the `receive()` that asks for its result.
+`receive()` waits for the task to finish and answers a `Result`: `Ok(answer)` for a task that
+finished. `unwrap(job.receive())` takes the answer out, or `match` it. As with any result, a
+program that drops `job.receive()` is refused; to wait for a task and ignore its answer, write
+`ignored = job.receive()`. `spawn(work())` is rejected: `spawn` takes the program to run,
+`spawn(program() do work() done)`. A trap in a task stops the program; when the task is on a
+thread of its own, that happens at the `receive()` that asks for its answer.
 
 A task is a thread of the computer, so tasks can run at the same time and what they print can come
 out in any order; a program whose channels each have one sender, whose tasks wait only in
@@ -883,8 +887,8 @@ print(talk.try_receive())              # Some(7)
 ```
 
 `try_receive()` on a channel is `Some(message)` when one is waiting, taking it off, and `None`
-when none is; it never waits. On a task's handle it is `Some(result)` once the task is done and
-`None` before, so a program that must not stand still, such as an interactive one, can start a
+when none is; it never waits. On a task's handle it is `Some(Ok(answer))` once the task is done and
+`None` before (`match` the `Some`, then `match` what it holds), so a program that must not stand still, such as an interactive one, can start a
 task in `init` and ask on every frame. See `examples/canvas/background.goat`.
 
 On the hosts that run a task to the end when it is spawned (the interpreter, wasm, the editor's

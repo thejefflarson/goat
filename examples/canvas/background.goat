@@ -1,7 +1,8 @@
 # Background work. `init` starts a job with `spawn`; `update` asks it with
 # `try_receive` on every Frame, which answers `None` until the job is done
-# and `Some(answer)` after, and never waits, so the picture keeps moving. A
-# spinner circles while the job runs, then a bar shows its answer. On a host
+# and `Some(answer)` after, and never waits, so the picture keeps moving. The
+# answer is `Ok(count)`, or `Err(why)` if the job failed. A spinner circles
+# while the job runs, then a bar shows the count. On a host
 # that runs a task to the end when it is spawned (the web and the editor) the
 # answer is there on the first frame; where tasks run on threads (a native app)
 # it arrives a few frames in. The canvas is 400 wide and 300 tall.
@@ -48,10 +49,14 @@ done
 
 draw = program(model) do
   match model.answer do
-    Some(count) then [
-      Box({x: 50, y: 130, w: count / 2, h: 40, fill: "green"}),
-      Label({x: 50, y: 110, text: "primes up to 3000", fill: "black"})
-    ]
     None then [spinner(model.ticks)]
+    Some(answer) then
+      match answer do
+        Ok(count) then [
+          Box({x: 50, y: 130, w: count / 2, h: 40, fill: "green"}),
+          Label({x: 50, y: 110, text: "primes up to 3000", fill: "black"})
+        ]
+        Err(why) then [Label({x: 50, y: 110, text: why, fill: "red"})]
+      done
   done
 done
