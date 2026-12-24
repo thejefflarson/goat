@@ -568,6 +568,75 @@ fn spreads_that_certify_only_under_the_usual_spelling_certify() {
 }
 
 #[test]
+fn a_method_a_spread_adds_takes_its_own_object_again() {
+    assert_certifies(&[&format!("{ONE}\n{BOTH}\nb.both(b).both(a).x")]);
+}
+
+#[test]
+fn a_function_over_an_object_takes_one_a_spread_built() {
+    assert_certifies(&[&format!(
+        "{ONE}\n{PEEKS}\nf = program(o) do o.peek() done\ng = f(b)\nb.peek()"
+    )]);
+}
+
+#[test]
+fn an_object_a_spread_built_is_used_twice() {
+    assert_certifies(&[&format!(
+        "{ONE}\n{MOVES}\nb.moved().moved().x + b.moved().x"
+    )]);
+}
+
+#[test]
+fn a_copy_of_an_object_a_spread_built_certifies() {
+    assert_certifies(&[&format!(
+        "{ONE}\n\
+         b = {{...a, me: program(self) do self done, peek: program(self) do self.x done}}\n\
+         c = {{...b}}\nc.me().peek()"
+    )]);
+}
+
+#[test]
+fn chains_of_two_and_three_spreads_certify() {
+    assert_certifies(&[
+        &format!(
+            "{ONE}\n{MOVES}\nc = {{...b, peek: program(self) do self.x done}}\n\
+             c.moved().peek() + b.moved().x"
+        ),
+        &format!(
+            "{ONE}\n{MOVES}\nc = {{...b, twice: program(self, k) do self.x * k done}}\n\
+             d = {{...c, peek: program(self) do self.x done}}\n\
+             d.moved().twice(d.moved().peek())"
+        ),
+        &format!(
+            "{ONE}\n{MOVES}\nc = {{...b, me: program(self) do self done}}\n\
+             d = {{...c, peek: program(self) do self.x done}}\n\
+             d.moved().me().peek() + b.moved().x"
+        ),
+    ]);
+}
+
+/// The receiver's type grows with each spread that adds to it, so past a size it is not built.
+#[test]
+fn a_chain_of_spreads_whose_receiver_grows_too_large_is_given_up_on() {
+    let failure = certified(
+        "a = {x: 7, both: program(self, o) do {...self, x: o.x} done, \
+         me: program(self) do self done}\n\
+         b = {...a, twice: program(self, k) do self.x * k done}\n\
+         c = {...b, peek: program(self) do self.x done, \
+         moved: program(self) do {...self, x: self.x + 1} done, n: 3}\n\
+         d = {...c, me: program(self) do self done, \
+         moved: program(self) do {...self, x: self.x + 1} done, n: 3}\n\
+         a.both(b).x + c.both(c).me().peek() + c.moved().moved().x",
+    );
+    assert!(matches!(failure, Err(Failure::Recursive(_))), "{failure:?}");
+}
+
+const ONE: &str = "a = {x: 1}";
+const BOTH: &str = "b = {...a, both: program(self, o) do {...self, x: o.x} done}";
+const PEEKS: &str = "b = {...a, peek: program(self) do self.x done}";
+const MOVES: &str = "b = {...a, moved: program(self) do {...self, x: self.x + 1} done}";
+
+#[test]
 fn every_program_quoted_in_the_other_test_directories_certifies() {
     let failures = std::thread::Builder::new()
         .stack_size(256 << 20)
