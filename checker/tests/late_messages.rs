@@ -83,3 +83,52 @@ fn an_option_met_after_a_boxed_parameter_keeps_its_advice() {
         );
     }
 }
+
+#[test]
+fn a_record_met_after_a_boxed_parameter_keeps_its_advice() {
+    let item = "{size: 1}";
+    let arms = "v.size None then 0";
+    let not_a_record = "`u` is `Some(…)` or `None`, not a record. `match` it, or write \
+                        `expect(u, \"why it's there\")` to stop the program.";
+    assert_eq!(
+        messages(&boxed_then(arms, item, "inner(u)")),
+        [not_a_record]
+    );
+    let compared = "`u` is `Some(…)` or `None`. To compare it with p, write `u == Some(p)`.";
+    assert_eq!(messages(&boxed_then(arms, item, "p == u")), [compared]);
+}
+
+#[test]
+fn a_value_wrong_at_two_calls_is_said_once() {
+    let one_value = "
+v = true
+g1 = program(p) do if p // 2 < 1 then 0 // 1 else g3(p // 2) done done
+g2 = program(p) do if true then g1(p) else g3(p) done done
+g3 = program(p) do g2(v) done
+g3(1 // 1)";
+    let mismatch = "type mismatch: expected `Number`, found `Bool`";
+    assert_eq!(messages(one_value), [mismatch]);
+}
+
+#[test]
+fn two_values_wrong_the_same_way_are_said_twice() {
+    let source = "
+g = program(p, q) do
+  a = if true then p else 1 done
+  b = if true then q else 1 done
+  x = p == \"s\"
+  y = q == \"s\"
+  a
+done
+g";
+    let mismatch = "type mismatch: expected `Number`, found `String`";
+    assert_eq!(messages(source), [mismatch, mismatch]);
+}
+
+#[test]
+fn an_option_of_another_type_than_the_boxed_parameter_keeps_its_advice() {
+    let source = boxed_then("if v then 1 else 2 done None then 0", "1", "inner(u)");
+    let as_bool = "`u` is `Some(…)` or `None`, not a Bool. Write `unwrap_or(u, 0)` to use 0 \
+                   when it's `None`, or `expect(u, \"why it's there\")` to stop the program.";
+    assert_eq!(messages(&source), [as_bool]);
+}

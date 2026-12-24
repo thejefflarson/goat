@@ -311,6 +311,7 @@ impl Solver {
     /// Write the failures the unifier raised. The variables it bound reach the environment index
     /// through the substitution's own list of writes.
     pub(super) fn settle_unified(&mut self) {
+        self.diag.flowed.follow(&self.u);
         self.u.bound.clear();
         self.flush();
     }

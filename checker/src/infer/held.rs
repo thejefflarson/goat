@@ -521,9 +521,11 @@ impl Solver {
     pub(super) fn run_holds(&mut self, free: &[Held]) -> bool {
         let before = self.diag.errors.len();
         let mut trial = reachable_unifier(&self.u, free);
+        let flowed = std::mem::take(&mut self.diag.flowed);
         std::mem::swap(&mut self.u, &mut trial);
         let holds = self.present_run(free);
         std::mem::swap(&mut self.u, &mut trial);
+        self.diag.flowed = flowed;
         self.diag.errors.truncate(before);
         holds
     }
