@@ -1,8 +1,8 @@
 use super::numbers::default_numbers;
 use super::settle::Unsolved;
 use super::{
-    Carried, Diagnostics, Inferer, Outputs, ProgramFacts, RESOLVE_DEPTHS, Scope, Solver, Typed,
-    expr,
+    Carried, Diagnostics, Inferer, Outputs, ProgramFacts, RESOLVE_DEPTHS, Scope, Solver, TagType,
+    Typed, expr,
 };
 use crate::error::GoatError;
 use crate::hir::{Expr, ExprKind, Interactive, Span, Symbol};
@@ -99,9 +99,9 @@ pub(super) fn infer_with_variable_markers(
     root: &Expr,
     interactive: Option<&Interactive>,
     vocab: &Vocab,
-    dots: ProgramFacts,
+    dots: &mut ProgramFacts,
     stats: &mut Stats,
-) -> (Typed, Vec<GoatError>) {
+) -> (Typed, Vec<GoatError>, Vec<TagType>) {
     let mut inf = Inferer {
         out: Outputs {
             matched: dots.pruned_matches.clone(),
@@ -111,11 +111,12 @@ pub(super) fn infer_with_variable_markers(
             diag: Diagnostics {
                 names: ty::Names::for_messages(&dots.groups),
                 replaced: dots.replaced.keys().cloned().collect(),
+                tag_types: dots.tag_types.clone(),
                 ..Diagnostics::default()
             },
             ..Solver::default()
         },
-        dots,
+        dots: std::mem::take(dots),
         ..Inferer::default()
     };
     inf.solver.u.stats = std::mem::take(stats);
@@ -221,7 +222,9 @@ pub(super) fn infer_with_variable_markers(
         cycle_cuts,
         untyped_use: inf.out.untyped_use,
     };
-    (typed, inf.solver.diag.errors)
+    *dots = inf.dots;
+    let diag = inf.solver.diag;
+    (typed, diag.errors, diag.late_tag_types)
 }
 
 impl Scope {
