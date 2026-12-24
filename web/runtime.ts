@@ -222,6 +222,42 @@ function count(memory: WebAssembly.Memory, ptr: number, by: number): void {
   if (held !== IMMORTAL) view.setUint32(at, (held + by) >>> 0, true);
 }
 
+// The line a program is printing, and where finished lines go. Modules that share a heap share one.
+export class Printer {
+  #line = "";
+  #say: (line: string) => void;
+
+  constructor(say: (line: string) => void) {
+    this.#say = say;
+  }
+
+  write(text: string): void {
+    this.#line += text;
+  }
+
+  finish(): void {
+    const line = this.#line;
+    this.#line = "";
+    this.#say(line);
+  }
+
+  // Finishes a line the program had started, as `goat run` does when a program stops short.
+  end(): void {
+    if (this.#line !== "") this.finish();
+  }
+
+  // Runs a task, whose unfinished line goes with it.
+  aside(task: () => void): void {
+    const outer = this.#line;
+    this.#line = "";
+    try {
+      task();
+    } finally {
+      this.#line = outer;
+    }
+  }
+}
+
 // Builds the import object and the logs it fills. `memory()` supplies the
 // module's memory once it exists, and `program()` its exports.
 export function createHost(
@@ -230,39 +266,32 @@ export function createHost(
     throw new Error("this host runs no tasks");
   },
   tasks: CaughtTasks = new CaughtTasks(),
+  printer?: Printer,
 ): Host {
   const output: string[] = [];
   const commands: Command[] = [];
-  let line = "";
-  const finish = () => {
-    output.push(line);
-    line = "";
-  };
+  const printing = printer ?? new Printer((line) => output.push(line));
   const say = (text: string) => {
-    line += text;
-    finish();
+    printing.write(text);
+    printing.finish();
   };
   const record = (command: Command) => {
     commands.push(command);
   };
   // Runs the job as a task's thread would. The host takes its own reference to the job, which the
   // run gives up; a run that fails never does, so the reference the job holds to the cell is given
-  // up here. What the task left of a line goes with it.
+  // up here.
   const start = (id: number, job: number, cell: number) => {
     const { goat_task_main, goat_site } = program();
     const site: unknown = goat_site?.value;
     count(memory(), job, 1);
-    const outer = line;
-    line = "";
     try {
-      goat_task_main(job);
+      printing.aside(() => goat_task_main(job));
     } catch (e) {
       if (!isContained(e)) throw e;
       tasks.get(id).failure = e.message;
       count(memory(), cell, -1);
       if (goat_site) goat_site.value = site;
-    } finally {
-      line = outer;
     }
   };
   const move = (kind: "forward" | "back" | "left" | "right") => (x: number) => record({ kind, value: finite(kind, x) });
@@ -272,16 +301,10 @@ export function createHost(
       "print-bool": (b: number) => say(b !== 0 ? "true" : "false"),
       "print-int": (n: bigint) => say(n.toString()),
       "print-string": (ptr: number) => say(readString(memory(), ptr)),
-      "write-number": (x: number) => {
-        line += formatNumber(x);
-      },
-      "write-string": (ptr: number) => {
-        line += readString(memory(), ptr);
-      },
-      "write-end": finish,
-      "write-int": (n: bigint) => {
-        line += n.toString();
-      },
+      "write-number": (x: number) => printing.write(formatNumber(x)),
+      "write-string": (ptr: number) => printing.write(readString(memory(), ptr)),
+      "write-end": () => printing.finish(),
+      "write-int": (n: bigint) => printing.write(n.toString()),
       trap: (ptr: number) => {
         throw new ProgramTrap(readString(memory(), ptr));
       },
@@ -322,10 +345,7 @@ export function createHost(
       },
     },
   };
-  const end = () => {
-    if (line !== "") finish();
-  };
-  return { imports, output, commands, end };
+  return { imports, output, commands, end: () => printing.end() };
 }
 
 // The pen's trail: a run of pen-down moves in one color is one stroke.

@@ -9,7 +9,8 @@
 // returns takes the page with it.
 
 import type { Policy } from "./policy.ts";
-import { CaughtTasks, type TaskExports, createHost, readString, stopMessage } from "./runtime.ts";
+import type { Outbox } from "./printed.ts";
+import { CaughtTasks, type Printer, type TaskExports, createHost, readString, stopMessage } from "./runtime.ts";
 import {
   CanvasScene,
   type DrawingContext,
@@ -330,8 +331,9 @@ export async function instantiateWithScene(
   moduleBytes: BufferSource,
   scene: Scene,
   hosted?: Hosted,
+  printer?: Printer,
 ): Promise<InteractiveExports> {
-  return instantiateCompiled(await WebAssembly.compile(moduleBytes), scene, hosted);
+  return instantiateCompiled(await WebAssembly.compile(moduleBytes), scene, hosted, printer);
 }
 
 // `instantiateWithScene` for a module already compiled, which a reload can do
@@ -340,6 +342,7 @@ export function instantiateCompiled(
   module: WebAssembly.Module,
   scene: Scene,
   hosted?: Hosted,
+  printer?: Printer,
 ): InteractiveExports {
   let memory: WebAssembly.Memory | undefined = hosted?.memory;
   let program: TaskExports | undefined;
@@ -347,6 +350,7 @@ export function instantiateCompiled(
     () => memory!,
     () => program!,
     hosted?.tasks,
+    printer,
   );
   const shared = hosted && { memory: hosted.memory, heap: hosted.heap, live: hosted.live };
   const instance = new WebAssembly.Instance(module, {
@@ -363,7 +367,8 @@ export const instantiateInteractive = (
   moduleBytes: BufferSource,
   ctx: DrawingContext,
   hosted?: Hosted,
-): Promise<InteractiveExports> => instantiateWithScene(moduleBytes, new CanvasScene(ctx), hosted);
+  printer?: Printer,
+): Promise<InteractiveExports> => instantiateWithScene(moduleBytes, new CanvasScene(ctx), hosted, printer);
 
 // Instantiates an interactive module against a canvas and starts its loop.
 export async function runInteractive(
@@ -371,14 +376,21 @@ export async function runInteractive(
   canvas: HTMLCanvasElement,
   onError: (message: string) => void,
   policy: LoopEnv["policy"],
+  printed: Outbox,
 ): Promise<Loop> {
-  const exports = await instantiateInteractive(moduleBytes, canvas.getContext("2d") as DrawingContext);
-  return startLoop(exports, {
+  const ctx = canvas.getContext("2d") as DrawingContext;
+  const exports = await instantiateInteractive(moduleBytes, ctx, undefined, printed.printer);
+  const loop = startLoop(exports, {
     canvas,
     keys: canvas,
-    raf: (callback) => requestAnimationFrame(callback),
+    raf: printed.framed((callback) => requestAnimationFrame(callback)),
     cancelRaf: (handle) => cancelAnimationFrame(handle),
-    onError,
+    onError: (message) => {
+      printed.end();
+      onError(message);
+    },
     policy,
   });
+  printed.flush();
+  return loop;
 }

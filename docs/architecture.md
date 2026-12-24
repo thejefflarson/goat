@@ -84,6 +84,17 @@ scripts and lockfiles), [`proofs/`](../proofs/) (Rocq and Verus, below), [`diffe
 and [`editor/`](../editor/) (goat source the compiler embeds), [`examples/`](../examples/), and
 [`web/`](../web/) beside its Rust crate (the editor's TypeScript).
 
+### The web editor's printed output
+
+A run-once program's lines appear together, all of them, when it finishes or stops with an error.
+A program with a window prints as it runs: its worker sends the first line of a frame at once and
+the rest when the frame ends, and the page keeps the last 2,000 lines, as the Goat app does, saying
+how many older ones it no longer shows. The program itself is never limited
+([ADR 0049](adr/0049-goat-does-not-limit-a-users-program.md)). Run clears the lines and Stop keeps
+them. An edit with Live on keeps them when the model is kept, and clears them when the program
+starts over; either way the new `init` runs, so what it prints is added. Stop ends the worker, so
+lines it had not yet sent, at most a frame's, are not shown.
+
 ## Dependency direction
 
 Dependencies run one way, from the language toward the hosts.
