@@ -283,11 +283,11 @@ Qed.
    The host's answer is a closed value typed at every instance of the scheme,
    in every context.  Here is one, whose [send] drops its arguments and whose
    [receive] and [try_receive] never return. *)
-Definition lookup_group_host_calls : gdecl := ([7; 8], [nil; [6]]).
+Definition option_group_host_calls : gdecl := ([7; 8], [nil; [6]]).
 
 Definition channel_scheme (a h : atom) : scheme :=
   poly_scheme a h
-    (typ_Arrow typ_Unit (channel_handle 0 1 2 lookup_group_host_calls a h)).
+    (typ_Arrow typ_Unit (channel_handle 0 1 2 option_group_host_calls a h)).
 
 Definition channel_ctx (x a h : atom) : ctx := [(x, channel_scheme a h)].
 

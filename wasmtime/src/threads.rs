@@ -480,7 +480,7 @@ mod tests {
     fn a_thread_the_system_refuses_is_the_programs_trap() {
         let host = goat::HostInterface::of(goat::HostKind::Turtle);
         let wasm = goat::compile(
-            "job = spawn(program() do 1 done); job.receive()",
+            "job = spawn(program() do 1 done); unwrap(job.receive())",
             goat::Target::WasmThreads,
             &host,
         )

@@ -34,7 +34,7 @@ fn cases() -> Vec<(String, String)> {
         ),
         case(
             "why = program() do join_text(\"from \", \"a task\") done\n\
-             job = spawn(program() do trap(why()) done);\njob.receive()",
+             job = spawn(program() do trap(why()) done);\nunwrap(job.receive())",
             "from a task",
         ),
         case(

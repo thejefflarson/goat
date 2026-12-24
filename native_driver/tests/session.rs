@@ -223,7 +223,7 @@ update = program(model, event) do
 done
 draw = program(model) do
   match model.answer do
-    Some(n) then [Dot({x: n, y: 10, r: 5, fill: "red"})]
+    Some(n) then [Dot({x: unwrap(n), y: 10, r: 5, fill: "red"})]
     None then [Dot({x: 10, y: 10, r: 5, fill: "red"})]
   done
 done

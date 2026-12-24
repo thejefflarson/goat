@@ -28,6 +28,7 @@ mod known;
 mod lists;
 mod loops;
 mod matches;
+mod nested;
 pub mod payload;
 mod prune;
 mod suggest;
@@ -477,6 +478,9 @@ impl Lower {
             return Err(diagnostics
                 .into_iter()
                 .map(|d| {
+                    if let Some(error) = nested::nested_pattern(recovered.cst.root(), &d, file) {
+                        return error;
+                    }
                     let message = if d.too_deep {
                         d.message
                     } else {

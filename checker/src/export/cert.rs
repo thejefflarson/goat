@@ -534,37 +534,36 @@ impl<'a> Exporter<'a> {
     fn task_scheme(&mut self, task: Builtin) -> R<CScheme> {
         let (a, h) = (self.fresh(), self.fresh());
         let (message, handle) = (CTyp::Var(a), CTyp::Var(h));
-        let at = self
-            .group_index(&[("None", &Ty::Unit), ("Some", &Ty::Unit)])
-            .ok_or(Failure::Gap(
-                "a channel without the prelude's `Option` group",
-            ))?;
-        let lookup = CTyp::grp(&self.gdecl(at)?, cx::spine(std::slice::from_ref(&message)));
+        let option = self.prelude_group(["None", "Some"])?;
         let [send, receive, try_receive] =
             ["send", "receive", "try_receive"].map(|l| self.label(l));
-        let tasks = CRow::ext(
-            receive,
-            CTyp::arrow(handle.clone(), message.clone()),
-            CRow::ext(
-                try_receive,
-                CTyp::arrow(handle.clone(), lookup),
-                CRow::Empty,
+        let received = match task {
+            Builtin::Spawn => CTyp::grp(
+                &self.prelude_group(["Ok", "Err"])?,
+                cx::spine(&[message.clone(), CTyp::String]),
             ),
+            _ => message.clone(),
+        };
+        let found = CTyp::grp(&option, cx::spine(std::slice::from_ref(&received)));
+        let receives = CRow::ext(
+            receive,
+            CTyp::arrow(handle.clone(), received),
+            CRow::ext(try_receive, CTyp::arrow(handle.clone(), found), CRow::Empty),
         );
-        let channel = |tasks| {
+        let channel = |receives| {
             CRow::ext(
                 send,
                 CTyp::arrow(handle.clone(), CTyp::arrow(message.clone(), CTyp::Unit)),
-                tasks,
+                receives,
             )
         };
         let body = match task {
             Builtin::Spawn => CTyp::arrow(
                 CTyp::arrow(CTyp::Unit, message.clone()),
-                CTyp::record(tasks),
+                CTyp::record(receives),
             ),
-            Builtin::BoundedChannel => CTyp::arrow(CTyp::Int, CTyp::record(channel(tasks))),
-            _ => CTyp::arrow(CTyp::Unit, CTyp::record(channel(tasks))),
+            Builtin::BoundedChannel => CTyp::arrow(CTyp::Int, CTyp::record(channel(receives))),
+            _ => CTyp::arrow(CTyp::Unit, CTyp::record(channel(receives))),
         };
         Ok(CScheme {
             tq: BTreeSet::from([a, h]),
@@ -573,6 +572,13 @@ impl<'a> Exporter<'a> {
             sk: Vec::new(),
             rk: Vec::new(),
         })
+    }
+
+    fn prelude_group(&mut self, tags: [&str; 2]) -> R<cx::Group> {
+        let at = self
+            .group_index(&tags.map(|tag| (tag, &Ty::Unit)))
+            .ok_or(Failure::Gap("a handle without the prelude's groups"))?;
+        self.gdecl(at)
     }
 
     fn row(&mut self, row: &Row) -> R<CRow> {

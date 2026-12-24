@@ -84,7 +84,8 @@ The headline theorems are the list in `assumptions.expected`. By subject:
   to one message type. Progress never needs the value, because a host name may always trap
   (`tr_host_poly`). The scheme gives a handle's own type as a second quantified variable, since
   each function of a handle takes the handle and ignores it; the checker's recursive handle type
-  is an instance, equal to its unrolling in `typing_eq`. `send`, `receive` and `try_receive` are
+  is an instance, equal to its unrolling in `typing_eq`. A channel's `receive` gives the message
+  and a task's gives `Result(a, String)`. `send`, `receive` and `try_receive` are
   fields of the records the built-ins return, not names.
 - **Recursive types.** `typing` has iso-recursive `fold` and `unfold`; `typing_eq` has none and
   treats a recursive type as equal to its unrolling (`Calculus/Equi.v`, `ceq`: the union of all

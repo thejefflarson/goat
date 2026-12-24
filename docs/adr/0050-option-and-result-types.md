@@ -1,7 +1,7 @@
 # ADR 0050 — Errors are values: Rust's `Option` and `Result`, and a stop when the program is wrong
 
-- Status: accepted (2026-12-21); `Option`, `Result` and the must-handle rule are built, tasks
-  and `?` are not. The brief is
+- Status: accepted (2026-12-21); `Option`, `Result` and the must-handle rule are built, and a
+  task's handle answers a `Result`. Containing a task's failure and `?` are not. The brief is
   [docs/ideas/option-and-result.md](../ideas/option-and-result.md).
 - Context: ADR 0016 (declared tags), ADR 0023 (`trap`), ADR 0031 (dot calls), ADR 0048 (tasks).
   Amends all but 0031 as each part lands.

@@ -24,11 +24,8 @@ fn a_channel_is_written_without_the_handle_it_passes_itself() {
 #[test]
 fn a_task_handle_has_receive_and_try_receive() {
     assert_eq!(
-        shown_type_of(
-            PRELUDE,
-            "job = spawn(program() do \"done\" done);\njob.receive();\njob"
-        ),
-        "{receive: () -> String, try_receive: () -> Option(String)}"
+        shown_type_of(PRELUDE, "job = spawn(program() do \"done\" done);\njob"),
+        "{receive: () -> Result(String, String), try_receive: () -> Option(Result(String, String))}"
     );
 }
 
@@ -44,7 +41,7 @@ fn the_built_ins_are_functions() {
     );
     assert_eq!(
         shown_type_of(PRELUDE, "spawn"),
-        "(() -> a) -> {receive: () -> a, try_receive: () -> Option(a)}"
+        "(() -> a) -> {receive: () -> Result(a, String), try_receive: () -> Option(Result(a, String))}"
     );
 }
 
@@ -54,8 +51,22 @@ fn what_a_receive_gives_is_what_was_sent() {
     assert_eq!(ty("c = channel();\nc.send(1);\nc.receive()"), "Int");
     assert_eq!(ty("c = channel();\nc.send(\"hi\");\nc.receive()"), "String");
     assert_eq!(
-        ty("job = spawn(program() do true done);\njob.receive()"),
+        ty("job = spawn(program() do true done);\nunwrap(job.receive())"),
         "Bool"
+    );
+    assert_eq!(
+        shown_type_of(
+            PRELUDE,
+            "job = spawn(program() do true done);\nx = job.receive();\n{x: x}"
+        ),
+        "{x: Result(Bool, String)}"
+    );
+    assert_eq!(
+        shown_type_of(
+            PRELUDE,
+            "job = spawn(program() do true done);\nx = job.try_receive();\n{x: x}"
+        ),
+        "{x: Option(Result(Bool, String))}"
     );
     assert_eq!(
         ty(
@@ -174,8 +185,12 @@ fn programs_that_use_handles_certify() {
     for source in [
         "talk = channel();\ntalk.send(3);\ntalk.receive()",
         "talk = channel();\ntalk",
-        "job = spawn(program() do 6 * 7 done);\njob.receive()",
-        "job = spawn(program() do 6 * 7 done);\njob.try_receive()",
+        "job = spawn(program() do 6 * 7 done);\nx = job.receive();\n{x: x}",
+        "job = spawn(program() do 6 * 7 done);\nunwrap(job.receive()) + 1",
+        "job = spawn(program() do [1, 2] done);\nunwrap(job.receive())",
+        "job = spawn(program() do {x: 1, y: \"a\"} done);\nunwrap(job.receive()).x",
+        "start = program(n) do spawn(program() do n done) done;\na = start(1);\nb = start(\"b\");\nunwrap(b.receive())",
+        "job = spawn(program() do 6 * 7 done);\nignored = job.try_receive()",
         "c = bounded_channel(2);\nc.send(1);\nmatch c.try_receive() do Some(v) then v None then 0 done",
         "c = channel();\nc.send(c)",
     ] {

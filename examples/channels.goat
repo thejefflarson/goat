@@ -1,12 +1,12 @@
 # `spawn` runs a program as a task and gives back a handle; `job.receive()` is
-# its result. A channel carries messages between tasks: `talk.send(x)` puts one
+# `Ok` of its answer, and `unwrap` takes the answer out. A channel carries messages between tasks: `talk.send(x)` puts one
 # on, `talk.receive()` takes the oldest off, and `talk.try_receive()` looks
 # without waiting. A channel is one value, so every message on it has one type.
 square = program(n) do n * n done
 
 three = spawn(program() do square(3) done);
 four = spawn(program() do square(4) done);
-print(three.receive() + four.receive());
+print(unwrap(three.receive()) + unwrap(four.receive()));
 
 talk = channel();
 talk.send("hello");
