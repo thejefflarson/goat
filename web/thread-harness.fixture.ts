@@ -1,6 +1,7 @@
 // What the thread tests share: node's worker_threads standing in for Web Workers, and a
 // supervisor over them that notes what its sink hears.
 
+import "./browser-text.fixture.ts";
 import assert from "node:assert/strict";
 import { Worker } from "node:worker_threads";
 import type { FromWorker, ToWorker } from "./protocol.ts";
