@@ -215,7 +215,11 @@ fn a_list_position_is_a_whole_number() {
         "n = 2\nitem([1, 2, 3], n)",
         "item([1, 2, 3], truncate(2.5))",
     ] {
-        assert_eq!(exact_type_of(PRELUDE, source), "[None, Some: Int]", "{source}");
+        assert_eq!(
+            exact_type_of(PRELUDE, source),
+            "[None, Some: Int]",
+            "{source}"
+        );
     }
 }
 

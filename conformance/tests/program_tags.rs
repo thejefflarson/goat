@@ -32,7 +32,7 @@ fn the_preludes_lookups_keep_their_own_tags(runtime: Runtime) {
                d = dict().set(1, Some(4)); print(d.get(1)); print(d.get(2));";
     assert_eq!(
         run(runtime, src),
-        "None\nFound(Some(3))\nMissing\nFound(None)\nFound(Some(4))\nMissing"
+        "None\nSome(Some(3))\nNone\nSome(None)\nSome(Some(4))\nNone"
     );
 }
 

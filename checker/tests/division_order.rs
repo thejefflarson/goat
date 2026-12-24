@@ -149,7 +149,10 @@ fn a_whole_number_is_divided_in_either_statement_order() {
 fn either_open_operand_of_a_division_may_be_a_whole_number() {
     for (whole, shown) in [
         (WHOLE_X, "(Int, Float) -> Float"),
-        ("a = unwrap_or(item([1, 2], x), 0) + unwrap_or(item([1], y), 0)", "(Int, Int) -> Float"),
+        (
+            "a = unwrap_or(item([1, 2], x), 0) + unwrap_or(item([1], y), 0)",
+            "(Int, Int) -> Float",
+        ),
     ] {
         assert_both_orders("x, y", "b = x / y", whole, "a + b", shown);
     }

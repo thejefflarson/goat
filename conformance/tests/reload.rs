@@ -204,7 +204,7 @@ fn a_reload_keeps_what_it_can_when_a_method_body_changes() {
 const MIXED: &str = r##"
 tag Mode = Run(_) | Idle
 init = {
-  built: char_at("hello", 1),
+  built: unwrap_or(char_at("hello", 1), ""),
   literal: "lit",
   mode: Run(3),
   idle: Idle,
@@ -662,11 +662,7 @@ fn holding(tags: &str, held: &str, arms: &str) -> String {
 #[test]
 fn a_preludes_tag_is_never_taken_for_the_programs() {
     let goats = holding("", "dict().get(1)", "None then 5 else 6");
-    let own = holding(
-        "tag Gap = None | Some(_)",
-        "None",
-        "None then 7 else 8",
-    );
+    let own = holding("tag Gap = None | Some(_)", "None", "None then 7 else 8");
     let trace = agree(&[&goats, &own], &[Reload(1), Draw]);
     assert_eq!(trace.outcomes, [reason("reshaped", &[])]);
     assert_eq!(circles(&trace), [7.0]);

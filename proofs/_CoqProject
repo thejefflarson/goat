@@ -66,6 +66,7 @@ Examples/Foreign.v
 Examples/Block.v
 Examples/Groups.v
 Examples/ListPatterns.v
+Examples/Options.v
 Examples/PatternGaps.v
 Syntax/Lexer/Lexer.v
 Syntax/Lexer/Spec.v

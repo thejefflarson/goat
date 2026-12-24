@@ -82,7 +82,10 @@ fn every_float_parameter_takes_a_whole_number_in_either_order() {
 fn two_arguments_take_whole_numbers_in_either_order() {
     assert_both_orders(
         "x, y",
-        ["c = roots(x, y)", "a = unwrap_or(item([1, 2], x), 0) + unwrap_or(item([3], y), 0)"],
+        [
+            "c = roots(x, y)",
+            "a = unwrap_or(item([1, 2], x), 0) + unwrap_or(item([3], y), 0)",
+        ],
         "a + c",
         "(Int, Int) -> Float",
         ("1, 0", "6"),

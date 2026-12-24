@@ -65,7 +65,7 @@ fn freed_blocks_are_reused_so_a_long_loop_fits_a_small_budget(runtime: Runtime) 
 }
 
 const SPELL: &str = "spell = program(n, acc) do \
-                       if n < 1 then acc else spell(n - 1, Link(char_at(\"日本\", 1), acc)) done \
+                       if n < 1 then acc else spell(n - 1, Link(unwrap_or(char_at(\"日本\", 1), \"\"), acc)) done \
                      done ";
 
 fn one_character_strings_come_from_the_arena_and_go_back_to_it(runtime: Runtime) {
@@ -79,7 +79,7 @@ fn one_character_strings_come_from_the_arena_and_go_back_to_it(runtime: Runtime)
     assert_eq!(run.live_allocs, 0);
 
     let spin = "spin = program(n, r) do \
-                  if n < 1 then r else spin(n - 1, char_at(\"日本\", 0)) done \
+                  if n < 1 then r else spin(n - 1, unwrap_or(char_at(\"日本\", 0), \"\")) done \
                 done print(spin(100000, \"\"))";
     let run = run_within(runtime, limits(1 << 10, 1024), spin).expect("reuses its blocks");
     assert_eq!(run.printed, ["日"]);

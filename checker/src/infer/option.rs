@@ -62,11 +62,7 @@ impl Diagnostics {
     }
 
     /// The arm to add when a `match` on goat's `Option` names only one of its tags.
-    pub(super) fn missing_option_arm(
-        &self,
-        missing: &[String],
-        row: &Row,
-    ) -> Option<&'static str> {
+    pub(super) fn missing_option_arm(&self, missing: &[String], row: &Row) -> Option<&'static str> {
         let (tags, _) = row_shape(row);
         let option = self.owns_option() && tags.iter().all(|tag| is_option_tag(tag));
         match missing {
@@ -110,7 +106,12 @@ impl Inferer {
                 list.then_some(Plain::List)?
             }
             Ty::Var(v) => {
-                let numeric = self.solver.u.store.kinds_of(&v).is_some_and(|k| k.is_scalar());
+                let numeric = self
+                    .solver
+                    .u
+                    .store
+                    .kinds_of(&v)
+                    .is_some_and(|k| k.is_scalar());
                 numeric.then_some(Plain::Number)?
             }
             Ty::Rec(..) => return None,
@@ -194,10 +195,18 @@ impl Inferer {
             "get" if ["tree", "less", "has"].into_iter().all(has) => {
                 Some("The dictionary may not have that key")
             }
-            "try_receive" if has("receive") && !has("tree") => {
-                Some("There may be no message yet")
-            }
+            "try_receive" if has("receive") && !has("tree") => Some("There may be no message yet"),
             _ => None,
+        }
+    }
+
+    /// "`first(xs)` answers", but "`x` is".
+    fn verb(&self, expr: &Expr, option: &Optional) -> &'static str {
+        let generated = self.dots.known.stands_for.contains_key(&expr.id);
+        match expr.kind {
+            ExprKind::App { .. } => "answers",
+            _ if generated && option.written.ends_with(')') => "answers",
+            _ => "is",
         }
     }
 
@@ -205,10 +214,9 @@ impl Inferer {
     fn used_as_plain(&self, expr: &Expr, option: &Optional, needed: Plain) -> GoatError {
         let call = &option.written;
         let not = needed.words();
-        let subject = match (&expr.kind, self.reason(expr)) {
-            (_, Some(reason)) => format!("{reason}, so `{call}` answers"),
-            (ExprKind::App { .. }, None) => format!("`{call}` answers"),
-            _ => format!("`{call}` is"),
+        let subject = match self.reason(expr) {
+            Some(reason) => format!("{reason}, so `{call}` answers"),
+            None => format!("`{call}` {}", self.verb(expr, option)),
         };
         let fallback = match option.inside.as_ref().and_then(|ty| self.plain(ty)) {
             Some(inside) => inside.fallback(),
@@ -302,10 +310,7 @@ impl Inferer {
     ) -> Option<GoatError> {
         let call = &option.written;
         let other = self.written(other.span)?;
-        let is = match expr.kind {
-            ExprKind::App { .. } => "answers",
-            _ => "is",
-        };
+        let is = self.verb(expr, option);
         let op = op.symbol();
         Some(GoatError::new(
             option.span,
@@ -437,7 +442,13 @@ impl Inferer {
             return None;
         }
         let option = self.optional(outer, &self.node_ty(outer.id)?)?;
-        if option.inside.as_ref().and_then(|ty| self.plain(ty)).unwrap_or(needed) != needed {
+        if option
+            .inside
+            .as_ref()
+            .and_then(|ty| self.plain(ty))
+            .unwrap_or(needed)
+            != needed
+        {
             return None;
         }
         let param = if needed == Plain::Text { "word" } else { "row" };
@@ -453,10 +464,7 @@ impl Inferer {
         (param, name, rest): (&str, &str, &[String]),
     ) -> GoatError {
         let call = &option.written;
-        let is = match expr.kind {
-            ExprKind::App { .. } => "answers",
-            _ => "is",
-        };
+        let is = self.verb(expr, option);
         let inner: String = rest.iter().map(|a| format!(", {a}")).collect();
         GoatError::new(
             option.span,

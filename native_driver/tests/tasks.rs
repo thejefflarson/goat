@@ -147,13 +147,13 @@ fn a_parallel_map_gives_the_results_in_list_order() {
     let run = run("square = program(n) do n * n done
 start = program(list, jobs) do
   if length(list) == 0 then jobs else
-    head = first(list);
-    start(rest(list), add(jobs, spawn(program() do square(head) done)))
+    head = expect(first(list), \"more\");
+    start(expect(rest(list), \"more\"), add(jobs, spawn(program() do square(head) done)))
   done
 done
 collect = program(jobs, results) do
   if length(jobs) == 0 then results else
-    collect(rest(jobs), add(results, first(jobs).receive()))
+    collect(expect(rest(jobs), \"more\"), add(results, expect(first(jobs), \"more\").receive()))
   done
 done
 print(collect(start([1, 2, 3, 4, 5, 6, 7, 8], []), []))");
@@ -216,13 +216,13 @@ fn a_parallel_map_reports_the_trap_a_sequential_one_would() {
         "inverse = program(n) do if n == 0 then trap(\"twelve over zero\") else 12 // n done done
 start = program(list, jobs) do
   if length(list) == 0 then jobs else
-    head = first(list);
-    start(rest(list), add(jobs, spawn(program() do inverse(head) done)))
+    head = expect(first(list), \"more\");
+    start(expect(rest(list), \"more\"), add(jobs, spawn(program() do inverse(head) done)))
   done
 done
 collect = program(jobs, results) do
   if length(jobs) == 0 then results else
-    collect(rest(jobs), add(results, first(jobs).receive()))
+    collect(expect(rest(jobs), \"more\"), add(results, expect(first(jobs), \"more\").receive()))
   done
 done
 print(collect(start([4, 3, 0, 2], []), []))";

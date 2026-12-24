@@ -63,8 +63,7 @@ fn an_arm_beside_goats_tags_is_told_whose_tag_it_named() {
         "None then 0 Some(x) then x",
         "None then 0 else 1",
     ] {
-        let source =
-            format!("tag Weapon = None | Sword\n{BAG}match d.get(\"a\") do {arms} done");
+        let source = format!("tag Weapon = None | Sword\n{BAG}match d.get(\"a\") do {arms} done");
         assert_eq!(
             one_error(&source),
             (message.to_string(), "None".to_string())
@@ -74,8 +73,7 @@ fn an_arm_beside_goats_tags_is_told_whose_tag_it_named() {
 
 #[test]
 fn an_unnamed_group_is_named_by_its_declaration() {
-    let source =
-        format!("tag Sword | None\n{BAG}match d.get(\"a\") do None then 0 else 1 done");
+    let source = format!("tag Sword | None\n{BAG}match d.get(\"a\") do None then 0 else 1 done");
     let (message, _) = one_error(&source);
     assert!(
         message.starts_with("`None` here is your own tag, from `tag Sword | None`."),

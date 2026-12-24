@@ -618,7 +618,11 @@ fn numbers_joined_before_anything_is_known_print_the_same_in_either_order(runtim
     assert_prints_in_both_orders(
         runtime,
         "g = program(x, y) do",
-        &["a = unwrap_or(item([1, 2], y), 0)", "b = sqrt(x)", "r = [x, y]"],
+        &[
+            "a = unwrap_or(item([1, 2], y), 0)",
+            "b = sqrt(x)",
+            "r = [x, y]",
+        ],
         "r\ndone\nprint(g(2.5, 1))",
         "[2.5, 1]",
     );
@@ -633,8 +637,16 @@ fn numbers_joined_before_anything_is_known_print_the_same_in_either_order(runtim
 
 fn a_divisor_used_as_an_index_prints_the_same_in_either_order(runtime: Runtime) {
     for (statements, call, printed) in [
-        (["b = x / y", "a = unwrap_or(item([1, 2], y), 0)"], "f(3, 1)", "5"),
-        (["b = y / x", "a = unwrap_or(item([1, 2], y), 0)"], "f(4, 1)", "2.25"),
+        (
+            ["b = x / y", "a = unwrap_or(item([1, 2], y), 0)"],
+            "f(3, 1)",
+            "5",
+        ),
+        (
+            ["b = y / x", "a = unwrap_or(item([1, 2], y), 0)"],
+            "f(4, 1)",
+            "2.25",
+        ),
         (
             [
                 "g = program() do x / y done\nb = g()",

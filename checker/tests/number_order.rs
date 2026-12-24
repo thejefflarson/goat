@@ -67,7 +67,11 @@ fn assert_typed_in_every_order(params: &str, statements: &[&str], result: &str, 
 fn two_parameters_put_in_one_list_keep_their_own_types() {
     assert_typed_in_every_order(
         "x, y",
-        &["a = unwrap_or(item([1, 2], y), 0)", "b = sqrt(x)", "r = [x, y]"],
+        &[
+            "a = unwrap_or(item([1, 2], y), 0)",
+            "b = sqrt(x)",
+            "r = [x, y]",
+        ],
         "r",
         "(Float, Int) -> List(Float)",
     );
@@ -89,8 +93,14 @@ fn a_named_value_does_not_settle_an_outer_parameter_early() {
 #[test]
 fn a_divisor_that_is_also_an_index_is_a_whole_number() {
     for (statements, shown) in [
-        (["b = x / y", "a = unwrap_or(item([1, 2], y), 0)"], "(a, Int) -> Float"),
-        (["b = y / x", "a = unwrap_or(item([1, 2], y), 0)"], "(a, Int) -> Float"),
+        (
+            ["b = x / y", "a = unwrap_or(item([1, 2], y), 0)"],
+            "(a, Int) -> Float",
+        ),
+        (
+            ["b = y / x", "a = unwrap_or(item([1, 2], y), 0)"],
+            "(a, Int) -> Float",
+        ),
         (
             [
                 "g = program() do x / y done\nb = g()",
@@ -131,7 +141,10 @@ fn an_item_of_a_divided_parameters_list_is_not_a_whole_number_in_either_order() 
             error.message,
             "this is a `Float`, but an `Int` is needed here; use `round`, `floor` or `truncate`"
         );
-        assert_eq!(&source[error.span.start..error.span.end], "unwrap_or(item(f(1), 0), 0)");
+        assert_eq!(
+            &source[error.span.start..error.span.end],
+            "unwrap_or(item(f(1), 0), 0)"
+        );
         let taken = format!("{function}print(f(2.5))");
         check(&taken).unwrap_or_else(|e| panic!("{taken}: {e:?}"));
     }

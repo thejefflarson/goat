@@ -123,8 +123,8 @@ test("an invalid color and a non-finite number trap", async () => {
 });
 
 test("a trap in the program reaches the host with its message", async () => {
-  const empty = await compileOk("first([]) + 1");
-  await assert.rejects(run(empty), /first of an empty list/);
+  const empty = await compileOk('expect(first([]), "no first item") + 1');
+  await assert.rejects(run(empty), /no first item/);
 });
 
 test("a computed trap message reaches the host: empty, long and non-ASCII", async () => {
