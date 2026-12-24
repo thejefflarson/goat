@@ -535,9 +535,9 @@ impl<'a> Exporter<'a> {
         let (a, h) = (self.fresh(), self.fresh());
         let (message, handle) = (CTyp::Var(a), CTyp::Var(h));
         let at = self
-            .group_index(&[("Missing", &Ty::Unit), ("Found", &Ty::Unit)])
+            .group_index(&[("None", &Ty::Unit), ("Some", &Ty::Unit)])
             .ok_or(Failure::Gap(
-                "a channel without the prelude's `Lookup` group",
+                "a channel without the prelude's `Option` group",
             ))?;
         let lookup = CTyp::grp(&self.gdecl(at)?, cx::spine(std::slice::from_ref(&message)));
         let [send, receive, try_receive] =

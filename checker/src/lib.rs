@@ -157,6 +157,7 @@ fn check_keeping(
     };
     let mut facts = infer::ProgramFacts::new(lowered.dot_calls, lowered.takes, source.to_string());
     facts.pruned_matches = matched;
+    facts.known = lowered.known;
     facts.groups = lowered.groups;
     facts.replaced = lowered.replaced;
     let mut typed = infer::infer_program(&root, lowered.interactive.as_ref(), vocab, facts, stats)?;

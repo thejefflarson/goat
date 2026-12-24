@@ -9,11 +9,11 @@ tag Message = Feed(_) | Ask(_) | Bedtime
 
 listen = program(creature, message) do
   match message do
-    Feed(food) then Found({name: creature.name, energy: creature.energy + food})
+    Feed(food) then Some({name: creature.name, energy: creature.energy + food})
     Ask(reply) then
       reply.send(creature);
-      Found(creature)
-    Bedtime then Missing
+      Some(creature)
+    Bedtime then None
   done
 done
 

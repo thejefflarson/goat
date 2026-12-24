@@ -189,7 +189,7 @@ fn try_receive_takes_a_message_only_when_one_is_there() {
         "talk = channel();\nprint(talk.try_receive());\ntalk.send(7);\n\
          print(talk.try_receive());\nprint(talk.try_receive())",
     );
-    assert_eq!(lines, ["Missing", "Found(7)", "Missing"]);
+    assert_eq!(lines, ["None", "Some(7)", "None"]);
     assert_eq!(live, 0);
 }
 
@@ -217,7 +217,7 @@ fn a_task_runs_when_it_is_spawned() {
         "job = spawn(program() do print(\"working\");\n6 * 7 done);\nprint(\"spawned\");\n\
          print(job.receive());\nprint(job.try_receive())",
     );
-    assert_eq!(lines, ["working", "spawned", "42", "Found(42)"]);
+    assert_eq!(lines, ["working", "spawned", "42", "Some(42)"]);
     assert_eq!(live, 0);
 }
 

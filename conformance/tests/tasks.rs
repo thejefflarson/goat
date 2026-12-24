@@ -53,7 +53,7 @@ print(talk.try_receive());
 talk.send(\"hi\");
 print(talk.try_receive());
 print(talk.try_receive())";
-    assert_eq!(run(runtime, src), "Missing\nFound(\"hi\")\nMissing");
+    assert_eq!(run(runtime, src), "None\nFound(\"hi\")\nMissing");
 }
 
 fn a_task_runs_at_spawn_and_its_handle_holds_the_result(runtime: Runtime) {
@@ -230,7 +230,7 @@ inbox.send(2);
 inbox.send(3);
 inbox.send(0);
 inbox.send(100);
-add = program(total, n) do if n == 0 then Missing else Found(total + n) done done
+add = program(total, n) do if n == 0 then None else Some(total + n) done done
 worker = agent(inbox, 10, add);
 print(worker.receive());
 print(inbox.receive())";

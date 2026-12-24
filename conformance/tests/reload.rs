@@ -661,11 +661,11 @@ fn holding(tags: &str, held: &str, arms: &str) -> String {
 
 #[test]
 fn a_preludes_tag_is_never_taken_for_the_programs() {
-    let goats = holding("", "dict().get(1)", "Missing then 5 else 6");
+    let goats = holding("", "dict().get(1)", "None then 5 else 6");
     let own = holding(
-        "tag Gap = Missing | Found(_)",
-        "Missing",
-        "Missing then 7 else 8",
+        "tag Gap = None | Some(_)",
+        "None",
+        "None then 7 else 8",
     );
     let trace = agree(&[&goats, &own], &[Reload(1), Draw]);
     assert_eq!(trace.outcomes, [reason("reshaped", &[])]);
@@ -678,9 +678,9 @@ fn a_preludes_tag_is_never_taken_for_the_programs() {
 #[test]
 fn a_programs_own_tag_survives_a_reload() {
     let own = holding(
-        "tag Gap = Missing | Found(_)",
-        "Found(3)",
-        "Found(x) then x else 8",
+        "tag Gap = None | Some(_)",
+        "Some(3)",
+        "Some(x) then x else 8",
     );
     let edited = own.replace("then x else 8", "then x + 1 else 8");
     let trace = agree(&[&own, &edited], &[Reload(1), Draw]);

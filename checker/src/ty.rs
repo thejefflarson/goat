@@ -56,7 +56,7 @@ const HANDLE_LABELS: [&[&str]; 2] = [
 
 /// `ty` for display, with each handle written without the knot that ties it: a record whose every
 /// field is a function taking the record itself first, `{receive: (h) -> a, send: (h, a) -> Unit,
-/// try_receive: (h) -> Lookup(a)}`, becomes `{receive: () -> a, send: (a) -> Unit, ...}`, which is
+/// try_receive: (h) -> Option(a)}`, becomes `{receive: () -> a, send: (a) -> Unit, ...}`, which is
 /// how a call on it reads, since the dot passes the record. Display only: inference never sees it.
 fn compact_handles(ty: &Ty) -> Ty {
     match ty {

@@ -77,7 +77,8 @@ impl Inferer {
                 {
                     self.solver.unify(&hole, &receiver, args[0].span);
                 }
-                if self.solver.diag.errors.len() > before
+                if self.explain_arguments(before, id, span, (callee, args), &head) {
+                } else if self.solver.diag.errors.len() > before
                     && let Some(message) = self.dot_call_message(id, &head, args, before)
                 {
                     self.solver.diag.errors.truncate(before);

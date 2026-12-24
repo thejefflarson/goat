@@ -46,7 +46,7 @@ fn a_task_computes_on_its_own_thread_and_the_root_receives_its_result() {
         "job = spawn(program() do 6 * 7 done);\nprint(job.receive());\nprint(job.try_receive())",
     );
     assert_eq!(run.result, Ok(()));
-    assert_eq!(run.printed, ["42", "Found(42)"]);
+    assert_eq!(run.printed, ["42", "Some(42)"]);
     assert_eq!(run.live_allocs, 0);
 }
 
@@ -441,8 +441,8 @@ fn the_deterministic_scheduler_lets_a_polling_root_see_a_task_finish() {
         "job = spawn(program() do 6 * 7 done);
 wait = program(job) do
   match job.try_receive() do
-    Found(answer) then answer
-    Missing then wait(job)
+    Some(answer) then answer
+    None then wait(job)
   done
 done
 print(wait(job))",
@@ -515,8 +515,8 @@ fn a_thread_budget_of_one_lets_a_polling_root_see_a_task_finish() {
         "job = spawn(program() do 6 * 7 done);
 wait = program(job) do
   match job.try_receive() do
-    Found(answer) then answer
-    Missing then wait(job)
+    Some(answer) then answer
+    None then wait(job)
   done
 done
 print(wait(job))",

@@ -193,8 +193,13 @@ impl Lower {
 
     /// `Circle(5)`: the declared tag `name` and, if a call follows, its payload.
     /// `Empty()` is the same as `Empty`.
-    pub(super) fn lower_tag(&mut self, name: Node, inner: &mut Peekable<Children>) -> Expr {
-        let mut span = self.span_of(&name);
+    pub(super) fn lower_tag(
+        &mut self,
+        written: Node,
+        name: String,
+        inner: &mut Peekable<Children>,
+    ) -> Expr {
+        let mut span = self.span_of(&written);
         let args = match inner.next_if(|p| p.is_rule(Rule::Call)) {
             Some(call) => {
                 span = span.to(self.span_of(&call));
@@ -205,7 +210,6 @@ impl Lower {
             }
             None => Vec::new(),
         };
-        let name = name.text().to_string();
         if args.is_empty() {
             check_not_bare(&self.tags, &mut self.diag, &name, span);
         } else {

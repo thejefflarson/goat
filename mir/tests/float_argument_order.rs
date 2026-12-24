@@ -9,7 +9,7 @@ use goat_testkit::turtle::check;
 const HELPERS: &str = "half_root = program(v) do sqrt(v) done\n\
                        roots = program(u, v) do sqrt(u) + sqrt(v) done\n";
 
-const WHOLE_X: &str = "a = item([1, 2], x)";
+const WHOLE_X: &str = "a = unwrap_or(item([1, 2], x), 0)";
 
 fn printed(source: &str) -> String {
     let checked = check(source).unwrap_or_else(|e| panic!("{source}: {e:?}"));
@@ -82,7 +82,7 @@ fn every_float_parameter_takes_a_whole_number_in_either_order() {
 fn two_arguments_take_whole_numbers_in_either_order() {
     assert_both_orders(
         "x, y",
-        ["c = roots(x, y)", "a = item([1, 2], x) + item([3], y)"],
+        ["c = roots(x, y)", "a = unwrap_or(item([1, 2], x), 0) + unwrap_or(item([3], y), 0)"],
         "a + c",
         "(Int, Int) -> Float",
         ("1, 0", "6"),

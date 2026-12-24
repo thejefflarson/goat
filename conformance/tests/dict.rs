@@ -8,12 +8,12 @@ fn set_get_has_and_size(runtime: Runtime) {
     let src = r#"
 scores = dict().set("ana", 3).set("bo", 5)
 found = match scores.get("ana") do
-  Found(n) then n
-  Missing then 0 - 1
+  Some(n) then n
+  None then 0 - 1
 done
 absent = match scores.get("cy") do
-  Found(n) then n
-  Missing then 0 - 1
+  Some(n) then n
+  None then 0 - 1
 done
 print(found);
 print(absent);
@@ -113,8 +113,8 @@ backwards = dict_by(program(a, b) do a > b done).set(2, "b").set(3, "c").set(1, 
 print(backwards.keys());
 print(backwards.values());
 match backwards.get(3) do
-  Found(v) then print(v)
-  Missing then print("none")
+  Some(v) then print(v)
+  None then print("none")
 done
 "#;
     assert_eq!(run(runtime, src), "[3, 2, 1]\n[\"c\", \"b\", \"a\"]\nc");
@@ -158,8 +158,8 @@ done
 hits = program(d, i, n, total) do
   if i > n then total
   else hits(d, i + 1, n, total + match d.get(key(i)) do
-    Found(v) then if v == i then 1 else 0 done
-    Missing then 0
+    Some(v) then if v == i then 1 else 0 done
+    None then 0
   done) done
 done
 ascending = program(xs) do
