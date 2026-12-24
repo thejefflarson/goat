@@ -208,6 +208,11 @@ impl PreludeLowered {
         &self.vocab
     }
 
+    /// Whether a window program is refused the prelude's `symbol`.
+    pub(crate) fn is_run_once(&self, symbol: Symbol) -> bool {
+        self.run_once.contains_key(&symbol)
+    }
+
     /// Lower `source` after the prelude, making it the `rest` of the prelude's
     /// chain of `Let`s, so every prelude name is in scope for it. Spans keep
     /// the file they came from. Parse errors abort; name-resolution errors

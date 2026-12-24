@@ -365,6 +365,42 @@ fn a_binding_value_leaves_out_the_name_being_defined_and_later_names() {
     assert!(!found.contains(&"later".to_string()));
 }
 
+const WINDOW: &str = "init = program() do 0 done;\n\
+    update = program(s, e) do s done;\n\
+    draw = program(s) do [] done;\n";
+
+#[test]
+fn a_window_program_is_not_offered_the_commands_it_is_refused() {
+    for marked in [
+        format!("{WINDOW}fo|"),
+        format!("fo|;\n{WINDOW}"),
+        format!("{WINDOW}go = program() do\n  fo|\ndone;"),
+    ] {
+        assert_eq!(labels(&marked), ["for"], "{marked:?}");
+    }
+    let all = labels(&format!("{WINDOW}x = |"));
+    for command in ["forward", "back", "left", "right"] {
+        assert!(!all.contains(&command.to_string()), "{command}");
+    }
+    assert!(all.contains(&"print".to_string()));
+}
+
+#[test]
+fn a_window_programs_own_function_of_a_commands_name_is_offered() {
+    let marked = format!("forward = program(steps) do steps done;\n{WINDOW}forw|");
+    assert_eq!(item(&marked, "forward").detail, "(steps)");
+}
+
+#[test]
+fn a_program_that_is_not_yet_a_window_program_is_offered_the_commands() {
+    for bound in [
+        "init = program() do 0 done;\nupdate = program(s, e) do s done;\n",
+        "init = 0;\nupdate = 0;\ndraw = 0;\ndraw = 1;\n",
+    ] {
+        assert_eq!(labels(&format!("{bound}forw|")), ["forward"], "{bound:?}");
+    }
+}
+
 #[test]
 fn declared_tags_are_offered_ahead_of_the_hosts() {
     let found = labels("tag Blob\ntag Shape = Circle(Number) | Dot\nx = |");
@@ -596,6 +632,11 @@ fn a_field_that_is_a_condition_completes_before_then() {
         labels("b = {on: true};\nif b.| then forward(1) done;"),
         ["on"]
     );
+}
+
+#[test]
+fn a_field_completes_after_an_access_with_no_name() {
+    assert_offers_the_fields(&["q = p.;\np.|", "q = p::;\np.|", "forward(p.);\np.|"]);
 }
 
 #[test]
