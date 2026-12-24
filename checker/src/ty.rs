@@ -4,6 +4,7 @@ use crate::hir::Boundary;
 pub use goat_unify::types::ops::*;
 pub use goat_unify::types::show::{Names, foreign_short, name_variables};
 pub use goat_unify::types::ty::*;
+use goat_unify::unifier::row_shape;
 use std::sync::Arc;
 
 /// The goat type of a value crossing the host boundary as `boundary`.
@@ -53,6 +54,29 @@ const HANDLE_LABELS: [&[&str]; 2] = [
     &["receive", "send", "try_receive"],
     &["receive", "try_receive"],
 ];
+
+/// The prelude's two types that wrap a value (ADR 0050).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Wrapper {
+    Option,
+    Result,
+}
+
+impl Wrapper {
+    /// Which of goat's own `Option` and `Result` `row` is. A program's tags of the same names
+    /// carry [`SHADOW_MARK`], so they are never taken for them.
+    pub(crate) fn of(row: &Row) -> Option<Wrapper> {
+        let (tags, _) = row_shape(row);
+        let only = |names: [&str; 2]| {
+            !tags.is_empty() && tags.iter().all(|tag| names.contains(&tag.as_str()))
+        };
+        if only(["None", "Some"]) {
+            Some(Wrapper::Option)
+        } else {
+            only(["Ok", "Err"]).then_some(Wrapper::Result)
+        }
+    }
+}
 
 /// `ty` for display, with each handle written without the knot that ties it: a record whose every
 /// field is a function taking the record itself first, `{receive: (h) -> a, send: (h, a) -> Unit,

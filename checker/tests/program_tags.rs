@@ -21,6 +21,9 @@ fn one_error(source: &str) -> (String, String) {
 fn a_program_may_declare_the_preludes_tag_names() {
     for source in [
         "tag Prize = Some(Number) | Nope print(Some(1))",
+        "tag Prize = Ok(Number) | Nope print(Ok(1))",
+        "tag Result = Ok(_) | Err(_) match Err(1) do Ok(x) then x Err(e) then e done",
+        "tag Log = Err | Info print([Err, Info]); print(to_option(ok_or(first([1]), \"none\")))",
         "tag Maybe = None | Some(_) match Some(1) do Some(x) then x None then 0 done",
         "tag Option = None | Some(_) match None do Some(x) then x None then 0 done",
         "tag Empty | Full print([Empty, Full])",

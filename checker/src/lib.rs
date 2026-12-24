@@ -12,6 +12,7 @@ pub mod infer;
 mod invariant;
 pub mod kinds;
 pub mod lower;
+mod must_handle;
 mod order;
 pub(crate) mod partition;
 pub mod query;
@@ -157,7 +158,7 @@ fn check_keeping(
     };
     let mut facts = infer::ProgramFacts::new(lowered.dot_calls, lowered.takes, source.to_string());
     facts.pruned_matches = matched;
-    facts.known = lowered.known;
+    facts.known = lowered.known.clone();
     facts.groups = lowered.groups;
     facts.replaced = lowered.replaced;
     let mut typed = infer::infer_program(&root, lowered.interactive.as_ref(), vocab, facts, stats)?;
@@ -172,7 +173,8 @@ fn check_keeping(
     // Order is judged on the names the source writes: a function still uses a
     // generalized value it names, however mono later lowers that value.
     let named = captures::capture_sets(&root, &HashSet::new());
-    let errors = order::check(&root, &named);
+    let mut errors = must_handle::check(&root, &lowered.known, &typed, source);
+    errors.extend(order::check(&root, &named));
     if !errors.is_empty() {
         return Err(errors);
     }

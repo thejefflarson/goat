@@ -502,6 +502,18 @@ let sum: ({x: a, y: a, …}) -> a
 type Number
 warning user:207..210 Other: `sum` replaces the built-in `sum`
 
+== examples/results.goat
+let prices: {tree: …, less: …, set: …, remove: …, get: …, has: …, keys: …, values: …, size: …, each: …}
+let price: (String) -> Result(Number, String)
+let total: (String, String) -> Result(Number, String)
+let show: (Result(a, b)) -> Unit
+let _: Unit
+let _: Unit
+let _: Unit
+let _: Unit
+let ignored: Result(Number, String)
+type Unit
+
 == examples/shapes.goat
 let init: {x: Number}
 let update: ({x: a, …}, [Tick]) -> {x: a}
@@ -602,43 +614,43 @@ error user:193..198 Other: unknown name `Space`
 error user:360..364 Other: unknown name `Char`
 
 == prelude/prelude.goat
-error user:1399..1419 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
-error user:1450..1480 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
-error user:1450..1480 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
-error user:1511..1538 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
-error user:3291..3318 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
-error user:3283..3319 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
-error user:3546..3569 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
-error user:3538..3570 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
-error user:3613..3636 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
-error user:3606..3637 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
-error user:4903..4928 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
-error user:4815..4821 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
-error user:4871..4877 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
-error user:4682..4940 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
-error user:5032..5063 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
-error user:4954..5095 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
-error user:5119..5136 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
-error user:15037..15066 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
-error user:15102..15133 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
-error user:17444..17451 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
-error user:17412..17453 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
-error user:17539..17546 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
-error user:17506..17548 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
-error user:17718..17725 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
-error user:17684..17727 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
-error user:17937..17972 Other: the tag `ValNumber` is not allowed here; the other side never has it. Your `ValNumber` and goat's `ValNumber` are different tags.
-error user:19769..19774 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
-error user:19599..19845 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
-error user:20019..20042 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
-error user:20091..20096 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
-error user:19940..20137 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
-error user:20310..20347 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
-error user:20219..20389 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
-error user:20807..20830 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
-error user:20790..20907 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
-error user:20910..20934 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
-error user:20910..20934 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:1545..1565 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:1596..1626 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:1596..1626 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:1657..1684 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:3782..3809 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:3774..3810 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:4037..4060 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:4029..4061 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:4104..4127 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:4097..4128 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:5394..5419 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:5306..5312 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:5362..5368 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:5173..5431 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:5523..5554 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:5445..5586 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:5610..5627 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:15528..15557 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:15593..15624 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:17935..17942 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:17903..17944 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:18030..18037 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:17997..18039 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:18209..18216 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:18175..18218 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:18428..18463 Other: the tag `ValNumber` is not allowed here; the other side never has it. Your `ValNumber` and goat's `ValNumber` are different tags.
+error user:20260..20265 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:20090..20336 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:20510..20533 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:20582..20587 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:20431..20628 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:20801..20838 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:20710..20880 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:21298..21321 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:21281..21398 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:21401..21425 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:21401..21425 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
 
 == prelude/turtle.goat
 let forward: (Number) -> Unit

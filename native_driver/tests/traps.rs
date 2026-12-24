@@ -49,6 +49,7 @@ fn a_trap_renders_exactly_as_wasm_renders_it() {
         "x = 1\nexpect(first([]), \"no first\") + x",
         "x = 1\nexpect(and_then(rest([1]), first), \"none left\")",
         "x = 1\nbyte_at(\"ab\", 3)",
+        "x = 1\nunwrap(ok_or(first([]), join_text(\"no \", \"first\"))) + x",
         "x = 1\ntrap(\"stop here\")",
         "x = 1\nname = join_text(\"né \", \"goat\")\ntrap(join_text(name, name))",
         "x = 1\ntrap(join_text(\"\", \"\"))",
@@ -99,6 +100,16 @@ fn an_overflow_inside_the_prelude_is_blamed_on_the_users_call() {
     assert_eq!(stop.message, STACK_OVERFLOW);
     let (start, end) = stop.site.expect("blamed on the comparison");
     assert_eq!(&source[start..end], "a == b");
+}
+
+#[test]
+fn unwrap_is_blamed_on_the_users_line_not_the_preludes() {
+    need_clang!();
+    let source = "x = 1\nunwrap(Err(\"no pie\")) + x";
+    let stop = native_stop(source);
+    assert_eq!(stop.message, "no pie");
+    let (start, end) = stop.site.expect("blamed on the call");
+    assert_eq!(&source[start..end], "unwrap(Err(\"no pie\"))");
 }
 
 #[test]

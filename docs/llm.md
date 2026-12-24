@@ -341,7 +341,7 @@ handle every tag, with no `else`. Tags that go together are declared together,
 groups never mix, so `if c then Done else Dot done` is an error.
 
 A tag of yours may use a name the prelude uses, such as `Some`, `None`,
-`Empty` or `Link`. Throughout your program the name then means your tag, and you
+`Ok`, `Err`, `Empty` or `Link`. Throughout your program the name then means your tag, and you
 cannot name the prelude's one. The prelude's functions still answer their own,
 and `[..]`, list patterns and `for` still mean the built-in list. Within one
 program a name is declared once.
@@ -651,6 +651,44 @@ print(and_then(half(6), half))                 # None
 
 A program may make options of its own with `Some` and `None`. Dropping an option as a statement
 is fine. `byte_at` and `byte_slice` are not options: a bad position stops the program.
+
+### Results: it worked, or why it didn't
+
+A result is `Ok(value)` when something worked and `Err(why)` when it didn't.
+
+```goat
+prices = dict().set("tea", 3);
+price = program(thing) do
+  ok_or(prices.get(thing), join_text("no price for ", thing))
+done;
+match price("pie") do
+  Ok(coins) then print(coins)
+  Err(why) then print(why)                     # no price for pie
+done;
+print(unwrap(price("tea")));                   # 3
+print(to_option(price("pie")));                # None
+ignored = price("pie");                        # dropped on purpose
+print(price("tea"))                            # Ok(3)
+```
+
+- `ok_or(option, why)` is `Ok` of what is inside, or `Err(why)` for `None`.
+- `unwrap(result)` is what `Ok` holds. For `Err(why)` it stops the program with `why`, which
+  has to be text.
+- `to_option(result)` is `Some` of what `Ok` holds, or `None`; the reason is dropped.
+
+`unwrap_or`, `expect` and `and_then` are for options, not results.
+
+**You may not drop a result.** A result, or an option holding one, is refused when it is thrown
+away: before a `;`, as a loop's body, or as the program's last value. `match` it, `unwrap` it, or
+give it a name (`ignored = …`) to drop it on purpose. The checker cannot see this inside a general
+function, where the value's type is not yet known, or when `each` is given a function that answers
+a result.
+
+```goat error
+price = program(thing) do ok_or(dict().set("tea", 3).get(thing), "no price") done;
+price("pie");
+print("done")
+```
 
 ### Turtle drawing
 
@@ -983,5 +1021,6 @@ sum(change_each([1, 2, 3], triple)) / 3
   `None`), not a record with computed keys.
 - `item`, `first`, `rest`, `biggest`, `smallest` and `char_at` answer an option:
   `match` it, or use `unwrap_or`, `expect` or `and_then`.
+- Never drop a result: `match` it, `unwrap` it, or name it (`ignored = price("pie")`).
 - No field assignment, no `::` namespaces, no methods on strings or lists.
 - No type annotations anywhere.

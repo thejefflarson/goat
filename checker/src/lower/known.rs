@@ -13,10 +13,13 @@ pub enum PreludeFn {
     UnwrapOr,
     Expect,
     AndThen,
+    OkOr,
+    Unwrap,
+    ToOption,
 }
 
 impl PreludeFn {
-    const NAMES: [(&'static str, PreludeFn); 9] = [
+    const NAMES: [(&'static str, PreludeFn); 12] = [
         ("item", PreludeFn::Item),
         ("first", PreludeFn::End),
         ("rest", PreludeFn::End),
@@ -26,6 +29,9 @@ impl PreludeFn {
         ("unwrap_or", PreludeFn::UnwrapOr),
         ("expect", PreludeFn::Expect),
         ("and_then", PreludeFn::AndThen),
+        ("ok_or", PreludeFn::OkOr),
+        ("unwrap", PreludeFn::Unwrap),
+        ("to_option", PreludeFn::ToOption),
     ];
 
     /// Each of these by the symbol the prelude binds it to.
@@ -44,6 +50,10 @@ pub struct Known {
     pub stands_for: HashMap<ExprId, Span>,
     /// The start and end of each counted loop.
     pub loop_bounds: HashSet<ExprId>,
+    /// The values the source drops: statements and loop bodies.
+    pub dropped: HashSet<ExprId>,
+    /// Each loop's function, with where it is entered.
+    pub loops: Vec<(Symbol, ExprId)>,
 }
 
 /// The tag that replaced a name the prelude no longer has.

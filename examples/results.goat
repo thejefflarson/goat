@@ -1,0 +1,39 @@
+# A result says whether something worked: `Ok(x)` with the answer, or
+# `Err(why)` with the reason it didn't.
+prices = dict().set("tea", 3).set("cake", 5);
+
+# `ok_or` turns an option into a result by adding the reason.
+price = program(thing) do
+  ok_or(prices.get(thing), join_text("no price for ", thing))
+done;
+
+# Both prices have to be there. The first `Err` is the answer.
+total = program(a, b) do
+  match price(a) do
+    Err(why) then Err(why)
+    Ok(x) then
+      match price(b) do
+        Err(why) then Err(why)
+        Ok(y) then Ok(x + y)
+      done
+  done
+done;
+
+show = program(answer) do
+  match answer do
+    Ok(coins) then print(coins)
+    Err(why) then print(why)
+  done
+done;
+
+show(total("tea", "cake"));
+show(total("tea", "pie"));
+
+# `unwrap` takes the answer out, and stops the program with the reason if there
+# is none. `to_option` drops the reason.
+print(unwrap(price("tea")));
+print(unwrap_or(to_option(price("pie")), 0));
+
+# goat won't let you drop a result by accident. A name says you meant to.
+ignored = price("pie");
+print("done")

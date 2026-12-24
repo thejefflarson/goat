@@ -36,4 +36,12 @@ fn the_preludes_lookups_keep_their_own_tags(runtime: Runtime) {
     );
 }
 
-conformance::suite!(Wasmtime Wamr Native; a_program_tag_prints_its_own_name list_syntax_still_means_the_preludes_list the_preludes_lookups_keep_their_own_tags);
+fn the_preludes_results_keep_their_own_tags(runtime: Runtime) {
+    let src = "tag Answer = Ok(_) | Err(_) \
+               mine = [Ok(1), Err(2)]; print(mine); \
+               theirs = ok_or(first([3]), \"none\"); print(theirs); \
+               print(unwrap(theirs)); print(to_option(ok_or(first([]), \"none\")));";
+    assert_eq!(run(runtime, src), "[Ok(1), Err(2)]\nOk(3)\n3\nNone");
+}
+
+conformance::suite!(Wasmtime Wamr Native; the_preludes_results_keep_their_own_tags a_program_tag_prints_its_own_name list_syntax_still_means_the_preludes_list the_preludes_lookups_keep_their_own_tags);
