@@ -430,7 +430,7 @@ impl<'a> Module<'a> {
         let (index, len) = self.text_constant(message);
         let stop = match message {
             HEAP_BUDGET_EXHAUSTED => Some(Stop::OutOfMemory),
-            STALE_WRITE => Some(Stop::Fault),
+            DOUBLE_RELEASE | STALE_WRITE => Some(Stop::Fault),
             _ => None,
         };
         let marked = stop.map_or_else(String::new, |stop| {

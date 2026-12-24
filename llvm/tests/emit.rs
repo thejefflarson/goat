@@ -490,6 +490,37 @@ fn poison_is_emitted_only_when_asked_for() {
     }
 }
 
+/// The basic blocks of `ir` that trap with `message`.
+fn traps_with<'a>(ir: &'a str, message: &str) -> Vec<&'a str> {
+    let text = ir
+        .lines()
+        .find(|line| line.starts_with("@goat.text.") && line.contains(message))
+        .and_then(|line| line.split_whitespace().next())
+        .expect("the message is in the module");
+    ir.split(":\n")
+        .filter(|block| block.contains(&format!("ptr {text}, i64")))
+        .collect()
+}
+
+#[test]
+fn a_damaged_heap_is_marked_as_a_fault() {
+    let ir = emit_with_options(&heap(), CHECKED).unwrap();
+    let fault = format!(
+        "store i32 {}, ptr %stop.",
+        goat_abi::tasks::Stop::Fault as u32
+    );
+    for message in [
+        "a heap block was released twice",
+        "a freed heap block was written to",
+    ] {
+        let traps = traps_with(&ir, message);
+        assert!(!traps.is_empty(), "{message}");
+        for block in traps {
+            assert!(block.contains(&fault), "{message}: {block}");
+        }
+    }
+}
+
 #[test]
 fn heap_ir_keeps_its_state_in_the_instance() {
     for p in [

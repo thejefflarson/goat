@@ -176,6 +176,8 @@ live1:
   %freed1 = icmp eq i32 %rc1, 0
   br i1 %freed1, label %twice1, label %dec1
 twice1:
+  %stop.twice1.at = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 21
+  store i32 6, ptr %stop.twice1.at
   %host.twice1.at = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 7
   %host.twice1 = load ptr, ptr %host.twice1.at
   %ctx.twice1.at = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 8
@@ -319,6 +321,8 @@ entry:
   %held = icmp ne i32 %rc, 0
   br i1 %held, label %twice, label %go
 twice:
+  %stop.twice.at = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 21
+  store i32 6, ptr %stop.twice.at
   %host.twice.at = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 7
   %host.twice = load ptr, ptr %host.twice.at
   %ctx.twice.at = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 8
@@ -403,6 +407,8 @@ live:
   %freed = icmp eq i32 %rc, 0
   br i1 %freed, label %twice, label %dec
 twice:
+  %stop.twice.at = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 21
+  store i32 6, ptr %stop.twice.at
   %host.twice.at = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 7
   %host.twice = load ptr, ptr %host.twice.at
   %ctx.twice.at = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 8
