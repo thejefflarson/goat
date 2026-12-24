@@ -190,6 +190,9 @@ impl Lower {
         (go, params, body): (Symbol, Vec<Param>, Expr),
         rest: Expr,
     ) -> Expr {
+        if let ExprKind::App { callee, .. } = &rest.kind {
+            self.known.loops.push((go, callee.id));
+        }
         let func = self.node(
             span,
             ExprKind::Func {

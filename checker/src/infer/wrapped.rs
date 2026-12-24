@@ -1,16 +1,15 @@
-//! The messages for goat's `Option` met where something else is needed (ADR 0050). Each runs
-//! where a unification has just failed and replaces what it raised, so it changes no verdict.
-//! The option is known by its labels: a program's own `Some` and `None` carry a mark.
+//! The messages for goat's `Option` and `Result` met where something else is needed (ADR 0050).
+//! Each runs where a unification has just failed and replaces what it raised, so it changes no
+//! verdict. Which of goat's two a type is comes from [`Wrapper::of`].
 
 use super::{Diagnostics, Inferer};
 use crate::error::GoatError;
 use crate::hir::{BinOp, Expr, ExprId, ExprKind, MatchArm, Span};
 use crate::kinds::is_list_tag;
 use crate::lower::PreludeFn;
-use crate::ty::{Row, Ty, field_of};
+use crate::must_handle::{lone_branch, quoted};
+use crate::ty::{Row, Ty, Wrapper, field_of};
 use goat_unify::unifier::row_shape;
-
-const LONGEST_QUOTE: usize = 40;
 
 /// What a position needs, as a message says it.
 #[derive(Clone, Copy, PartialEq)]
@@ -48,47 +47,78 @@ impl Plain {
     }
 }
 
-/// An expression whose type is goat's `Option`.
-struct Optional {
+/// An expression whose type is goat's `Option` or `Result`.
+struct Wrapped {
+    kind: Wrapper,
     span: Span,
     written: String,
-    /// What `Some` carries, when anything says.
+    /// What `Some` or `Ok` carries, when anything says.
     inside: Option<Ty>,
+    /// What `Err` carries, when anything says.
+    failure: Option<Ty>,
+}
+
+/// The two tags of `kind` as a message writes them.
+fn tags_of(kind: Wrapper) -> &'static str {
+    match kind {
+        Wrapper::Option => "`Some(…)` or `None`",
+        Wrapper::Result => "`Ok(…)` or `Err(why)`",
+    }
 }
 
 impl Diagnostics {
-    fn owns_option(&self) -> bool {
-        !self.replaced.contains("Some") && !self.replaced.contains("None")
+    /// Whether the names a message about `kind` writes still mean goat's own tags.
+    fn owns(&self, kind: Wrapper) -> bool {
+        let names = match kind {
+            Wrapper::Option => ["Some", "None"],
+            Wrapper::Result => ["Ok", "Err"],
+        };
+        names.iter().all(|name| !self.replaced.contains(*name))
     }
 
-    /// The arm to add when a `match` on goat's `Option` names only one of its tags.
-    pub(super) fn missing_option_arm(&self, missing: &[String], row: &Row) -> Option<&'static str> {
-        let (tags, _) = row_shape(row);
-        let option = self.owns_option() && tags.iter().all(|tag| is_option_tag(tag));
-        match missing {
-            [tag] if option && tag == "None" => Some("None"),
-            [tag] if option && tag == "Some" => Some("Some(x)"),
+    /// The arm to add when a `match` on goat's `Option` or `Result` names only one of its tags.
+    pub(super) fn missing_arm(&self, missing: &[String], row: &Row) -> Option<&'static str> {
+        let kind = Wrapper::of(row).filter(|kind| self.owns(*kind))?;
+        let [tag] = missing else {
+            return None;
+        };
+        match (kind, tag.as_str()) {
+            (Wrapper::Option, "None") => Some("None"),
+            (Wrapper::Option, "Some") => Some("Some(x)"),
+            (Wrapper::Result, "Ok") => Some("Ok(x)"),
+            (Wrapper::Result, "Err") => Some("Err(why)"),
             _ => None,
         }
     }
 }
 
-fn is_option_tag(tag: &str) -> bool {
-    tag == "None" || tag == "Some"
-}
-
 impl Inferer {
-    /// What `Some` carries when `ty` is goat's `Option`.
-    fn option_payload(&self, ty: &Ty) -> Option<Option<Ty>> {
-        if !self.solver.diag.owns_option() {
-            return None;
-        }
+    /// Which of goat's wrappers `ty` is, with what it carries and why it may fail.
+    fn wrapper(&self, ty: &Ty) -> Option<(Wrapper, Option<Ty>, Option<Ty>)> {
         let Ty::Variant(row) = self.solver.resolve_head(ty) else {
             return None;
         };
-        let (tags, _) = row_shape(&row);
-        let is_option = !tags.is_empty() && tags.iter().all(|tag| is_option_tag(tag));
-        is_option.then(|| field_of(&row, "Some").cloned())
+        let kind = Wrapper::of(&row).filter(|kind| self.solver.diag.owns(*kind))?;
+        let carried = match kind {
+            Wrapper::Option => "Some",
+            Wrapper::Result => "Ok",
+        };
+        Some((
+            kind,
+            field_of(&row, carried).cloned(),
+            field_of(&row, "Err").cloned(),
+        ))
+    }
+
+    /// What `ty` is, in words, when it can't be the text a program stops with.
+    fn not_text(&self, ty: &Ty) -> Option<&'static str> {
+        match self.plain(ty) {
+            Some(Plain::Text) => None,
+            Some(Plain::Other) => Some("something else"),
+            Some(plain) => Some(plain.words()),
+            None => matches!(self.solver.resolve_head(ty), Ty::Variant(_) | Ty::Rec(..))
+                .then_some("something else"),
+        }
     }
 
     /// The kind of plain value `ty` is, or `None` when it is an option, someone's own tags, or
@@ -119,21 +149,12 @@ impl Inferer {
         })
     }
 
-    /// The source at `span`, or `…` for what is too long to quote.
     fn written(&self, span: Span) -> Option<String> {
-        if span.in_prelude() {
-            return None;
-        }
-        let text = self.dots.source.get(span.start..span.end)?.trim();
-        Some(if text.len() <= LONGEST_QUOTE && !text.contains('\n') {
-            text.to_string()
-        } else {
-            "…".to_string()
-        })
+        quoted(&self.dots.source, span)
     }
 
-    /// `expr` as an option, unless its type only comes from how a parameter is used.
-    fn optional(&self, expr: &Expr, ty: &Ty) -> Option<Optional> {
+    /// `expr` as an option or result, unless its type only comes from how a parameter is used.
+    fn wrapped(&self, expr: &Expr, ty: &Ty) -> Option<Wrapped> {
         let source = match &expr.kind {
             ExprKind::App { callee, .. } => callee,
             _ => expr,
@@ -141,7 +162,7 @@ impl Inferer {
         if self.solver.diag.param_path(source).is_some() {
             return None;
         }
-        let inside = self.option_payload(ty)?;
+        let (kind, inside, failure) = self.wrapper(ty)?;
         let span = self
             .dots
             .known
@@ -149,10 +170,12 @@ impl Inferer {
             .get(&expr.id)
             .copied()
             .unwrap_or(expr.span);
-        Some(Optional {
+        Some(Wrapped {
+            kind,
             span,
             written: self.written(span)?,
             inside,
+            failure,
         })
     }
 
@@ -201,17 +224,25 @@ impl Inferer {
     }
 
     /// "`first(xs)` answers", but "`x` is".
-    fn verb(&self, expr: &Expr, option: &Optional) -> &'static str {
+    fn verb(&self, expr: &Expr, wrapped: &Wrapped) -> &'static str {
         let generated = self.dots.known.stands_for.contains_key(&expr.id);
         match expr.kind {
             ExprKind::App { .. } => "answers",
-            _ if generated && option.written.ends_with(')') => "answers",
+            _ if generated && wrapped.written.ends_with(')') => "answers",
             _ => "is",
         }
     }
 
-    /// The message for an option at `expr` where `needed` is.
-    fn used_as_plain(&self, expr: &Expr, option: &Optional, needed: Plain) -> GoatError {
+    /// The message for an option or result at `expr` where `needed` is.
+    fn used_as_plain(&self, expr: &Expr, wrapped: &Wrapped, needed: Plain) -> GoatError {
+        let message = match wrapped.kind {
+            Wrapper::Option => self.option_as_plain(expr, wrapped, needed),
+            Wrapper::Result => self.result_as_plain(expr, wrapped, needed),
+        };
+        GoatError::new(wrapped.span, message)
+    }
+
+    fn option_as_plain(&self, expr: &Expr, option: &Wrapped, needed: Plain) -> String {
         let call = &option.written;
         let not = needed.words();
         let subject = match self.reason(expr) {
@@ -229,10 +260,21 @@ impl Inferer {
             ),
             None => format!("`match` it, or write {stop}"),
         };
-        GoatError::new(
-            option.span,
-            format!("{subject} `Some(…)` or `None`, not {not}. {advice}"),
-        )
+        format!("{subject} `Some(…)` or `None`, not {not}. {advice}")
+    }
+
+    fn result_as_plain(&self, expr: &Expr, result: &Wrapped, needed: Plain) -> String {
+        let call = &result.written;
+        let is = self.verb(expr, result);
+        let not = needed.words();
+        let takes = result.failure.as_ref().and_then(|why| self.not_text(why));
+        let advice = match takes {
+            None => {
+                format!("Write `unwrap({call})` to stop the program if it failed, or `match` it.")
+            }
+            Some(_) => "`match` it.".to_string(),
+        };
+        format!("`{call}` {is} `Ok(…)` or `Err(why)`, not {not}. {advice}")
     }
 
     /// Put `error` in place of everything raised since `before`.
@@ -241,9 +283,20 @@ impl Inferer {
         self.solver.diag.errors.push(error);
     }
 
+    /// An `if` with no `else` drops what its branch answers, so dropping a result there says
+    /// what dropping one anywhere else does.
+    pub(super) fn explain_lone_branch(&mut self, before: usize, branch: &Expr, ty: &Ty) {
+        if self.solver.diag.errors.len() <= before {
+            return;
+        }
+        if let Some(error) = lone_branch(branch, &self.solver.u.resolve(ty), &self.dots.source) {
+            self.replace_errors(before, error);
+        }
+    }
+
     /// Explain a failure to use `expr`, of type `ty`, as `needed`. False leaves the errors as
     /// they are.
-    pub(super) fn explain_option(
+    pub(super) fn explain_wrapped(
         &mut self,
         before: usize,
         expr: &Expr,
@@ -253,16 +306,16 @@ impl Inferer {
         if self.solver.diag.errors.len() <= before {
             return false;
         }
-        let Some(option) = self.optional(expr, ty) else {
+        let Some(wrapped) = self.wrapped(expr, ty) else {
             return false;
         };
         let needed = self.plain(needed).unwrap_or(Plain::Other);
-        let error = self.used_as_plain(expr, &option, needed);
+        let error = self.used_as_plain(expr, &wrapped, needed);
         self.replace_errors(before, error);
         true
     }
 
-    /// Explain an operator that failed on an option, giving the type the expression then has.
+    /// Explain an operator that failed on an option or result, giving the type the expression then has.
     pub(super) fn explain_operands(
         &mut self,
         before: usize,
@@ -274,23 +327,23 @@ impl Inferer {
         }
         let [(lhs, lhs_ty), (rhs, rhs_ty)] = &operands;
         let sides = [
-            (self.optional(lhs, lhs_ty), *lhs, *rhs, rhs_ty),
-            (self.optional(rhs, rhs_ty), *rhs, *lhs, lhs_ty),
+            (self.wrapped(lhs, lhs_ty), *lhs, *rhs, rhs_ty),
+            (self.wrapped(rhs, rhs_ty), *rhs, *lhs, lhs_ty),
         ];
-        let (option, expr, other, other_ty) = sides
+        let (wrapped, expr, other, other_ty) = sides
             .into_iter()
-            .find_map(|(option, expr, other, ty)| Some((option?, expr, other, ty)))?;
+            .find_map(|(wrapped, expr, other, ty)| Some((wrapped?, expr, other, ty)))?;
         let error = if op.is_arithmetic() {
             let needed = match self.plain(other_ty) {
                 Some(Plain::Text) => Plain::Text,
                 _ => Plain::Number,
             };
-            self.used_as_plain(expr, &option, needed)
+            self.used_as_plain(expr, &wrapped, needed)
         } else {
             let needed = self.plain(other_ty)?;
             match op {
-                BinOp::Eq | BinOp::Ne => self.compared(expr, &option, op, other)?,
-                _ => self.used_as_plain(expr, &option, needed),
+                BinOp::Eq | BinOp::Ne => self.compared(expr, &wrapped, op, other)?,
+                _ => self.used_as_plain(expr, &wrapped, needed),
             }
         };
         self.replace_errors(before, error);
@@ -304,25 +357,30 @@ impl Inferer {
     fn compared(
         &self,
         expr: &Expr,
-        option: &Optional,
+        wrapped: &Wrapped,
         op: BinOp,
         other: &Expr,
     ) -> Option<GoatError> {
-        let call = &option.written;
+        let call = &wrapped.written;
         let other = self.written(other.span)?;
-        let is = self.verb(expr, option);
+        let is = self.verb(expr, wrapped);
         let op = op.symbol();
+        let tags = tags_of(wrapped.kind);
+        let tag = match wrapped.kind {
+            Wrapper::Option => "Some",
+            Wrapper::Result => "Ok",
+        };
         Some(GoatError::new(
-            option.span,
+            wrapped.span,
             format!(
-                "`{call}` {is} `Some(…)` or `None`. To compare it with {other}, \
-                 write `{call} {op} Some({other})`."
+                "`{call}` {is} {tags}. To compare it with {other}, \
+                 write `{call} {op} {tag}({other})`."
             ),
         ))
     }
 
-    /// Explain a call that failed because of an option, or because a helper for options got
-    /// something else.
+    /// Explain a call that failed because of an option or result, or because a helper for one
+    /// of them got something else.
     pub(super) fn explain_arguments(
         &mut self,
         before: usize,
@@ -343,7 +401,7 @@ impl Inferer {
         } else {
             self.helper_error(function, args)
                 .or_else(|| self.lookup_in_lookup(callee, args))
-                .or_else(|| self.option_argument(id, params, args))
+                .or_else(|| self.wrapped_argument(id, params, args))
         };
         let Some(error) = error else {
             return false;
@@ -364,6 +422,9 @@ impl Inferer {
         if function != Some(PreludeFn::Expect) {
             return None;
         }
+        if let Some(wrong) = self.wrong_wrapper(PreludeFn::Expect, args) {
+            return Some(wrong);
+        }
         let option = self.written(option.span)?;
         Some(GoatError::new(
             span,
@@ -374,36 +435,90 @@ impl Inferer {
         ))
     }
 
-    /// The errors particular to `unwrap_or`, `expect` and `and_then`.
-    fn helper_error(&self, function: Option<PreludeFn>, args: &[Expr]) -> Option<GoatError> {
-        let function = function.filter(|f| {
-            matches!(
-                f,
-                PreludeFn::UnwrapOr | PreludeFn::Expect | PreludeFn::AndThen
-            )
-        })?;
-        let [option, second] = args else {
-            return None;
+    /// A helper for options handed a result, or one for results handed an option.
+    fn wrong_wrapper(&self, function: PreludeFn, args: &[Expr]) -> Option<GoatError> {
+        let first = args.first()?;
+        let given = self.wrapped(first, &self.node_ty(first.id)?)?;
+        let call = &given.written;
+        let is = self.verb(first, &given);
+        let second = || args.get(1).and_then(|second| self.written(second.span));
+        let message = match (function, given.kind) {
+            (PreludeFn::Unwrap, Wrapper::Option) => format!(
+                "`unwrap` is for results. `{call}` {is} `Some(…)` or `None`, and `None` has no \
+                 reason to stop with, so say one yourself: `expect({call}, \"why it's there\")`."
+            ),
+            (PreludeFn::ToOption, Wrapper::Option) => format!(
+                "`to_option` is for results. `{call}` {is} `Some(…)` or `None` already, so use \
+                 it as it is."
+            ),
+            (PreludeFn::Expect, Wrapper::Result) => {
+                let advice = match given.failure.as_ref().and_then(|why| self.not_text(why)) {
+                    None => format!("write `unwrap({call})`"),
+                    Some(_) => "`match` it".to_string(),
+                };
+                format!(
+                    "`expect` is for options. `{call}` {is} `Ok(…)` or `Err(why)`, which has its \
+                     own reason, so {advice}."
+                )
+            }
+            (PreludeFn::UnwrapOr | PreludeFn::AndThen, Wrapper::Result) => {
+                let name = match function {
+                    PreludeFn::UnwrapOr => "unwrap_or",
+                    _ => "and_then",
+                };
+                format!(
+                    "`{name}` is for options, and `{call}` {is} a result. Write \
+                     `{name}(to_option({call}), {})`.",
+                    second()?
+                )
+            }
+            (PreludeFn::OkOr, Wrapper::Result) => format!(
+                "`ok_or` turns an option into a result, and `{call}` {is} a result already. Use \
+                 it as it is."
+            ),
+            _ => return None,
         };
-        if self.solver.diag.param_path(option).is_some() {
+        Some(GoatError::new(given.span, message))
+    }
+
+    /// The errors particular to the helpers for options and results.
+    fn helper_error(&self, function: Option<PreludeFn>, args: &[Expr]) -> Option<GoatError> {
+        let function = function?;
+        if let Some(wrong) = self.wrong_wrapper(function, args) {
+            return Some(wrong);
+        }
+        let first = args.first()?;
+        if self.solver.diag.param_path(first).is_some() {
             return None;
         }
-        let option_ty = self.node_ty(option.id)?;
-        if self.plain(&option_ty).is_some() {
-            let written = self.written(option.span)?;
+        let first_ty = self.node_ty(first.id)?;
+        let takes_one_out = matches!(
+            function,
+            PreludeFn::UnwrapOr
+                | PreludeFn::Expect
+                | PreludeFn::AndThen
+                | PreludeFn::Unwrap
+                | PreludeFn::ToOption
+        );
+        if takes_one_out && self.plain(&first_ty).is_some() {
+            let written = self.written(first.span)?;
             return Some(GoatError::new(
-                option.span,
+                first.span,
                 format!(
                     "`{written}` is already a plain value, so there is nothing to take out. \
                      Use it as it is."
                 ),
             ));
         }
+        if function == PreludeFn::Unwrap {
+            return self.reason_not_text(first, &first_ty);
+        }
+        let second = args.get(1)?;
         let second_ty = self.node_ty(second.id)?;
         match function {
             PreludeFn::Expect => {
                 let not_text = self.plain(&second_ty).is_some_and(|p| p != Plain::Text)
-                    || self.option_payload(&second_ty).is_some();
+                    || self.wrapper(&second_ty).is_some();
                 not_text.then(|| {
                     GoatError::new(
                         second.span,
@@ -427,6 +542,21 @@ impl Inferer {
         }
     }
 
+    /// `unwrap` on a result whose `Err` carries something that isn't words.
+    fn reason_not_text(&self, result: &Expr, ty: &Ty) -> Option<GoatError> {
+        let (Wrapper::Result, _, Some(why)) = self.wrapper(ty)? else {
+            return None;
+        };
+        let carried = self.not_text(&why)?;
+        Some(GoatError::new(
+            result.span,
+            format!(
+                "`unwrap` stops with the reason in words, but this `Err` carries {carried}. Use \
+                 `match` instead."
+            ),
+        ))
+    }
+
     /// `item(item(grid, y), x)`: a lookup handed what another lookup answered.
     fn lookup_in_lookup(&self, callee: &Expr, args: &[Expr]) -> Option<GoatError> {
         let needed = match self.prelude_fn(callee)? {
@@ -441,7 +571,10 @@ impl Inferer {
         if !matches!(&outer.kind, ExprKind::App { callee, .. } if self.is_lookup(callee, outer)) {
             return None;
         }
-        let option = self.optional(outer, &self.node_ty(outer.id)?)?;
+        let option = self.wrapped(outer, &self.node_ty(outer.id)?)?;
+        if option.kind != Wrapper::Option {
+            return None;
+        }
         if option
             .inside
             .as_ref()
@@ -458,7 +591,7 @@ impl Inferer {
 
     fn look_inside(
         &self,
-        option: &Optional,
+        option: &Wrapped,
         expr: &Expr,
         needed: Plain,
         (param, name, rest): (&str, &str, &[String]),
@@ -476,20 +609,20 @@ impl Inferer {
         )
     }
 
-    /// The first argument that is an option where its parameter is something else.
-    fn option_argument(&self, id: ExprId, params: &[Ty], args: &[Expr]) -> Option<GoatError> {
+    /// The first argument that is an option or result where its parameter is something else.
+    fn wrapped_argument(&self, id: ExprId, params: &[Ty], args: &[Expr]) -> Option<GoatError> {
         let receiver = usize::from(self.dots.calls.contains_key(&id));
         args.iter()
             .zip(params)
             .skip(receiver)
             .find_map(|(arg, param)| {
-                let option = self.optional(arg, &self.node_ty(arg.id)?)?;
+                let wrapped = self.wrapped(arg, &self.node_ty(arg.id)?)?;
                 let needed = self.plain(param)?;
-                Some(self.used_as_plain(arg, &option, needed))
+                Some(self.used_as_plain(arg, &wrapped, needed))
             })
     }
 
-    /// List patterns on an option, which the arms' own errors would only name tags for.
+    /// List patterns on an option or result, which the arms' own errors would only name tags for.
     pub(super) fn explain_list_match(
         &mut self,
         scrutinee: &Expr,
@@ -499,29 +632,29 @@ impl Inferer {
         if !arms.iter().any(|arm| is_list_tag(&arm.pattern.tag)) {
             return false;
         }
-        let Some(option) = self.optional(scrutinee, scrutinee_ty) else {
+        let Some(wrapped) = self.wrapped(scrutinee, scrutinee_ty) else {
             return false;
         };
-        let error = self.used_as_plain(scrutinee, &option, Plain::List);
+        let error = self.used_as_plain(scrutinee, &wrapped, Plain::List);
         self.solver.diag.errors.push(error);
         true
     }
 
-    /// Report an option as the start or end of a counted loop.
+    /// Report an option or result as the start or end of a counted loop.
     pub(super) fn explain_loop_bound(&mut self, bound: &Expr, ty: &Ty) -> bool {
         if !self.dots.known.loop_bounds.contains(&bound.id) {
             return false;
         }
-        let Some(option) = self.optional(bound, ty) else {
+        let Some(wrapped) = self.wrapped(bound, ty) else {
             return false;
         };
-        let error = self.used_as_plain(bound, &option, Plain::Number);
+        let error = self.used_as_plain(bound, &wrapped, Plain::Number);
         self.solver.diag.errors.push(error);
         true
     }
 
     /// Join a branch's type with the type of the branches before it, saying which one is
-    /// missing its `Some` when only one of the two is an option.
+    /// missing its tag when only one of the two is an option or a result.
     pub(super) fn join_branch<'a>(
         &mut self,
         result: &mut Option<(Ty, Span)>,
@@ -544,24 +677,20 @@ impl Inferer {
         if self.solver.diag.errors.len() <= before || from_a_parameter {
             return;
         }
-        let plain = match (
-            self.option_payload(&first_ty).is_some(),
-            self.option_payload(&ty).is_some(),
-        ) {
-            (true, false) if self.plain(&ty).is_some() => span,
-            (false, true) if self.plain(&first_ty).is_some() => first_span,
+        let (kind, plain) = match (self.wrapper(&first_ty), self.wrapper(&ty)) {
+            (Some((kind, ..)), None) if self.plain(&ty).is_some() => (kind, span),
+            (None, Some((kind, ..))) if self.plain(&first_ty).is_some() => (kind, first_span),
             _ => return,
         };
         let Some(written) = self.written(plain) else {
             return;
         };
-        let error = GoatError::new(
-            plain,
-            format!(
-                "The other branch answers `Some(…)` or `None`. Write `Some({written})` here, \
-                 or `None` for nothing."
-            ),
-        );
+        let advice = match kind {
+            Wrapper::Option => format!("Write `Some({written})` here, or `None` for nothing."),
+            Wrapper::Result => format!("Write `Ok({written})` here, or `Err(why)` for a failure."),
+        };
+        let tags = tags_of(kind);
+        let error = GoatError::new(plain, format!("The other branch answers {tags}. {advice}"));
         self.replace_errors(before, error);
     }
 }

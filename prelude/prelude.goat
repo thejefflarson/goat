@@ -15,6 +15,10 @@ tag Dict = DictLeaf | DictNode(Dict, _, _, Dict, Int)
 # The answer of something that may not be there.
 tag Option = None | Some(_)
 
+# Whether something worked: the answer, or why it didn't. The checker refuses a
+# program that drops one (ADR 0050).
+tag Result = Ok(_) | Err(_)
+
 # What `describe` turns any value into. A list is `ValItems`, a record is
 # `ValFields` in sorted label order, and a tag is `ValTag` with its payload
 # slots (a tuple has the name ""). A function is `ValFunction`.
@@ -65,6 +69,27 @@ and_then = program(option, next) do
   match option do
     Some(value) then next(value)
     None then None
+  done
+done
+
+ok_or = program(option, why) do
+  match option do
+    Some(value) then Ok(value)
+    None then Err(why)
+  done
+done
+
+unwrap = program(result) do
+  match result do
+    Ok(value) then value
+    Err(why) then trap(why)
+  done
+done
+
+to_option = program(result) do
+  match result do
+    Ok(value) then Some(value)
+    Err(why) then None
   done
 done
 

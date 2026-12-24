@@ -116,6 +116,7 @@ impl Lower {
                 break;
             }
             let span = expr.span.to(end);
+            self.known.dropped.insert(expr.id);
             spine.push(Binding {
                 span,
                 symbol: None,
@@ -194,6 +195,7 @@ impl Lower {
 
     pub(super) fn discard(&mut self, span: Span, value: Expr, rest: Expr) -> Expr {
         let symbol = self.fresh_symbol();
+        self.known.dropped.insert(value.id);
         self.node(
             span,
             ExprKind::Let {

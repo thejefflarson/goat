@@ -27,13 +27,13 @@ mod diagnose;
 mod expr;
 mod held;
 mod numbers;
-mod option;
 mod quotient;
 mod records;
 mod scheme;
 mod settle;
 mod shadow;
 mod tasks;
+mod wrapped;
 
 use crate::error::GoatError;
 use crate::hir::{Expr, ExprId, Interactive, Span, Symbol};

@@ -42,7 +42,7 @@ impl Inferer {
                 .diag
                 .text(&self.solver.undecided_as_int(self.solver.u.resolve(&ty)));
             self.solver.unify_use(operand, &ty, &Ty::Bool, operand.span);
-            if !self.explain_option(before, operand, &ty, &Ty::Bool)
+            if !self.explain_wrapped(before, operand, &ty, &Ty::Bool)
                 && let Some(err) = self.solver.diag.errors[before..].first_mut()
                 && err.kind == ErrorKind::Mismatch
             {
@@ -117,7 +117,7 @@ impl Inferer {
                 let cond_ty = self.infer(cond);
                 let before = self.solver.diag.errors.len();
                 self.solver.unify_use(cond, &cond_ty, &Ty::Bool, cond.span);
-                self.explain_option(before, cond, &cond_ty, &Ty::Bool);
+                self.explain_wrapped(before, cond, &cond_ty, &Ty::Bool);
                 let then_ty = self.infer(then_branch);
                 match else_branch {
                     Some(else_expr) => {
@@ -128,7 +128,9 @@ impl Inferer {
                         result.map_or_else(|| self.solver.u.fresh(), |(ty, _)| ty)
                     }
                     None => {
+                        let before = self.solver.diag.errors.len();
                         self.solver.unify(&then_ty, &Ty::Unit, then_branch.span);
+                        self.explain_lone_branch(before, then_branch, &then_ty);
                         Ty::Unit
                     }
                 }
@@ -189,7 +191,7 @@ impl Inferer {
                 });
                 let before = self.solver.diag.errors.len();
                 self.solver.unify(&record_ty, &expected, expr.span);
-                self.explain_option(before, record, &record_ty, &expected);
+                self.explain_wrapped(before, record, &record_ty, &expected);
                 if let Some(take) = self.dots.takes.get(&expr.id).cloned() {
                     self.check_take(expr.id, &take, &method, &record_ty);
                 }
@@ -477,7 +479,7 @@ impl Solver {
             .filter(|t| !handled.contains(&t.as_str()))
             .collect();
         if !missing.is_empty() {
-            let add = match self.diag.missing_option_arm(&missing, &row) {
+            let add = match self.diag.missing_arm(&missing, &row) {
                 Some(arm) => format!("add an arm for it, like `{arm} then …`, or an `else`"),
                 None => "add an arm for it or an `else`".to_string(),
             };
