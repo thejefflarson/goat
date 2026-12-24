@@ -306,3 +306,49 @@ fn a_tag_with_one_value_keeps_what_a_tag_with_two_keeps() {
         assert!(boxed_type_of(source).is_err(), "{source}");
     }
 }
+
+#[test]
+fn a_box_bound_before_it_is_halved_is_judged_the_same_with_one_value_or_two() {
+    for (tag, call, named, pattern) in [
+        ("Boxed = Box(_) | Gone", "Box(whole())", "Box(w)", "Box(x)"),
+        (
+            "Paired = Pair(_, _) | Gone",
+            "Pair(whole(), 1)",
+            "Pair(w, 1)",
+            "Pair(x, y)",
+        ),
+    ] {
+        let halve = format!(
+            "tag {tag}\n{WHOLE}w = whole()\n\
+             open = program(b) do match b do {pattern} then x / 2 Gone then 0.5 done done"
+        );
+        let from_call = format!("{halve}\nb = {call}\nopen(b)");
+        assert_eq!(exact_type_of(PRELUDE, &from_call), "Float", "{from_call}");
+        let from_name = format!("{halve}\nb = {named}\nopen(b)");
+        assert!(
+            goat_testkit::exact_type_or_error(PRELUDE, &from_name).is_err(),
+            "{from_name}"
+        );
+    }
+}
+
+#[test]
+fn a_parameter_used_as_an_index_stays_an_int_where_it_also_meets_a_float() {
+    for (tag, built, pattern) in [
+        ("Boxed = Box(_) | Gone", "Box(p)", "Box(x)"),
+        ("Paired = Pair(_, _) | Gone", "Pair(p, 0)", "Pair(x, y)"),
+    ] {
+        let source = format!(
+            "tag {tag}\n\
+             h = program(p) do\n\
+             b = {built}\n\
+             c = {built}\n\
+             s = match b do {pattern} then x Gone then 0.5 done\n\
+             t = match c do {pattern} then item([1, 2], x) Gone then 0 done\n\
+             s\n\
+             done\n\
+             h(1)"
+        );
+        assert_eq!(exact_type_of(PRELUDE, &source), "Float", "{source}");
+    }
+}

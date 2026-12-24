@@ -524,6 +524,8 @@ pub enum Expr {
     Dup(Local),
     Drop(Local),
     Trap(String),
+    /// `Trap` with the text of a string local; borrows it.
+    TrapText(Local),
     /// Names the source range `start..end` as the user code now running a
     /// call into the prelude, so a trap inside it can be blamed on that call.
     Site(usize, usize),
@@ -567,6 +569,7 @@ impl Expr {
             | Expr::Dup(_)
             | Expr::Drop(_)
             | Expr::Trap(_)
+            | Expr::TrapText(_)
             | Expr::Site(..) => {}
             Expr::Let(_, a, b)
             | Expr::BinInt(_, a, b)
@@ -639,6 +642,7 @@ impl Expr {
             | Expr::Dup(_)
             | Expr::Drop(_)
             | Expr::Trap(_)
+            | Expr::TrapText(_)
             | Expr::Site(..) => {}
             Expr::Let(_, a, b)
             | Expr::BinInt(_, a, b)

@@ -189,7 +189,7 @@ impl Infer<'_> {
             }
             Expr::Frame(_) => Some(MTy::Unit),
             Expr::CallForeign(f, _) => program.foreign.get(f.0 as usize).map(|f| f.ret),
-            Expr::Trap(_) => None,
+            Expr::Trap(_) | Expr::TrapText(_) => None,
             Expr::Site(..) => Some(MTy::Unit),
         }
     }

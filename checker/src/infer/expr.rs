@@ -1,4 +1,4 @@
-use super::bindings::{mark_element, note_member_use, swap_element};
+use super::bindings::{mark_element, swap_element};
 use super::diagnose::tag_list;
 use super::numbers::literal;
 use super::{Diagnostics, Flows, Inferer, Outputs, Solver, VALUE_TAG};
@@ -57,6 +57,20 @@ impl Inferer {
         Ty::Bool
     }
 
+    fn infer_trap_text(&mut self, message: &Expr) -> Ty {
+        let ty = self.infer(message);
+        let before = self.solver.diag.errors.len();
+        self.solver.unify_use(message, &ty, &Ty::Str, message.span);
+        if let Some(err) = self.solver.diag.errors[before..].first_mut()
+            && err.kind == ErrorKind::Mismatch
+        {
+            err.message = "`trap` stops the program with a message, so give it text: \
+                           `trap(\"what went wrong\")`"
+                .into();
+        }
+        self.solver.u.fresh()
+    }
+
     pub(super) fn infer_kind(&mut self, expr: &Expr) -> Ty {
         match &expr.kind {
             ExprKind::Unit => Ty::Unit,
@@ -64,15 +78,10 @@ impl Inferer {
             ExprKind::Float(_) => Ty::Float,
             ExprKind::Str(_) => Ty::Str,
             ExprKind::Bool(_) => Ty::Bool,
-            ExprKind::Var { symbol, .. } => {
-                if !self.blocks.pending.is_empty() {
-                    note_member_use(&mut self.blocks, *symbol);
-                }
-                match self.scope.env.get(symbol).cloned() {
-                    Some(scheme) => self.instantiate(&scheme, Some(*symbol)),
-                    None => self.solver.u.fresh(),
-                }
-            }
+            ExprKind::Var { symbol, .. } => match self.scope.env.get(symbol).cloned() {
+                Some(scheme) => self.instantiate(&scheme, Some(*symbol)),
+                None => self.solver.u.fresh(),
+            },
             ExprKind::Foreign { params, ret, .. } => Ty::func(
                 params.iter().cloned().map(crate::ty::ty_of).collect(),
                 crate::ty::ty_of(ret.clone()),
@@ -152,6 +161,7 @@ impl Inferer {
                 self.solver.u.fresh()
             }
             ExprKind::Trap(_) => self.solver.u.fresh(),
+            ExprKind::TrapText(message) => self.infer_trap_text(message),
             ExprKind::Record { fields } => self.infer_record(fields, expr.span),
             ExprKind::Spread { base, fields } => self.infer_spread(base, fields),
             ExprKind::Restrict { record, labels } => self.infer_restrict(expr.span, record, labels),
@@ -326,7 +336,15 @@ impl Inferer {
             }
         };
 
-        if is_variant
+        let clash = match is_variant {
+            true => self.shadow_clash(scrutinee, &scrut_ty, arms),
+            false => None,
+        };
+        // A clash is reported once, in place of what each arm would say of it.
+        let constrain = is_variant && clash.is_none();
+        self.solver.diag.errors.extend(clash);
+
+        if constrain
             && let Some(group) = arms.first().and_then(|arm| arm.pattern.group.as_ref())
             && !matches!(self.solver.resolve_head(&scrut_ty), Ty::Variant(row) if row_shape(&row).1.is_none())
         {
@@ -344,7 +362,7 @@ impl Inferer {
             let pattern = &arm.pattern;
             self.out.matched.insert(pattern.tag.clone());
             let payload_ty = self.bind_payload(&pattern.payload);
-            if is_variant {
+            if constrain {
                 self.solver.constrain_arm(
                     &scrut_ty,
                     pattern.span,
@@ -366,7 +384,7 @@ impl Inferer {
                 self.solver
                     .join_branch(&mut self.flows, &mut result, else_ty, else_expr.span);
             }
-            None if is_variant => self.solver.close_match(&scrut_ty, &handled, scrutinee.span),
+            None if constrain => self.solver.close_match(&scrut_ty, &handled, scrutinee.span),
             None => {}
         }
         result.map_or_else(|| self.solver.u.fresh(), |(ty, _)| ty)

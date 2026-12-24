@@ -991,6 +991,10 @@ impl<'p> Interp<'p> {
                 Value::Unit
             }
             Expr::Trap(message) => return Err(InterpError::Trap(message.clone())),
+            Expr::TrapText(s) => {
+                let message = String::from_utf8_lossy(self.string_bytes(frame.get(*s)?)?);
+                return Err(InterpError::Trap(message.into_owned()));
+            }
             Expr::Site(..) => Value::Unit,
         };
         Ok(Flow::Val(value))

@@ -355,6 +355,8 @@ pub enum ExprKind {
     Builtin(Builtin),
     /// `trap("message")`: stops the program with `message`; has any type.
     Trap(String),
+    /// `trap` of a message the program computes.
+    TrapText(Box<Expr>),
     /// `foreign "module" "name" (params) -> ret`: the host function `name`
     /// of import module `module`. It is only ever the value of a `Let`, whose
     /// scheme is the fixed `(params) -> ret`; the binding is a capture-free

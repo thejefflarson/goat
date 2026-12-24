@@ -436,7 +436,8 @@ Rule by rule:
   `float(e)`. That is every *scalar join site* (ADR 0040): an operand of an
   operator or a comparison, an argument whose parameter is a `Float` or a
   `Numeric` variable, a branch of an `if` or `match`, an item of a list
-  literal. Never under a constructor: a record, a list or a function passed
+  literal, a value in a tag's `_` slot. Never under a constructor already
+  built: a record, a list or a function passed
   whole stays exact. `proofs/Examples/Recursion.v` pins an elaborated widened branch and call
   (`widened_branch_types`, `widened_call_types`). It takes any `Literal` operand and gives a `Float`; on a `Float`
   it is the identity (`ST-ToFloat`), so a generic function can coerce its
@@ -1000,14 +1001,12 @@ makes §7 and §8 stateable (ADR 0008), with its justification and any gap from
     Name resolution, not the type system, keeps those out of reach (ADR 0003).
   - *The group is generalized as a whole.* Each member is generalized against
     the context outside the group, so a member whose type shares a variable with
-    another member is still polymorphic in it. The checker does the same: it
-    infers the members in order and generalizes one once every member it is
-    connected to (through what either mentions, among the members not yet
-    generalized) has been inferred, so
+    another member is still polymorphic in it. The checker takes as one group
+    only the functions that call each other (`groups::plan`), and infers a
+    function after every group it uses is generalized, wherever either is
+    written: that is a `letrec` for each group, nested in the order of use, so
     `f = program(x) do g(x) done  g = program(y) do y done` types `f` at
-    `forall a. (a) -> a` and `f(1)` followed by `f(true)` checks (`Infer::settle`).
-    A member that mentions no pending member, and that none mentions, is
-    generalized when its own binding is reached, as before.
+    `forall a. (a) -> a` and `g` may be used at two types inside `f`.
   - *No recursive values.* Only a function may name itself.
 - **n-ary functions, not curried.** `program`/application are n-ary to match
   `Ty::Func(Vec<Ty>, Box<Ty>)` and the arity-checked calling convention (ADR

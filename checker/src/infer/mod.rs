@@ -30,20 +30,21 @@ mod numbers;
 mod quotient;
 mod records;
 mod scheme;
+mod settle;
+mod shadow;
 mod tasks;
 
 use crate::error::GoatError;
 use crate::hir::{Expr, ExprId, Interactive, Span, Symbol};
 use crate::kinds::Kinds;
 use crate::lower::{DotCall, Take};
-use crate::partition::Partition;
 use crate::ty::{self, Group, Scheme, Ty, TypeVar};
 use crate::vocab::Vocab;
 use goat_unify::env::track::EnvTracker;
 use goat_unify::stats::Stats;
 use goat_unify::unifier::{Held, IdMap, Unifier};
-use quotient::{Division, Quotients};
 use scheme::infer_with_variable_markers;
+use settle::{Flows, Unsolved};
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
@@ -112,6 +113,8 @@ pub struct ProgramFacts {
     pub pruned_matches: HashSet<String>,
     /// The named groups, which a message calls their types by.
     pub groups: Vec<Arc<Group>>,
+    /// Each prelude tag the program replaces, with the program's group.
+    pub replaced: HashMap<String, Arc<Group>>,
 }
 
 impl ProgramFacts {
@@ -128,6 +131,7 @@ impl ProgramFacts {
             callees,
             pruned_matches: HashSet::new(),
             groups: Vec::new(),
+            replaced: HashMap::new(),
         }
     }
 }
@@ -159,85 +163,18 @@ pub fn infer_partial(
     stats: &mut Stats,
 ) -> (Typed, Vec<GoatError>) {
     let groups = dots.groups.clone();
-    let mut pass =
-        infer_with_variable_markers(root, interactive, vocab, dots, Division::Now, stats);
-    if !pass.errors.is_empty() && pass.forced_a_float {
-        let later = Division::Later;
-        let again = infer_with_variable_markers(root, interactive, vocab, pass.dots, later, stats);
-        let is_fewer = again.errors.len() < pass.errors.len();
-        if is_fewer && again.errors.iter().all(|e| pass.errors.contains(e)) {
-            (pass.typed, pass.errors) = (again.typed, again.errors);
-        }
-        pass.dots = again.dots;
-    }
-    let Pass {
-        mut typed,
-        mut errors,
-        ..
-    } = pass;
+    let (mut typed, mut errors) =
+        infer_with_variable_markers(root, interactive, vocab, dots, stats);
     typed.groups = groups;
     for error in &mut errors {
         let labels = error.labels.iter_mut().map(|label| &mut label.message);
         ty::name_variables(std::iter::once(&mut error.message).chain(labels));
     }
+    errors
+        .iter_mut()
+        .chain(&mut typed.warnings)
+        .for_each(GoatError::unmark_tags);
     (typed, errors)
-}
-
-/// What one run of inference over a program found.
-struct Pass {
-    typed: Typed,
-    errors: Vec<GoatError>,
-    forced_a_float: bool,
-    dots: ProgramFacts,
-}
-
-/// A function binding being inferred, and the pending members of its block
-/// its body mentions so far.
-struct MemberFrame {
-    block: u32,
-    member: Symbol,
-    uses: Vec<Symbol>,
-    seen: HashSet<Symbol>,
-}
-
-/// The pending function bindings of one block, grouped. Two members are in one
-/// group when one mentions the other, directly or through a third. A group
-/// counts the members it has seen mentioned but not yet inferred, and is ready
-/// to generalize when that count is zero.
-#[derive(Default)]
-struct Deferred {
-    node: HashMap<Symbol, usize>,
-    groups: Partition,
-    /// Per group root: the members mentioned but not yet inferred.
-    uninferred: Vec<usize>,
-    /// Per group root: all its members.
-    members: Vec<Vec<Symbol>>,
-}
-
-impl Deferred {
-    fn add(&mut self, member: Symbol, uninferred: usize) -> usize {
-        let at = self.groups.push();
-        self.uninferred.push(uninferred);
-        self.members.push(vec![member]);
-        self.node.insert(member, at);
-        at
-    }
-
-    fn union(&mut self, a: usize, b: usize) {
-        let (a, b) = (self.groups.find(a), self.groups.find(b));
-        if a == b {
-            return;
-        }
-        let (big, small) = if self.members[a].len() >= self.members[b].len() {
-            (a, b)
-        } else {
-            (b, a)
-        };
-        self.groups.attach(small, big);
-        self.uninferred[big] += self.uninferred[small];
-        let moved = std::mem::take(&mut self.members[small]);
-        self.members[big].extend(moved);
-    }
 }
 
 /// A scalar `producer` that a `slot` must accept, `Int` widening to `Float`.
@@ -245,12 +182,22 @@ struct Flow {
     producer: Ty,
     slot: Ty,
     span: Span,
+    /// Whether `/` asked for it, so a parameter behind it that nothing makes whole is a `Float`.
+    divided: bool,
+}
+
+impl Flow {
+    fn types(&self) -> [&Ty; 2] {
+        [&self.producer, &self.slot]
+    }
 }
 
 /// What a scheme brings to each use besides its type.
 struct Carried {
     held: Vec<Held>,
     reheld: bool,
+    /// Variables of `held` that another scheme of the same recursive group quantifies.
+    siblings: Vec<TypeVar>,
 }
 
 /// The unifier and the diagnostics its failures become: the pair every unification writes to,
@@ -260,7 +207,6 @@ struct Carried {
 struct Solver {
     u: Unifier,
     diag: Diagnostics,
-    quotients: Quotients,
 }
 
 /// The inferer's state, one part per responsibility. A function takes the parts it reads or
@@ -273,7 +219,6 @@ struct Inferer {
     /// method is finished once and shared.
     finished: RefCell<IdMap<TypeVar, Option<Ty>>>,
     scope: Scope,
-    blocks: Blocks,
     flows: Flows,
     dots: ProgramFacts,
     methods: Methods,
@@ -297,28 +242,6 @@ struct Scope {
     restricted: HashMap<Symbol, String>,
 }
 
-/// The function bindings of a block that are inferred together.
-#[derive(Default)]
-struct Blocks {
-    /// The function bindings of the blocks being inferred that are seeded but
-    /// not generalized yet, by the block they belong to.
-    pending: HashMap<Symbol, u32>,
-    /// The blocks seeded so far, to name the next one.
-    seeded: u32,
-    /// The function bindings whose bodies are being inferred, innermost last.
-    frames: Vec<MemberFrame>,
-}
-
-/// The scalar joins (ADR 0040).
-#[derive(Default)]
-struct Flows {
-    /// Recorded and not yet solved.
-    pending: Vec<Flow>,
-    /// The flows of each recursive-group member inferred but not generalized,
-    /// solved with the group.
-    members: HashMap<Symbol, Vec<Flow>>,
-}
-
 /// What a dot call or a `::` take settles about the method it names.
 #[derive(Default)]
 struct Methods {
@@ -340,6 +263,8 @@ struct Diagnostics {
     /// How a message writes a type: variables as markers [`ty::name_variables`] later
     /// turns into letters, and groups by name.
     names: ty::Names,
+    /// The prelude's tag names the program has replaced.
+    replaced: HashSet<String>,
     /// The call whose arguments are being unified, the only place an error
     /// borrows an origin. An origin inside the call adds nothing.
     call: Option<Span>,

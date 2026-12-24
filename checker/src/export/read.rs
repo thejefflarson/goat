@@ -2,13 +2,14 @@
 
 use super::sexp::{Core, GroupDecl, Meta, boundary_sexp};
 use super::slots::{group_slots, tags_before_tail};
+use crate::groups::components;
 use crate::hir::walk::for_each_node;
 use crate::hir::{
     BinOp, Boundary, Builtin, Expr, ExprId, ExprKind, MatchArm, PatternPayload, Symbol,
 };
 use crate::lower::payload::index_of;
 use crate::ty::{Group, Ty, TypeVar};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Reads lowered HIR as a core term, or says it is outside the fragment.
@@ -45,8 +46,8 @@ pub struct Reader<'a> {
     pub host_sigs: Vec<HostSig>,
     /// The node the reader stopped at, when it was one the calculus has no rule for.
     pub stuck: Option<&'static str>,
-    /// Whether a record literal has a method, whose receiver's type is recursive.
-    pub has_method: bool,
+    /// The labels of each record literal with a method, whose receiver's type is recursive.
+    pub(super) objects: Vec<Vec<String>>,
 }
 
 /// The type of a host name in a certificate: a function over the boundary types, or one of the
@@ -67,66 +68,60 @@ enum Binder {
 
 /// One step of a block once its groups are placed: a value binding, by its
 /// position in the block, or a group, by its position among the block's groups.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Unit {
     Value(usize),
     Group(usize),
 }
 
-/// How the checker settles a block's function bindings into groups. `mentions[m]`
-/// holds the other members that member `m` mentions. The checker infers the
-/// members in order and generalizes a member only once every member it is
-/// connected to, through what either mentions among the members not yet
-/// generalized, has been inferred; a group is those members, in the order the
-/// checker generalizes them.
-fn function_groups(mentions: &[Vec<usize>]) -> Vec<Vec<usize>> {
-    let mut mentioned_by = vec![Vec::new(); mentions.len()];
-    for (member, used) in mentions.iter().enumerate() {
-        for &used in used {
-            mentioned_by[used].push(member);
-        }
-    }
-    let mut pending = vec![true; mentions.len()];
-    let mut inferred = vec![false; mentions.len()];
-    let mut in_group = vec![usize::MAX; mentions.len()];
-    let mut groups = Vec::new();
-    for member in 0..mentions.len() {
-        inferred[member] = true;
-        in_group[member] = member;
-        let mut group = vec![member];
-        let mut at = 0;
-        let mut closed = true;
-        'grow: while at < group.len() {
-            let current = group[at];
-            at += 1;
-            let users = mentioned_by[current]
-                .iter()
-                .filter(|&&other| inferred[other]);
-            for &used in mentions[current].iter().chain(users) {
-                if used == current || in_group[used] == member {
-                    continue;
-                }
-                if !inferred[used] {
-                    if pending[used] && inferred[current] {
-                        closed = false;
-                        break 'grow;
-                    }
-                    continue;
-                }
-                in_group[used] = member;
-                group.push(used);
+/// The units placed so far, and the groups that wait for one still to come.
+struct Placing {
+    units: Vec<Unit>,
+    placed: HashSet<Unit>,
+    /// The groups that need each unit not yet placed, once per need.
+    waiters: HashMap<Unit, Vec<usize>>,
+    /// How many needs of each group are not yet placed.
+    waiting: Vec<usize>,
+    /// The groups with none, the first of which is placed next.
+    ready: BTreeSet<usize>,
+}
+
+impl Placing {
+    fn new(group_needs: Vec<Vec<Unit>>) -> Self {
+        let mut waiters: HashMap<Unit, Vec<usize>> = HashMap::new();
+        let mut waiting = Vec::with_capacity(group_needs.len());
+        for (g, needs) in group_needs.into_iter().enumerate() {
+            waiting.push(needs.len());
+            for need in needs {
+                waiters.entry(need).or_default().push(g);
             }
         }
-        if closed {
-            group.sort_unstable();
-            for &m in &group {
-                pending[m] = false;
-                inferred[m] = false;
-            }
-            groups.push(group);
+        let ready = (0..waiting.len()).filter(|&g| waiting[g] == 0).collect();
+        Placing {
+            units: Vec::new(),
+            placed: HashSet::new(),
+            waiters,
+            waiting,
+            ready,
         }
     }
-    groups
+
+    fn place(&mut self, unit: Unit) {
+        self.units.push(unit);
+        self.placed.insert(unit);
+        for g in self.waiters.remove(&unit).unwrap_or_default() {
+            self.waiting[g] -= 1;
+            if self.waiting[g] == 0 {
+                self.ready.insert(g);
+            }
+        }
+    }
+
+    fn place_ready_groups(&mut self) {
+        while let Some(g) = self.ready.pop_first() {
+            self.place(Unit::Group(g));
+        }
+    }
 }
 
 /// Named labels are numbered from here, past every slot index: a spread of a whole payload
@@ -155,12 +150,16 @@ impl<'a> Reader<'a> {
             certify,
             host_sigs: Vec::new(),
             stuck: None,
-            has_method: false,
+            objects: Vec::new(),
         }
     }
 }
 
 impl Reader<'_> {
+    pub(super) fn has_method(&self) -> bool {
+        !self.objects.is_empty()
+    }
+
     /// Declares the group of the host's tags: each tag that has no declared group in `root`,
     /// with one parameter for its payload when some use gives it one. A host tag is open in the
     /// checker (any other tag may join it) and a certificate has no open variants, so the
@@ -279,10 +278,11 @@ impl Reader<'_> {
     }
 
     /// A chain of `let`s and its result. A `program` binding that mentions
-    /// itself, or belongs to a group with another, is a `letrec`; the others
-    /// are `let`s. A group is placed after the last binding its members
+    /// itself, or calls in a cycle with another, is a `letrec`; the others
+    /// are `let`s, unless one is used before its binding, when each function
+    /// is a `letrec`. A group is placed after the last binding its members
     /// mention, which is where elaboration hoists it past value bindings that
-    /// split it; the checker infers the group there too.
+    /// split it.
     fn block(&mut self, first: &Expr) -> Option<Core> {
         let mut bindings = Vec::new();
         let mut cursor = Some(first);
@@ -327,7 +327,7 @@ impl Reader<'_> {
                 mentioned
             })
             .collect();
-        let every: Vec<Vec<usize>> = function_groups(&mentions)
+        let every: Vec<Vec<usize>> = components(&mentions)
             .into_iter()
             .map(|group| group.into_iter().map(|m| members[m]).collect())
             .collect();
@@ -338,9 +338,6 @@ impl Reader<'_> {
             .collect();
         if let Some(units) = self.place_groups(&bindings, &used, &recursive) {
             return self.chain(&bindings, &recursive, &units, tail);
-        }
-        if !self.certify {
-            return None;
         }
         // A function used before its binding is a group of one, which is placed as early
         // as its own mentions allow.
@@ -358,16 +355,24 @@ impl Reader<'_> {
         used: &[HashSet<Symbol>],
         groups: &[Vec<usize>],
     ) -> Option<Vec<Unit>> {
-        let grouped: HashSet<usize> = groups.iter().flatten().copied().collect();
+        let position: HashMap<Symbol, usize> = bindings
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(at, b)| (b.0, at))
+            .collect();
+        let mut group_of = vec![None; bindings.len()];
+        for (g, members) in groups.iter().enumerate() {
+            for &at in members {
+                group_of[at] = Some(g);
+            }
+        }
         let owner = |symbol: &Symbol| {
-            let at = bindings.iter().position(|b| b.0 == *symbol)?;
-            Some(match groups.iter().position(|g| g.contains(&at)) {
-                Some(g) => Unit::Group(g),
-                None => Unit::Value(at),
-            })
+            let at = *position.get(symbol)?;
+            Some(group_of[at].map_or(Unit::Value(at), Unit::Group))
         };
         let needs = |at: usize| used[at].iter().filter_map(&owner).collect::<Vec<_>>();
-        let group_needs: Vec<Vec<Unit>> = groups
+        let group_needs = groups
             .iter()
             .enumerate()
             .map(|(g, members)| {
@@ -376,26 +381,20 @@ impl Reader<'_> {
                 needed
             })
             .collect();
-        let mut units = Vec::new();
-        let done = |units: &mut Vec<Unit>| {
-            while let Some(g) = (0..groups.len()).find(|&g| {
-                !units.contains(&Unit::Group(g)) && group_needs[g].iter().all(|u| units.contains(u))
-            }) {
-                units.push(Unit::Group(g));
-            }
-        };
-        done(&mut units);
-        for i in (0..bindings.len()).filter(|i| !grouped.contains(i)) {
-            if !needs(i).iter().all(|u| units.contains(u)) {
+        let mut placing = Placing::new(group_needs);
+        placing.place_ready_groups();
+        for i in (0..bindings.len()).filter(|&i| group_of[i].is_none()) {
+            if !needs(i).iter().all(|u| placing.placed.contains(u)) {
                 return None;
             }
-            units.push(Unit::Value(i));
-            done(&mut units);
+            placing.place(Unit::Value(i));
+            placing.place_ready_groups();
         }
-        if units.len() != groups.len() + bindings.len() - grouped.len() {
+        let grouped = group_of.iter().flatten().count();
+        if placing.units.len() != groups.len() + bindings.len() - grouped {
             return None;
         }
-        Some(units)
+        Some(placing.units)
     }
 
     fn chain(
@@ -457,7 +456,7 @@ impl Reader<'_> {
             self.stuck.get_or_insert("a tag payload with no slot");
             return None;
         };
-        let name = match self.groups.iter().position(|g| Arc::ptr_eq(g, group)) {
+        let name = match self.groups.iter().position(|g| g.tags == group.tags) {
             Some(name) => name,
             None => {
                 self.groups.push(group.clone());
@@ -491,11 +490,7 @@ impl Reader<'_> {
             },
             _ => return None,
         };
-        let instance = if values.len() > 1 {
-            self.float_slots(expr, name)
-        } else {
-            HashSet::new()
-        };
+        let instance = self.float_slots(expr, name, values.len());
         let mut read = Vec::new();
         for (i, (value, code)) in values.into_iter().zip(&slots[tag]).enumerate() {
             let mut core = self.read(value)?;
@@ -510,7 +505,7 @@ impl Reader<'_> {
 
     /// The slots of the tag `name` that are `Float` at this use. The backend widens an `Int`
     /// into one of several slots by that instance, not only by the declared type.
-    fn float_slots(&self, expr: &Expr, name: &str) -> HashSet<usize> {
+    fn float_slots(&self, expr: &Expr, name: &str, count: usize) -> HashSet<usize> {
         let row = match self.node_ty(expr) {
             Some(Ty::Variant(row)) => Some(row),
             Some(Ty::Rec(_, body)) => match &**body {
@@ -523,14 +518,15 @@ impl Reader<'_> {
             .into_iter()
             .flat_map(|row| tags_before_tail(row))
             .find_map(|(tag, payload)| (tag == name).then_some(payload));
-        let Some(Ty::Record(slots)) = payload else {
-            return HashSet::new();
-        };
-        tags_before_tail(slots)
-            .into_iter()
-            .filter(|(_, ty)| **ty == Ty::Float)
-            .filter_map(|(label, _)| index_of(label))
-            .collect()
+        match payload {
+            Some(Ty::Float) if count == 1 => HashSet::from([0]),
+            Some(Ty::Record(slots)) if count > 1 => tags_before_tail(slots)
+                .into_iter()
+                .filter(|(_, ty)| **ty == Ty::Float)
+                .filter_map(|(label, _)| index_of(label))
+                .collect(),
+            _ => HashSet::new(),
+        }
     }
 
     /// `Tag(p)` for a tag of several slots, as `p`'s slots read off one binding of it.
@@ -546,19 +542,27 @@ impl Reader<'_> {
     }
 
     /// What lowering's `Trap` is to the calculus: `letrec f = program(x) do f(x) done in f()`,
-    /// a term of every type that never returns, as the checker types a trap.
-    fn diverge(&mut self) -> Core {
+    /// a term of every type that never returns, as the checker types a trap. A computed
+    /// message is the argument instead, with `f` applied outside the group so it is checked.
+    fn diverge(&mut self, message: Option<Core>) -> Core {
         let label = self.label("@trap");
         let call = |depth| Core::Proj(Box::new(Core::Var(depth)), label);
         let step = Core::App(Box::new(call(1)), Box::new(Core::Var(0)));
+        let functions = vec![(label, Core::Abs(Box::new(step)))];
         let meta = Meta {
             diverge: true,
             ..Meta::default()
         };
-        let trap = Core::Letrec(
-            vec![(label, Core::Abs(Box::new(step)))],
-            Box::new(Core::App(Box::new(call(0)), Box::new(Core::Unit))),
-        );
+        let trap = match message {
+            Some(message) => {
+                let function = Core::Letrec(functions, Box::new(call(0)));
+                Core::App(Box::new(function), Box::new(message))
+            }
+            None => {
+                let called = Core::App(Box::new(call(0)), Box::new(Core::Unit));
+                Core::Letrec(functions, Box::new(called))
+            }
+        };
         Core::Node(meta, Box::new(trap))
     }
 
@@ -566,6 +570,7 @@ impl Reader<'_> {
     /// its slot, in the arm's body; the `else` binds nothing.
     fn match_arms(
         &mut self,
+        expr: &Expr,
         scrutinee: &Expr,
         arms: &[MatchArm],
         else_branch: Option<&Expr>,
@@ -575,6 +580,7 @@ impl Reader<'_> {
             None => self.host_group.clone()?,
         };
         let group = &group;
+        let result = self.node_ty(expr) == Some(&Ty::Float);
         let decl = self.group_decl(group)?;
         let slots = &decl.1;
         let scrutinee = self.read(scrutinee)?;
@@ -597,7 +603,7 @@ impl Reader<'_> {
             self.scope.push(Binder::Bound(Symbol::MAX));
             self.scope
                 .extend(binders.iter().map(|p| Binder::Bound(p.symbol)));
-            let body = self.read(&arm.body);
+            let body = self.branch(&arm.body, result);
             self.scope.truncate(mark);
             let body = (0..binders.len()).rev().fold(body?, |body, i| {
                 let mut value = Core::Var(i);
@@ -615,19 +621,31 @@ impl Reader<'_> {
             Some(Expr {
                 kind: ExprKind::Trap(_),
                 ..
-            }) => Some(Box::new(self.diverge())),
-            Some(body) => Some(Box::new(self.read(body)?)),
+            }) => Some(Box::new(self.diverge(None))),
+            Some(body) => Some(Box::new(self.branch(body, result)?)),
             None if self
                 .host_group
                 .as_ref()
                 .is_some_and(|h| Arc::ptr_eq(h, group))
                 && (0..group.tags.len()).any(|t| !read.iter().any(|(at, _)| *at == t)) =>
             {
-                Some(Box::new(self.diverge()))
+                Some(Box::new(self.diverge(None)))
             }
             None => None,
         };
         Some(Core::Match(decl, Box::new(scrutinee), read, otherwise))
+    }
+
+    /// One branch of an `if` or `match`: lowering widens an `Int` branch of a `Float` result.
+    fn branch(&mut self, branch: &Expr, result_is_float: bool) -> Option<Core> {
+        let value = self.read(branch)?;
+        Some(
+            if result_is_float && self.node_ty(branch) == Some(&Ty::Int) {
+                Core::ToFloat(Box::new(value))
+            } else {
+                value
+            },
+        )
     }
 
     pub fn read(&mut self, expr: &Expr) -> Option<Core> {
@@ -645,7 +663,7 @@ impl Reader<'_> {
                 ExprKind::Bool(_) => "a bool",
                 ExprKind::Var { .. } => "a variable no binder in scope binds",
                 ExprKind::Builtin(_) => "a builtin",
-                ExprKind::Trap(_) => "trap",
+                ExprKind::Trap(_) | ExprKind::TrapText(_) => "trap",
                 ExprKind::Foreign { .. } => "foreign",
                 ExprKind::Func { .. } => "a function",
                 ExprKind::App { .. } => "a call",
@@ -686,19 +704,10 @@ impl Reader<'_> {
                 else_branch: Some(else_branch),
             } => {
                 let result = self.node_ty(expr) == Some(&Ty::Float);
-                let branch = |this: &mut Self, branch: &Expr| {
-                    let value = this.read(branch)?;
-                    let widens = result && this.node_ty(branch) == Some(&Ty::Int);
-                    Some(if widens {
-                        Core::ToFloat(Box::new(value))
-                    } else {
-                        value
-                    })
-                };
                 Some(Core::If(
                     Box::new(self.read(cond)?),
-                    Box::new(branch(self, then_branch)?),
-                    Box::new(branch(self, else_branch)?),
+                    Box::new(self.branch(then_branch, result)?),
+                    Box::new(self.branch(else_branch, result)?),
                 ))
             }
             ExprKind::If {
@@ -749,6 +758,15 @@ impl Reader<'_> {
                         && [lhs, rhs]
                             .iter()
                             .any(|e| matches!(self.node_ty(e), Some(Ty::Var(_))));
+                    if generic && self.certify && *op == BinOp::Div {
+                        // The open operand is written `Float`, so a whole one beside it widens.
+                        if self.node_ty(lhs) == Some(&Ty::Int) {
+                            a = to_float(a);
+                        }
+                        if self.node_ty(rhs) == Some(&Ty::Int) {
+                            b = to_float(b);
+                        }
+                    }
                     if !generic {
                         let division = *op == BinOp::Div;
                         let (x, y) = (
@@ -805,7 +823,11 @@ impl Reader<'_> {
                 self.host_sigs.push(HostSig::Task(*task));
                 Some(Core::Host(self.host_sigs.len() - 1))
             }
-            ExprKind::Trap(_) if self.certify => Some(self.diverge()),
+            ExprKind::Trap(_) if self.certify => Some(self.diverge(None)),
+            ExprKind::TrapText(message) if self.certify => {
+                let message = self.read(message)?;
+                Some(self.diverge(Some(message)))
+            }
             ExprKind::Foreign { params, ret, .. } => {
                 let mut ty = boundary_sexp(ret)?.to_string();
                 if params.is_empty() {
@@ -881,7 +903,6 @@ impl Reader<'_> {
                     seen.push(label.clone());
                     let label = self.label(label);
                     let body = self.read(value)?;
-                    self.has_method |= is_method(value);
                     out.push((
                         label,
                         if is_method(value) {
@@ -890,6 +911,9 @@ impl Reader<'_> {
                             body
                         },
                     ));
+                }
+                if fields.iter().any(|(_, value)| is_method(value)) {
+                    self.objects.push(seen);
                 }
                 Some(Core::Rec(out))
             }
@@ -918,7 +942,7 @@ impl Reader<'_> {
                 scrutinee,
                 arms,
                 else_branch,
-            } => self.match_arms(scrutinee, arms, else_branch.as_deref()),
+            } => self.match_arms(expr, scrutinee, arms, else_branch.as_deref()),
             ExprKind::Restrict { record, labels } => {
                 if labels.is_empty() && !self.certify {
                     self.empty_rest = true;
@@ -929,7 +953,7 @@ impl Reader<'_> {
                 })
             }
             ExprKind::Builtin(Builtin::Describe) if self.certify => {
-                Some(Core::Abs(Box::new(self.diverge())))
+                Some(Core::Abs(Box::new(self.diverge(None))))
             }
             ExprKind::Tag {
                 name,

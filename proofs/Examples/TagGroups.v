@@ -78,6 +78,34 @@ Proof.
   - apply link_types; [ apply T_Num; [ solve_uniq | exact I ] | apply empty_is_every_list ].
 Qed.
 
+(* A tag with one `_` value: tag Boxed = Box(_).  The checker accepts
+   `if c then Box(w) else Box(2.5) done` with w a computed Int, and elaboration
+   writes float(w) (ADR 0040), so both sides are Boxed of Float.  This covers
+   that elaborated term; the rules give no conversion under the constructor, so
+   a Box already built from an Int does not become a Box of Float. *)
+Definition boxed : gdecl := ([66; 111; 120; 101; 100], [ [6] ]).
+Definition box (e : exp) : exp := e_con boxed 0 (e_rec (fs_cons 0 e fs_nil)).
+
+Lemma box_types : forall G e T,
+  typing d_any G e T -> typing d_any G (box e) (typ_Grp boxed (spine [T])).
+Proof.
+  intros G e T He. unfold box. apply T_Con; [ simpl; lia | ].
+  cbn. apply T_Record; [ | reflexivity | solve_nodup ].
+  eapply FT_cons; [ exact He | apply FT_nil; exact (typing_uniq _ _ _ _ He) ].
+Qed.
+
+Example widened_box_types : forall w : termvar,
+  typing d_any [(w, sch_mono typ_Int)]
+    (e_ite e_true (box (e_tofloat (e_fvar_f w))) (box (e_dec 0)))
+    (typ_Grp boxed (spine [typ_Float])).
+Proof.
+  intros w. apply T_If; [ apply T_True; solve_uniq | | ]; apply box_types.
+  - apply T_ToFloat with (A := typ_Int); [ | exact I ].
+    eapply T_Var with (s := sch_mono typ_Int);
+      [ solve_uniq | left; reflexivity | apply inst_mono_self ].
+  - apply T_Dec; solve_uniq.
+Qed.
+
 (* ---- match ---- *)
 
 (* match s do Miss then 0 Hit(p) then p.0 done *)

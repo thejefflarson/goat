@@ -596,6 +596,80 @@ fn an_inline_function_divides_the_whole_numbers_it_is_given(runtime: Runtime) {
     assert_eq!(run(runtime, source), "0.5");
 }
 
+/// `head`, then the statements in the order given and reversed, then `tail`.
+fn in_both_orders(head: &str, statements: &[&str], tail: &str) -> [String; 2] {
+    let reversed: Vec<&str> = statements.iter().rev().copied().collect();
+    [statements.join("\n"), reversed.join("\n")].map(|body| format!("{head}\n{body}\n{tail}"))
+}
+
+fn assert_prints_in_both_orders(
+    runtime: Runtime,
+    head: &str,
+    statements: &[&str],
+    tail: &str,
+    printed: &str,
+) {
+    for source in in_both_orders(head, statements, tail) {
+        assert_eq!(run(runtime, &source), printed, "{source}");
+    }
+}
+
+fn numbers_joined_before_anything_is_known_print_the_same_in_either_order(runtime: Runtime) {
+    assert_prints_in_both_orders(
+        runtime,
+        "g = program(x, y) do",
+        &["a = item([1, 2], y)", "b = sqrt(x)", "r = [x, y]"],
+        "r\ndone\nprint(g(2.5, 1))",
+        "[2.5, 1]",
+    );
+    assert_prints_in_both_orders(
+        runtime,
+        "w = round(2.5)\ng = program(x) do",
+        &["q = sqrt(x)", "r = [x, w]"],
+        "r\ndone\nprint([g(2.5)])",
+        "[[2.5, 3]]",
+    );
+}
+
+fn a_divisor_used_as_an_index_prints_the_same_in_either_order(runtime: Runtime) {
+    for (statements, call, printed) in [
+        (["b = x / y", "a = item([1, 2], y)"], "f(3, 1)", "5"),
+        (["b = y / x", "a = item([1, 2], y)"], "f(4, 1)", "2.25"),
+        (
+            [
+                "g = program() do x / y done\nb = g()",
+                "a = item([1, 2], y)",
+            ],
+            "f(3, 1)",
+            "5",
+        ),
+    ] {
+        assert_prints_in_both_orders(
+            runtime,
+            "f = program(x, y) do",
+            &statements,
+            &format!("a + b\ndone\nprint({call})"),
+            printed,
+        );
+    }
+}
+
+fn a_list_of_a_divided_parameter_holds_floats_in_either_order(runtime: Runtime) {
+    for (statements, call, printed) in [
+        (["f1 = x / y", "h2 = [x, w]"], "f(2.5, 1.5)", "[2.5, 3]"),
+        (["f1 = x / y", "h2 = [x, w]"], "f(1, 2)", "[1, 3]"),
+        (["s = x / 2", "h2 = [x, w]"], "f(2.5, 0)", "[2.5, 3]"),
+    ] {
+        assert_prints_in_both_orders(
+            runtime,
+            "w = round(2.5)\nf = program(x, y) do",
+            &statements,
+            &format!("h2\ndone\nprint({call})"),
+            printed,
+        );
+    }
+}
+
 fn a_tag_with_one_value_widens_in_either_order(runtime: Runtime) {
     let decl = "tag Boxed = Box(_)\nw = floor(2.5)\n";
     for (source, printed) in [
@@ -616,4 +690,40 @@ fn a_tag_with_one_value_widens_in_either_order(runtime: Runtime) {
     }
 }
 
-conformance::suite!(Wasmtime Wamr Native; an_int_is_a_64_bit_integer an_int_past_2_to_the_53_prints_every_digit a_float_still_prints_as_a_float_beside_a_large_int division_is_a_float an_int_beside_a_float_widens an_int_in_a_division_is_converted_first a_numeric_function_runs_at_both_types numbers_inside_values_keep_their_type a_loop_counts_in_whole_numbers a_host_int_widens_beside_a_float an_int_that_overflows_traps_in_both_backends an_int_at_the_edge_does_not_trap a_float_follows_ieee_and_never_traps floor_division_rounds_toward_negative_infinity remainder_takes_the_sign_of_the_divisor floor_division_and_remainder_rebuild_the_dividend floor_division_and_remainder_work_through_functions_and_loops a_float_floor_divides_and_takes_a_remainder_exactly_as_python_does a_float_quotient_prints_like_any_float a_float_division_by_zero_follows_ieee an_int_beside_a_float_divides_as_a_float floor_division_and_remainder_work_on_records_of_numbers floor_division_and_remainder_trap_on_a_zero_divisor the_most_negative_int_floor_divides_by_minus_one_only_as_a_remainder round_floor_ceil_and_truncate_turn_a_float_into_an_int the_result_of_a_rounding_function_is_an_int rounding_a_float_with_no_int_traps sqrt_is_exact_where_it_can_be trig_takes_degrees_and_is_exact_at_the_quarter_turns trig_keeps_the_pythagorean_identity_all_the_way_round an_int_counter_feeds_trig_and_sqrt an_int_widens_at_a_call_to_a_float_parameter a_number_bound_with_equals_runs_at_int_and_at_float a_bound_number_is_an_int_where_a_float_is_not_needed a_zero_divisor_traps_where_the_bound_number_is_an_int a_computed_number_stays_one_shared_number a_negated_number_runs_at_int_and_at_float the_most_negative_whole_number_is_a_literal a_negated_zero_float_is_zero a_divided_whole_number_prints_the_same_in_either_statement_order a_sum_of_a_quotient_and_whole_numbers_is_a_float_in_either_statement_order an_inline_function_divides_the_whole_numbers_it_is_given a_tag_with_one_value_widens_in_either_order);
+fn a_tag_with_one_value_prints_what_a_tag_with_two_does(runtime: Runtime) {
+    for (tag, built, read, unread) in [
+        ("Box(_)", "Box(round(f))", "Box(v)", "Box(u)"),
+        (
+            "Pair(_, _)",
+            "Pair(round(f), 1)",
+            "Pair(v, m)",
+            "Pair(u, n)",
+        ),
+    ] {
+        assert_prints_in_both_orders(
+            runtime,
+            &format!("tag B = {tag}\nf = 2.5\nw = floor(f)\nb = {built}"),
+            &[
+                &format!("s = match b do {read} then if true then v else w done done"),
+                &format!("t = match b do {unread} then u / 2 done"),
+            ],
+            "r = [s, t]\nprint(r)",
+            "[3, 1.5]",
+        );
+    }
+}
+
+fn an_index_taken_from_a_box_widens_where_it_meets_a_float(runtime: Runtime) {
+    let source = "tag Boxed = Box(_) | Gone\n\
+                  h = program(p) do\n\
+                  b = Box(p)\n\
+                  c = Box(p)\n\
+                  s = match b do Box(v) then if true then v else 0.5 done Gone then 0.5 done\n\
+                  t = match c do Box(u) then item([5, 7], u) Gone then 0 done\n\
+                  [s, t]\n\
+                  done\n\
+                  print(h(1))";
+    assert_eq!(run(runtime, source), "[1, 7]");
+}
+
+conformance::suite!(Wasmtime Wamr Native; an_int_is_a_64_bit_integer an_int_past_2_to_the_53_prints_every_digit a_float_still_prints_as_a_float_beside_a_large_int division_is_a_float an_int_beside_a_float_widens an_int_in_a_division_is_converted_first a_numeric_function_runs_at_both_types numbers_inside_values_keep_their_type a_loop_counts_in_whole_numbers a_host_int_widens_beside_a_float an_int_that_overflows_traps_in_both_backends an_int_at_the_edge_does_not_trap a_float_follows_ieee_and_never_traps floor_division_rounds_toward_negative_infinity remainder_takes_the_sign_of_the_divisor floor_division_and_remainder_rebuild_the_dividend floor_division_and_remainder_work_through_functions_and_loops a_float_floor_divides_and_takes_a_remainder_exactly_as_python_does a_float_quotient_prints_like_any_float a_float_division_by_zero_follows_ieee an_int_beside_a_float_divides_as_a_float floor_division_and_remainder_work_on_records_of_numbers floor_division_and_remainder_trap_on_a_zero_divisor the_most_negative_int_floor_divides_by_minus_one_only_as_a_remainder round_floor_ceil_and_truncate_turn_a_float_into_an_int the_result_of_a_rounding_function_is_an_int rounding_a_float_with_no_int_traps sqrt_is_exact_where_it_can_be trig_takes_degrees_and_is_exact_at_the_quarter_turns trig_keeps_the_pythagorean_identity_all_the_way_round an_int_counter_feeds_trig_and_sqrt an_int_widens_at_a_call_to_a_float_parameter a_number_bound_with_equals_runs_at_int_and_at_float a_bound_number_is_an_int_where_a_float_is_not_needed a_zero_divisor_traps_where_the_bound_number_is_an_int a_computed_number_stays_one_shared_number a_negated_number_runs_at_int_and_at_float the_most_negative_whole_number_is_a_literal a_negated_zero_float_is_zero a_divided_whole_number_prints_the_same_in_either_statement_order a_sum_of_a_quotient_and_whole_numbers_is_a_float_in_either_statement_order an_inline_function_divides_the_whole_numbers_it_is_given numbers_joined_before_anything_is_known_print_the_same_in_either_order a_divisor_used_as_an_index_prints_the_same_in_either_order a_list_of_a_divided_parameter_holds_floats_in_either_order a_tag_with_one_value_widens_in_either_order a_tag_with_one_value_prints_what_a_tag_with_two_does an_index_taken_from_a_box_widens_where_it_meets_a_float);

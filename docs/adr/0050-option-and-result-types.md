@@ -36,7 +36,8 @@ goat takes Rust's error model and departs from it only for a reason that is goat
    that doesn't fit. Running out of memory, stack overflow, the user's Stop and a wait nobody can end
    still stop the program. On boards every failure does, until they can contain one.
 8. **A program's tags win over the prelude's** throughout that program, and prelude functions keep their
-   own. `Empty`, `Link` and host tags stay reserved. Naming both in one program waits for modules.
+   own. A program may declare its own `Empty` and `Link`, and list syntax still means the prelude's
+   list. Host tags stay reserved. Naming both in one program waits for modules.
 9. **`?`** comes a release later. It rewrites to `match` and answers from the nearest `program`, with the
    same error type on both sides.
 

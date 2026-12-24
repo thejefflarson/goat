@@ -168,6 +168,8 @@ const SLICE_TRAPS: [&str; 4] = [
 pub(crate) struct Uses {
     /// Some `Drop` exists, so the module needs the `drop_loop` runtime.
     pub(crate) drops: bool,
+    /// Some `Unpack` exists, which needs `drop_loop` when other threads hold cells.
+    pub(crate) unpacks: bool,
     /// Some `Write` exists, so the module imports the host's `write_*`.
     pub(crate) writes: bool,
     /// Some `Frame` exists, so the module imports the host's `scene.frame`.
@@ -179,22 +181,30 @@ pub(crate) struct Uses {
     pub(crate) records: Vec<Vec<u8>>,
     /// Each distinct `Trap` message, so the module imports `goat.trap`.
     pub(crate) traps: Vec<String>,
+    /// Some `TrapText` exists, which imports `goat.trap` with no message of its own.
+    pub(crate) text_traps: bool,
     /// Each distinct `Site` range, numbered from 1 in this order.
     pub(crate) sites: Vec<(usize, usize)>,
 }
 
 impl Uses {
+    pub(crate) fn calls_trap(&self) -> bool {
+        self.text_traps || !self.traps.is_empty()
+    }
+
     pub(crate) fn scan(&mut self, program: &Program, root: &Expr) {
         root.for_each_node(&mut |e| match e {
             Expr::Drop(_) | Expr::ReuseRecord(..) | Expr::Hollow(_) | Expr::SetField(..) => {
                 self.drops = true;
             }
+            Expr::Unpack(..) => self.unpacks = true,
             Expr::Write(_) => self.writes = true,
             Expr::Frame(_) => {
                 self.frames = true;
                 self.note_trap(goat_mir::frame::TOO_BIG);
             }
             Expr::Trap(message) => self.note_trap(message),
+            Expr::TrapText(_) => self.text_traps = true,
             Expr::BinInt(op, ..) => {
                 self.note_trap(INT_OVERFLOW);
                 if matches!(op, IntOp::Div | IntOp::FloorDiv | IntOp::Mod) {

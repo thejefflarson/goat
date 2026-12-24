@@ -170,6 +170,17 @@ impl Mono<'_> {
                     at_site(cx, e.span, trap)
                 }
             }
+            ExprKind::TrapText(message) => {
+                let message = self.expr(cx, message, false);
+                let text = cx.fresh(MTy::Ptr(HeapKind::Str));
+                let trap = Expr::TrapText(text);
+                let trap = if e.span.in_prelude() {
+                    trap
+                } else {
+                    at_site(cx, e.span, trap)
+                };
+                Expr::Let(text, Box::new(message), Box::new(trap))
+            }
             ExprKind::Func { .. } => self.closure_value(cx, Target::Anon(e.id), e),
             ExprKind::Str(s) => Expr::StrLit(self.layouts.intern(s)),
             ExprKind::Record { fields } => {

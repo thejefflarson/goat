@@ -276,7 +276,6 @@ fn two_groups_never_share_a_tag_name() {
         "tag A = Red | Green tag B = Red | Blue 1",
         "tag Red tag Red 1",
         "tag Red tag B = Red | Blue 1",
-        "tag Empty 1",
     ] {
         let (message, _) = message_and_text(source);
         assert!(message.starts_with("duplicate tag"), "{source}: {message}");

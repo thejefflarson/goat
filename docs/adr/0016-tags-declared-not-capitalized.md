@@ -180,3 +180,35 @@ one `_` slot of a group value widen as list items do (ADR 0040), through one
 path for the built-in list and user groups; a slot written with a type does not
 widen. A tag declared with a payload and written bare is an error ("`Just`
 takes a value: write `Just(…)`"), as is a bare-declared tag given one.
+
+2026-12-23: a tag whose one value is the `_` slot widens too, as a tag with several does, so
+`[Box(w), Box(2.5)]` is a list of `Box`es of `Float`s. It also follows the other rules of a slot,
+so a few programs that divide a parameter and also box it are now
+refused, as with two values ([ADR 0012](0012-built-in-constraints-and-derived-functions.md)). A
+parameter that is only an `Int` where it is used directly, and reaches a `Float` through a slot,
+stays an `Int` and is converted there.
+
+## Amendment (2026-12-22): a program's tags win over the prelude's
+
+A program may declare a tag whose name the prelude also uses, `Empty` and `Link`
+among them. Otherwise every name the prelude takes, now or later, is one a
+program loses.
+
+1. **Throughout the program the name means the program's tag.** The prelude's
+   definitions keep their own, so a prelude function still answers the prelude's
+   tag. The two are different constructors, and a program cannot name the
+   prelude's one. Naming both waits for modules.
+2. **List syntax is not a name.** `[..]`, list patterns and `for` mean the
+   prelude's list, whatever the program calls its tags.
+3. **Host tags stay reserved**, and one program still declares a name once.
+4. **The program's tag carries a label no source can spell** inside the compiler.
+   It never reaches `print`, a type, a completion or a message. A reload image
+   keeps it, so a prelude tag in an old model is never taken for the program's.
+5. **There is no warning.** Replacing a built-in function warns; declaring
+   `tag Weapon = None | Sword` is ordinary. A `match` that mistakes one tag for
+   the other says whose each is, and a prelude group whose name the program also
+   uses is called goat's in messages.
+
+The typing calculus identifies a tag by its group and position, so no typing rule
+changes. The proved parser semantics resolves a written tag with the program's
+declarations first, and list syntax with the prelude's first.

@@ -1,0 +1,272 @@
+//! A list cell that dies once its payload is loaded hands its fields over instead of retaining
+//! each pointer field and releasing the cell (`unpack.rs`). These check where that fires and
+//! that no field is lost, doubled or leaked wherever it goes afterwards.
+
+use goat_mir::*;
+
+const LISTS: &str = "build = program(i, acc) do
+  if i == 0 then acc else build(i - 1, link(i, acc)) done
+done
+walk = program(xs, sum) do
+  match xs do
+    [x, ...later] then walk(later, sum + x)
+    [] then sum
+  done
+done
+tail_of = program(xs) do
+  match xs do
+    [x, ...later] then later
+    [] then []
+  done
+done
+";
+
+fn lower(src: &str) -> Program {
+    let p = mono(&goat_testkit::turtle::check(src).expect("checks")).expect("lowers");
+    assert_eq!(verify(&p), Ok(()), "{src}");
+    p
+}
+
+fn outcome(src: &str) -> Outcome {
+    let out = run(&lower(src)).expect("runs");
+    assert_eq!(out.live_allocations, 0, "{src}");
+    out
+}
+
+fn count(p: &Program, pred: impl Fn(&Expr) -> bool) -> usize {
+    let mut n = 0;
+    for func in &p.funcs {
+        func.body.for_each_node(&mut |e| n += usize::from(pred(e)));
+    }
+    n
+}
+
+fn unpacks(p: &Program) -> usize {
+    count(p, |e| matches!(e, Expr::Unpack(..)))
+}
+
+fn frees(p: &Program) -> usize {
+    count(p, |e| matches!(e, Expr::Free(_)))
+}
+
+fn dups(p: &Program) -> usize {
+    count(p, |e| matches!(e, Expr::Dup(_)))
+}
+
+fn drops(p: &Program) -> usize {
+    count(p, |e| matches!(e, Expr::Drop(_)))
+}
+
+#[test]
+fn a_list_walked_and_dropped_is_unpacked_and_freed() {
+    let p = lower(&format!("{LISTS}walk(build(5, []), 0)"));
+    assert_eq!(unpacks(&p), 1);
+    assert_eq!(frees(&p), 1);
+    assert_eq!(dups(&p), 0, "{p:#?}");
+    assert_eq!(drops(&p), 1, "only the empty arm drops: {p:#?}");
+    assert_eq!(
+        outcome(&format!("{LISTS}walk(build(5, []), 0)")).value,
+        Value::Int(15)
+    );
+}
+
+#[test]
+fn a_shared_list_is_walked_without_losing_a_cell() {
+    let out = outcome(&format!(
+        "{LISTS}xs = build(5, [])\nwalk(xs, 0) * 100 + walk(xs, 0) + walk(tail_of(xs), 0)"
+    ));
+    assert_eq!(out.value, Value::Int(1500 + 15 + 14));
+}
+
+#[test]
+fn a_scrutinee_named_below_the_loads_is_not_unpacked() {
+    let p = lower(&format!(
+        "{LISTS}keep = program(ys, n) do n done\n\
+         peek = program(xs) do match xs do [x, ...later] then keep(xs, x) [] then 0 done done\n\
+         peek(build(5, []))"
+    ));
+    assert_eq!(unpacks(&p), 0);
+    assert_eq!(frees(&p), 0);
+    assert_eq!(
+        outcome(&format!(
+            "{LISTS}keep = program(ys, n) do n done\n\
+             peek = program(xs) do match xs do [x, ...later] then keep(xs, x) [] then 0 done done\n\
+             peek(build(5, []))"
+        ))
+        .value,
+        Value::Int(1)
+    );
+}
+
+#[test]
+fn a_match_that_is_not_in_tail_position_is_not_unpacked() {
+    let src = "build = program(i, acc) do
+  if i == 0 then acc else build(i - 1, link(i, acc)) done
+done
+first = program(xs) do
+  1 + (match xs do [x, ...later] then x [] then 0 done)
+done
+first(build(3, []))";
+    let p = lower(src);
+    assert_eq!(unpacks(&p), 0);
+    assert_eq!(frees(&p), 0);
+    assert_eq!(outcome(src).value, Value::Int(2));
+}
+
+#[test]
+fn an_arm_that_rebuilds_the_variant_reuses_the_cell_and_frees_nothing() {
+    let src =
+        format!("{LISTS}inc = program(x) do x + 1 done\nwalk(change_each(build(4, []), inc), 0)");
+    let p = lower(&src);
+    assert!(unpacks(&p) > frees(&p), "{p:#?}");
+    assert_eq!(outcome(&src).value, Value::Int(14));
+}
+
+#[test]
+fn a_tail_returned_from_an_unpacked_cell_survives() {
+    let unique = outcome(&format!("{LISTS}walk(tail_of(build(4, [])), 0)"));
+    assert_eq!(unique.value, Value::Int(9));
+    let shared = outcome(&format!(
+        "{LISTS}xs = build(4, [])\nys = tail_of(xs)\nwalk(xs, 0) * 100 + walk(ys, 0)"
+    ));
+    assert_eq!(shared.value, Value::Int(1009));
+}
+
+#[test]
+fn a_tail_stored_in_a_record_survives() {
+    let wrap = "wrap = program(xs) do
+  match xs do
+    [x, ...later] then {rest: later, first: x}
+    [] then {rest: [], first: 0}
+  done
+done\n";
+    assert_eq!(
+        outcome(&format!(
+            "{LISTS}{wrap}r = wrap(build(4, []))\nwalk(r.rest, 0) + r.first"
+        ))
+        .value,
+        Value::Int(10)
+    );
+    assert_eq!(
+        outcome(&format!(
+            "{LISTS}{wrap}xs = build(4, [])\nr = wrap(xs)\nwalk(r.rest, 0) * 100 + walk(xs, 0)"
+        ))
+        .value,
+        Value::Int(910)
+    );
+}
+
+#[test]
+fn a_tail_captured_by_a_closure_survives() {
+    let capture = "capture = program(xs) do
+  match xs do
+    [x, ...later] then program(n) do n + x + walk(later, 0) done
+    [] then program(n) do n done
+  done
+done\n";
+    assert_eq!(
+        outcome(&format!(
+            "{LISTS}{capture}f = capture(build(4, []))\nf(100) + f(1000)"
+        ))
+        .value,
+        Value::Int(110 + 1010)
+    );
+}
+
+#[test]
+fn a_tail_sent_on_a_channel_and_a_tail_handed_to_a_task_survive() {
+    let sent = outcome(&format!(
+        "{LISTS}talk = channel()\nxs = build(4, [])\ntalk.send(tail_of(xs));\n\
+         walk(talk.receive(), 0) * 100 + walk(xs, 0)"
+    ));
+    assert_eq!(sent.value, Value::Int(910));
+    let spawned = outcome(&format!(
+        "{LISTS}xs = build(4, [])\nrest = tail_of(xs)\n\
+         job = spawn(program() do walk(rest, 0) done)\njob.receive() * 100 + walk(xs, 0)"
+    ));
+    assert_eq!(spawned.value, Value::Int(910));
+}
+
+/// Unpacks of a list of `Bool`s, which only the function under test matches.
+fn unpacks_of_bools(p: &Program) -> usize {
+    let mut n = 0;
+    for func in &p.funcs {
+        func.body.for_each_node(&mut |e| {
+            if let Expr::Unpack(_, _, binds, _) = e {
+                n += usize::from(func.local_ty(binds[0]) == Some(MTy::Bool));
+            }
+        });
+    }
+    n
+}
+
+fn matching_bools(body: &str, empty: &str) -> String {
+    format!(
+        "talk = channel()
+f = program(xs) do
+  match xs do
+    [x, ...later] then
+      {body}
+    [] then {empty}
+  done
+done
+kept = f(link(true, link(false, [])))
+0"
+    )
+}
+
+#[test]
+fn a_list_of_bools_that_does_not_escape_is_unpacked() {
+    assert_eq!(unpacks_of_bools(&lower(&matching_bools("x", "false"))), 1);
+}
+
+#[test]
+fn a_scrutinee_that_escapes_below_the_loads_is_not_unpacked() {
+    for (escape, body, empty) in [
+        ("returned", "xs", "[]"),
+        (
+            "stored in a record",
+            "{all: xs, first: x}",
+            "{all: [], first: false}",
+        ),
+        ("stored in a list", "link(xs, [])", "[[]]"),
+        (
+            "captured by a closure",
+            "program() do xs done",
+            "program() do [] done",
+        ),
+        (
+            "aliased",
+            "ys = xs\n      {all: ys, first: x}",
+            "{all: [], first: false}",
+        ),
+        ("sent on a channel", "talk.send(xs);\n      x", "false"),
+        (
+            "passed to spawn",
+            "spawn(program() do {all: xs, first: x} done).receive().first",
+            "false",
+        ),
+    ] {
+        let src = matching_bools(body, empty);
+        let p = lower(&src);
+        assert_eq!(unpacks_of_bools(&p), 0, "{escape}: {p:#?}");
+        outcome(&src);
+    }
+}
+
+#[test]
+fn a_record_payload_moves_out_of_a_freed_cell() {
+    let src = "build = program(i, acc) do
+  if i == 0 then acc else build(i - 1, link({v: i}, acc)) done
+done
+walk = program(xs, sum) do
+  match xs do
+    [q, ...later] then walk(later, sum + q.v)
+    [] then sum
+  done
+done
+xs = build(4, [])
+walk(xs, 0) * 100 + walk(xs, 0) + walk(build(3, []), 0)";
+    assert_eq!(frees(&lower(src)), 1);
+    assert_eq!(outcome(src).value, Value::Int(1016));
+}

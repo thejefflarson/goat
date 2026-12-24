@@ -334,8 +334,9 @@ impl<'p> FuncCx<'_, 'p> {
 
     /// Moves the payload out of the cell `x` solely owns. A cell held once is
     /// left hollow and stays in `x` as the reuse token; a shared one has each
-    /// pointer field retained and this reference dropped (the count cannot
-    /// reach zero), and the token is 0.
+    /// pointer field retained and this reference dropped, and the token is 0.
+    /// Another thread can drop its reference between the test and the drop, so
+    /// a counted module releases in full.
     pub(crate) fn unpack(
         &mut self,
         x: Local,
@@ -378,9 +379,13 @@ impl<'p> FuncCx<'_, 'p> {
         for index in pointers {
             retain(self.shared.counting, index, out);
         }
-        adjust_rc(self.shared.counting, cell, Instruction::I32Sub, true, out);
+        if self.shared.counting == Counting::Plain {
+            adjust_rc(self.shared.counting, cell, Instruction::I32Sub, true, out);
+            out.push(Instruction::End);
+        } else {
+            release(self.shared, cell, kind, out)?;
+        }
         out.extend([
-            Instruction::End,
             Instruction::I32Const(0),
             Instruction::LocalSet(cell),
             Instruction::End,
@@ -677,6 +682,7 @@ impl<'p> FuncCx<'_, 'p> {
                 Ok(Some(MTy::Unit))
             }
             Expr::Trap(message) => self.trap(message, out),
+            Expr::TrapText(s) => self.trap_text(*s, out),
             Expr::Site(start, end) => self.site(*start, *end, out),
             Expr::Switch(x, arms, default) => {
                 let (ptr, kind) = self.pointer(*x)?;
@@ -738,10 +744,20 @@ impl<'p> FuncCx<'_, 'p> {
             }
             Expr::Unpack(x, tag, binds, body) => self.unpack(*x, *tag, binds, body, out),
             Expr::ReuseVariant(x, l, tag, fields) => self.reuse_variant(*x, *l, *tag, fields, out),
-            Expr::Free(_) => Err(EmitError::Unsupported(
-                Backend::Wasm,
-                "freeing a reuse token",
-            )),
+            Expr::Free(token) => {
+                let (cell, _) = self.pointer(*token)?;
+                out.extend([
+                    Instruction::LocalGet(cell),
+                    Instruction::If(BlockType::Empty),
+                    Instruction::LocalGet(cell),
+                    Instruction::I32Const(0),
+                    rc_store(),
+                    Instruction::LocalGet(cell),
+                    Instruction::Call(self.shared.free_fn),
+                    Instruction::End,
+                ]);
+                Ok(Some(MTy::Unit))
+            }
             Expr::StrLit(d) => {
                 self.shared.push_data_address(self.string_address(*d)?, out);
                 Ok(Some(MTy::Ptr(HeapKind::Str)))

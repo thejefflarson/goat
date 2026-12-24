@@ -6,6 +6,7 @@ pub mod captures;
 pub mod error;
 pub mod export;
 pub mod flow;
+mod groups;
 pub mod hir;
 pub mod infer;
 mod invariant;
@@ -157,6 +158,7 @@ fn check_keeping(
     let mut facts = infer::ProgramFacts::new(lowered.dot_calls, lowered.takes, source.to_string());
     facts.pruned_matches = matched;
     facts.groups = lowered.groups;
+    facts.replaced = lowered.replaced;
     let mut typed = infer::infer_program(&root, lowered.interactive.as_ref(), vocab, facts, stats)?;
     typed.warnings.splice(0..0, lowered.warnings);
     let generalized = typed

@@ -181,5 +181,54 @@ could then be rejected.
 - **Cost.** A rejected program that divides an undecided operand is inferred twice. A numeral
   operand never waits, since nothing else can use it, so the second run's waiting operands are
   those a function in progress has not decided yet, and those of top-level statements.
-- **Not covered.** An argument to a `Float` parameter, as in `sqrt(x)`, is still decided at the
-  call (#1402). It can wait on the same list.
+- **A `Float` parameter.** An argument to one, as in `sqrt(x)`, is decided at the call, with the
+  same effect. A program still rejected once its divisions wait is inferred a third time with
+  each such argument waiting too, on the same list, and becoming a `Float` at the first binding
+  where nothing in scope mentions it. The call rule is unchanged: an `Int` argument is converted.
+  Waiting at the calls in the second run instead would change the type of some programs that run
+  accepts. So a program may be inferred three times, and only a rejected one more than once.
+- **Not covered.** Two parameters that nothing is known about are unified where they are joined,
+  as in `[x, y]`. The flows of an inner function, or of a named value such as `r = [x, w]`, are
+  solved when it is generalized, even those of an outer variable. Both can still make a verdict
+  or a type depend on statement order.
+
+## Amendment (2026-12-22, later): numbers are decided once, late
+
+This replaces the reruns of the amendment above. A rejected program is no longer inferred again:
+the checker decides each number once, after the statements that could say more about it, so
+statement order changes no verdict, type or message.
+
+- **`/` and `Float` parameters record flows.** A scalar operand of `/` that is still a variable
+  flows into `Float`, as an argument to `sqrt` does, and as an item flows into its list's slot.
+  Nothing is unified or narrowed at the operator.
+- **Two unknowns record flows.** Where `[x, y]` or `x == y` meets two variables that may be
+  numbers, each flows into a fresh slot instead of becoming the other. They are unified later
+  only if no number reaches either.
+- **A binding decides only what is its own** (`checker/src/infer/settle.rs`). Flows and divisions
+  that share a variable form a set. A set touching a variable that something in scope still
+  mentions, or one inside a receiver's record, passes outward whole. A division one of whose
+  operands or whose result is already a number is divided at once, since nothing later changes
+  that.
+- **A divided parameter nothing makes whole is a `Float`.** A variable that reaches a `/` and that
+  no number flows into is a `Float`. One that no flow but `/`'s own touches is left a variable of
+  kind `Quot`, which a scalar can only satisfy as a `Float`. So it still shows as a letter, as in
+  `(a) -> Number`, and a whole number given where it cannot be converted is refused with the
+  message about `/`.
+
+The typing rules are unchanged; which of their typings the checker picks changes.
+
+**What is newly refused** (the owner approved it, 2026-12-22). A parameter that is divided and
+shares a list with a whole number is a `Float` in either order, so the list is one of `Float`s:
+
+```goat
+w = round(2.5)
+f = program(x) do
+  r = [x, w]
+  s = x / 2
+  r
+done
+print(item([7, 8, 9], item(f(1), 0)))
+```
+
+This was accepted with the list first, and is now refused at `item(f(1), 0)`, a `Float` where an
+`Int` is needed. In exchange `f(2.5)` is accepted.

@@ -50,6 +50,7 @@ pub fn for_each_child<'a>(e: &'a Expr, f: &mut impl FnMut(&'a Expr)) {
             fields.iter().for_each(|(_, v)| f(v));
         }
         ExprKind::Restrict { record, .. } | ExprKind::Field { record, .. } => f(record),
+        ExprKind::TrapText(message) => f(message),
         ExprKind::Tag { payload, .. } => payload.iter().for_each(|p| f(p)),
         ExprKind::Match {
             scrutinee,

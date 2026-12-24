@@ -127,7 +127,7 @@ impl Lower {
         let link = MatchArm {
             pattern: Pattern {
                 tag: "Link".into(),
-                group: self.tags.by_name.get("Link").cloned().flatten(),
+                group: self.tags.list_group("Link"),
                 span,
                 payload: PatternPayload::Fields(vec![
                     ("0".into(), param(item, name_pair.text())),
@@ -139,7 +139,7 @@ impl Lower {
         let empty = MatchArm {
             pattern: Pattern {
                 tag: "Empty".into(),
-                group: self.tags.by_name.get("Empty").cloned().flatten(),
+                group: self.tags.list_group("Empty"),
                 span,
                 payload: PatternPayload::None,
             },

@@ -157,14 +157,41 @@ fn trap_stops_the_program_and_fits_any_type() {
 }
 
 #[test]
-fn trap_needs_a_literal_message() {
-    let message = "`trap` takes one message, written out in quotes";
+fn trap_takes_any_text() {
     for source in [
-        "trap(1)",
-        "trap()",
-        "trap(\"a\", \"b\")",
         "s = \"a\"  trap(s)",
+        "trap(join_text(\"bad \", \"goat\"))",
+        "stop = program(m) do trap(m) done  1 + stop(\"no\")",
     ] {
+        assert!(checks(PRELUDE, source), "{source}");
+    }
+}
+
+#[test]
+fn trap_of_something_that_is_not_text_says_so() {
+    let message =
+        "`trap` stops the program with a message, so give it text: `trap(\"what went wrong\")`";
+    for source in ["trap(3)", "trap(true)", "trap([\"a\"])", "n = 2.5  trap(n)"] {
+        let error = first_error(PRELUDE, source);
+        assert_eq!(error.message, message, "{source}");
+        assert!(error.span.end > error.span.start, "{source}");
+    }
+}
+
+#[test]
+fn a_parameter_passed_to_trap_is_text() {
+    let source = "stop = program(m) do trap(m) done  stop(3)";
+    let error = first_error(PRELUDE, source);
+    assert_eq!(
+        error.message,
+        "type mismatch: expected `String`, found `Number`"
+    );
+}
+
+#[test]
+fn trap_takes_one_message() {
+    let message = "`trap` takes one message, like `trap(\"what went wrong\")`";
+    for source in ["trap()", "trap(\"a\", \"b\")"] {
         assert_eq!(first_error(PRELUDE, source).message, message, "{source}");
     }
     assert!(
