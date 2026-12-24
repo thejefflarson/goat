@@ -21,7 +21,8 @@ export interface GroupHost {
   spawn(): GroupWorker;
   // The program stopped: a worker failed, or the page could not start one.
   fail(message: string): void;
-  // Every line the program printed, in the order they arrived, once its tasks have settled.
+  // Every line the program printed, in the order they arrived, once: when its tasks have
+  // settled, or when it fails before then.
   output(lines: string[]): void;
 }
 
@@ -64,11 +65,20 @@ export class WorkerGroup {
     return this.#route(ROOT, this.#rootControl, message);
   }
 
+  // Gives the host the lines of a program that failed, before it is killed.
+  handOver(): void {
+    if (this.#lines.length > 0) this.#deliver();
+  }
+
   // Terminates every task's worker. The supervisor terminates the root's.
   kill(): void {
     this.#dead = true;
     for (const worker of this.#workers) worker.terminate();
     this.#workers.clear();
+  }
+
+  #deliver(): void {
+    this.#host.output(this.#lines.splice(0));
   }
 
   #link(control: SharedArrayBuffer): GroupLink {
@@ -133,7 +143,7 @@ export class WorkerGroup {
       this.#tasks.settle(
         this.#answering(role, control, (stopped: string | null) => {
           if (stopped !== null) return { kind: "trap", message: stopped, contained: false };
-          this.#host.output(this.#lines);
+          this.#deliver();
           return { kind: "ok", value: this.#tasks.withIdle((idle) => idle.reduce((sum, seat) => (sum + seat.live) >>> 0, 0)) };
         }),
       );

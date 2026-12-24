@@ -208,3 +208,72 @@ test("a page that is not cross-origin isolated runs a task at spawn, and a task 
   const finishing = await build("job = spawn(program() do 6 * 7 done)\nprint(job.receive())", "page");
   assert.deepEqual((await run(finishing)).output, ["Ok(42)"]);
 });
+
+const STOPS = "your program stopped: division by zero";
+// Printing a list this deep runs out of stack partway through its line.
+const DEEP = `tag Pile = Nil | Cons(_, Pile)
+build = program(n, pile) do if n == 0 then pile else build(n - 1, Cons(1, pile)) done done`;
+
+async function printedBeforeStopping(source: string, tasks: Tasking): Promise<{ lines: string[]; failure: string }> {
+  const { supervisor, threads, events, sink, until } = harness();
+  supervisor.start({ mode: "once", module: await build(source, tasks), compiler }, sink);
+  await until(() => events.some((e) => e.startsWith("failed")));
+  supervisor.stop();
+  await Promise.all(threads.map((thread) => thread.exited));
+  assert.equal(events.length, 2, events.join(", "));
+  assert.match(events[0]!, /^output:/);
+  return { lines: events[0]!.slice("output:".length).split("|"), failure: events[1]!.slice("failed:".length) };
+}
+
+for (const tasks of ["plain", "threads"] as const) {
+  test(`the ${tasks} module shows what it printed before it stopped, and then the error`, async () => {
+    const source = 'print("plain");\nprint([1, 2]);\nprint(1 // 0)';
+    assert.deepEqual(await printedBeforeStopping(source, tasks), { lines: ["plain", "[1, 2]"], failure: STOPS });
+  });
+
+  test(`the ${tasks} module shows the line it was printing when it stopped`, async () => {
+    const source = `${DEEP}\nprint("first");\nprint(build(1000000, Nil))`;
+    const { lines, failure } = await printedBeforeStopping(source, tasks);
+    assert.equal(failure, "your program stopped: the program called itself too deeply");
+    assert.equal(lines.length, 2);
+    assert.equal(lines[0], "first");
+    assert.match(lines[1]!, /^Cons\(1, Cons\(1, /);
+  });
+}
+
+test("lines from tasks that had printed are shown when the program stops", async () => {
+  const source = `talk = channel();
+spawn(program() do print("in a task"); talk.send(1) done);
+talk.receive();
+print("in the root");
+print(1 // 0)`;
+  assert.deepEqual(await printedBeforeStopping(source, "threads"), {
+    lines: ["in a task", "in the root"],
+    failure: STOPS,
+  });
+});
+
+test("a task that stops the program leaves out the line it was printing, as goat run does", async () => {
+  const source = `${DEEP}
+job = spawn(program() do print("in a task"); print(build(1000000, Nil)) done);
+print(job.receive())`;
+  assert.deepEqual((await printedBeforeStopping(source, "threads")).lines, ["in a task"]);
+});
+
+// A program printing in a loop sends more lines than the page can lay out promptly.
+test("Stop shows none of what a program with tasks had printed", async () => {
+  const { supervisor, threads, events, sink, until } = harness();
+  const source = `${SPIN}
+talk = channel();
+spawn(program() do print("in a task"); talk.send(1); spin(0) done);
+talk.receive();
+print("in the root");
+spin(0)`;
+  supervisor.start({ mode: "once", module: await build(source, "threads"), compiler }, sink);
+  await until(() => threads.length >= 2);
+  await new Promise((wake) => setTimeout(wake, 800));
+  assert.deepEqual(events, []);
+  supervisor.stop();
+  await Promise.all(threads.map((thread) => thread.exited));
+  assert.deepEqual(events, []);
+});

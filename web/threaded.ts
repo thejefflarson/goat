@@ -133,6 +133,8 @@ interface Exports {
 interface Threaded {
   exports: Exports;
   commands: Command[];
+  // Posts the line the program was printing when it stopped.
+  end(): void;
 }
 
 // Instantiates the module for one thread. A task has no turtle or window: its call to a host
@@ -179,7 +181,11 @@ async function instantiate(bytes: Uint8Array<ArrayBuffer>, channel: Channel, roo
   }
   const { exports } = await WebAssembly.instantiate(compiled, imports);
   program = exports as unknown as Exports;
-  return { exports: program, commands: host.commands };
+  const end = () => {
+    host.end();
+    flush();
+  };
+  return { exports: program, commands: host.commands, end };
 }
 
 export interface RootRun {
@@ -192,14 +198,19 @@ export interface RootRun {
 // with what stopped the program.
 export async function runRoot(bytes: Uint8Array<ArrayBuffer>, channel: Channel): Promise<RootRun> {
   const { link } = channel;
-  const { exports, commands } = await instantiate(bytes, channel, true);
+  const { exports, commands, end } = await instantiate(bytes, channel, true);
   const calls = new Calls(channel);
   const table = exports.goat_table.value as number;
   Atomics.store(new Int32Array(link.heap), 0, table + link.policy.tableBytes);
   exports.goat_load_data();
-  exports.goat_entry();
-  const settled = calls.call("settle");
-  return { commands, liveAllocs: (exports.goat_live_allocs() + settled) >>> 0 };
+  try {
+    exports.goat_entry();
+    const settled = calls.call("settle");
+    return { commands, liveAllocs: (exports.goat_live_allocs() + settled) >>> 0 };
+  } catch (e) {
+    end();
+    throw e;
+  }
 }
 
 // A task: waits for its turn, runs `job` on a seat of its own (or one a finished task left),

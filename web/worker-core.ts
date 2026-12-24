@@ -152,9 +152,14 @@ export function createWorkerCore(env: WorkerCoreEnv) {
   };
 
   const runOnceProgram = async (message: Extract<ToWorker, { type: "run" }>) => {
-    const result = await run(message.module);
-    env.post({ type: "output", lines: result.output });
-    await animate(message.canvas, result.commands, { raf: (frame) => void env.raf(frame) });
+    const lines: string[] = [];
+    const print = () => env.post({ type: "output", lines });
+    const { commands } = await run(message.module, { onOutput: (line) => lines.push(line) }).catch((e: unknown) => {
+      if (lines.length > 0) print();
+      throw e;
+    });
+    print();
+    await animate(message.canvas, commands, { raf: (frame) => void env.raf(frame) });
     env.post({ type: "finished" });
   };
 

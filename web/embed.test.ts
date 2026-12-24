@@ -97,6 +97,16 @@ test("a run-once program posts its output and finishes", async () => {
   ]);
 });
 
+test("a run-once program that stops posts what it printed, then the failure", async () => {
+  const { messages, run } = engine();
+  await run('print("before");\nprint(1 // 0)');
+  assert.deepEqual(messages, [
+    { type: "state", state: "running" },
+    { type: "output", lines: ["before"] },
+    { type: "state", state: "failed", message: "division by zero" },
+  ]);
+});
+
 test("an interactive program keeps running until stopped", async () => {
   const { canvas, messages, run, stop } = engine();
   await run(ARROWS);

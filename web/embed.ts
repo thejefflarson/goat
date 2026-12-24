@@ -124,9 +124,13 @@ export function createEngine({ canvas, compiler, post, runner, focus = () => can
         return;
       }
       const lines: string[] = [];
-      const { commands } = await run(compiled.module, { onOutput: (line) => lines.push(line) });
+      const print = () => post({ type: "output", lines });
+      const { commands } = await run(compiled.module, { onOutput: (line) => lines.push(line) }).catch((e: unknown) => {
+        if (current() && lines.length > 0) print();
+        throw e;
+      });
       if (!current()) return;
-      post({ type: "output", lines });
+      print();
       await animate(canvas, commands, {
         raf: (frame) => (current() ? requestAnimationFrame(frame) : 0),
       });
