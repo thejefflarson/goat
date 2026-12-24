@@ -287,3 +287,20 @@ shared row, which `unroll_eq` already allows (`proofs/Certificate/ReceiverUnroll
 exporter gives an object literal's record the first `mu` of its knot, where it kept that record
 without one, and `dict` is small enough to write. `meths_shared` did not need `geq` for it. The one
 program left is `[x, w]` above.
+
+### Re-measured, 2026-12-24: programs quoted in the tests
+
+Until now the corpus did not read the programs quoted in the test directories outside `checker/`
+and `parser/`, and it judged each program under the turtle's host alone. `corpus --certify` now
+reads both, which takes it from 32,852 accepted programs to 34,486. One of the 1,634 added did not
+certify: a method that hands back `{...self}`, called through an object that spreads the first.
+All 34,486 certify with these exporter changes, and no typing rule or verifier code changed.
+
+- A use of a generalized row that reads none of its entries no longer stops the row from being
+  fixed at the instance its other uses give it.
+- The type of an entry a spread adds to an object gets a `mu` of its own, so the object's type is
+  spelled as the instance of its row that holds the entry.
+
+Known not to certify, from variants of that program that no source in the corpus holds: a function
+applied both to an object and to one that spreads it, and an object that spreads an object that
+spreads an object with a method that hands back its receiver.

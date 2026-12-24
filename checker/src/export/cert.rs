@@ -1637,14 +1637,13 @@ impl Certifying<'_> {
     }
 
     fn export(&mut self, writing: Writing, fixed: &Fixed) -> R<Attempt> {
-        let quantified = {
-            let first = self.run(None, writing, fixed)?;
-            if !first.regrounds {
-                return Ok(first);
-            }
-            first.quantified
-        };
-        self.run(Some(quantified), writing, fixed)
+        let first = self.run(None, writing, fixed)?;
+        if !first.regrounds {
+            return Ok(first);
+        }
+        let mut second = self.run(Some(first.quantified), writing, fixed)?;
+        second.instances.add_aliases(&first.instances);
+        Ok(second)
     }
 
     /// Exports the program as `writing` says and verifies it.

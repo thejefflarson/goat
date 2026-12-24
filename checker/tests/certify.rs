@@ -4,7 +4,9 @@
 use goat_checker::Checked;
 use goat_checker::export::{Failure, certify};
 use goat_checker::hir::{Expr, ExprKind};
+use goat_testkit::corpus::{check_under_a_host, other_test_programs};
 use goat_testkit::turtle::check;
+use std::collections::HashSet;
 use std::path::Path;
 
 fn certified(source: &str) -> Result<(), Failure> {
@@ -503,4 +505,51 @@ fn a_widened_one_value_tag_certifies() {
         "w = round(2.5)\nmatch Err(w) do Ok(v) then v Err(e) then if true then e else 2.5 done done",
         "w = round(2.5)\nif true then Some(w) else Some(2.5) done",
     ]);
+}
+
+#[test]
+fn a_method_that_returns_its_receiver_certifies_through_an_object_that_spreads_it() {
+    for rest in [
+        "print(other.moved().twice(5))",
+        "a = other.moved()\na.twice(a.moved().twice(1))",
+    ] {
+        assert_certifies(&[&format!("{BALL}\n{SPREADS_BALL}\n{rest}")]);
+    }
+}
+
+#[test]
+fn an_object_and_an_object_that_spreads_it_certify_side_by_side() {
+    assert_certifies(&[&format!(
+        "{BALL}\n{SPREADS_BALL}\nball.moved().x + other.moved().twice(5)"
+    )]);
+}
+
+const SPREADS_BALL: &str = "other = {...ball, twice: program(self, k) do self.x * k done}";
+
+#[test]
+fn every_program_quoted_in_the_other_test_directories_certifies() {
+    let failures = std::thread::Builder::new()
+        .stack_size(256 << 20)
+        .spawn(uncertified_test_programs)
+        .unwrap()
+        .join()
+        .unwrap();
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+fn uncertified_test_programs() -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut accepted = 0;
+    let failures = other_test_programs()
+        .into_iter()
+        .filter(|source| seen.insert(source.clone()))
+        .filter_map(|source| {
+            let checked = check_under_a_host(&source)?;
+            accepted += 1;
+            let failure = certify(&checked).err()?;
+            Some(format!("{failure}\n{source}"))
+        })
+        .collect();
+    assert!(accepted > 1_000, "only {accepted} programs were read");
+    failures
 }

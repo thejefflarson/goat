@@ -270,21 +270,58 @@ fn recurs(graph: &[Node], knot: &BTreeSet<usize>, bound: &BTreeSet<usize>) -> bo
 /// Where a `mu` goes in a knot of types that recur through each other, the most wanted first.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Place {
+    /// An entry a spread added to an object. It gets a `mu` whether or not a cycle needs one, so
+    /// the object's record is spelled as the instance of its row that holds the entry.
+    Extension,
     Object,
     Record,
     Group,
     Function,
 }
 
-const PLACES: [Place; 4] = [Place::Object, Place::Record, Place::Group, Place::Function];
+const PLACES: [Place; 5] = [
+    Place::Extension,
+    Place::Object,
+    Place::Record,
+    Place::Group,
+    Place::Function,
+];
+
+/// The literals with methods whose labels are all among `entries`.
+fn literals_within<'a>(
+    entries: &'a [(Label, Presence)],
+    objects: &'a [Vec<Label>],
+) -> impl Iterator<Item = &'a Vec<Label>> {
+    objects
+        .iter()
+        .filter(|o| o.iter().all(|l| entries.iter().any(|(e, _)| e == l)))
+}
+
+/// The types of the entries that a record holds beyond the object literal it extends.
+fn extensions(graph: &[Node], objects: &[Vec<Label>]) -> BTreeSet<usize> {
+    let mut found = BTreeSet::new();
+    for node in graph {
+        let Head::Record { entries, .. } = &node.head else {
+            continue;
+        };
+        let literals: Vec<_> = literals_within(entries, objects).collect();
+        let mut parts = node.parts.iter();
+        for (label, presence) in entries {
+            if *presence == Presence::Maybe {
+                parts.next();
+            }
+            let part = parts.next();
+            if !literals.is_empty() && literals.iter().all(|o| !o.contains(label)) {
+                found.extend(part);
+            }
+        }
+    }
+    found
+}
 
 fn place(node: &Node, objects: &[Vec<Label>]) -> Place {
     match &node.head {
-        Head::Record { entries, .. }
-            if objects
-                .iter()
-                .any(|o| o.iter().all(|l| entries.iter().any(|(e, _)| e == l))) =>
-        {
+        Head::Record { entries, .. } if literals_within(entries, objects).next().is_some() => {
             Place::Object
         }
         Head::Record { .. } => Place::Record,
@@ -294,22 +331,30 @@ fn place(node: &Node, objects: &[Vec<Label>]) -> Place {
 }
 
 /// The types of `knot` that get a `mu`, in the order they are solved.
-fn binders_of(graph: &[Node], knot: &BTreeSet<usize>, objects: &[Vec<Label>]) -> Vec<usize> {
+fn binders_of(
+    graph: &[Node],
+    knot: &BTreeSet<usize>,
+    objects: &[Vec<Label>],
+    extensions: &BTreeSet<usize>,
+) -> Vec<usize> {
+    let place = |n: usize| {
+        if extensions.contains(&n) {
+            Place::Extension
+        } else {
+            place(&graph[n], objects)
+        }
+    };
     let mut ranked: Vec<usize> = knot.iter().copied().collect();
-    ranked.sort_by_cached_key(|n| (place(&graph[*n], objects), description(graph, *n)));
+    ranked.sort_by_cached_key(|n| (place(*n), description(graph, *n)));
     let mut bound = BTreeSet::new();
     for wanted in PLACES {
-        bound.extend(
-            ranked
-                .iter()
-                .filter(|n| place(&graph[**n], objects) == wanted),
-        );
+        bound.extend(ranked.iter().filter(|n| place(**n) == wanted));
         if !recurs(graph, knot, &bound) {
             break;
         }
     }
     for n in ranked.iter().rev() {
-        if bound.remove(n) && recurs(graph, knot, &bound) {
+        if !extensions.contains(n) && bound.remove(n) && recurs(graph, knot, &bound) {
             bound.insert(*n);
         }
     }
@@ -333,6 +378,7 @@ impl Speller {
     fn new(graph: Vec<Node>, objects: &[Vec<Label>]) -> Speller {
         let reached: Vec<BTreeSet<usize>> =
             (0..graph.len()).map(|n| reached_from(&graph, n)).collect();
+        let extensions = extensions(&graph, objects);
         let mut binders = BTreeMap::new();
         let mut placed = BTreeSet::new();
         for n in 0..graph.len() {
@@ -341,7 +387,10 @@ impl Speller {
             }
             let mut knot = reached[n].clone();
             knot.retain(|m| reached[*m].contains(&n));
-            for (rank, m) in binders_of(&graph, &knot, objects).into_iter().enumerate() {
+            for (rank, m) in binders_of(&graph, &knot, objects, &extensions)
+                .into_iter()
+                .enumerate()
+            {
                 binders.insert(m, Binder { knot: n, rank });
             }
             placed.extend(knot);
