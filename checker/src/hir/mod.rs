@@ -397,6 +397,9 @@ pub enum ExprKind {
     },
     /// `not operand`.
     Not(Box<Expr>),
+    /// `operand?` (ADR 0050). Inference decides whether it takes an option or a result, and
+    /// [`crate::tries`] then rewrites it to a `match`, so no later phase sees it.
+    Try(Box<Expr>),
     /// `name = value rest` — a let binding. `rest` is the expression the name is
     /// in scope for; absent when the declaration is the trailing form `name =
     /// value`, whose value is then the whole expression's value.

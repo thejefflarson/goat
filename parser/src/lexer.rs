@@ -84,7 +84,7 @@ const OPERATORS: &[&str] = &[
 ];
 
 const PUNCTUATION: &[&str] = &[
-    "(", ")", "{", "}", "[", "]", "=", ":", ";", "|", ",", "...", ".", "_",
+    "(", ")", "{", "}", "[", "]", "=", ":", ";", "|", ",", "...", ".", "_", "?",
 ];
 
 /// A name is runs of one `XID_START` and up to this many `XID_CONTINUE`

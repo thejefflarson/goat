@@ -146,6 +146,7 @@ impl Mono<'_> {
                 Box::new(self.expr(cx, rhs, tail)),
             ),
             ExprKind::Not(operand) => Self::not(self.expr(cx, operand, false)),
+            ExprKind::Try(_) => unreachable!("the checker rewrites `?` to a `match`"),
             ExprKind::Let { .. } => self.let_chain(cx, e, tail),
             ExprKind::Bin { op, lhs, rhs } => {
                 let a = Box::new(self.expr(cx, lhs, false));

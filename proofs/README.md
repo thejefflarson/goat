@@ -95,6 +95,9 @@ The headline theorems are the list in `assumptions.expected`. By subject:
 - **Elaboration.** `erase_step`, `erase_traps`, `coerce_typing`: a term with the `fold`s and
   `unfold`s of recursive types written in behaves as its erasure.
 - **The syntax.** `peg_deterministic` (T2): a token stream has at most one parse.
+  T1 and T3 are about the rules in `core_rule` (`Syntax/Shape.v`). `try_op`, the `?` postfix, is
+  not one: the checker rewrites it to `match` after inference
+  ([ADR 0051](../docs/adr/0051-question-mark-is-rewritten-to-match.md)).
   `parse_denotes_lc` (T1): every parse of the top rule either is a tree that lowering reports as
   a `Reject` (a spread that is not first or a second one, a `match` that mixes pattern kinds) or
   denotes a term that is locally closed. `print_parse_roundtrip` (T3): printing a term and parsing

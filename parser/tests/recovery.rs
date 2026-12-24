@@ -181,8 +181,8 @@ fn panic_mode_at_the_top_skips_through_the_next_semicolon() {
          ERROR(\"\\u{1} y = 2;\") expr[name(\"y\")]]"
     );
     assert_eq!(messages(&diagnostics), ["unexpected input"]);
-    let (shape, _) = recover("1 ? 2");
-    assert_eq!(shape, "goat[expr[number(\"1\")] ERROR(\"? 2\")]");
+    let (shape, _) = recover("1 $ 2");
+    assert_eq!(shape, "goat[expr[number(\"1\")] ERROR(\"$ 2\")]");
     let (shape, _) = recover("; ;");
     assert_eq!(shape, "goat[ERROR(\";\") ERROR(\";\")]");
 }

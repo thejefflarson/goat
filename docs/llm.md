@@ -717,6 +717,27 @@ price("pie");
 print("done")
 ```
 
+### `?`: hand a failure back
+
+Inside a `program`, `e?` takes the value out of `Ok` or `Some`. For `Err(why)` or `None` the
+`program` stops there and answers that failure, so the `program` must answer a result or an option
+itself.
+
+```goat
+prices = dict().set("tea", 3).set("cake", 5);
+price = program(thing) do ok_or(prices.get(thing), join_text("no price for ", thing)) done;
+total = program(a, b) do Ok(price(a)? + price(b)?) done;   # not: price(a)? + price(b)?
+print(total("tea", "cake"));                  # Ok(8)
+print(total("pie", "cake"))                   # Err("no price for pie")
+```
+
+- Wrap the answer yourself, in `Ok(…)` or `Some(…)`.
+- `?` returns from the nearest `program` only, and works in an `if` and a `match` arm.
+- Both sides are results, holding the same kind of `Err`, or both are options. To cross over
+  write `ok_or(option, why)?` in a result and `to_option(result)?` in an option.
+- `?` is refused at the top level, inside a loop's body, and in `update` and `draw`: use `match`.
+- goat has to be able to tell which of the two it is. When nothing says, use `match`.
+
 ### Turtle drawing
 
 `forward`, `back`, `left`, `right` take a number (degrees for turns), `pen_up`
@@ -1074,5 +1095,6 @@ sum(change_each([1, 2, 3], triple)) / 3
 - `item`, `first`, `rest`, `biggest`, `smallest` and `char_at` answer an option:
   `match` it, or use `unwrap_or`, `expect` or `and_then`.
 - Never drop a result: `match` it, `unwrap` it, or name it (`ignored = price("pie")`).
+- `?` only works inside a `program` that itself answers a result or an option.
 - No field assignment, no `::` namespaces, no methods on strings or lists.
 - No type annotations anywhere.

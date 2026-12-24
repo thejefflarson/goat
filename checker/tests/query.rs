@@ -508,3 +508,13 @@ fn completing_never_panics_on_any_prefix_of_a_program() {
     }
     let _ = complete(PRELUDE, lowered(), "é = 1\né.", 7);
 }
+
+#[test]
+fn a_question_mark_in_the_buffer_leaves_completion_working() {
+    for source in [
+        "f = program(o) do p = {x: 1}; o?; p.|",
+        "f = program(o) do p = {x: 1}; q = o?; p.|",
+    ] {
+        assert_eq!(labels(source)[0], "x", "{source}");
+    }
+}

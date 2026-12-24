@@ -2,6 +2,7 @@
 
 use super::lists::{Leftover, Then, literal_items, literal_len};
 use super::matches::is_program_literal;
+use super::tries;
 use super::*;
 use crate::invariant::required;
 
@@ -288,6 +289,15 @@ impl Lower {
     }
 
     pub(super) fn lower_function(&mut self, pair: Node) -> Expr {
+        let outer = std::mem::replace(&mut self.returns, tries::Returns::Program);
+        let depth = self.budget.depth;
+        let function = self.lower_program(pair);
+        self.returns = outer;
+        self.budget.depth = depth;
+        function
+    }
+
+    fn lower_program(&mut self, pair: Node) -> Expr {
         let span = self.span_of(&pair);
         self.names.scopes.push();
         let mut params = Vec::new();

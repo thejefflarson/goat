@@ -34,6 +34,7 @@ mod scheme;
 mod settle;
 mod shadow;
 mod tasks;
+mod tries;
 mod wrapped;
 
 use crate::error::GoatError;
@@ -254,6 +255,8 @@ struct Inferer {
     flows: Flows,
     dots: ProgramFacts,
     methods: Methods,
+    /// The `?`s of each program being inferred, innermost last.
+    answers: Vec<Vec<tries::Try>>,
     out: Outputs,
 }
 

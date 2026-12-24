@@ -677,6 +677,7 @@ impl Reader<'_> {
                 ExprKind::Field { .. } => "a field",
                 ExprKind::Tag { .. } => "a tag with an unwritable payload",
                 ExprKind::Match { .. } => "a match with an unwritable arm",
+                ExprKind::Try(_) => "a `?` that was not rewritten",
             });
         }
         Some(Core::Node(meta, Box::new(kind?)))

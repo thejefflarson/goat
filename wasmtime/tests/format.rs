@@ -168,6 +168,14 @@ fn trailing_comments_keep_their_alignment() {
 }
 
 #[test]
+fn a_question_mark_stays_on_what_it_follows() {
+    assert_eq!(
+        formats("a=f ( b ? ) ?\nc = a ? . x ?  - 1\nd = g ? ( 2 )\n"),
+        "a = f(b?)?\nc = a?.x? - 1\nd = g?(2)\n"
+    );
+}
+
+#[test]
 fn spacing_is_one_space_between_tokens_and_none_inside_brackets() {
     assert_eq!(
         formats("x=f( 1,2 ,{a:1 ,b : [ 3 ]} ) +  2*3\n"),

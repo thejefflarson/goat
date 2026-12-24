@@ -54,6 +54,10 @@ pub struct Known {
     pub dropped: HashSet<ExprId>,
     /// Each loop's function, with where it is entered.
     pub loops: Vec<(Symbol, ExprId)>,
+    /// The prelude's `Option` and `Result` groups, which `?` takes apart whatever a program
+    /// calls its own tags.
+    pub option: Option<Arc<Group>>,
+    pub result: Option<Arc<Group>>,
 }
 
 /// The tag that replaced a name the prelude no longer has.

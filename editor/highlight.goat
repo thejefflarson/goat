@@ -64,7 +64,22 @@ operators = [
   "::"
 ]
 
-puncts = ["(", ")", "{", "}", "[", "]", "=", ":", ";", "|", ",", "...", "."]
+puncts = [
+  "(",
+  ")",
+  "{",
+  "}",
+  "[",
+  "]",
+  "=",
+  ":",
+  ";",
+  "|",
+  ",",
+  "...",
+  ".",
+  "?"
+]
 
 # The byte at 0-based position p, or -1 outside the text.
 at = program(text, p) do

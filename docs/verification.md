@@ -40,7 +40,8 @@ What is proved, by theorem (the list is `proofs/assumptions.expected`):
   fold-free calculus `typing_eq`, in which a recursive type equals its unrolling, is also sound
   ([design](design/equi-recursive-conversion.md)).
 - **The syntax.** `peg_deterministic` (a token stream has at most one parse), `parse_denotes_lc`
-  (a parse tree denotes a locally closed term), `print_parse_roundtrip`, and the lexer results
+  (a parse tree of the core rules denotes a locally closed term; `?` is not one,
+  [ADR 0051](adr/0051-question-mark-is-rewritten-to-match.md)), `print_parse_roundtrip`, and the lexer results
   (`lex_concat`, `step_longest`, `word_boundary`, `edits_preserve_parse`).
 - **Certificates.** `vtyping_sound`: a `vtyping` derivation gives a `typing` derivation.
 - **No completeness theorem and no model of inference.** The minimum proof structure is the

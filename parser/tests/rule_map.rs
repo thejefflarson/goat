@@ -1,13 +1,17 @@
 //! Every rule of `grammar/goat.peg` is classified against the core fragment of
 //! `proofs/goat_ln.ott` (ADR 0030): each names the Ott productions the rule
 //! takes part in, separated by `|` (or `e`/`fs` for a rule that dispatches
-//! among them). Every rule is in the fragment. Adding a rule without classifying
+//! among them), or is listed as outside it. Adding a rule without classifying
 //! it, or leaving a stale entry, fails here.
 
 use goat_parser::peg::Grammar;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
+
+/// Rules the parsing theorems leave out: `?` is rewritten to `match` after
+/// inference (ADR 0051).
+const OUTSIDE_FRAGMENT: &[&str] = &["try_op"];
 
 const RULES: &[(&str, &str)] = &[
     ("goat", "e"),
@@ -127,8 +131,16 @@ fn every_grammar_rule_is_classified_and_no_entry_is_stale() {
         .iter()
         .map(|rule| rule.name.as_str())
         .collect();
-    let mapped: BTreeSet<&str> = RULES.iter().map(|(name, _)| *name).collect();
-    assert_eq!(mapped.len(), RULES.len(), "a rule is classified twice");
+    let mapped: BTreeSet<&str> = RULES
+        .iter()
+        .map(|(name, _)| *name)
+        .chain(OUTSIDE_FRAGMENT.iter().copied())
+        .collect();
+    assert_eq!(
+        mapped.len(),
+        RULES.len() + OUTSIDE_FRAGMENT.len(),
+        "a rule is classified twice"
+    );
     let unclassified: Vec<_> = grammar.difference(&mapped).collect();
     let stale: Vec<_> = mapped.difference(&grammar).collect();
     assert!(

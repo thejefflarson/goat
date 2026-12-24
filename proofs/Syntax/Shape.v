@@ -1688,14 +1688,16 @@ Section Totality.
              destruct (IH ([Node R_access c3] ++ ts4) ltac:(simpl; simpl in Hlen; lia) Hrest Hk
                          (e_proj acc (lab tbl l))) as (e' & Hposts).
              exists e'. apply DP_access; [ intros [] | exact Hposts ].
-          -- destruct (gen_alt_inv Htake_call3) as [Htake3 | Hcall3].
+          -- destruct (gen_alt_inv Htake_call3) as [Htake3 | Hcall_try3].
              ++ destruct (gen_node_of Htake3 eq_refl) as (c3 & -> & _).
                 assert (Hk : Forall TotKind ([Node R_take c3] ++ ts4))
                   by (apply Forall_app; split; assumption).
                 destruct (IH ([Node R_take c3] ++ ts4) ltac:(simpl; simpl in Hlen; lia) Hrest Hk
                             (e_proj acc (lab tbl l))) as (e' & Hposts).
                 exists e'. apply DP_access; [ intros [] | exact Hposts ].
-             ++ (* a call straight after the access: a dot call *)
+             ++ destruct (gen_alt_inv Hcall_try3) as [Hcall3 | Htry3];
+                  [ | destruct (gen_outside Htry3 eq_refl eq_refl) ].
+                (* a call straight after the access: a dot call *)
                 destruct (gen_node_of Hcall3 eq_refl) as (c3 & -> & _).
                 inversion Hkids3 as [| ? ? Hkid3 _]; subst. simpl in Hkid3.
                 destruct Hkid3 as [-> | (args & es & -> & Hargs)].
@@ -1703,7 +1705,7 @@ Section Totality.
                    intros acc'. apply (IH ts4 ltac:(simpl in Hlen; simpl; lia) Hrest4 Hkids4 acc').
                 ** apply (dot_den acc l args es ts4 Hargs).
                    intros acc'. apply (IH ts4 ltac:(simpl in Hlen; simpl; lia) Hrest4 Hkids4 acc').
-      + destruct (gen_alt_inv Htake_call) as [Htake | Hcall].
+      + destruct (gen_alt_inv Htake_call) as [Htake | Hcall_try].
         * (* ::label *)
           destruct (gen_node_of Htake eq_refl) as (c & -> & _).
           inversion Hkids1 as [| ? ? Hkid _]; subst. simpl in Hkid.
@@ -1711,7 +1713,9 @@ Section Totality.
           destruct (IH ts2 ltac:(simpl in Hlen; lia) Hrest Hkids2 (e_proj acc (lab tbl l)))
             as (e' & Hposts).
           exists e'. apply DP_take. exact Hposts.
-        * (* (arguments) *)
+        * destruct (gen_alt_inv Hcall_try) as [Hcall | Htry];
+            [ | destruct (gen_outside Htry eq_refl eq_refl) ].
+          (* (arguments) *)
           destruct (gen_node_of Hcall eq_refl) as (c & -> & _).
           inversion Hkids1 as [| ? ? Hkid _]; subst. simpl in Hkid.
           destruct Hkid as [-> | (args & es & -> & Hargs)].
@@ -1751,13 +1755,15 @@ Section Totality.
           as (e & Hden).
         exists e. apply (DC_tag var_of tbl x w tg posts e Hlook); [ | exact Hden ].
         subst posts ts1. intros [].
-      + destruct (gen_alt_inv Htake_call) as [Htake | Hcall].
+      + destruct (gen_alt_inv Htake_call) as [Htake | Hcall_try].
         * destruct (gen_node_of Htake eq_refl) as (c & Hts1 & _).
           destruct (posts_den (length posts) posts (le_n _) H Hkids (e_con w tg e_unit))
             as (e & Hden).
           exists e. apply (DC_tag var_of tbl x w tg posts e Hlook); [ | exact Hden ].
           subst posts ts1. intros [].
-        * destruct (gen_node_of Hcall eq_refl) as (c & Hts1 & _).
+        * destruct (gen_alt_inv Hcall_try) as [Hcall | Htry];
+            [ | destruct (gen_outside Htry eq_refl eq_refl) ].
+          destruct (gen_node_of Hcall eq_refl) as (c & Hts1 & _).
           subst posts ts1.
           apply Forall_app in Hkids as [Hk1 Hk2].
           inversion Hk1 as [| ? ? Hk _]; subst. simpl in Hk.
