@@ -53,7 +53,7 @@ print(talk.try_receive());
 talk.send(\"hi\");
 print(talk.try_receive());
 print(talk.try_receive())";
-    assert_eq!(run(runtime, src), "Missing\nFound(\"hi\")\nMissing");
+    assert_eq!(run(runtime, src), "None\nSome(\"hi\")\nNone");
 }
 
 fn a_task_runs_at_spawn_and_its_handle_holds_the_result(runtime: Runtime) {
@@ -61,14 +61,14 @@ fn a_task_runs_at_spawn_and_its_handle_holds_the_result(runtime: Runtime) {
         // A native task runs on a thread of its own, so its print may fall either side of the
         // root's; the root prints only what it receives.
         let src = "job = spawn(program() do 6 * 7 done);\nprint(job.receive());\nprint(job.try_receive())";
-        assert_eq!(run(runtime, src), "42\nFound(42)");
+        assert_eq!(run(runtime, src), "42\nSome(42)");
         return;
     }
     let src = "job = spawn(program() do print(\"working\");\n6 * 7 done);
 print(\"spawned\");
 print(job.receive());
 print(job.try_receive())";
-    assert_eq!(run(runtime, src), "working\nspawned\n42\nFound(42)");
+    assert_eq!(run(runtime, src), "working\nspawned\n42\nSome(42)");
 }
 
 fn a_task_sends_on_a_channel_it_is_handed(runtime: Runtime) {
@@ -177,7 +177,7 @@ fn the_channels_example_prints_what_it_says(runtime: Runtime) {
     let path = format!("{}/../examples/channels.goat", env!("CARGO_MANIFEST_DIR"));
     assert_eq!(
         run(runtime, &fs::read_to_string(path).unwrap()),
-        "25\nhello\ngoat\nMissing\nfrom a task\n3"
+        "25\nhello\ngoat\nNone\nfrom a task\n3"
     );
 }
 
@@ -230,7 +230,7 @@ inbox.send(2);
 inbox.send(3);
 inbox.send(0);
 inbox.send(100);
-add = program(total, n) do if n == 0 then Missing else Found(total + n) done done
+add = program(total, n) do if n == 0 then None else Some(total + n) done done
 worker = agent(inbox, 10, add);
 print(worker.receive());
 print(inbox.receive())";

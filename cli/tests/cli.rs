@@ -378,23 +378,17 @@ fn failure_of(source: &str) -> (String, String) {
 
 #[test]
 fn a_trap_names_its_message_and_the_users_call() {
-    let (_, stderr) = failure_of("x = 1\nfirst([]) + x");
-    assert!(
-        stderr.contains("trap: 2:1: first of an empty list"),
-        "{stderr}"
-    );
-    assert!(stderr.contains("first([])"), "{stderr}");
+    let (_, stderr) = failure_of("x = 1\nexpect(first([]), \"no scores\") + x");
+    assert!(stderr.contains("trap: 2:1: no scores"), "{stderr}");
+    assert!(stderr.contains("expect(first([])"), "{stderr}");
     assert!(!stderr.contains("in the prelude"), "{stderr}");
 }
 
 #[test]
 fn a_nested_call_is_blamed_on_the_call_that_trapped() {
-    let (_, stderr) = failure_of("x = 1\nfirst(rest([1]))");
-    assert!(
-        stderr.contains("trap: 2:1: first of an empty list"),
-        "{stderr}"
-    );
-    let (_, stderr) = failure_of("x = 1\nitem([1, 2], 3)");
+    let (_, stderr) = failure_of("x = 1\nexpect(and_then(rest([1]), first), \"none left\")");
+    assert!(stderr.contains("trap: 2:1: none left"), "{stderr}");
+    let (_, stderr) = failure_of("x = 1\nbyte_at(\"ab\", 3)");
     assert!(stderr.contains("trap: 2:1: "), "{stderr}");
 }
 
@@ -433,9 +427,10 @@ fn a_comparison_of_values_nested_too_deeply_is_blamed_on_the_comparison() {
 
 #[test]
 fn lines_printed_before_a_trap_survive() {
-    let (stdout, stderr) = failure_of("a = print(1)\nb = print(\"two\")\nfirst([]) + 1");
+    let (stdout, stderr) =
+        failure_of("a = print(1)\nb = print(\"two\")\nexpect(first([]), \"nothing there\") + 1");
     assert_eq!(stdout, "1\ntwo\n");
-    assert!(stderr.contains("first of an empty list"), "{stderr}");
+    assert!(stderr.contains("nothing there"), "{stderr}");
 }
 
 #[test]

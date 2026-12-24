@@ -53,6 +53,7 @@ impl Lower {
         (start, stop, compare): (Expr, Expr, BinOp),
         body: Option<Node>,
     ) -> Expr {
+        self.known.loop_bounds.extend([start.id, stop.id]);
         let start_symbol = self.fresh_symbol();
         let stop_symbol = self.fresh_symbol();
         let go = self.fresh_symbol();
@@ -189,6 +190,9 @@ impl Lower {
         (go, params, body): (Symbol, Vec<Param>, Expr),
         rest: Expr,
     ) -> Expr {
+        if let ExprKind::App { callee, .. } = &rest.kind {
+            self.known.loops.push((go, callee.id));
+        }
         let func = self.node(
             span,
             ExprKind::Func {

@@ -43,7 +43,8 @@ impl Inferer {
                 .diag
                 .text(&self.solver.undecided_as_int(self.solver.u.resolve(&ty)));
             self.solver.unify_use(operand, &ty, &Ty::Bool, operand.span);
-            if let Some(err) = self.solver.diag.errors[before..].first_mut()
+            if !self.explain_wrapped(before, operand, &ty, &Ty::Bool)
+                && let Some(err) = self.solver.diag.errors[before..].first_mut()
                 && err.kind == ErrorKind::Mismatch
             {
                 let which = if second.is_some() {
@@ -115,22 +116,22 @@ impl Inferer {
                 else_branch,
             } => {
                 let cond_ty = self.infer(cond);
+                let before = self.solver.diag.errors.len();
                 self.solver.unify_use(cond, &cond_ty, &Ty::Bool, cond.span);
+                self.explain_wrapped(before, cond, &cond_ty, &Ty::Bool);
                 let then_ty = self.infer(then_branch);
                 match else_branch {
                     Some(else_expr) => {
                         let else_ty = self.infer(else_expr);
-                        let spans = [then_branch.span, else_expr.span];
-                        let joined = self.solver.join(
-                            &mut self.flows,
-                            [(&then_ty, spans[0]), (&else_ty, spans[1])],
-                            None,
-                            |solver| solver.unify(&else_ty, &then_ty, spans[1]),
-                        );
-                        joined.unwrap_or(then_ty)
+                        let mut result = Some((then_ty, then_branch.span));
+                        let mut first = Some(&**then_branch);
+                        self.join_branch(&mut result, &mut first, else_ty, else_expr);
+                        result.map_or_else(|| self.solver.u.fresh(), |(ty, _)| ty)
                     }
                     None => {
+                        let before = self.solver.diag.errors.len();
                         self.solver.unify(&then_ty, &Ty::Unit, then_branch.span);
+                        self.explain_lone_branch(before, then_branch, &then_ty);
                         Ty::Unit
                     }
                 }
@@ -142,8 +143,16 @@ impl Inferer {
             ExprKind::Bin { op, lhs, rhs } => {
                 let lhs_ty = self.infer(lhs);
                 let rhs_ty = self.infer(rhs);
-                self.solver
-                    .type_bin(&mut self.flows, expr, *op, (lhs, lhs_ty), (rhs, rhs_ty))
+                let before = self.solver.diag.errors.len();
+                let ty = self.solver.type_bin(
+                    &mut self.flows,
+                    expr,
+                    *op,
+                    (lhs, lhs_ty.clone()),
+                    (rhs, rhs_ty.clone()),
+                );
+                self.explain_operands(before, *op, [(lhs, lhs_ty), (rhs, rhs_ty)])
+                    .unwrap_or(ty)
             }
             ExprKind::Builtin(Builtin::Describe) => self.describe_ty(expr),
             ExprKind::Builtin(Builtin::WriteText) => Ty::func(vec![Ty::Str], Ty::Unit),
@@ -181,7 +190,9 @@ impl Inferer {
                     method: Arc::new(method.clone()),
                     rest: Arc::new(rest),
                 });
+                let before = self.solver.diag.errors.len();
                 self.solver.unify(&record_ty, &expected, expr.span);
+                self.explain_wrapped(before, record, &record_ty, &expected);
                 if let Some(take) = self.dots.takes.get(&expr.id).cloned() {
                     self.check_take(expr.id, &take, &method, &record_ty);
                 }
@@ -317,6 +328,7 @@ impl Inferer {
         else_branch: Option<&Expr>,
     ) -> Ty {
         let scrut_ty = self.infer(scrutinee);
+        let listed = self.explain_list_match(scrutinee, &scrut_ty, arms);
         let is_variant = match self.solver.resolve_head(&scrut_ty) {
             Ty::Variant(_) => true,
             Ty::Var(_) => {
@@ -341,7 +353,7 @@ impl Inferer {
             false => None,
         };
         // A clash is reported once, in place of what each arm would say of it.
-        let constrain = is_variant && clash.is_none();
+        let constrain = is_variant && clash.is_none() && !listed;
         self.solver.diag.errors.extend(clash);
 
         if constrain
@@ -358,6 +370,7 @@ impl Inferer {
 
         let mut result: Option<(Ty, Span)> = None;
         let mut handled: Vec<&str> = Vec::new();
+        let mut first_branch = None;
         for arm in arms {
             let pattern = &arm.pattern;
             self.out.matched.insert(pattern.tag.clone());
@@ -375,14 +388,12 @@ impl Inferer {
             for binder in pattern.payload.binders() {
                 self.scope.unbind(&mut self.solver.u, &binder.symbol);
             }
-            self.solver
-                .join_branch(&mut self.flows, &mut result, body_ty, arm.body.span);
+            self.join_branch(&mut result, &mut first_branch, body_ty, &arm.body);
         }
         match else_branch {
             Some(else_expr) => {
                 let else_ty = self.infer(else_expr);
-                self.solver
-                    .join_branch(&mut self.flows, &mut result, else_ty, else_expr.span);
+                self.join_branch(&mut result, &mut first_branch, else_ty, else_expr);
             }
             None if constrain => self.solver.close_match(&scrut_ty, &handled, scrutinee.span),
             None => {}
@@ -502,10 +513,14 @@ impl Solver {
             .filter(|t| !handled.contains(&t.as_str()))
             .collect();
         if !missing.is_empty() {
+            let add = match self.diag.missing_arm(&missing, &row) {
+                Some(arm) => format!("add an arm for it, like `{arm} then …`, or an `else`"),
+                None => "add an arm for it or an `else`".to_string(),
+            };
             self.diag.errors.push(GoatError::new(
                 span,
                 format!(
-                    "`match` doesn't handle {}; add an arm for it or an `else`",
+                    "`match` doesn't handle {}; {add}",
                     tag_list(&missing, "and")
                 ),
             ));

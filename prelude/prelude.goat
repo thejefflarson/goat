@@ -9,9 +9,15 @@
 
 tag List = Empty | Link(_, List)
 
-# The pieces of a dictionary (see `dict_by`) and what its `get` finds.
+# The pieces of a dictionary (see `dict_by`).
 tag Dict = DictLeaf | DictNode(Dict, _, _, Dict, Int)
-tag Lookup = Missing | Found(_)
+
+# The answer of something that may not be there.
+tag Option = None | Some(_)
+
+# Whether something worked: the answer, or why it didn't. The checker refuses a
+# program that drops one (ADR 0050).
+tag Result = Ok(_) | Err(_)
 
 # What `describe` turns any value into. A list is `ValItems`, a record is
 # `ValFields` in sorted label order, and a tag is `ValTag` with its payload
@@ -45,17 +51,59 @@ done
 
 length = program(xs) do length_from(xs, 0) done
 
+unwrap_or = program(option, fallback) do
+  match option do
+    Some(value) then value
+    None then fallback
+  done
+done
+
+expect = program(option, why) do
+  match option do
+    Some(value) then value
+    None then trap(why)
+  done
+done
+
+and_then = program(option, next) do
+  match option do
+    Some(value) then next(value)
+    None then None
+  done
+done
+
+ok_or = program(option, why) do
+  match option do
+    Some(value) then Ok(value)
+    None then Err(why)
+  done
+done
+
+unwrap = program(result) do
+  match result do
+    Ok(value) then value
+    Err(why) then trap(why)
+  done
+done
+
+to_option = program(result) do
+  match result do
+    Ok(value) then Some(value)
+    Err(why) then None
+  done
+done
+
 first = program(xs) do
   match xs do
-    [head, ...tail] then head
-    [] then trap("first of an empty list")
+    [head, ...tail] then Some(head)
+    [] then None
   done
 done
 
 rest = program(xs) do
   match xs do
-    [head, ...tail] then tail
-    [] then trap("rest of an empty list")
+    [head, ...tail] then Some(tail)
+    [] then None
   done
 done
 
@@ -65,8 +113,8 @@ truncate = foreign "math" "truncate" (Number) -> Int
 # Walks `n` items in; `n` counts down by an `Int`, which makes it an `Int`.
 item_from = program(xs, n) do
   match xs do
-    [head, ...tail] then if n == 0 then head else item_from(tail, n - truncate(1)) done
-    [] then trap("item past the end of the list")
+    [head, ...tail] then if n == 0 then Some(head) else item_from(tail, n - truncate(1)) done
+    [] then None
   done
 done
 
@@ -75,7 +123,7 @@ done
 item = program(xs, n) do
   if n < 0 then
     from_start = length(xs) + n
-    if from_start < 0 then trap("item before the start of the list") else item_from(xs, from_start) done
+    if from_start < 0 then None else item_from(xs, from_start) done
   else item_from(xs, n) done
 done
 
@@ -127,8 +175,8 @@ done
 
 biggest = program(xs) do
   match xs do
-    [head, ...tail] then biggest_from(tail, head)
-    [] then trap("biggest of an empty list")
+    [head, ...tail] then Some(biggest_from(tail, head))
+    [] then None
   done
 done
 
@@ -141,8 +189,8 @@ done
 
 smallest = program(xs) do
   match xs do
-    [head, ...tail] then smallest_from(tail, head)
-    [] then trap("smallest of an empty list")
+    [head, ...tail] then Some(smallest_from(tail, head))
+    [] then None
   done
 done
 
@@ -189,10 +237,15 @@ byte_at = foreign "text" "byte_at" (String, Int) -> Int
 # like one character are several code points: a thumbs-up with a skin tone is 2.
 char_count = foreign "text" "char_count" (String) -> Int
 
+# The host's `char_at`, for a position already known to be inside the string.
+char_inside = foreign "text" "char_at" (String, Int) -> String
+
 # The code point at a position of a string, counting from 0 like `item`, as a new
-# one-character string; a negative position counts from the end. A position
-# outside the string stops the program.
-char_at = foreign "text" "char_at" (String, Int) -> String
+# one-character string; a negative position counts from the end.
+char_at = program(text, n) do
+  length_of_text = char_count(text)
+  if n >= length_of_text or n < -length_of_text then None else Some(char_inside(text, n)) done
+done
 
 # A new string: the bytes of `a` followed by the bytes of `b`. Its cost is the
 # length of the result, so adding to the end of a string in a loop takes time
@@ -349,18 +402,18 @@ done
 
 dict_lookup = program(tree, less, key) do
   match tree do
-    DictLeaf then Missing
+    DictLeaf then None
     DictNode(left, k, v, right, height) then
       if less(key, k) then dict_lookup(left, less, key)
       else if less(k, key) then dict_lookup(right, less, key)
-      else Found(v) done done
+      else Some(v) done done
   done
 done
 
 dict_has = program(tree, less, key) do
   match dict_lookup(tree, less, key) do
-    Found(v) then true
-    Missing then false
+    Some(v) then true
+    None then false
   done
 done
 
@@ -581,20 +634,31 @@ done
 
 queue_is_empty = program(queue) do length(queue.items) == 0 done
 
-queue_first = program(queue) do first(queue.items) done
+# A channel takes the oldest message only after `queue_is_empty` says there is one.
+queue_first = program(queue) do
+  match queue.items do
+    [head, ...tail] then head
+    [] then trap("waiting for a message nobody can send")
+  done
+done
 
-queue_rest = program(queue) do {limit: queue.limit, items: rest(queue.items)} done
+queue_rest = program(queue) do
+  match queue.items do
+    [head, ...tail] then {limit: queue.limit, items: tail}
+    [] then trap("waiting for a message nobody can send")
+  done
+done
 
 queue_peek = program(queue) do
   match queue.items do
-    [head, ...tail] then Found(head)
-    [] then Missing
+    [head, ...tail] then Some(head)
+    [] then None
   done
 done
 
 # What a task handle's `try_receive` finds: the result, which `spawn` has
 # already computed.
-task_peek = program(result) do Found(result) done
+task_peek = program(result) do Some(result) done
 
 # The most tasks `change_together` starts: it cuts the list into this many
 # parts, in order, and gives each to a task of its own.
@@ -644,17 +708,17 @@ change_together = program(xs, f) do
 done
 
 # What an agent does with each message: `update` is given the agent's state and
-# the message, and returns `Found(new_state)` to go on or `Missing` to stop.
+# the message, and returns `Some(new_state)` to go on or `None` to stop.
 agent_loop = program(inbox, state, update) do
   match update(state, inbox.receive()) do
-    Found(next) then agent_loop(inbox, next, update)
-    Missing then state
+    Some(next) then agent_loop(inbox, next, update)
+    None then state
   done
 done
 
 # A task that owns `state` and changes it one message at a time. Messages go
 # to `inbox`, a `channel()`; the task takes each off in turn and sets its state
-# to what `update(state, message)` finds. When `update` says `Missing` the task
+# to what `update(state, message)` finds. When `update` says `None` the task
 # ends, and `agent(...).receive()` is the state it ended with. Everything sent
 # to `inbox` before the agent starts is handled first, in order.
 agent = program(inbox, state, update) do

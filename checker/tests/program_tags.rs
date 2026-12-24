@@ -20,16 +20,19 @@ fn one_error(source: &str) -> (String, String) {
 #[test]
 fn a_program_may_declare_the_preludes_tag_names() {
     for source in [
-        "tag Prize = Found(Number) | Nope print(Found(1))",
+        "tag Prize = Some(Number) | Nope print(Some(1))",
+        "tag Prize = Ok(Number) | Nope print(Ok(1))",
+        "tag Result = Ok(_) | Err(_) match Err(1) do Ok(x) then x Err(e) then e done",
+        "tag Log = Err | Info print([Err, Info]); print(to_option(ok_or(first([1]), \"none\")))",
         "tag Maybe = None | Some(_) match Some(1) do Some(x) then x None then 0 done",
         "tag Option = None | Some(_) match None do Some(x) then x None then 0 done",
         "tag Empty | Full print([Empty, Full])",
-        "tag Lookup = Missing | Found(_) print(Found(Missing))",
+        "tag Option = None | Some(_) print(Some(None))",
         "tag Empty | Full tag Chain = Link | Rope \
          xs = [1, 2]; for x in xs do print(x) done; \
          match xs do [a, ...rest] then a + length(rest) else 0 done",
         "tag Own = DictLeaf | DictNode print([DictLeaf, DictNode])",
-        "tag Missing | Sword talk = channel(); talk.send(Sword); print(talk.try_receive())",
+        "tag None | Sword talk = channel(); talk.send(Sword); print(talk.try_receive())",
     ] {
         let checked = check(source).unwrap_or_else(|e| panic!("{source}: {e:?}"));
         certify(&checked).unwrap_or_else(|failure| panic!("{source}: {failure}"));
@@ -39,8 +42,8 @@ fn a_program_may_declare_the_preludes_tag_names() {
 #[test]
 fn one_program_still_declares_a_name_once() {
     for source in [
-        "tag Found tag Found 1",
-        "tag A = Missing | Missing 1",
+        "tag Some tag Some 1",
+        "tag A = None | None 1",
         "tag Empty tag B = Empty | C 1",
     ] {
         let messages: Vec<String> = errors(source).into_iter().map(|e| e.message).collect();
@@ -56,29 +59,27 @@ const BAG: &str = "d = dict().set(\"a\", 1)\n";
 
 #[test]
 fn an_arm_beside_goats_tags_is_told_whose_tag_it_named() {
-    let message = "`Missing` here is your own tag, from `tag Weapon`. `d.get(\"a\")` answers \
-                   goat's `Missing`, so write `else` for that arm.";
+    let message = "`None` here is your own tag, from `tag Weapon`. `d.get(\"a\")` answers \
+                   goat's `None`, so write `else` for that arm.";
     for arms in [
-        "Found(x) then x Missing then 0",
-        "Missing then 0 Found(x) then x",
-        "Missing then 0 else 1",
+        "Some(x) then x None then 0",
+        "None then 0 Some(x) then x",
+        "None then 0 else 1",
     ] {
-        let source =
-            format!("tag Weapon = Missing | Sword\n{BAG}match d.get(\"a\") do {arms} done");
+        let source = format!("tag Weapon = None | Sword\n{BAG}match d.get(\"a\") do {arms} done");
         assert_eq!(
             one_error(&source),
-            (message.to_string(), "Missing".to_string())
+            (message.to_string(), "None".to_string())
         );
     }
 }
 
 #[test]
 fn an_unnamed_group_is_named_by_its_declaration() {
-    let source =
-        format!("tag Sword | Missing\n{BAG}match d.get(\"a\") do Missing then 0 else 1 done");
+    let source = format!("tag Sword | None\n{BAG}match d.get(\"a\") do None then 0 else 1 done");
     let (message, _) = one_error(&source);
     assert!(
-        message.starts_with("`Missing` here is your own tag, from `tag Sword | Missing`."),
+        message.starts_with("`None` here is your own tag, from `tag Sword | None`."),
         "{message}"
     );
 }
@@ -86,25 +87,25 @@ fn an_unnamed_group_is_named_by_its_declaration() {
 #[test]
 fn a_program_that_replaced_both_tags_is_told_so() {
     let source = format!(
-        "tag Maybe = Found(_) | Missing\n{BAG}match d.get(\"a\") do Found(x) then x Missing then 0 done"
+        "tag Maybe = Some(_) | None\n{BAG}match d.get(\"a\") do Some(x) then x None then 0 done"
     );
-    let message = "Your `tag Maybe` replaces goat's `Missing` and `Found`, so an arm here can't \
+    let message = "Your `tag Maybe` replaces goat's `None` and `Some`, so an arm here can't \
                    name goat's. Give your tags other names.";
     assert_eq!(
         one_error(&source),
-        (message.to_string(), "Found".to_string())
+        (message.to_string(), "Some".to_string())
     );
 }
 
 #[test]
 fn an_arm_of_goats_tag_is_refused_on_the_programs_own_value() {
-    let source = "tag Weapon = Missing | Sword\n\
-                  match Sword do Missing then 0 Found(x) then x done";
+    let source = "tag Weapon = None | Sword\n\
+                  match Sword do None then 0 Some(x) then x done";
     let messages: Vec<String> = errors(source).into_iter().map(|e| e.message).collect();
     assert_eq!(
         messages,
         [
-            "this arm matches `Found`, but the value is only ever `Missing` or `Sword`",
+            "this arm matches `Some`, but the value is only ever `None` or `Sword`",
             "`match` doesn't handle `Sword`; add an arm for it or an `else`",
         ]
     );
@@ -113,29 +114,29 @@ fn an_arm_of_goats_tag_is_refused_on_the_programs_own_value() {
 #[test]
 fn a_clash_met_at_a_call_says_the_two_tags_differ() {
     let source = format!(
-        "tag Weapon = Missing | Sword\n\
-         f = program(x) do match x do Missing then 0 else 1 done done\n{BAG}f(d.get(\"a\"))"
+        "tag Weapon = None | Sword\n\
+         f = program(x) do match x do None then 0 else 1 done done\n{BAG}f(d.get(\"a\"))"
     );
     let (message, _) = one_error(&source);
     assert_eq!(
         message,
-        "the tag `Missing` is not allowed here; the other side never has it. \
-         Your `Missing` and goat's `Missing` are different tags."
+        "the tag `None` is not allowed here; the other side never has it. \
+         Your `None` and goat's `None` are different tags."
     );
 }
 
 #[test]
 fn goats_group_is_told_apart_from_the_programs_of_the_same_name() {
-    let call = format!("{BAG}f = program(x) do x + 1 done\nf(d.get(\"a\"))");
+    let call = format!("{BAG}[d.get(\"a\"), 1]");
     let (message, _) = one_error(&call);
     assert_eq!(
         message,
-        "type mismatch: expected `Number`, found `Lookup(Number)`"
+        "type mismatch: expected `Option(Number)`, found `Number`"
     );
-    let (message, _) = one_error(&format!("tag Lookup = Gone | Kept\n{call}"));
+    let (message, _) = one_error(&format!("tag Option = Gone | Kept\n{call}"));
     assert_eq!(
         message,
-        "type mismatch: expected `Number`, found `goat's Lookup(Number)`"
+        "type mismatch: expected `goat's Option(Number)`, found `Number`"
     );
 }
 
@@ -143,15 +144,15 @@ fn goats_group_is_told_apart_from_the_programs_of_the_same_name() {
 fn no_message_or_type_carries_the_hidden_label() {
     let hidden = goat_checker::ty::SHADOW_MARK;
     for source in [
-        "tag Maybe = Missing | Found(_) 1 + Found(2)",
-        "tag Maybe = Missing | Found(_) x = Missing; x.name",
-        "tag Missing | Sword x = Missing; x + 1",
-        "tag Maybe = Missing | Found(Number) Found",
-        "tag Maybe = Missing | Found(_) Missing(1)",
-        "tag Maybe = Missing | Found(_) Found(1) < Sword",
-        "tag Maybe = Missing | Found(_) match Missing do Missing then 1 done",
-        "tag Maybe = Missing | Found(_) match Missing do Missing then 1 Found(x) then x else 2 done",
-        "tag Maybe = Missing | Found(_) x = [Found(1), 2]; x",
+        "tag Maybe = None | Some(_) 1 + Some(2)",
+        "tag Maybe = None | Some(_) x = None; x.name",
+        "tag None | Sword x = None; x + 1",
+        "tag Maybe = None | Some(Number) Some",
+        "tag Maybe = None | Some(_) None(1)",
+        "tag Maybe = None | Some(_) Some(1) < Sword",
+        "tag Maybe = None | Some(_) match None do None then 1 done",
+        "tag Maybe = None | Some(_) match None do None then 1 Some(x) then x else 2 done",
+        "tag Maybe = None | Some(_) x = [Some(1), 2]; x",
     ] {
         let all = match check(source) {
             Ok(checked) => checked.typed.warnings,
@@ -165,14 +166,14 @@ fn no_message_or_type_carries_the_hidden_label() {
             }
         }
     }
-    let checked = check("tag Maybe = Missing | Found(_) {a: Missing, b: Found(1)}").unwrap();
+    let checked = check("tag Maybe = None | Some(_) {a: None, b: Some(1)}").unwrap();
     let shown = checked.typed.show(&checked.typed.root_ty);
     assert!(!shown.contains(hidden), "{shown:?}");
 }
 
 #[test]
 fn completion_offers_only_the_goat_tags_an_arm_can_still_name() {
-    let source = "tag Weapon = Missing | Sword\nd = dict()\nmatch d.get(\"a\") do\n  ";
+    let source = "tag Weapon = None | Sword\nd = dict()\nmatch d.get(\"a\") do\n  ";
     let lowered = lower_prelude(PRELUDE, &vocab()).unwrap();
     let tags: Vec<String> = complete(PRELUDE, &lowered, source, source.len())
         .unwrap()
@@ -181,5 +182,5 @@ fn completion_offers_only_the_goat_tags_an_arm_can_still_name() {
         .filter(|item| item.kind == ItemKind::Tag)
         .map(|item| item.label)
         .collect();
-    assert_eq!(tags, ["Found"]);
+    assert_eq!(tags, ["Some"]);
 }

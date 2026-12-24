@@ -8,12 +8,12 @@ big = program(n) do n > 3 done
 double = program(n) do n * 2 done
 doubled_big = print(change_each(keep(ordered, big), double))
 
-best = print(biggest(scores))
-second = print(item(ordered, 1))
+best = print(unwrap_or(biggest(scores), 0))
+second = print(expect(item(ordered, 1), "there are four scores"))
 longer = print(add(join(scores, [5, 6]), 0))
 backwards = print(reverse(ordered))
 walked = each(ordered, print)
 
 found = print(has(scores, 4))
 missing = print(has(scores, 5))
-total = print(sum(scores) + length(scores) + first(rest(scores)))
+total = print(sum(scores) + length(scores) + expect(and_then(rest(scores), first), "there are four scores"))

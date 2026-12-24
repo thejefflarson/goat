@@ -46,7 +46,7 @@ fn a_task_computes_on_its_own_thread_and_the_root_receives_its_result() {
         "job = spawn(program() do 6 * 7 done);\nprint(job.receive());\nprint(job.try_receive())",
     );
     assert_eq!(run.result, Ok(()));
-    assert_eq!(run.printed, ["42", "Found(42)"]);
+    assert_eq!(run.printed, ["42", "Some(42)"]);
     assert_eq!(run.live_allocs, 0);
 }
 
@@ -147,13 +147,13 @@ fn a_parallel_map_gives_the_results_in_list_order() {
     let run = run("square = program(n) do n * n done
 start = program(list, jobs) do
   if length(list) == 0 then jobs else
-    head = first(list);
-    start(rest(list), add(jobs, spawn(program() do square(head) done)))
+    head = expect(first(list), \"more\");
+    start(expect(rest(list), \"more\"), add(jobs, spawn(program() do square(head) done)))
   done
 done
 collect = program(jobs, results) do
   if length(jobs) == 0 then results else
-    collect(rest(jobs), add(results, first(jobs).receive()))
+    collect(expect(rest(jobs), \"more\"), add(results, expect(first(jobs), \"more\").receive()))
   done
 done
 print(collect(start([1, 2, 3, 4, 5, 6, 7, 8], []), []))");
@@ -216,13 +216,13 @@ fn a_parallel_map_reports_the_trap_a_sequential_one_would() {
         "inverse = program(n) do if n == 0 then trap(\"twelve over zero\") else 12 // n done done
 start = program(list, jobs) do
   if length(list) == 0 then jobs else
-    head = first(list);
-    start(rest(list), add(jobs, spawn(program() do inverse(head) done)))
+    head = expect(first(list), \"more\");
+    start(expect(rest(list), \"more\"), add(jobs, spawn(program() do inverse(head) done)))
   done
 done
 collect = program(jobs, results) do
   if length(jobs) == 0 then results else
-    collect(rest(jobs), add(results, first(jobs).receive()))
+    collect(expect(rest(jobs), \"more\"), add(results, expect(first(jobs), \"more\").receive()))
   done
 done
 print(collect(start([4, 3, 0, 2], []), []))";
@@ -441,8 +441,8 @@ fn the_deterministic_scheduler_lets_a_polling_root_see_a_task_finish() {
         "job = spawn(program() do 6 * 7 done);
 wait = program(job) do
   match job.try_receive() do
-    Found(answer) then answer
-    Missing then wait(job)
+    Some(answer) then answer
+    None then wait(job)
   done
 done
 print(wait(job))",
@@ -515,8 +515,8 @@ fn a_thread_budget_of_one_lets_a_polling_root_see_a_task_finish() {
         "job = spawn(program() do 6 * 7 done);
 wait = program(job) do
   match job.try_receive() do
-    Found(answer) then answer
-    Missing then wait(job)
+    Some(answer) then answer
+    None then wait(job)
   done
 done
 print(wait(job))",

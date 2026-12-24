@@ -173,8 +173,8 @@ fn a_float_where_an_int_is_needed_names_the_way_out() {
     for source in [
         "f = program(a) do take(a + 2.5) done  f",
         "f = program(a) do take(2.5 + a) done  f",
-        "take(first(Link(2.5, [whole()])))",
-        "take(first(Link(whole(), [2.5])))",
+        "take(expect(first(Link(2.5, [whole()])), \"w\"))",
+        "take(expect(first(Link(whole(), [2.5])), \"w\"))",
     ] {
         let (message, at) = error_of(&with_count(source));
         assert_eq!(
@@ -215,7 +215,11 @@ fn a_list_position_is_a_whole_number() {
         "n = 2\nitem([1, 2, 3], n)",
         "item([1, 2, 3], truncate(2.5))",
     ] {
-        assert_eq!(exact_type_of(PRELUDE, source), "Int", "{source}");
+        assert_eq!(
+            exact_type_of(PRELUDE, source),
+            "[None, Some: Int]",
+            "{source}"
+        );
     }
 }
 
@@ -344,11 +348,63 @@ fn a_parameter_used_as_an_index_stays_an_int_where_it_also_meets_a_float() {
              b = {built}\n\
              c = {built}\n\
              s = match b do {pattern} then x Gone then 0.5 done\n\
-             t = match c do {pattern} then item([1, 2], x) Gone then 0 done\n\
+             t = match c do {pattern} then expect(item([1, 2], x), \"x\") Gone then 0 done\n\
              s\n\
              done\n\
              h(1)"
         );
+        assert_eq!(exact_type_of(PRELUDE, &source), "Float", "{source}");
+    }
+}
+
+/// `source` after `w` is bound to a computed whole number.
+fn with_rounded(source: &str) -> String {
+    format!("w = round(2.5)\n{source}")
+}
+
+#[test]
+fn goats_own_one_value_tags_widen_in_either_order() {
+    let mut sources = Vec::new();
+    for (tag, a, b) in [
+        ("Some", "w", "2.5"),
+        ("Some", "2.5", "w"),
+        ("Ok", "w", "2.5"),
+        ("Ok", "2.5", "w"),
+        ("Err", "w", "2.5"),
+        ("Err", "2.5", "w"),
+    ] {
+        sources.extend([
+            (tag, format!("if true then {tag}({a}) else {tag}({b}) done")),
+            (
+                tag,
+                format!("match true do true then {tag}({a}) else {tag}({b}) done"),
+            ),
+        ]);
+        if tag == "Some" {
+            sources.push((tag, format!("[{tag}({a}), {tag}({b})]")));
+        }
+    }
+    for (tag, source) in sources {
+        let read = match tag {
+            "Some" => "kept".to_string(),
+            _ => "match kept do Ok(v) then v Err(e) then e done".to_string(),
+        };
+        let source = with_rounded(&format!("kept = {source}\n{read}"));
+        let ty = exact_type_of(PRELUDE, &source);
+        assert!(
+            ty.contains("Float") && !ty.contains("Int"),
+            "{source}\n{ty}"
+        );
+    }
+}
+
+#[test]
+fn a_list_of_results_widens_in_either_order() {
+    for (tag, a, b) in [("Ok", "w", "2.5"), ("Ok", "2.5", "w"), ("Err", "w", "2.5")] {
+        let source = with_rounded(&format!(
+            "read = program(r) do match r do Ok(v) then v Err(e) then e done done\n\
+             read(expect(first([{tag}({a}), {tag}({b})]), \"one\"))"
+        ));
         assert_eq!(exact_type_of(PRELUDE, &source), "Float", "{source}");
     }
 }

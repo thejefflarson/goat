@@ -192,26 +192,23 @@ fn strings_are_read_copied_and_compared() {
          print(byte_length(s));\n\
          print(char_count(s));\n\
          print(byte_at(s, 1));\n\
-         print(char_at(s, 1));\n\
-         print(char_at(s, 1) == \"\u{e9}\");\n\
+         print(expect(char_at(s, 1), \"inside\"));\n\
+         print(char_at(s, 1) == Some(\"\u{e9}\"));\n\
          char_at(s, 0)",
     )
     .run(NoHost)
     .unwrap();
-    assert_eq!(run.printed, ["6", "5", "195", "\u{e9}", "true", "h"]);
+    assert_eq!(
+        run.printed,
+        ["6", "5", "195", "\u{e9}", "true", "Some(\"h\")"]
+    );
     assert_eq!(run.result, Ok(()));
 }
 
 #[test]
 fn a_position_outside_a_string_traps() {
     need_clang!();
-    for source in [
-        "byte_at(\"hi\", 2)",
-        "byte_at(\"hi\", -3)",
-        "char_at(\"hi\", 2)",
-        "char_at(\"hi\", -3)",
-        "char_at(\"hi\", -9223372036854775807)",
-    ] {
+    for source in ["byte_at(\"hi\", 2)", "byte_at(\"hi\", -3)"] {
         let run = library(source).run(NoHost).unwrap();
         let stopped = run.result.expect_err(source);
         assert_eq!(stopped.message, BYTE_OUT_OF_RANGE, "{source}");
