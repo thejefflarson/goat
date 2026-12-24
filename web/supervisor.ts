@@ -298,7 +298,10 @@ export class Supervisor implements Runner {
     session.failed = true;
     // A program that never started has nothing to reload into.
     if (!session.ready) session.stopGrace?.();
-    if (session.group) this.stop();
+    if (session.group) {
+      session.group.handOver();
+      this.stop();
+    }
     session.sink.onFailed(message);
   }
 

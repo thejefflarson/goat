@@ -89,6 +89,9 @@ export interface Host {
   imports: HostImports;
   output: string[];
   commands: Command[];
+  // Makes a line the program had started the last of `output`, as `goat run` does when a
+  // program stops short.
+  end(): void;
 }
 
 export interface RunResult {
@@ -258,8 +261,9 @@ export function createHost(
       tasks.get(id).failure = e.message;
       count(memory(), cell, -1);
       if (goat_site) goat_site.value = site;
+    } finally {
+      line = outer;
     }
-    line = outer;
   };
   const move = (kind: "forward" | "back" | "left" | "right") => (x: number) => record({ kind, value: finite(kind, x) });
   const imports: HostImports = {
@@ -318,7 +322,10 @@ export function createHost(
       },
     },
   };
-  return { imports, output, commands };
+  const end = () => {
+    if (line !== "") finish();
+  };
+  return { imports, output, commands, end };
 }
 
 // The pen's trail: a run of pen-down moves in one color is one stroke.
@@ -354,6 +361,7 @@ export function strokes(commands: Command[]): Stroke[] {
   return result;
 }
 
+// `onOutput` hears what was printed when the program stops short too.
 export async function run(
   moduleBytes: BufferSource,
   { onOutput }: { onOutput?: (line: string) => void } = {},
@@ -371,12 +379,16 @@ export async function run(
   program = instance.exports as unknown as TaskExports;
   memory = exports.memory;
   if (!memory) throw new Error("module exports no memory");
-  exports.goat_entry();
-  const unheard = tasks.unheard();
-  if (unheard !== null) throw new ProgramTrap(unheard);
-  const liveAllocs = exports.goat_live_allocs?.() ?? null;
-  if (onOutput) host.output.forEach((line) => onOutput(line));
-  return { output: host.output, commands: host.commands, liveAllocs };
+  try {
+    exports.goat_entry();
+    const unheard = tasks.unheard();
+    if (unheard !== null) throw new ProgramTrap(unheard);
+    const liveAllocs = exports.goat_live_allocs?.() ?? null;
+    return { output: host.output, commands: host.commands, liveAllocs };
+  } finally {
+    host.end();
+    if (onOutput) host.output.forEach((line) => onOutput(line));
+  }
 }
 
 // A page canvas or the OffscreenCanvas a worker draws on.

@@ -118,6 +118,15 @@ test("a run-once trap is reported as a failure", async () => {
   assert.match((posted[0] as Extract<FromWorker, { type: "failed" }>).message, /^your program stopped: /);
 });
 
+test("a run-once program posts what it printed before a trap, then the failure", async () => {
+  const { posted, run } = worker();
+  await run("once", 'print("before");\nprint(1 // 0)');
+  assert.deepEqual(posted, [
+    { type: "output", lines: ["before"] },
+    { type: "failed", message: "your program stopped: division by zero" },
+  ]);
+});
+
 test("a module that cannot be instantiated is a failure, not a crash", async () => {
   const { core, posted } = worker();
   const surface = fakeSurface();

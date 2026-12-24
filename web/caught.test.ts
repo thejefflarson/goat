@@ -193,3 +193,13 @@ draw = program(model) do [Circle({x: 0, y: 0, r: 1, color: "red"})] done
   assert.equal(loop.running, false);
   assert.deepEqual(page.errors, ["your program stopped: lost"]);
 });
+
+test("a task that stops the program at spawn leaves out its line, and what came before is heard", async () => {
+  const source = `tag Pile = Nil | Cons(_, Pile)
+build = program(n, pile) do if n == 0 then pile else build(n - 1, Cons(1, pile)) done done
+print("first");
+job = spawn(program() do print(build(1000000, Nil)) done)`;
+  const heard: string[] = [];
+  await assert.rejects(run(await build(source, "page"), { onOutput: (line) => heard.push(line) }), RangeError);
+  assert.deepEqual(heard, ["first"]);
+});
