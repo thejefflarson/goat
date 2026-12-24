@@ -345,6 +345,9 @@ struct Names {
     /// binding's name: `Some` is its reserved symbol, `None` a repeat of an
     /// earlier name in the group, which shadows it.
     grouped: HashMap<usize, Option<Symbol>>,
+    /// The starts of the expressions that continue a block whose functions
+    /// are already bound.
+    continuations: HashSet<usize>,
     /// The names the prelude defines, in scope for the user's source.
     prelude_scope: HashMap<String, Symbol>,
     /// The foreign types in scope by the symbol their declaration binds, each
@@ -487,7 +490,7 @@ impl Lower {
             Goat::cast(recovered.cst.root()),
             "the root is the goat node",
         );
-        debug_assert!(self.names.grouped.is_empty());
+        debug_assert!(self.names.grouped.is_empty() && self.names.continuations.is_empty());
         for decl in goat.tag_decls() {
             tags::declare_tags(&mut self.tags, &mut self.diag, file, decl.node());
         }
