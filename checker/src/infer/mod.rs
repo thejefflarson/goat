@@ -25,6 +25,7 @@ mod calls;
 mod contract;
 mod diagnose;
 mod expr;
+mod flowed;
 mod held;
 mod numbers;
 mod quotient;
@@ -121,6 +122,8 @@ pub struct ProgramFacts {
     pub replaced: HashMap<String, Arc<Group>>,
     /// What the lowered tree's symbols and generated nodes are.
     pub known: Known,
+    /// The tag values whose type is known before they are reached.
+    tag_types: Vec<TagType>,
 }
 
 impl ProgramFacts {
@@ -139,6 +142,7 @@ impl ProgramFacts {
             groups: Vec::new(),
             replaced: HashMap::new(),
             known: Known::default(),
+            tag_types: Vec::new(),
         }
     }
 }
@@ -169,12 +173,22 @@ pub fn infer_partial(
     root: &Expr,
     interactive: Option<&Interactive>,
     vocab: &Vocab,
-    dots: ProgramFacts,
+    mut dots: ProgramFacts,
     stats: &mut Stats,
 ) -> (Typed, Vec<GoatError>) {
     let groups = dots.groups.clone();
-    let (mut typed, mut errors) =
-        infer_with_variable_markers(root, interactive, vocab, dots, stats);
+    let (mut typed, mut errors, late) =
+        infer_with_variable_markers(root, interactive, vocab, &mut dots, stats);
+    // Only a refused program is inferred twice, for its messages: a tag value's type that was
+    // known too late to explain its other uses is known from the start the second time.
+    if !late.is_empty() {
+        dots.tag_types = late;
+        let (retyped, reworded, _) =
+            infer_with_variable_markers(root, interactive, vocab, &mut dots, stats);
+        if !reworded.is_empty() {
+            (typed, errors) = (retyped, reworded);
+        }
+    }
     typed.groups = groups;
     for error in &mut errors {
         let labels = error.labels.iter_mut().map(|label| &mut label.message);
@@ -200,6 +214,14 @@ impl Flow {
     fn types(&self) -> [&Ty; 2] {
         [&self.producer, &self.slot]
     }
+}
+
+/// What the slot of the tag value at a span has to hold.
+#[derive(Clone)]
+struct TagType {
+    at: Span,
+    /// `None` for a number that may be whole or a fraction.
+    ty: Option<Ty>,
 }
 
 /// What a scheme brings to each use besides its type.
@@ -288,6 +310,14 @@ struct Diagnostics {
     /// The parameter names of the plain functions written in record literals,
     /// by field label, for the hint a dot call on one gives.
     plain_fns: HashMap<String, Vec<String>>,
+    /// The producer and slot of each flow of an unknown, for a clash that one explains.
+    flowed: Vec<(Ty, Ty)>,
+    /// From [`ProgramFacts`].
+    tag_types: Vec<TagType>,
+    /// Where the value of each one-value tag stands.
+    tag_values: Vec<Span>,
+    /// Those found to be an option or result after their slot had a plain type.
+    late_tag_types: Vec<TagType>,
 }
 
 /// What inference hands to later phases.
