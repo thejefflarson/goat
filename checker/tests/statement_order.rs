@@ -22,17 +22,9 @@ use std::str::Chars;
 /// group of functions that may name each other ahead of their definitions.
 const KNOWN_FILES: [&str; 1] = ["examples/function_groups.goat"];
 
-/// Generated programs whose verdict depends on statement order today, each because of when a
-/// number is decided to be whole (https://github.com/thejefflarson/goat/issues/1405). Remove a
-/// program here once its verdict no longer varies.
-const KNOWN_PROGRAMS: [&str; 6] = [
-    "f = program(r) do\n  g = program(z) do {...r, id: z} done\n  e0 = r.n + 1.5\n  s1 = {...r, id: \"s\"}\n  v0 = g(\"s\")\n  k1 = [r.n, round(1.5)]\n  1\ndone\nf",
-    "w = 2\nf = program(x, y) do\n  d0 = sqrt(y)\n  h1 = [x, w]\n  m2 = program() do x / 2 done\n  0\ndone\nprint(f(1, 2.5))",
-    "w = 2\nf = program(x, y) do\n  f0 = x / y\n  d1 = sqrt(y)\n  b2 = item([1, 2], y)\n  0\ndone\nprint(f(1, 2))",
-    "w = round(2.5)\nf = program(x, y) do\n  a0 = item([1, 2], x)\n  m1 = program() do x / 2 done\n  h2 = [x, w]\n  y\ndone\nprint(f(1, 2))",
-    "w = round(2.5)\nf = program(x, y) do\n  b0 = item([1, 2], y)\n  c1 = sqrt(x)\n  i2 = [x, y]\n  [x, y]\ndone\nprint(f(2.5, 1))",
-    "w = round(2.5)\nf = program(x, y) do\n  i0 = [x, y]\n  f1 = x / y\n  h2 = [x, w]\n  x\ndone\nprint(0)",
-];
+/// Generated programs whose verdict depends on statement order today. Remove a program here once
+/// its verdict no longer varies.
+const KNOWN_PROGRAMS: [&str; 0] = [];
 
 /// Together these swap every independent pair of neighbors and reverse what can be reversed.
 const WHOLE_BLOCK: [Order; 3] = [
