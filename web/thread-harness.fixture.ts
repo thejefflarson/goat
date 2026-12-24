@@ -58,6 +58,7 @@ export function harness(limits: Partial<Limits> = {}, canSpawn: (spawned: number
   const sink: RunSink = {
     onReady: () => note("ready"),
     onOutput: (lines) => note(`output:${lines.join("|")}`),
+    onPrinted: (lines) => note(`printed:${lines.join("|")}`),
     onFinished: (live) => note(live === undefined ? "finished" : `finished:${live}`),
     onFailed: (message) => note(`failed:${message}`),
     onReloaded: ({ outcome, reason }) => note(`reloaded:${outcome}:${reason?.kind ?? ""}`),

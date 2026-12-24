@@ -5,6 +5,7 @@
 import { compile } from "./compile.ts";
 import { isInteractiveModule, runInteractive, type Loop } from "./loop.ts";
 import { createPolicy } from "./policy.ts";
+import { Outbox } from "./printed.ts";
 import { animate, run, stopMessage } from "./runtime.ts";
 import type { Runner } from "./supervisor.ts";
 
@@ -107,6 +108,7 @@ export function createEngine({ canvas, compiler, post, runner, focus = () => can
               focus();
             },
             onOutput: (lines) => current() && post({ type: "output", lines }),
+            onPrinted: (lines) => current() && post({ type: "output", lines }),
             onFinished: () => current() && post({ type: "state", state: "finished" }),
             onFailed: (message) => {
               failed = true;
@@ -117,7 +119,8 @@ export function createEngine({ canvas, compiler, post, runner, focus = () => can
         return;
       }
       if (interactive) {
-        const started = await runInteractive(compiled.module, canvas, fail, createPolicy(compiler));
+        const printed = new Outbox(({ lines }) => current() && post({ type: "output", lines }));
+        const started = await runInteractive(compiled.module, canvas, fail, createPolicy(compiler), printed);
         if (!current()) return started.stop();
         loop = started;
         focus();

@@ -64,6 +64,8 @@ export type FromWorker =
   | ({ type: "reloaded"; subscriptions: EventKind[] } & Reloaded)
   | { type: "reload_failed"; message: string }
   | { type: "output"; lines: string[] }
+  // What a window program printed since the last one, after `dropped` lines too old to keep.
+  | { type: "printed"; lines: string[]; dropped: number }
   | { type: "spans"; ticket: number; spans: RawSpan[]; edits: RawEdit[] }
   | { type: "swatches"; swatches: RawSwatch[] }
   | { type: "doc"; ticket: number; doc: RawDoc; binds: RawBind[] }

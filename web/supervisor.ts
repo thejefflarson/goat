@@ -61,6 +61,9 @@ export interface RunSink {
   // The recompiled program could not replace the running one, which keeps running.
   onReloadFailed?(message: string): void;
   onOutput(lines: string[]): void;
+  // An interactive program printed more: the lines since the last call, after `dropped` older
+  // ones it did not send.
+  onPrinted?(lines: string[], dropped: number): void;
   // A `highlight` program drew spans and edits for the input sent with
   // `ticket`. They are the program's own words, to be validated before use.
   onSpans?(ticket: number, spans: RawSpan[], edits: RawEdit[]): void;
@@ -273,6 +276,9 @@ export class Supervisor implements Runner {
         break;
       case "output":
         session.sink.onOutput(message.lines);
+        break;
+      case "printed":
+        session.sink.onPrinted?.(message.lines, message.dropped);
         break;
       case "spans":
         session.sink.onSpans?.(message.ticket, message.spans, message.edits);

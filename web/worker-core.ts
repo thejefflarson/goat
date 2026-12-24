@@ -18,6 +18,7 @@ import {
   startLoop,
 } from "./loop.ts";
 import { createPolicy } from "./policy.ts";
+import { Outbox } from "./printed.ts";
 import { type FromWorker, type GroupLink, Heartbeat, type ToWorker } from "./protocol.ts";
 import { animate, run, stopMessage } from "./runtime.ts";
 import { runRoot, runTask } from "./threaded.ts";
@@ -27,6 +28,7 @@ export interface WorkerCoreEnv {
   post(message: FromWorker): void;
   raf(callback: (time: number) => void): number;
   cancelRaf(handle: number): void;
+  now?(): number;
 }
 
 // Input comes from the page as host events, so the loop has no listeners to wire.
@@ -59,12 +61,13 @@ export function createWorkerCore(env: WorkerCoreEnv) {
   let highlighter: Highlighter | undefined;
   let document: Document | undefined;
   let reloadable: { ctx: DrawingContext; hosted: Hosted } | undefined;
+  const printed = new Outbox((lines) => env.post({ type: "printed", ...lines }), env.now);
 
   const runInteractiveProgram = async (message: Extract<ToWorker, { type: "run" }>) => {
     const { canvas } = message;
     const ctx = canvas.getContext("2d") as DrawingContext;
     const hosted = isReloadableModule(new WebAssembly.Module(message.module)) ? createHosted() : undefined;
-    const exports = await instantiateInteractive(message.module, ctx, hosted);
+    const exports = await instantiateInteractive(message.module, ctx, hosted, printed.printer);
     reloadable = hosted && { ctx, hosted };
     const surface: LoopCanvas = {
       ...NO_LISTENERS,
@@ -75,11 +78,15 @@ export function createWorkerCore(env: WorkerCoreEnv) {
     loop = startLoop(exports, {
       canvas: surface,
       keys: NO_LISTENERS,
-      raf: env.raf,
+      raf: printed.framed(env.raf),
       cancelRaf: env.cancelRaf,
-      onError: (failure) => env.post({ type: "failed", message: failure }),
+      onError: (failure) => {
+        printed.end();
+        env.post({ type: "failed", message: failure });
+      },
       policy: createPolicy(message.compiler),
     });
+    printed.flush();
     if (loop.running) env.post({ type: "ready", subscriptions: subscriptions(exports) });
   };
 
@@ -139,7 +146,9 @@ export function createWorkerCore(env: WorkerCoreEnv) {
     const { ctx, hosted } = reloadable;
     try {
       const compiled = await WebAssembly.compile(module);
-      const instantiate = () => instantiateCompiled(compiled, new CanvasScene(ctx), hosted);
+      // The new `init` prints before the page knows whether the program started over.
+      printed.hold();
+      const instantiate = () => instantiateCompiled(compiled, new CanvasScene(ctx), hosted, printed.printer);
       const next = instantiate();
       const reloaded = loop.reload(next, () => {
         resetHosted(hosted);
@@ -148,6 +157,9 @@ export function createWorkerCore(env: WorkerCoreEnv) {
       if (loop.running) env.post({ type: "reloaded", ...reloaded, subscriptions: subscriptions(next) });
     } catch (e) {
       env.post({ type: "reload_failed", message: e instanceof Error ? e.message : String(e) });
+      printed.end();
+    } finally {
+      printed.release();
     }
   };
 
