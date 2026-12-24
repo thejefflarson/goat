@@ -10,4 +10,5 @@ pub mod interpret;
 #[cfg(target_os = "macos")]
 pub mod ios_project;
 pub mod native_build;
+pub mod program;
 pub mod wit;
