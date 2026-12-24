@@ -32,7 +32,7 @@ impl Lcg {
     }
 }
 
-const NUMBERS: [&str; 18] = [
+const NUMBERS: [&str; 20] = [
     "a{} = item([1, 2], x)",
     "b{} = item([1, 2], y)",
     "c{} = sqrt(x)",
@@ -51,6 +51,8 @@ const NUMBERS: [&str; 18] = [
     "p{} = x / x",
     "q{} = program(v) do v / x done",
     "r{} = x / y\n  s{} = r{} + 1",
+    "t{} = [Box(x), Box(w)]",
+    "u{} = match Box(y) do Box(v) then v / 2 done",
 ];
 
 fn numbers(rng: &mut Lcg) -> String {
@@ -58,7 +60,9 @@ fn numbers(rng: &mut Lcg) -> String {
     let body = rng.statements(&NUMBERS, 3).join("\n  ");
     let result = rng.pick(&["x", "y", "[x, y]", "0"]);
     let call = rng.pick(&["f(1, 2)", "f(2.5, 1)", "f(1, 2.5)", "0"]);
-    format!("w = {outer}\nf = program(x, y) do\n  {body}\n  {result}\ndone\nprint({call})")
+    format!(
+        "tag Boxed = Box(_)\nw = {outer}\nf = program(x, y) do\n  {body}\n  {result}\ndone\nprint({call})"
+    )
 }
 
 const HELPERS: [&str; 7] = [

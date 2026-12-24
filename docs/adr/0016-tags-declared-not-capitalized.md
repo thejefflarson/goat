@@ -181,6 +181,13 @@ path for the built-in list and user groups; a slot written with a type does not
 widen. A tag declared with a payload and written bare is an error ("`Just`
 takes a value: write `Just(…)`"), as is a bare-declared tag given one.
 
+2026-12-23: a tag whose one value is the `_` slot widens too, as a tag with several does, so
+`[Box(w), Box(2.5)]` is a list of `Box`es of `Float`s. It also follows the other rules of a slot,
+so a few programs that divide a parameter and also box it are now
+refused, as with two values ([ADR 0012](0012-built-in-constraints-and-derived-functions.md)). A
+parameter that is only an `Int` where it is used directly, and reaches a `Float` through a slot,
+stays an `Int` and is converted there.
+
 ## Amendment (2026-12-22): a program's tags win over the prelude's
 
 A program may declare a tag whose name the prelude also uses, `Empty` and `Link`

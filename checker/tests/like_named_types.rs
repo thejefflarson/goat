@@ -29,11 +29,12 @@ fn assert_error(source: &str, message: &str, at: &str) {
 fn a_whole_number_in_a_tag_that_is_divided() {
     let w = "w = floor(3.7)\n";
     for source in [
-        format!("{BOX}{w}{OPEN}print(open(Box(w)))"),
-        format!("{BOX}{OPEN}{w}print(open(Box(w)))"),
+        format!("{BOX}{w}{OPEN}b = Box(w)\nprint(open(b))"),
+        format!("{BOX}{OPEN}{w}b = Box(w)\nprint(open(b))"),
     ] {
-        assert_error(&source, WHOLE_FOR_FRACTION, "open(Box(w))");
+        assert_error(&source, WHOLE_FOR_FRACTION, "open(b)");
     }
+    accepted(PRELUDE, &format!("{BOX}{w}{OPEN}print(open(Box(w)))"));
 }
 
 #[test]
