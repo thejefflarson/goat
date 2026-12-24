@@ -27,6 +27,7 @@ pub fn func(ret: MTy, body: Expr) -> Func {
         ret,
         body,
         locals: Default::default(),
+        borrowed: Default::default(),
     }
 }
 
@@ -83,6 +84,7 @@ pub fn func_with(params: Vec<(u32, MTy)>, ret: MTy, body: Expr) -> Func {
         ret,
         body,
         locals: Default::default(),
+        borrowed: Default::default(),
     }
 }
 

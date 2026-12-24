@@ -749,6 +749,7 @@ impl FnCx {
             ret,
             body,
             locals: self.tys,
+            borrowed: Default::default(),
         }
     }
 }

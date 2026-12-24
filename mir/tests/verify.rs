@@ -332,3 +332,82 @@ fn rejects_a_malformed_foreign_call() {
         }]
     );
 }
+
+/// `main` holds a record in local 0 and runs `body`; function 1 borrows its one parameter and
+/// function 2 takes its own, each with the body given.
+fn lending(body: Expr, lender: Expr, taker: Expr) -> Program {
+    let record = MTy::Ptr(HeapKind::Record(RECORD));
+    let mut borrows = func_with(vec![(0, record)], MTy::Int, lender);
+    borrows.borrowed.insert(Local(0));
+    let takes = func_with(vec![(0, record), (1, record)], MTy::Int, taker);
+    let main = func(MTy::Int, let_(0, alloc_record(1), body));
+    program(vec![main, borrows, takes])
+}
+
+fn read() -> Expr {
+    Expr::Field(Local(0), 0)
+}
+
+fn release_then(x: u32, then: Expr) -> Expr {
+    let_(8, Expr::Drop(Local(x)), then)
+}
+
+fn takes_both() -> Expr {
+    release_then(0, let_(9, Expr::Drop(Local(1)), int(0)))
+}
+
+#[test]
+fn accepts_a_lent_record_the_caller_releases_after_the_call() {
+    let body = let_(1, call(1, vec![local(0)]), release_then(0, local(1)));
+    assert_eq!(verify(&lending(body, read(), takes_both())), Ok(()));
+}
+
+#[test]
+fn a_borrowed_parameter_is_never_consumed() {
+    let body = || let_(1, call(1, vec![local(0)]), release_then(0, local(1)));
+    let consumed = vec![ErrorKind::ConsumedBorrow(Local(0))];
+    assert_eq!(
+        kinds(&lending(body(), release_then(0, int(0)), takes_both())),
+        consumed
+    );
+    let retained = let_(1, Expr::Dup(Local(0)), read());
+    assert_eq!(kinds(&lending(body(), retained, takes_both())), consumed);
+    let moved = let_(1, local(0), release_then(1, int(0)));
+    assert_eq!(kinds(&lending(body(), moved, takes_both())), consumed);
+}
+
+#[test]
+fn a_lent_argument_is_a_local_the_caller_still_holds() {
+    let temporary = let_(1, call(1, vec![alloc_record(2)]), release_then(0, local(1)));
+    assert_eq!(
+        kinds(&lending(temporary, read(), takes_both())),
+        [ErrorKind::LentTemporary(FuncId(1))]
+    );
+    let gone = release_then(0, call(1, vec![local(0)]));
+    assert_eq!(
+        kinds(&lending(gone, read(), takes_both())),
+        [ErrorKind::UseAfterDrop(Local(0))]
+    );
+    let unreleased = call(1, vec![local(0)]);
+    assert_eq!(
+        kinds(&lending(unreleased, read(), takes_both())),
+        [ErrorKind::Leak(Local(0))]
+    );
+}
+
+#[test]
+fn a_tail_call_cannot_lend() {
+    let tail = Expr::TailCall(Callee::Direct(FuncId(1)), vec![local(0)]);
+    assert_eq!(
+        kinds(&lending(tail, read(), takes_both())),
+        [ErrorKind::TailCallBorrows(FuncId(1))]
+    );
+}
+
+#[test]
+fn a_function_the_host_calls_borrows_nothing() {
+    let body = let_(1, call(1, vec![local(0)]), release_then(0, local(1)));
+    let mut p = lending(body, read(), takes_both());
+    p.task_main = Some(FuncId(1));
+    assert_eq!(kinds(&p), [ErrorKind::BadBorrow(Local(0))]);
+}

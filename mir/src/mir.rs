@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 macro_rules! id {
     ($($name:ident),*) => {$(
@@ -116,6 +116,22 @@ pub struct Program {
     /// `(job) -> Unit` that calls a task's `() -> Unit` closure, which the host runs on the
     /// new thread through the program's `goat_task_main` export.
     pub task_main: Option<FuncId>,
+}
+
+impl Program {
+    /// The functions a host or the runtime calls by name rather than through a call node, which
+    /// keep the convention every host knows: a parameter is owned.
+    pub fn host_called(&self) -> BTreeSet<FuncId> {
+        let mut called = BTreeSet::from([self.entry]);
+        called.extend(self.task_main);
+        called.extend(self.method_sites.iter().map(|site| site.func));
+        if let Some(app) = &self.interactive {
+            called.extend([app.update, app.draw]);
+            called.extend(app.events.iter().map(|event| event.func));
+            called.extend([app.reload.snapshot, app.reload.refresh, app.reload.part]);
+        }
+        called
+    }
 }
 
 /// A function made from a method literal, and the site key it answers to.
@@ -238,9 +254,20 @@ pub struct Func {
     /// The type of every `Let` and `Unpack` binder in `body`. Parameters and
     /// `env` are typed by their own declarations.
     pub locals: BTreeMap<Local, MTy>,
+    /// The pointer parameters the function reads and does not own: each caller keeps its
+    /// reference to what it passes (ADR 0004).
+    pub borrowed: BTreeSet<Local>,
 }
 
 impl Func {
+    /// Whether each parameter, in order, is borrowed.
+    pub fn lent(&self) -> Vec<bool> {
+        self.params
+            .iter()
+            .map(|p| self.borrowed.contains(&p.0))
+            .collect()
+    }
+
     pub fn local_ty(&self, x: Local) -> Option<MTy> {
         let param = self.params.iter().find(|(l, _)| *l == x).map(|(_, t)| *t);
         let env = self

@@ -131,11 +131,13 @@ takes the block under a lock when several threads share a heap (ADR 0048).
 
 ## Ownership convention
 
-Start with **owned parameters** (Perceus): a callee consumes the pointers it is
-passed. It is the simplest convention and fixes the calling convention. Room is
-reserved for a later **borrowed-parameter** pass (Lean-style) that elides RC
-traffic; MIR nodes are written so that pass can be added without changing the
-node set.
+A callee consumes the pointers it is passed (Perceus's **owned parameters**), except those
+it borrows: `Func::borrowed` names the parameters the caller keeps (ADR 0004,
+`mir/src/borrow.rs`). The caller of a borrowing function passes a local it goes on using after
+the call, and the callee never consumes it. The verifier rejects a borrowed parameter that is
+moved, dropped, duplicated or taken apart, a lent argument that is not a local the caller still
+holds, a tail call to a function that borrows, and a borrowing function that a host or a closure
+value calls.
 
 RC operations are explicit nodes inserted by a dedicated pass (#Phase 6), not
 implicit:
