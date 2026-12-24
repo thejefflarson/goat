@@ -1,10 +1,12 @@
 use std::collections::HashMap;
 
 use super::arith::{compare, convert, float_op, int_op};
+use super::tasks::{self, Tasks};
 use super::{InterpError, Piece, Value};
 use crate::host::{Host, HostValue};
 use crate::mir::*;
 use goat_abi::layout::{MAX_REQUEST, STR_BYTES};
+use goat_abi::tasks::Stop;
 
 const IMMORTAL: u32 = u32::MAX;
 /// Most heap objects one run may allocate. Slots are never reused, so this
@@ -115,7 +117,8 @@ pub(super) struct Interp<'p> {
     /// The immortal record built from each distinct set of constant fields,
     /// as the wasm backend does: one object, not an allocation per evaluation.
     constant_records: Vec<(Vec<Value>, usize)>,
-    line: Vec<Piece>,
+    pub(super) line: Vec<Piece>,
+    pub(super) tasks: Tasks,
     pub(super) printed: Vec<Vec<Piece>>,
     /// The frame being encoded (`frame.rs`).
     frame: Vec<u8>,
@@ -138,6 +141,7 @@ impl<'p> Interp<'p> {
             strings: HashMap::new(),
             constant_records: Vec::new(),
             line: Vec::new(),
+            tasks: Tasks::default(),
             printed: Vec::new(),
             frame: Vec::new(),
         }
@@ -374,6 +378,7 @@ impl<'p> Interp<'p> {
         f: ForeignId,
         args: &[Local],
         frame: &Frame,
+        depth: usize,
     ) -> Result<Value, InterpError> {
         let program = self.program;
         let foreign = program
@@ -396,10 +401,15 @@ impl<'p> Interp<'p> {
                 }
             });
         }
-        let returned = self
-            .host
-            .call(&foreign.module, &foreign.name, &values)
-            .map_err(InterpError::Trap)?;
+        let returned = if foreign.module == tasks::MODULE {
+            self.task_call(&foreign.name, &values, depth)?
+        } else {
+            let answered = self.host.call(&foreign.module, &foreign.name, &values);
+            answered.map_err(|message| {
+                self.tasks.raised = Stop::HostCall;
+                InterpError::Trap(message)
+            })?
+        };
         match (foreign.ret, returned) {
             (MTy::Float, HostValue::Number(x)) => Ok(Value::Float(self.round(x))),
             (MTy::Int, HostValue::Int(n)) if !self.program.profile.fits_int(n) => {
@@ -503,8 +513,12 @@ impl<'p> Interp<'p> {
             .foreign
             .get(drop.0 as usize)
             .ok_or(InterpError::Malformed("unknown foreign function"))?;
+        let args = [HostValue::Foreign(n)];
+        if foreign.module == tasks::MODULE && foreign.name == "task-drop" {
+            return self.task_call(&foreign.name, &args, 0).map(|_| ());
+        }
         self.host
-            .call(&foreign.module, &foreign.name, &[HostValue::Foreign(n)])
+            .call(&foreign.module, &foreign.name, &args)
             .map(|_| ())
             .map_err(InterpError::Trap)
     }
@@ -564,6 +578,7 @@ impl<'p> Interp<'p> {
         depth: usize,
     ) -> Result<Value, InterpError> {
         if depth > self.max_depth {
+            self.tasks.raised = Stop::StackOverflow;
             return Err(InterpError::Trap(STACK_OVERFLOW.into()));
         }
         loop {
@@ -980,7 +995,7 @@ impl<'p> Interp<'p> {
             | Expr::Write(_) => {
                 return self.text_op(e, frame, depth).map(Flow::Val);
             }
-            Expr::CallForeign(f, args) => self.call_foreign(*f, args, frame)?,
+            Expr::CallForeign(f, args) => self.call_foreign(*f, args, frame, depth)?,
             Expr::Frame(op) => self.frame_op(op, frame)?,
             Expr::Dup(x) => {
                 self.retain(frame.get(*x)?)?;

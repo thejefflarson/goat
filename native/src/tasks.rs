@@ -6,12 +6,15 @@
 
 use crate::abi::{Ctx, GoatValue, Heap, Instance, VALUE_BOOL, VALUE_FOREIGN};
 use crate::adapter::Adapter;
+use crate::leave;
 use crate::thread::{Finished, Handoff, Thunk, spawn_with};
+use goat_abi::tasks::Stop;
 use goat_abi::{Boundary, Host, HostValue};
-use goat_tasks::Reply;
+use goat_tasks::{Failure, Reply};
 pub use goat_tasks::{Halt, Role};
 use std::ops::Deref;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 /// Stack for a task's thread: address space, not memory. A task that recurses past it ends in
 /// goat's stack-overflow trap, as the root does on its larger one.
@@ -38,6 +41,13 @@ pub struct TaskLink {
 
 type Core = goat_tasks::Tasks<Instance>;
 
+/// What a `goat.*` call answers a program with.
+pub enum Answer {
+    Value(GoatValue),
+    /// Text the caller keeps alive until the program has copied it.
+    Text(String),
+}
+
 /// The state of a program's tasks and channels, shared by all its threads.
 pub struct Tasks {
     core: Core,
@@ -45,6 +55,9 @@ pub struct Tasks {
     version: u32,
     thunk: Option<Thunk>,
     stack_bytes: usize,
+    /// The blocks failed tasks still counted when their threads stopped for good: what their
+    /// unreturned calls held can't be released.
+    stranded: AtomicU32,
 }
 
 impl Deref for Tasks {
@@ -65,6 +78,7 @@ impl Tasks {
             version: root.version(),
             thunk,
             stack_bytes: TASK_STACK_BYTES,
+            stranded: AtomicU32::new(0),
         }
     }
 
@@ -108,6 +122,7 @@ impl Tasks {
             let all: Vec<&Instance> = std::iter::once(root).chain(idle.iter()).collect();
             Instance::live_across(&all)
         })
+        .wrapping_add(self.stranded.load(Ordering::Relaxed))
     }
 
     /// One `goat.<name>` foreign call.
@@ -116,12 +131,13 @@ impl Tasks {
         role: Role,
         name: &[u8],
         args: &[GoatValue],
-    ) -> Result<GoatValue, Halt> {
+    ) -> Result<Answer, Halt> {
         let words: Vec<u64> = args.iter().map(|value| value.a).collect();
         let reply = self.core.call(role, name, &words, |id, job, cell| {
             self.start(id, job, cell)
         })?;
-        Ok(match reply {
+        Ok(Answer::Value(match reply {
+            Reply::Text(text) => return Ok(Answer::Text(text)),
             Reply::Unit => GoatValue::default(),
             Reply::Bool(on) => GoatValue {
                 tag: VALUE_BOOL,
@@ -133,7 +149,7 @@ impl Tasks {
                 a: u64::from(id),
                 b: 0,
             },
-        })
+        }))
     }
 
     /// Starts task `id` on a thread of its own, running `job`, a closure the caller still holds.
@@ -142,12 +158,12 @@ impl Tasks {
     fn start(self: &Arc<Self>, id: u32, job: usize, cell: usize) -> Result<(), Halt> {
         let (job, cell) = (self.heap.address(job), self.heap.address(cell));
         let Some(thunk) = self.thunk else {
-            return Err(Halt::Trap(
+            return Err(Halt::refused(
                 "this host can't run a task on a thread yet".to_string(),
             ));
         };
         let reused = self.core.begin(id, cell)?;
-        let instance = reused.unwrap_or_else(|| self.heap.instance(self.version));
+        let mut instance = reused.unwrap_or_else(|| self.heap.instance(self.version));
         // The caller keeps its own reference through this call; the thread's is released when the
         // job returns.
         // SAFETY: `job` is a live closure the caller holds a reference to through this call.
@@ -159,6 +175,7 @@ impl Tasks {
         if self.echoes() {
             adapter = adapter.echoing();
         }
+        *adapter.instance.get_mut() = instance.as_ptr();
         let (before, after) = (self.clone(), self.clone());
         let started = spawn_with(
             self.stack_bytes,
@@ -170,13 +187,16 @@ impl Tasks {
                     before.park_counted(Role::Task(id));
                 }
             },
-            move |finished: Finished<TaskHost>| after.finish(id, finished.instance),
+            move |mut finished: Finished<TaskHost>| match finished.adapter.failure.take() {
+                Some(failure) => after.trapped(id, failure, Some(finished.instance)),
+                None => after.finish(id, finished.instance),
+            },
         );
         match started {
             Ok(_) => Ok(()),
             Err(error) => {
                 self.unbegin(id);
-                Err(Halt::Trap(format!(
+                Err(Halt::refused(format!(
                     "the computer wouldn't start a task: {error}"
                 )))
             }
@@ -185,7 +205,7 @@ impl Tasks {
 
     /// What a call that halted does to the thread that made it. The root traps; a task ends.
     /// Never returns for a task.
-    pub fn halted(&self, role: Role, halt: Halt) -> String {
+    pub fn halted(&self, role: Role, halt: Halt) -> Failure {
         Core::halted(role, halt).unwrap_or_else(|| self.park_counted(role))
     }
 }
@@ -198,12 +218,24 @@ fn park_forever() -> ! {
     }
 }
 
-/// A trap in a task's thread: report it to the tasks, then end this thread for good, since
-/// generated code cannot be returned into.
+/// A trap in a task's thread. A contained one leaves the allocator between operations, so the
+/// thread jumps out of the program, ends, and hands its instance on. Any other may not, and
+/// there the thread stays for good.
 unsafe extern "C" fn task_trap(ctx: Ctx, message: *const u8, len: u64) -> ! {
     // SAFETY: `ctx` is the adapter the task's thread passed to its export; a raw projection
     // avoids a reference beside the `&mut` the host call holds.
-    let link = unsafe { &*std::ptr::addr_of!((*ctx.cast::<Adapter<TaskHost>>()).tasks) };
+    let adapter = ctx.cast::<Adapter<TaskHost>>();
+    let link = unsafe { &*std::ptr::addr_of!((*adapter).tasks) };
+    // SAFETY: `start` points the adapter at the instance this thread runs on, which the thread
+    // keeps alive, and nothing else touches it.
+    let (raised, instance) = unsafe {
+        let at = (*std::ptr::addr_of!((*adapter).instance)).load(Ordering::Relaxed);
+        ((*adapter).stop, &*at)
+    };
+    let stop = match instance.stop {
+        0 => raised,
+        code => Stop::from_code(code),
+    };
     let message = match len {
         0 => std::borrow::Cow::Borrowed(""),
         // SAFETY: the table's contract: `len` bytes at `message`.
@@ -214,7 +246,20 @@ unsafe extern "C" fn task_trap(ctx: Ctx, message: *const u8, len: u64) -> ! {
         role: Role::Task(id),
     }) = link
     {
-        shared.trapped(*id, &message);
+        let failure = Failure {
+            stop,
+            message: message.into_owned(),
+        };
+        if stop.contained() && leave::CAN_LEAVE {
+            // SAFETY: the adapter is this thread's alone, and `start` runs the program inside
+            // `guarded`; `failure` has moved out and nothing here is left to drop.
+            unsafe {
+                std::ptr::addr_of_mut!((*adapter).failure).write(Some(failure));
+                leave::leave()
+            }
+        }
+        shared.stranded.fetch_add(instance.live, Ordering::Relaxed);
+        shared.trapped(*id, failure, None);
     }
     park_forever()
 }
@@ -233,8 +278,11 @@ mod tests {
     fn new_task(tasks: &Arc<Tasks>) -> u64 {
         tasks
             .call(Role::Root, b"task-new", &[])
+            .map(|answer| match answer {
+                Answer::Value(value) => value.a,
+                Answer::Text(_) => panic!("a task is a handle"),
+            })
             .expect("a task is made")
-            .a
     }
 
     unsafe extern "C" fn never_runs(
@@ -255,9 +303,11 @@ mod tests {
         let tasks = Arc::new(tasks);
         let task = new_task(&tasks) as u32;
         match tasks.start(task, 64, 0) {
-            Err(Halt::Trap(message)) => assert!(
-                message.starts_with("the computer wouldn't start a task: "),
-                "{message}"
+            Err(Halt::Trap(failure)) => assert!(
+                failure
+                    .message
+                    .starts_with("the computer wouldn't start a task: "),
+                "{failure:?}"
             ),
             _ => panic!("the spawn should be refused"),
         }
@@ -270,7 +320,7 @@ mod tests {
         let task = new_task(&tasks);
         assert!(matches!(
             tasks.start(task as u32, 0, 0),
-            Err(Halt::Trap(message)) if message.contains("on a thread")
+            Err(Halt::Trap(failure)) if failure.message.contains("on a thread")
         ));
     }
 }

@@ -15,6 +15,8 @@ export interface TaskPolicy {
   // What a task's call to a host function it cannot use says, up to the function's name.
   cannotUse: string;
   heapExhausted: string;
+  // The kinds of stop (`goat_abi`'s `Stop`) a failed task's `receive()` answers `Err` for.
+  contained: string[];
 }
 
 export interface Policy {
@@ -28,11 +30,11 @@ export interface Policy {
 export function createPolicy(compiler: WebAssembly.Module): Policy {
   const instance = new WebAssembly.Instance(compiler, {});
   const exports = instance.exports as unknown as CompilerExports;
-  const [waitingForAMessage, tableBytes, cannotUse, heapExhausted] = new TextDecoder()
+  const [waitingForAMessage, tableBytes, cannotUse, heapExhausted, contained] = new TextDecoder()
     .decode(takeRecord(exports, exports.gw_task_policy()).payload)
-    .split("\n") as [string, string, string, string];
+    .split("\n") as [string, string, string, string, string];
   return {
-    tasks: { waitingForAMessage, tableBytes: Number(tableBytes), cannotUse, heapExhausted },
+    tasks: { waitingForAMessage, tableBytes: Number(tableBytes), cannotUse, heapExhausted, contained: contained.split(",") },
     clampStep: (elapsedMs) => exports.gw_clamp_step(elapsedMs),
     reloadSays: ({ outcome, reason }) => {
       const lines = outcome === "refreshed" ? ["refreshed"] : ["reset", ...(reason ? [reason.kind, ...reason.args] : [])];

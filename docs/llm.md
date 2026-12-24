@@ -851,8 +851,29 @@ print(unwrap(job.receive()) + 1)       # 43
 finished. `unwrap(job.receive())` takes the answer out, or `match` it. As with any result, a
 program that drops `job.receive()` is refused; to wait for a task and ignore its answer, write
 `ignored = job.receive()`. `spawn(work())` is rejected: `spawn` takes the program to run,
-`spawn(program() do work() done)`. A trap in a task stops the program; when the task is on a
-thread of its own, that happens at the `receive()` that asks for its answer.
+`spawn(program() do work() done)`.
+
+A task that fails answers `Err` with the words the program would have stopped with, and the
+program carries on:
+
+```goat
+divide = program(n) do spawn(program() do 12 // n done) done;
+match divide(0).receive() do
+  Ok(x) then print(x)
+  Err(why) then print(why)             # division by zero
+done
+```
+
+That covers a `trap`, a call to the host that fails, an arithmetic stop such as `1 // 0`, and a list
+pattern that doesn't fit. `unwrap(job.receive())` stops the program with those words. Running out of
+memory, calling yourself too deeply, Stop, and waiting for a message nobody can send still stop the
+program. So does a failure nobody listens to: at once when no handle is left, when the last handle
+is dropped, or at the latest when the program ends.
+
+This holds where each task has a thread of its own (`goat run` for a program that runs once,
+`goat build`, a web page that runs tasks on workers) and in the interpreter. Everywhere else, the
+editor's and the web's windows, `goat build --wasm` and the boards among them, a failed task still
+stops the program at its `spawn`.
 
 A task is a thread of the computer, so tasks can run at the same time and what they print can come
 out in any order; a program whose channels each have one sender, whose tasks wait only in

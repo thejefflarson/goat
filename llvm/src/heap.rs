@@ -428,13 +428,26 @@ impl<'a> Module<'a> {
     /// `%inst`; `tag` keeps the local names apart within the function.
     pub(crate) fn trap_lines(&mut self, message: &str, tag: &str) -> String {
         let (index, len) = self.text_constant(message);
+        let stop = match message {
+            HEAP_BUDGET_EXHAUSTED => Some(Stop::OutOfMemory),
+            STALE_WRITE => Some(Stop::Fault),
+            _ => None,
+        };
+        let marked = stop.map_or_else(String::new, |stop| {
+            format!(
+                "  %stop.{tag}.at = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 {}\n  \
+                 store i32 {}, ptr %stop.{tag}.at\n",
+                instance_slot("stop"),
+                stop as u32
+            )
+        });
         let (host, ctx, slot) = (
             instance_slot("host"),
             instance_slot("ctx"),
             host_slot("trap"),
         );
         format!(
-            "  %host.{tag}.at = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 {host}\n  \
+            "{marked}  %host.{tag}.at = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 {host}\n  \
              %host.{tag} = load ptr, ptr %host.{tag}.at\n  \
              %ctx.{tag}.at = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 {ctx}\n  \
              %ctx.{tag} = load ptr, ptr %ctx.{tag}.at\n  \

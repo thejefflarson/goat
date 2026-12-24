@@ -45,6 +45,22 @@ fn agrees(src: &str) {
     }
 }
 
+/// The interpreter's output for a program that leaves a failed task's blocks behind.
+fn oracle_leaking(src: &str) -> Vec<String> {
+    interpret_on(
+        Profile::Desktop,
+        goat::hosts::turtle::PRELUDE,
+        src,
+        &mut NoHost,
+    )
+    .0
+}
+
+fn oracle_stop(src: &str) -> String {
+    let stop = conformance::trap_text(conformance::Runtime::Interp, src);
+    stop.strip_prefix("trap: ").unwrap_or(&stop).to_string()
+}
+
 /// How `src` stops: the message of the trap that ends it.
 fn halts(src: &str) -> String {
     let finished = threaded(src);
@@ -325,6 +341,59 @@ talk = channel();
 talk.receive()",
     );
     assert_eq!(message, "boom");
+}
+
+#[test]
+fn a_failed_task_answers_err_and_the_program_carries_on() {
+    let (src, printed, _) = conformance::failures::contained();
+    assert_eq!(oracle_leaking(&src), printed);
+    for run in 0..RUNS {
+        let finished = threaded(&src);
+        assert_eq!(finished.printed, printed, "run {run}");
+        assert!(finished.result.is_ok(), "run {run}: {:?}", finished.result);
+    }
+}
+
+#[test]
+fn a_failed_task_that_must_stop_the_program_does() {
+    for (src, message) in conformance::failures::stopping() {
+        assert_eq!(oracle_stop(&src), message, "{src}");
+        for _ in 0..RUNS {
+            assert_eq!(halts(&src), message, "{src}");
+        }
+    }
+}
+
+#[test]
+fn a_failed_task_keeps_what_its_unfinished_calls_held() {
+    let finished = threaded(
+        "fail = program(n) do
+  if n > 0 then
+    job = spawn(program() do 1 // 0 done);
+    ignored = job.receive();
+    fail(n - 1)
+  else 0 done
+done
+print(fail(100))",
+    );
+    assert_eq!(finished.printed, ["0"]);
+    // One block each: the job's closure, which the trap left the frame holding.
+    assert_eq!(finished.result.expect("finishes"), 100);
+}
+
+#[test]
+fn a_failed_task_out_of_memory_still_stops_the_program() {
+    let host = HostInterface::of(HostKind::Turtle);
+    let src = "grow = program(xs) do grow(link(join_text(\"a long enough line\", \"to fill the heap\"), xs)) done
+job = spawn(program() do grow([]) done)
+match job.receive() do Ok(n) then print(n) Err(why) then print(why) done";
+    let module = goat::compile(src, Target::WasmThreads, &host).unwrap().code;
+    let engine = goat_wasmtime::build_engine(&goat_wasmtime::threaded_config()).unwrap();
+    let finished =
+        goat_wasmtime::run_to_end_in(&engine, &module, NoHost, None, Some(16 << 20)).unwrap();
+    assert_eq!(finished.printed, Vec::<String>::new());
+    let message = finished.result.expect_err("the program stops").message;
+    assert_eq!(message, goat_wasmtime::OUT_OF_MEMORY);
 }
 
 #[test]

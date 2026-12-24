@@ -73,25 +73,109 @@ test("a task the computer will not start is the program's trap", async () => {
   await Promise.all(threads.map((thread) => thread.exited));
 });
 
-test("a task that traps stops the program, and every worker exits", async () => {
+async function ends(source: string, schedule?: Schedule): Promise<string[]> {
   const { supervisor, threads, events, sink, until } = harness();
-  const module = await build('job = spawn(program() do trap("boom") done)\nprint(job.receive())', "threads");
-  supervisor.start({ mode: "once", module, compiler }, sink);
-  await until(() => events.length > 0);
-  assert.equal(events.length, 1);
-  assert.match(events[0]!, /^failed:.*boom/);
+  supervisor.start({ mode: "once", module: await build(source, "threads"), compiler, schedule }, sink);
+  await until(() => events.some((e) => e.startsWith("finished") || e.startsWith("failed")));
   supervisor.stop();
   await Promise.all(threads.map((thread) => thread.exited));
+  return events;
+}
+
+// A failed task's blocks stay allocated, so a run that contains one doesn't report `finished:0`.
+const printed = (events: string[]): string[] => {
+  assert.equal(events.length, 2, events.join(", "));
+  assert.match(events[1]!, /^finished:\d+$/);
+  return events[0]!.replace(/^output:/, "").split("|");
+};
+
+const FAILING = `fail = program(why) do spawn(program() do if true then trap(why) else 1 done done) done
+say = program(job) do match job.receive() do Ok(n) then print(n) Err(why) then print(why) done done`;
+
+for (const [setting, schedule] of SETTINGS) {
+  test(`a failed task answers Err, over ${setting}`, async () => {
+    const source = `${FAILING}
+job = fail(join_text("né ", "boom"));
+say(job);
+say(job);
+print(job.try_receive());
+print(spawn(program() do 1 // 0 done).receive());
+part = program(xs) do [a, b] = xs; a + b done
+print(spawn(program() do part([1]) done).receive());
+one = fail("one");
+two = fail("two");
+say(one);
+say(two);
+waiter = spawn(program() do say(fail("inner")); 7 done);
+say(waiter);
+handles = channel();
+handles.send(fail("sent along"));
+reader = spawn(program() do say(handles.receive()); 8 done);
+say(reader);
+print("still running")`;
+    assert.deepEqual(printed(await ends(source, schedule)), [
+      "né boom",
+      "né boom",
+      'Some(Err("né boom"))',
+      'Err("division by zero")',
+      'Err("this list has 1 item but the pattern takes 2")',
+      "one",
+      "two",
+      "inner",
+      "7",
+      "sent along",
+      "8",
+      "still running",
+    ]);
+  });
+}
+
+test("a task's words longer than the page's answer block arrive whole", async () => {
+  const source = `${FAILING}
+double = program(text, n) do if n == 0 then text else double(join_text(text, text), n - 1) done done
+job = fail(double("é", 12));
+match job.receive() do Ok(n) then print(n) Err(why) then print(byte_length(why)) done`;
+  assert.deepEqual(printed(await ends(source)), ["8192"]);
 });
 
-test("a task that traps with a computed message stops the program with that text", async () => {
-  const { supervisor, threads, events, sink, until } = harness();
-  const source = 'why = join_text("né ", "boom")\njob = spawn(program() do trap(join_text(why, "!")) done)\nprint(job.receive())';
-  supervisor.start({ mode: "once", module: await build(source, "threads"), compiler }, sink);
-  await until(() => events.length > 0);
-  assert.deepEqual(events, ["failed:your program stopped: né boom!"]);
-  supervisor.stop();
-  await Promise.all(threads.map((thread) => thread.exited));
+test("a task's host call the page refuses is its failure", async () => {
+  const [why] = printed(await ends("print(spawn(program() do forward(1) done).receive())"));
+  assert.equal(why, `Err("${policy.tasks.cannotUse}turtle.forward")`);
+});
+
+test("a failed task keeps what its unfinished calls held, and its seat goes to the next", async () => {
+  const events = await ends(`fail = program(n) do
+  if n > 0 then
+    job = spawn(program() do 1 // 0 done);
+    ignored = job.receive();
+    fail(n - 1)
+  else 0 done
+done
+print(fail(100))`);
+  // One block each: the job's closure.
+  assert.deepEqual(events, ["output:0", "finished:100"]);
+});
+
+test("a task that runs out of stack still stops the program", async () => {
+  const source = `deep = program(n) do if n == 0 then 0 else 1 + deep(n - 1) done done
+job = spawn(program() do deep(100000000) done)
+match job.receive() do Ok(n) then print(n) Err(why) then print(why) done`;
+  assert.deepEqual(await ends(source), ["failed:your program stopped: the program called itself too deeply"]);
+});
+
+test("a failed task nobody listens to still stops the program", async () => {
+  for (const source of [
+    'spawn(program() do trap("boom") done);\ntalk = channel();\ntalk.receive()',
+    `${FAILING}\njob = fail("boom");\nprint("never looked")`,
+  ]) {
+    const events = await ends(source);
+    assert.match(events.at(-1)!, /^failed:.*boom/);
+  }
+});
+
+test("unwrapping a failed task stops the program with its words", async () => {
+  const events = await ends(`${FAILING}\njob = fail("boom");\nprint(unwrap(job.receive()))`);
+  assert.deepEqual(events, ["failed:your program stopped: boom"]);
 });
 
 test("a receive nobody can answer stops the root with what it waits for, and every worker exits", async () => {

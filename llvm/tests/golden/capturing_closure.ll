@@ -1,7 +1,7 @@
 ; goat native backend: textual LLVM IR
 
 %goat_host = type { i32, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr }
-%goat_instance = type { i32, i32, i32, i32, i32, ptr, i64, ptr, ptr, [8 x i64], i64, i64, [55 x ptr], ptr, ptr, ptr, ptr, i32, i32, ptr, ptr }
+%goat_instance = type { i32, i32, i32, i32, i32, ptr, i64, ptr, ptr, [8 x i64], i64, i64, [55 x ptr], ptr, ptr, ptr, ptr, i32, i32, ptr, ptr, i32 }
 %goat_value = type { i32, i64, i64 }
 
 declare i32 @llvm.ctlz.i32(i32, i1)
@@ -57,52 +57,56 @@ go4:
   %v27 = icmp ult i64 %v23, %v26
   br i1 %v27, label %trap28, label %go29
 trap28:
-  %v30 = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 7
-  %v31 = load ptr, ptr %v30
-  %v32 = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 8
-  %v33 = load ptr, ptr %v32
-  %v34 = getelementptr inbounds %goat_host, ptr %v31, i32 0, i32 9
-  %v35 = load ptr, ptr %v34
-  call void %v35(ptr %v33, ptr @goat.text.1, i64 36) noreturn nounwind
+  %v30 = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 21
+  store i32 3, ptr %v30
+  %v31 = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 7
+  %v32 = load ptr, ptr %v31
+  %v33 = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 8
+  %v34 = load ptr, ptr %v33
+  %v35 = getelementptr inbounds %goat_host, ptr %v32, i32 0, i32 9
+  %v36 = load ptr, ptr %v35
+  call void %v36(ptr %v34, ptr @goat.text.1, i64 36) noreturn nounwind
   unreachable
 go29:
-  %v36 = call tailcc i64 %v21(ptr %inst, ptr %v14, i64 5)
-  %v37 = getelementptr inbounds i8, ptr %v14, i64 16
-  %v38 = load i64, ptr %v37
-  %v39 = inttoptr i64 %v38 to ptr
-  %v40 = call ptr @llvm.frameaddress.p0(i32 0)
-  %v41 = ptrtoint ptr %v40 to i64
-  %v42 = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 19
-  %v43 = load ptr, ptr %v42
-  %v44 = ptrtoint ptr %v43 to i64
-  %v45 = icmp ult i64 %v41, %v44
-  br i1 %v45, label %trap46, label %go47
-trap46:
-  %v48 = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 7
-  %v49 = load ptr, ptr %v48
-  %v50 = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 8
+  %v37 = call tailcc i64 %v21(ptr %inst, ptr %v14, i64 5)
+  %v38 = getelementptr inbounds i8, ptr %v14, i64 16
+  %v39 = load i64, ptr %v38
+  %v40 = inttoptr i64 %v39 to ptr
+  %v41 = call ptr @llvm.frameaddress.p0(i32 0)
+  %v42 = ptrtoint ptr %v41 to i64
+  %v43 = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 19
+  %v44 = load ptr, ptr %v43
+  %v45 = ptrtoint ptr %v44 to i64
+  %v46 = icmp ult i64 %v42, %v45
+  br i1 %v46, label %trap47, label %go48
+trap47:
+  %v49 = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 21
+  store i32 3, ptr %v49
+  %v50 = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 7
   %v51 = load ptr, ptr %v50
-  %v52 = getelementptr inbounds %goat_host, ptr %v49, i32 0, i32 9
+  %v52 = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 8
   %v53 = load ptr, ptr %v52
-  call void %v53(ptr %v51, ptr @goat.text.1, i64 36) noreturn nounwind
+  %v54 = getelementptr inbounds %goat_host, ptr %v51, i32 0, i32 9
+  %v55 = load ptr, ptr %v54
+  call void %v55(ptr %v53, ptr @goat.text.1, i64 36) noreturn nounwind
   unreachable
-go47:
-  %v54 = call tailcc i64 %v39(ptr %inst, ptr %v14, i64 1)
-  %v55 = call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %v36, i64 %v54)
-  %v56 = extractvalue { i64, i1 } %v55, 1
-  br i1 %v56, label %trap57, label %go58
-trap57:
-  %v59 = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 7
-  %v60 = load ptr, ptr %v59
-  %v61 = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 8
+go48:
+  %v56 = call tailcc i64 %v40(ptr %inst, ptr %v14, i64 1)
+  %v57 = call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %v37, i64 %v56)
+  %v58 = extractvalue { i64, i1 } %v57, 1
+  br i1 %v58, label %trap59, label %go60
+trap59:
+  %v61 = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 7
   %v62 = load ptr, ptr %v61
-  %v63 = getelementptr inbounds %goat_host, ptr %v60, i32 0, i32 9
+  %v63 = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 8
   %v64 = load ptr, ptr %v63
-  call void %v64(ptr %v62, ptr @goat.text.0, i64 23) noreturn nounwind
+  %v65 = getelementptr inbounds %goat_host, ptr %v62, i32 0, i32 9
+  %v66 = load ptr, ptr %v65
+  call void %v66(ptr %v64, ptr @goat.text.0, i64 23) noreturn nounwind
   unreachable
-go58:
-  %v65 = extractvalue { i64, i1 } %v55, 0
-  ret i64 %v65
+go60:
+  %v67 = extractvalue { i64, i1 } %v57, 0
+  ret i64 %v67
 }
 
 define internal tailcc i64 @goat_f1(ptr %inst, ptr %env, i64 %l0) nounwind {
@@ -143,7 +147,7 @@ bad_host:
   ret i32 1
 check_instance:
   %instance_version = load i32, ptr %inst
-  %instance_old = icmp ult i32 %instance_version, 5
+  %instance_old = icmp ult i32 %instance_version, 6
   br i1 %instance_old, label %bad_instance, label %run
 bad_instance:
   ret i32 2
@@ -216,6 +220,8 @@ entry:
   %too_big = icmp ugt i32 %size, 1073741824
   br i1 %too_big, label %exhausted, label %sized
 exhausted:
+  %stop.full.at = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 21
+  store i32 2, ptr %stop.full.at
   %host.full.at = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 7
   %host.full = load ptr, ptr %host.full.at
   %ctx.full.at = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 8
@@ -245,6 +251,8 @@ pop:
   %written = icmp ne i32 %head_rc, 0
   br i1 %written, label %corrupt, label %unlink
 corrupt:
+  %stop.stale.at = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 21
+  store i32 6, ptr %stop.stale.at
   %host.stale.at = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 7
   %host.stale = load ptr, ptr %host.stale.at
   %ctx.stale.at = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 8
@@ -291,6 +299,8 @@ entry:
   %none = icmp eq ptr %block, null
   br i1 %none, label %full, label %take
 full:
+  %stop.over.at = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 21
+  store i32 2, ptr %stop.over.at
   %host.over.at = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 7
   %host.over = load ptr, ptr %host.over.at
   %ctx.over.at = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 8

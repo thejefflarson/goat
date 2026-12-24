@@ -30,6 +30,7 @@
 //! blocks other threads released into it).
 
 use goat_abi::layout::{IMMORTAL, RC};
+pub use goat_abi::tasks::Stop;
 use goat_abi::tasks::WAITING_FOR_A_MESSAGE;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -49,18 +50,37 @@ pub enum Halt {
     Stuck,
     /// A task nobody held trapped, or the root did: the program is over.
     Stopped(String),
-    /// A trap raised in the caller: a spawn that cannot start, or a task's trap re-raised in the
-    /// thread that received from it.
-    Trap(String),
+    /// A trap raised in the caller: a spawn that cannot start, or a task's uncontained failure
+    /// re-raised in the thread that received from it.
+    Trap(Failure),
+}
+
+/// Why a thread of the program stopped, and what it said.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Failure {
+    pub stop: Stop,
+    pub message: String,
+}
+
+impl Halt {
+    /// A call into the tasks that could not do what was asked.
+    pub fn refused(message: String) -> Halt {
+        Halt::Trap(Failure {
+            stop: Stop::HostCall,
+            message,
+        })
+    }
 }
 
 /// What a `goat.*` call answers with.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Reply {
     Unit,
     Bool(bool),
     /// The id of a new channel or task, which the program holds as a handle.
     Handle(u32),
+    /// Text the host writes into the program's heap, as a string it hands the caller.
+    Text(String),
 }
 
 /// How a program's threads take turns.
@@ -155,14 +175,30 @@ struct Channel {
 
 struct Task {
     done: bool,
-    /// What the task trapped with, when someone held its handle to hear it.
-    trapped: Option<String>,
-    /// A receive has raised `trapped` again, so it is no longer the program's to report.
+    /// Why the task failed, when someone held its handle to hear it.
+    failure: Option<Failure>,
+    /// A receive has answered for `failure`, so it is no longer the program's to report.
     heard: bool,
     /// The handle went away before the task ended.
     dropped: bool,
     /// The address of the cell the handle's closures share, whose count says whether any hold it.
     cell: usize,
+}
+
+impl Task {
+    /// What the task failed with, if no receive has answered for it.
+    fn unheard(&self) -> Option<&str> {
+        let failure = self.failure.as_ref().filter(|_| !self.heard)?;
+        Some(&failure.message)
+    }
+}
+
+/// A contained failure is the receiver's to read; any other stops the thread that asked.
+fn answer(failure: Option<Failure>) -> Result<(), Halt> {
+    match failure {
+        Some(failure) if !failure.stop.contained() => Err(Halt::Trap(failure)),
+        _ => Ok(()),
+    }
 }
 
 /// Which thread may run, in the deterministic scheduler.
@@ -447,11 +483,20 @@ impl<I> Tasks<I> {
     }
 
     /// Waits until the tasks the root left behind have ended, or are stuck on each other, and
-    /// returns what stopped the program, if a task nobody held trapped.
+    /// returns what stopped the program: a failed task nobody held, or one whose handle was
+    /// never received from and is still held by something that will not run again.
     pub fn settle(&self) -> Option<String> {
         let mut world = self.lock();
         while world.live > 0 && !world.stuck && world.stopped.is_none() {
             world = self.pause(world);
+        }
+        if world.stopped.is_none() {
+            world.stopped = world
+                .tasks
+                .items
+                .iter()
+                .flatten()
+                .find_map(|task| task.unheard().map(str::to_string));
         }
         world.stopped.clone()
     }
@@ -611,7 +656,6 @@ impl<I> Tasks<I> {
     ) -> Result<Reply, Halt> {
         let word = |i: usize| args.get(i).copied().unwrap_or(0);
         let handle = word(0) as u32;
-        let gone = || Halt::Trap("this channel or task is gone".to_string());
         match name {
             b"channel-new" => {
                 let id = self.lock().channels.insert(Channel {
@@ -652,7 +696,7 @@ impl<I> Tasks<I> {
             b"task-new" => {
                 let id = self.lock().tasks.insert(Task {
                     done: false,
-                    trapped: None,
+                    failure: None,
                     heard: false,
                     dropped: false,
                     cell: 0,
@@ -663,26 +707,32 @@ impl<I> Tasks<I> {
                 start(handle, word(1) as usize, word(2) as usize).map(|()| Reply::Unit)
             }
             b"task-wait" => {
-                let trapped = self.wait_for(role, |world| {
+                let failure = self.wait_for(role, |world| {
                     let task = world.tasks.get(handle).ok_or_else(gone)?;
                     Ok(if task.done {
                         task.heard = true;
-                        Poll::Ready(task.trapped.clone())
+                        Poll::Ready(task.failure.clone())
                     } else {
                         Poll::Blocked
                     })
                 })?;
-                trapped.map_or(Ok(Reply::Unit), |message| Err(Halt::Trap(message)))
+                answer(failure).map(|()| Reply::Unit)
             }
             b"task-ready" => {
                 self.yield_turn(role)?;
                 let mut world = self.lock();
                 let task = world.tasks.get(handle).ok_or_else(gone)?;
-                if task.done && task.trapped.is_some() {
+                if task.done && task.failure.is_some() {
                     task.heard = true;
-                    return Err(Halt::Trap(task.trapped.clone().unwrap_or_default()));
+                    answer(task.failure.clone())?;
                 }
                 Ok(Reply::Bool(task.done))
+            }
+            b"task-why" => {
+                let mut world = self.lock();
+                let task = world.tasks.get(handle).ok_or_else(gone)?;
+                let failure = task.failure.as_ref().ok_or_else(gone)?;
+                Ok(Reply::Text(failure.message.clone()))
             }
             b"task-drop" => {
                 let stops = {
@@ -694,9 +744,9 @@ impl<I> Tasks<I> {
                         task.dropped = true;
                         return Ok(Reply::Unit);
                     }
-                    // The last holder let go of a handle whose task trapped and was never
+                    // The last holder let go of a handle whose task failed and was never
                     // received from: nobody can hear it now, so it stops the program.
-                    let unheard = task.trapped.clone().filter(|_| !task.heard);
+                    let unheard = task.unheard().map(str::to_string);
                     world.tasks.remove(handle);
                     unheard
                         .filter(|_| world.stopped.is_none())
@@ -710,7 +760,7 @@ impl<I> Tasks<I> {
                 }
                 Ok(Reply::Unit)
             }
-            other => Err(Halt::Trap(format!(
+            other => Err(Halt::refused(format!(
                 "this program asked the runtime for goat.{}, which it does not have",
                 String::from_utf8_lossy(other)
             ))),
@@ -720,10 +770,7 @@ impl<I> Tasks<I> {
     /// Waits until channel `id` is free and `ready`, then takes its lock.
     fn hold(&self, role: Role, id: u32, ready: impl Fn(&Channel) -> bool) -> Result<(), Halt> {
         self.wait_for(role, |world| {
-            let channel = world
-                .channels
-                .get(id)
-                .ok_or_else(|| Halt::Trap("this channel or task is gone".to_string()))?;
+            let channel = world.channels.get(id).ok_or_else(gone)?;
             Ok(if channel.held {
                 Poll::Busy
             } else if ready(channel) {
@@ -782,11 +829,12 @@ impl<I> Tasks<I> {
         self.changed(&mut world);
     }
 
-    /// A task trapped. Its job's reference to the cell is released here, since the thread will
-    /// not run again; if that was the last reference nobody holds the handle, so nothing could
-    /// ever report the trap and it stops the program. Otherwise the trap waits in the task for
-    /// whoever receives, and stops the program if the last holder lets go without receiving.
-    pub fn trapped(&self, id: u32, message: &str) {
+    /// A task failed, leaving `instance` for the next task if its host can reuse it. Its job's
+    /// reference to the cell is released here, since the thread will not run again; if that was
+    /// the last reference nobody holds the handle, so nothing could ever report the failure and
+    /// it stops the program. Otherwise the failure waits in the task for whoever receives, and
+    /// stops the program if the last holder lets go without receiving.
+    pub fn trapped(&self, id: u32, failure: Failure, instance: Option<I>) {
         let hook = {
             let mut world = self.lock();
             world.running -= 1;
@@ -799,21 +847,22 @@ impl<I> Tasks<I> {
                 .tasks
                 .get(id)
                 .is_some_and(|task| task.cell != 0 && release(task.cell) > 1);
+            let stops = (!held && world.stopped.is_none()).then(|| failure.message.clone());
             if let Some(task) = world.tasks.get(id) {
                 task.done = true;
                 if held {
-                    task.trapped = Some(message.to_string());
+                    task.failure = Some(failure);
                 }
             }
-            let stops = !held && world.stopped.is_none();
-            if stops {
-                world.stopped = Some(message.to_string());
+            if let Some(message) = &stops {
+                world.stopped = Some(message.clone());
             }
+            world.idle.extend(instance);
             self.changed(&mut world);
             stops
         };
-        if hook {
-            self.stop_hook(message);
+        if let Some(message) = hook {
+            self.stop_hook(&message);
         }
     }
 
@@ -825,13 +874,14 @@ impl<I> Tasks<I> {
         }
     }
 
-    /// What a call that halted does to the thread that made it: the message it traps with, or
+    /// What a call that halted does to the thread that made it: the failure it traps with, or
     /// `None` for a task that is stuck or finds the program over, which ends where it is.
-    pub fn halted(role: Role, halt: Halt) -> Option<String> {
+    pub fn halted(role: Role, halt: Halt) -> Option<Failure> {
+        let failure = |stop, message| Some(Failure { stop, message });
         match (role, halt) {
-            (_, Halt::Trap(message)) => Some(message),
-            (Role::Root, Halt::Stuck) => Some(WAITING_FOR_A_MESSAGE.to_string()),
-            (Role::Root, Halt::Stopped(message)) => Some(message),
+            (_, Halt::Trap(failure)) => Some(failure),
+            (Role::Root, Halt::Stuck) => failure(Stop::Waiting, WAITING_FOR_A_MESSAGE.to_string()),
+            (Role::Root, Halt::Stopped(message)) => failure(Stop::Program, message),
             (Role::Task(_), Halt::Stuck | Halt::Stopped(_)) => None,
         }
     }
@@ -841,7 +891,7 @@ impl<I> Tasks<I> {
         let mut world = self.lock();
         let id = world.tasks.insert(Task {
             done: false,
-            trapped: None,
+            failure: None,
             heard: false,
             dropped: false,
             cell,
@@ -850,6 +900,10 @@ impl<I> Tasks<I> {
         world.live += 1;
         id
     }
+}
+
+fn gone() -> Halt {
+    Halt::refused("this channel or task is gone".to_string())
 }
 
 /// Gives up one reference to the heap object at `address` and returns how many there were
@@ -893,6 +947,24 @@ mod tests {
         match call(tasks, "channel-new", &[limit as Word]) {
             Ok(Reply::Handle(id)) => Word::from(id),
             _ => panic!("a channel is made"),
+        }
+    }
+
+    fn failed(stop: Stop, message: &str) -> Failure {
+        Failure {
+            stop,
+            message: message.to_string(),
+        }
+    }
+
+    fn fail(tasks: &Plain, task: u32, message: &str) {
+        tasks.trapped(task, failed(Stop::Program, message), None);
+    }
+
+    fn why(tasks: &Plain, task: u32) -> String {
+        match call(tasks, "task-why", &[Word::from(task)]) {
+            Ok(Reply::Text(why)) => why,
+            _ => panic!("the failure has words"),
         }
     }
 
@@ -973,19 +1045,79 @@ mod tests {
     }
 
     #[test]
-    fn a_trap_in_an_unheld_task_stops_the_program_and_a_held_one_waits_for_its_receiver() {
+    fn a_failure_in_an_unheld_task_stops_the_program_and_a_held_one_waits_for_its_receiver() {
         for (held, stops) in [(false, true), (true, false)] {
             let tasks = tasks();
             let cell = AtomicU32::new(if held { 2 } else { 1 });
             let task = tasks.insert_task(cell.as_ptr() as usize);
-            tasks.trapped(task, "boom");
+            fail(&tasks, task, "boom");
             assert_eq!(tasks.stopped().is_some(), stops);
             if held {
-                match call(&tasks, "task-wait", &[Word::from(task)]) {
-                    Err(Halt::Trap(message)) => assert_eq!(message, "boom"),
-                    _ => panic!("the receiver hears the trap"),
+                for _ in 0..2 {
+                    assert!(matches!(
+                        call(&tasks, "task-wait", &[Word::from(task)]),
+                        Ok(Reply::Unit)
+                    ));
+                    assert_eq!(why(&tasks, task), "boom");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn an_uncontained_failure_is_raised_again_in_whoever_receives_it() {
+        for stop in Stop::ALL.into_iter().filter(|stop| !stop.contained()) {
+            let tasks = tasks();
+            let cell = AtomicU32::new(2);
+            let task = tasks.insert_task(cell.as_ptr() as usize);
+            tasks.trapped(task, failed(stop, "boom"), None);
+            for name in ["task-wait", "task-ready"] {
+                assert!(matches!(
+                    call(&tasks, name, &[Word::from(task)]),
+                    Err(Halt::Trap(failure)) if failure == failed(stop, "boom")
+                ));
+            }
+        }
+    }
+
+    #[test]
+    fn two_tasks_that_fail_at_once_each_keep_their_own_words() {
+        for _ in 0..50 {
+            let tasks = std::sync::Arc::new(tasks());
+            let cells = [AtomicU32::new(2), AtomicU32::new(2)];
+            let ids: Vec<u32> = cells
+                .iter()
+                .map(|cell| tasks.insert_task(cell.as_ptr() as usize))
+                .collect();
+            std::thread::scope(|scope| {
+                for (&id, message) in ids.iter().zip(["first", "second"]) {
+                    let tasks = &tasks;
+                    scope.spawn(move || fail(tasks, id, message));
+                }
+                for (&id, message) in ids.iter().zip(["first", "second"]) {
+                    assert!(call(&tasks, "task-wait", &[Word::from(id)]).is_ok());
+                    assert_eq!(why(&tasks, id), message);
+                }
+            });
+            assert_eq!(tasks.stopped(), None);
+        }
+    }
+
+    #[test]
+    fn a_task_waiting_on_one_that_fails_wakes_and_reads_why() {
+        for _ in 0..50 {
+            let tasks = std::sync::Arc::new(tasks());
+            let cell = AtomicU32::new(2);
+            let task = tasks.insert_task(cell.as_ptr() as usize);
+            let waiter = {
+                let tasks = tasks.clone();
+                std::thread::spawn(move || {
+                    assert!(call(&tasks, "task-wait", &[Word::from(task)]).is_ok());
+                    why(&tasks, task)
+                })
+            };
+            fail(&tasks, task, "boom");
+            assert_eq!(waiter.join().unwrap(), "boom");
         }
     }
 
@@ -999,14 +1131,14 @@ mod tests {
     }
 
     #[test]
-    fn a_receive_from_a_task_that_trapped_raises_the_trap_for_try_receive_too() {
+    fn try_receive_hears_a_failure_too() {
         let tasks = tasks();
         let cell = AtomicU32::new(2);
         let task = tasks.insert_task(cell.as_ptr() as usize);
-        tasks.trapped(task, "boom");
+        fail(&tasks, task, "boom");
         assert!(matches!(
             call(&tasks, "task-ready", &[Word::from(task)]),
-            Err(Halt::Trap(message)) if message == "boom"
+            Ok(Reply::Bool(true))
         ));
         // Heard, so letting go of the handle does not stop the program.
         call(&tasks, "task-drop", &[Word::from(task)]).ok().unwrap();
@@ -1014,14 +1146,24 @@ mod tests {
     }
 
     #[test]
-    fn letting_go_of_a_trapped_handle_unheard_stops_the_program() {
+    fn letting_go_of_a_failed_handle_unheard_stops_the_program() {
         let tasks = tasks();
         let cell = AtomicU32::new(2);
         let task = tasks.insert_task(cell.as_ptr() as usize);
-        tasks.trapped(task, "boom");
+        fail(&tasks, task, "boom");
         assert_eq!(tasks.stopped(), None, "someone still holds the handle");
         call(&tasks, "task-drop", &[Word::from(task)]).ok().unwrap();
         assert_eq!(tasks.stopped().as_deref(), Some("boom"));
+    }
+
+    #[test]
+    fn a_failure_no_one_ever_receives_stops_a_program_that_settles() {
+        let tasks = tasks();
+        let cell = AtomicU32::new(2);
+        let task = tasks.insert_task(cell.as_ptr() as usize);
+        fail(&tasks, task, "boom");
+        tasks.leave_root();
+        assert_eq!(tasks.settle().as_deref(), Some("boom"));
     }
 
     #[test]
@@ -1032,7 +1174,7 @@ mod tests {
         tasks.enter_root();
         let cell = AtomicU32::new(2);
         let task = tasks.insert_task(cell.as_ptr() as usize);
-        tasks.trapped(task, "boom");
+        fail(&tasks, task, "boom");
         assert!(stops.lock().unwrap().is_empty(), "the handle is still held");
         call(&tasks, "task-drop", &[Word::from(task)]).ok().unwrap();
         assert_eq!(*stops.lock().unwrap(), ["boom".to_string()]);
@@ -1167,12 +1309,12 @@ mod tests {
             None
         );
         assert_eq!(
-            Plain::halted(Role::Root, Halt::Stuck).as_deref(),
-            Some(WAITING_FOR_A_MESSAGE)
+            Plain::halted(Role::Root, Halt::Stuck),
+            Some(failed(Stop::Waiting, WAITING_FOR_A_MESSAGE))
         );
         assert_eq!(
-            Plain::halted(Role::Task(1), Halt::Trap("y".into())).as_deref(),
-            Some("y")
+            Plain::halted(Role::Task(1), Halt::refused("y".into())),
+            Some(failed(Stop::HostCall, "y"))
         );
     }
 }

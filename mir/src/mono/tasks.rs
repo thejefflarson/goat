@@ -13,7 +13,7 @@ use super::{FnCx, Mono, Subst};
 
 mod threads;
 use crate::canon::ground_fields;
-use crate::mir::{Const, Env, Expr, FuncId, HeapKind, Local, MTy};
+use crate::mir::{Const, Env, Expr, ForeignId, FuncId, HeapKind, Local, MTy};
 use goat_checker::hir::{Builtin, Span};
 use goat_checker::ty::{Row, Ty};
 use goat_checker::{GoatError, Target};
@@ -74,11 +74,12 @@ impl Mono<'_> {
             _ => unreachable!("a handle has a `receive`"),
         };
         let threads = self.src.threads;
+        let caught = self.src.caught;
         let body = match (builtin, params.first()) {
             (Builtin::Spawn, Some(&(task, task_ty))) => {
                 let finished = self.task_finished(&tys[0], &message, span);
                 let task = (task, task_ty, finished);
-                if threads {
+                if threads || caught {
                     self.spawn_body(&mut cx, task, (&methods, handle), &message, span)
                 } else {
                     self.task_body(&mut cx, task, (&methods, handle), &message, span)
@@ -217,6 +218,10 @@ impl Mono<'_> {
         };
         let (queue_local, cell_local) = (cx.fresh(queue_mty), cx.fresh(cell_mty));
         let waiting = self.src.waiting;
+        let stuck = self
+            .src
+            .caught
+            .then(|| self.host_call("stuck", Vec::new(), MTy::Unit));
         let closures = methods
             .iter()
             .map(|(label, ty)| {
@@ -227,7 +232,7 @@ impl Mono<'_> {
                         label,
                         params,
                         (cell_mty, message, ret),
-                        (&queue, waiting),
+                        (&queue, (waiting, stuck)),
                     )
                 });
                 Expr::MakeClosure(id, vec![local(cell_local)])
@@ -290,7 +295,7 @@ fn channel_method(
     label: &str,
     params: &[Local],
     (cell_mty, message, ret): (MTy, MTy, MTy),
-    (queue, waiting): (&Queue, &str),
+    (queue, (waiting, stuck)): (&Queue, (&str, Option<ForeignId>)),
 ) -> Expr {
     let cell = cx.fresh(cell_mty);
     let call = |f: FuncId, mut args: Vec<Expr>| {
@@ -303,9 +308,18 @@ fn channel_method(
         SEND => replace(call(queue.put, vec![local(params[1])])),
         RECEIVE => {
             let (taken, unit) = (cx.fresh(message), cx.fresh(MTy::Unit));
+            let mut stop = Expr::Trap(waiting.to_string());
+            if let Some(stuck) = stuck {
+                // The host takes the call as the stop itself, and doesn't return.
+                stop = Expr::Let(
+                    cx.fresh(MTy::Unit),
+                    Box::new(Expr::CallForeign(stuck, Vec::new())),
+                    Box::new(stop),
+                );
+            }
             Expr::If(
                 empty(),
-                Box::new(Expr::Trap(waiting.to_string())),
+                Box::new(stop),
                 Box::new(Expr::lets(
                     vec![
                         (taken, *call(queue.first, Vec::new())),

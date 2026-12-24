@@ -10,8 +10,11 @@
 //! detection cannot see. The normal suite skips it; `.github/scripts/hang-guard-test.sh` runs it
 //! and checks that nextest kills it.
 
-use conformance::{Runtime, TestHost, interpret_hosted, run_foreign};
-use goat::{HostInterface, HostKind, Profile, Target};
+use conformance::{
+    OnFailure, Runtime, TestHost, compiled, failures, interpret_hosted, on_failure, run_foreign,
+    task_host, trap_text,
+};
+use goat::{HostInterface, HostKind, NoHost, Profile, Target};
 use goat_native_driver::{Library, Run};
 use goat_wasmtime::Schedule;
 use std::fs;
@@ -310,13 +313,11 @@ fn observe(run: Run<TestHost>) -> Observed {
 }
 
 /// One run of `library` on a thread with room for the program's recursion.
-fn run_once(library: &Library) -> Observed {
+fn run_library<H: goat::Host + Send + 'static>(library: &Library, host: H) -> Run<H> {
     std::thread::scope(|scope| {
         std::thread::Builder::new()
             .stack_size(1 << 30)
-            .spawn_scoped(scope, || {
-                observe(library.run(TestHost::default()).expect("the program runs"))
-            })
+            .spawn_scoped(scope, || library.run(host).expect("the program runs"))
             .expect("a run thread")
             .join()
             .expect("the run does not panic")
@@ -421,7 +422,7 @@ fn agrees_with_the_interpreter(runtime: Runtime, program: &Program) {
         library = setting.apply(library);
         for run in 1..=setting.runs() {
             assert_eq!(
-                run_once(&library),
+                observe(run_library(&library, TestHost::default())),
                 oracle,
                 "{}: {setting:?}, run {run}",
                 program.name
@@ -482,7 +483,39 @@ fn a_list_walked_by_several_tasks_agrees_everywhere(runtime: Runtime) {
     agrees_with_the_interpreter(runtime, &shared_walk());
 }
 
-conformance::suite!(Wasmtime Wamr Native; mandelbrot_agrees_everywhere creatures_agree_everywhere the_background_job_agrees_everywhere the_increment_pipeline_agrees_everywhere the_filter_pipeline_agrees_everywhere the_worker_pipeline_agrees_everywhere a_list_walked_by_several_tasks_agrees_everywhere);
+fn a_failed_task_does_what_its_host_says(runtime: Runtime) {
+    let (source, printed, first) = failures::contained();
+    match on_failure(task_host(runtime)) {
+        OnFailure::Contains => assert_eq!(compiled(runtime, &source).0, printed),
+        OnFailure::Stops => assert_eq!(trap_text(runtime, &source), format!("trap: {first}")),
+    }
+    if runtime != Runtime::Native {
+        return;
+    }
+    let mut library = build(&Program {
+        name: "failed tasks",
+        source,
+    });
+    for setting in SETTINGS {
+        library = setting.apply(library);
+        for run in 1..=setting.runs() {
+            let printed_now = run_library(&library, NoHost).printed;
+            assert_eq!(printed_now, printed, "{setting:?}, run {run}");
+        }
+    }
+}
+
+fn a_failed_task_that_must_stop_the_program_does(runtime: Runtime) {
+    for (source, message) in failures::stopping() {
+        assert_eq!(
+            trap_text(runtime, &source),
+            format!("trap: {message}"),
+            "{source}"
+        );
+    }
+}
+
+conformance::suite!(Wasmtime Wamr Native; a_failed_task_does_what_its_host_says a_failed_task_that_must_stop_the_program_does mandelbrot_agrees_everywhere creatures_agree_everywhere the_background_job_agrees_everywhere the_increment_pipeline_agrees_everywhere the_filter_pipeline_agrees_everywhere the_worker_pipeline_agrees_everywhere a_list_walked_by_several_tasks_agrees_everywhere);
 
 /// Two tasks that each poll for a message only the other sends, while the root waits on the
 /// first. Stuck detection counts a thread as blocked only inside `receive` or a task's `receive`,
@@ -511,6 +544,6 @@ fn deadlock_fixture_hangs() {
         name: "deadlock",
         source: DEADLOCK.to_string(),
     });
-    run_once(&library);
+    observe(run_library(&library, TestHost::default()));
     unreachable!("the deadlock fixture ended: stuck detection now covers it, so pick another");
 }

@@ -9,11 +9,12 @@
 //! - Every thread holds an `Arc<Shared>`, which owns the memory, the module and the engine, so
 //!   nothing a blocked or late thread touches can be freed by the root finishing or trapping.
 
-use crate::{Output, State, link, link_runtime, stop, stopped_by};
+use crate::{Output, State, alloc_string, link, link_runtime, out_of_stack, stop, stopped_by};
 use goat::Host;
 use goat_abi as abi;
 use goat_abi::imports::threads as exports;
-use goat_tasks::{Halt, Reply, Role, Schedule, Tasks, Word};
+use goat_abi::tasks::Stop;
+use goat_tasks::{Failure, Halt, Reply, Role, Schedule, Tasks, Word};
 use std::sync::{Arc, Mutex, PoisonError};
 use wasmtime::{
     Caller, Engine, Extern, ExternType, Instance, Linker, Module, SharedMemory, Store, Val,
@@ -137,7 +138,7 @@ impl Shared {
             Ok(_) => Ok(()),
             Err(error) => {
                 self.tasks.unbegin(id);
-                Err(Halt::Trap(format!(
+                Err(Halt::refused(format!(
                     "the computer wouldn't start a task: {error}"
                 )))
             }
@@ -167,6 +168,7 @@ impl Shared {
                 host: TaskHost,
                 sites: self.sites.clone(),
                 stopped: None,
+                raised: Stop::Program,
                 heap: HeapLimit::new(None),
                 link: Some(Link {
                     shared: self.clone(),
@@ -176,47 +178,58 @@ impl Shared {
             },
         );
         store.limiter(|state| &mut state.heap);
-        let outcome = self.run_job(&mut store, job, seat);
-        match outcome {
-            Ok(seat) => self.tasks.finish(id, seat),
-            Err(_) if store.data().silent => {}
-            Err(stopped) => self.tasks.trapped(id, &stopped.message),
+        match self.run_job(&mut store, job, seat) {
+            (Ok(()), Some(seat)) => self.tasks.finish(id, seat),
+            (Ok(()), None) => unreachable!("a job that returns has a seat"),
+            (Err(_), _) if store.data().silent => {}
+            (Err(failure), seat) => {
+                // A contained stop leaves the allocator between operations, so the next task
+                // can reuse the seat; what the failed calls held stays counted in it.
+                let seat = seat.filter(|_| failure.stop.contained());
+                self.tasks.trapped(id, failure, seat);
+            }
         }
     }
 
+    /// Runs `job` on `seat`, or on a new one, which comes back with what the thread has counted.
     fn run_job(
         &self,
         store: &mut Store<State<TaskHost>>,
         job: i32,
         seat: Option<Seat>,
-    ) -> Result<Seat, Stopped> {
-        let fail = |message: String| Stopped {
-            message,
-            site: None,
-        };
+    ) -> (Result<(), Failure>, Option<Seat>) {
+        match self.enter_job(store, seat) {
+            Ok((instance, mut seat)) => {
+                let ran = call_job(store, &instance, job);
+                match live_allocs(store, &instance) {
+                    Ok(live) => {
+                        seat.live = seat.live.wrapping_add(live);
+                        (ran, Some(seat))
+                    }
+                    Err(message) => (ran.and(Err(fault(message))), None),
+                }
+            }
+            Err(message) => (Err(fault(message)), None),
+        }
+    }
+
+    /// An instance for a task's thread, over `seat` or a new one.
+    fn enter_job(
+        &self,
+        store: &mut Store<State<TaskHost>>,
+        seat: Option<Seat>,
+    ) -> Result<(Instance, Seat), String> {
         let seat = match seat {
             Some(seat) => seat,
-            None => self.new_seat().map_err(fail)?,
+            None => self.new_seat()?,
         };
-        let mut linker = link_runtime::<TaskHost>(self.module.engine()).map_err(fail)?;
-        self.define_shared(&mut linker, store, true).map_err(fail)?;
+        let mut linker = link_runtime::<TaskHost>(self.module.engine())?;
+        self.define_shared(&mut linker, store, true)?;
         let instance = linker
             .instantiate(&mut *store, &self.module)
-            .map_err(|e| fail(format!("instantiate: {e}")))?;
-        set_table(store, &instance, seat.table).map_err(fail)?;
-        let main = instance
-            .get_typed_func::<i32, ()>(&mut *store, exports::TASK_MAIN)
-            .map_err(|e| fail(format!("{}: {e}", exports::TASK_MAIN)))?;
-        match main.call(&mut *store, job) {
-            Ok(()) => {
-                let live = live_allocs(store, &instance).map_err(fail)?;
-                Ok(Seat {
-                    table: seat.table,
-                    live: seat.live.wrapping_add(live),
-                })
-            }
-            Err(error) => Err(stopped_by(store, &instance, &error)),
-        }
+            .map_err(|e| format!("instantiate: {e}"))?;
+        set_table(store, &instance, seat.table)?;
+        Ok((instance, seat))
     }
 
     /// Defines the shared memory, `goat.refill` and the task calls for a module over `linker`.
@@ -266,17 +279,51 @@ impl Shared {
             } else if stubs && module != "goat" {
                 let (module_name, fn_name) = (module.to_string(), name.to_string());
                 linker
-                    .func_new(module, name, ty, move |_, _, _| {
-                        Err(wasmtime::Error::msg(abi::tasks::cannot_use(
-                            &module_name,
-                            &fn_name,
-                        )))
+                    .func_new(module, name, ty, move |mut caller, _, _| {
+                        let message = abi::tasks::cannot_use(&module_name, &fn_name);
+                        let error = stop(&mut caller, message);
+                        caller.data_mut().raised = Stop::HostCall;
+                        Err(error)
                     })
                     .map_err(|e| e.to_string())?;
             }
         }
         Ok(())
     }
+}
+
+/// A task that could not be run at all.
+fn fault(message: String) -> Failure {
+    Failure {
+        stop: Stop::Fault,
+        message,
+    }
+}
+
+fn call_job(
+    store: &mut Store<State<TaskHost>>,
+    instance: &Instance,
+    job: i32,
+) -> Result<(), Failure> {
+    let main = instance
+        .get_typed_func::<i32, ()>(&mut *store, exports::TASK_MAIN)
+        .map_err(|e| fault(format!("{}: {e}", exports::TASK_MAIN)))?;
+    let Err(error) = main.call(&mut *store, job) else {
+        return Ok(());
+    };
+    // A stop the module or the host raised says why; the rest are the engine's own.
+    let state = store.data();
+    let stop = if state.stopped.is_some() {
+        state.raised
+    } else if state.heap.exhausted {
+        Stop::OutOfMemory
+    } else if out_of_stack(&error) {
+        Stop::StackOverflow
+    } else {
+        Stop::Fault
+    };
+    let message = stopped_by(store, instance, &error).message;
+    Err(Failure { stop, message })
 }
 
 fn no_tasks() -> wasmtime::Error {
@@ -336,6 +383,7 @@ fn task_call<H>(
         Ok(Reply::Unit) => {}
         Ok(Reply::Bool(on)) => results[0] = Val::I32(i32::from(on)),
         Ok(Reply::Handle(id)) => results[0] = Val::I32(id as i32),
+        Ok(Reply::Text(text)) => results[0] = Val::I32(alloc_string(caller, &text)?),
         Err(halt) => return Err(halted(caller, role, halt)),
     }
     Ok(())
@@ -345,7 +393,11 @@ fn task_call<H>(
 /// with a message; a task that finds itself stuck or the program over unwinds without one.
 fn halted<H>(caller: &mut Caller<'_, State<H>>, role: Role, halt: Halt) -> wasmtime::Error {
     match Tasks::<Seat>::halted(role, halt) {
-        Some(message) => stop(caller, message),
+        Some(failure) => {
+            let error = stop(caller, failure.message);
+            caller.data_mut().raised = failure.stop;
+            error
+        }
         None => {
             caller.data_mut().silent = true;
             wasmtime::Error::msg("this task ended: the program is over or stuck")
@@ -399,6 +451,7 @@ pub(crate) fn run<H: Host + 'static>(
             host,
             sites: shared.sites.clone(),
             stopped: None,
+            raised: Stop::Program,
             heap: HeapLimit::new(None),
             link: Some(Link {
                 shared: shared.clone(),

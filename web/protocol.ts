@@ -71,10 +71,12 @@ export type FromWorker =
   | { type: "failed"; message: string }
   // The rest are what the workers of a threaded program say to the page that runs its tasks.
   // A call into the page blocks the worker until the page answers through its control block.
-  | { type: "call"; name: string; args: number[] }
+  // `into` is where the page writes a text answer, sized by the call before it.
+  | { type: "call"; name: string; args: number[]; into?: SharedArrayBuffer }
   | { type: "line"; text: string }
   | ({ type: "task_finished" } & Seat)
-  | { type: "task_trapped"; message: string }
+  // A failed task's seat comes back when its failure is contained.
+  | { type: "task_trapped"; message: string; contained: boolean; seat: Seat | null }
   // The program was over or every thread waiting: the task ended where it was.
   | { type: "task_ended" };
 

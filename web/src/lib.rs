@@ -283,7 +283,8 @@ pub unsafe extern "C" fn gw_reload_says(src_ptr: u32, src_len: u32) -> u32 {
 
 /// What a host that runs each task on a thread of its own agrees on, as `TAG_OK` with one value
 /// per line: what a root that waits for nobody says, the bytes of an instance's free-list table, what a task's host
-/// call that it cannot use says up to the call's name, and what a heap that cannot grow says.
+/// call that it cannot use says up to the call's name, what a heap that cannot grow says, and the names of the
+/// stops a task's failure is contained for, separated by commas.
 #[unsafe(no_mangle)]
 pub extern "C" fn gw_task_policy() -> u32 {
     task_policy_record() as usize as u32
@@ -296,6 +297,12 @@ fn task_policy_record() -> *mut u8 {
         goat::TABLE_BYTES.to_string(),
         tasks::CANNOT_USE.to_string(),
         goat::HEAP_BUDGET_EXHAUSTED.to_string(),
+        tasks::Stop::ALL
+            .into_iter()
+            .filter(|stop| stop.contained())
+            .map(tasks::Stop::name)
+            .collect::<Vec<_>>()
+            .join(","),
     ];
     make_record(TAG_OK, lines.join("\n").into_bytes())
 }
@@ -678,10 +685,11 @@ mod tests {
         assert_eq!(tag, TAG_OK);
         let text = String::from_utf8(payload).unwrap();
         let lines: Vec<&str> = text.split('\n').collect();
-        assert_eq!(lines.len(), 4);
+        assert_eq!(lines.len(), 5);
         assert_eq!(lines[0], "waiting for a message nobody can send");
         assert_eq!(lines[1], goat::TABLE_BYTES.to_string());
         assert_eq!(lines[3], "the program ran out of memory");
+        assert_eq!(lines[4], "program,host");
         assert_eq!(
             format!("{}turtle.forward", lines[2]),
             goat::task_limits::cannot_use("turtle", "forward")

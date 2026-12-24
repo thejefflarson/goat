@@ -4,10 +4,13 @@
 //! runtime's does.
 
 use crate::abi::*;
-use crate::tasks::{Halt, TaskLink};
+use crate::tasks::{Answer, Halt, TaskLink};
+use goat_abi::tasks::Stop;
 use goat_abi::{Host, HostValue};
+use goat_tasks::Failure;
 use std::ffi::c_void;
 use std::io::Write;
+use std::sync::atomic::AtomicPtr;
 
 /// The module a program's task and channel calls name.
 const TASKS_MODULE: &[u8] = b"goat";
@@ -26,6 +29,12 @@ pub struct Adapter<H> {
     /// The string the last `foreign` call returned, which the program copies
     /// before it calls the host again.
     returned: String,
+    /// Why the trap the host raised stops the thread.
+    pub(crate) stop: Stop,
+    /// The instance a task's thread runs on; null on the root's.
+    pub(crate) instance: AtomicPtr<GoatInstance>,
+    /// What a task's trap left behind for the thread to report once it is out of the program.
+    pub(crate) failure: Option<Failure>,
     /// The program's tasks, when this thread may spawn them or talk to them.
     pub(crate) tasks: Option<TaskLink>,
 }
@@ -41,6 +50,9 @@ impl<H: Host> Adapter<H> {
             trap,
             halt: String::new(),
             returned: String::new(),
+            stop: Stop::Program,
+            instance: AtomicPtr::default(),
+            failure: None,
             tasks: None,
         }
     }
@@ -72,6 +84,16 @@ impl<H: Host> Adapter<H> {
     /// compiled modules (each with its own) over one adapter.
     pub fn set_trap(&mut self, trap: unsafe extern "C" fn(Ctx, *const u8, u64) -> !) {
         self.trap = trap;
+    }
+
+    /// `text` as a result, kept until the next call for the program to copy.
+    fn returning(&mut self, text: String) -> GoatValue {
+        self.returned = text;
+        GoatValue {
+            tag: VALUE_STR,
+            a: self.returned.as_ptr() as u64,
+            b: self.returned.len() as u64,
+        }
     }
 
     pub fn ctx(&mut self) -> Ctx {
@@ -118,24 +140,28 @@ impl<H: Host> Adapter<H> {
         }
     }
 
-    fn call(&mut self, module: &str, name: &str, args: &[HostValue]) -> HostValue {
-        match self.host.call(module, name, args) {
+    /// Stops the program or ends the task with a host call's refusal. On a task's thread this
+    /// jumps past the caller's frame, so the caller drops what it owns first, as it does before
+    /// [`Adapter::halt`].
+    fn answered(&mut self, answer: Result<HostValue, String>) -> HostValue {
+        match answer {
             Ok(value) => value,
-            Err(message) => self.stop(message),
+            Err(message) => self.stop(Stop::HostCall, message),
         }
     }
 
     /// What a call into the program's tasks that did not return does to this thread: the root
     /// traps, and a task ends.
     fn halt(&mut self, halt: Halt) -> ! {
-        let message = match &self.tasks {
+        let failure = match &self.tasks {
             Some(link) => link.shared.halted(link.role, halt),
             None => unreachable!("only a call into the tasks halts"),
         };
-        self.stop(message)
+        self.stop(failure.stop, failure.message)
     }
 
-    fn stop(&mut self, message: String) -> ! {
+    fn stop(&mut self, stop: Stop, message: String) -> ! {
+        self.stop = stop;
         self.halt = message;
         let (trap, ptr, len) = (self.trap, self.halt.as_ptr(), self.halt.len() as u64);
         let ctx = self.ctx();
@@ -203,7 +229,8 @@ macro_rules! hosted {
     ($($name:ident, $module:literal, $call:literal($($arg:ident: $ty:ty),*) => [$($value:expr),*];)*) => {$(
         unsafe extern "C" fn $name<H: Host>(ctx: Ctx $(, $arg: $ty)*) {
             let a = unsafe { adapter::<H>(ctx) };
-            a.call($module, $call, &[$($value),*]);
+            let answer = a.host.call($module, $call, &[$($value),*]);
+            a.answered(answer);
         }
     )*};
 }
@@ -237,7 +264,7 @@ unsafe extern "C" fn scene_frame<H: Host>(ctx: Ctx, ptr: *const u8, len: u64) {
         unsafe { std::slice::from_raw_parts(ptr, len as usize) }
     };
     if let Err(message) = a.host.frame(bytes) {
-        a.stop(message);
+        a.stop(Stop::HostCall, message);
     }
 }
 
@@ -264,11 +291,12 @@ unsafe extern "C" fn foreign<H: Host>(
         && module_len == TASKS_MODULE.len() as u64
         && unsafe { std::slice::from_raw_parts(module, module_len as usize) } == TASKS_MODULE
     {
-        let tasks = link.shared.clone();
         // SAFETY: the generated code passes a name of `name_len` bytes.
         let name = unsafe { std::slice::from_raw_parts(name, name_len as usize) };
-        match tasks.call(link.role, name, raw) {
-            Ok(value) => unsafe { *result = value },
+        let answer = link.shared.clone().call(link.role, name, raw);
+        match answer {
+            Ok(Answer::Value(value)) => unsafe { *result = value },
+            Ok(Answer::Text(text)) => unsafe { *result = a.returning(text) },
             Err(halt) => a.halt(halt),
         }
         return;
@@ -283,10 +311,15 @@ unsafe extern "C" fn foreign<H: Host>(
             VALUE_BOOL => HostValue::Bool(value.a != 0),
             VALUE_STR => string(value.a as *const u8, value.b),
             VALUE_FOREIGN => HostValue::Foreign(value.a as i32),
-            tag => a.stop(format!("{module}.{name} was given a value tagged {tag}")),
+            tag => a.stop(
+                Stop::Fault,
+                format!("{module}.{name} was given a value tagged {tag}"),
+            ),
         });
     }
-    let returned = match a.call(&module, &name, &values) {
+    let answer = a.host.call(&module, &name, &values);
+    drop((module, name, values));
+    let returned = match a.answered(answer) {
         HostValue::Unit => GoatValue::default(),
         HostValue::Number(x) => GoatValue {
             tag: VALUE_NUMBER,
@@ -308,14 +341,7 @@ unsafe extern "C" fn foreign<H: Host>(
             a: u64::from(n as u32),
             b: 0,
         },
-        HostValue::Str(text) => {
-            a.returned = text;
-            GoatValue {
-                tag: VALUE_STR,
-                a: a.returned.as_ptr() as u64,
-                b: a.returned.len() as u64,
-            }
-        }
+        HostValue::Str(text) => a.returning(text),
     };
     unsafe { *result = returned };
 }

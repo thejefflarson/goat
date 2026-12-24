@@ -15,7 +15,8 @@ pub fn run(source: &str) -> Result<Vec<String>, String> {
         rendered.join("\n")
     };
     let checked = host.check(source).map_err(render)?;
-    let program = goat_mir::mono_for(&checked, Profile::Desktop).map_err(render)?;
+    let tasks = goat_mir::Tasks::Caught;
+    let program = goat_mir::mono_with(&checked, Profile::Desktop, tasks).map_err(render)?;
     let outcome = goat_mir::run(&program).map_err(|e| format!("trap: {e:?}"))?;
     let mut lines: Vec<String> = outcome
         .printed

@@ -179,3 +179,16 @@ fn a_task_that_would_wait_traps_on_a_board_and_is_not_a_checker_error() {
         "{message}"
     );
 }
+
+#[test]
+fn a_failed_task_stops_a_board() {
+    let finished = run_for_board(
+        &std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../firmware/esp32/tests/failed_task.goat"),
+        )
+        .expect("the program the board runs under QEMU"),
+    );
+    assert_eq!(finished.printed, Vec::<String>::new());
+    let message = finished.result.expect_err("traps").message;
+    assert_eq!(message, "a task failed");
+}

@@ -106,6 +106,9 @@ pub struct GoatInstance {
     pub frame_cap: u32,
     pub stack_limit: *const u8,
     pub heap_share: *mut c_void,
+    /// The [`crate::tasks::Stop`] code of the trap being raised, when it isn't one the
+    /// program's own code raised.
+    pub stop: u32,
 }
 
 /// Each field's name and offset, `version` first.
@@ -131,6 +134,7 @@ pub const INSTANCE_OFFSETS: &[(&str, usize)] = &[
     ("frame_cap", offset_of!(GoatInstance, frame_cap)),
     ("stack_limit", offset_of!(GoatInstance, stack_limit)),
     ("heap_share", offset_of!(GoatInstance, heap_share)),
+    ("stop", offset_of!(GoatInstance, stop)),
 ];
 
 impl GoatInstance {
@@ -164,6 +168,7 @@ impl GoatInstance {
             frame_cap: 0,
             stack_limit: core::ptr::null(),
             heap_share: core::ptr::null_mut(),
+            stop: 0,
         }
     }
 

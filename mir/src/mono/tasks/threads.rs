@@ -1,5 +1,6 @@
 //! `channel`, `bounded_channel` and `spawn` on a host that gives each task a thread (ADR 0048):
 //! the native backend, which reaches the host's locks and threads through `goat.*` foreign calls.
+//! The interpreter runs a task through the same calls ([`crate::mono::Tasks::Caught`]).
 //!
 //! A channel keeps its queue in a cell, as it does at spawn, beside a host handle for the
 //! channel's lock. A method takes the lock (`send`, `receive` and `poll` wait for room or a
@@ -9,7 +10,8 @@
 //!
 //! A task's cell holds `None` until the task's own thread replaces it with `Some(Ok(result))`;
 //! the handle's `receive` waits on the host for the task to end and then reads the cell. The job
-//! the host runs is a closure that calls the task and stores what it returned.
+//! the host runs is a closure that calls the task and stores what it returned. A cell that still
+//! holds `None` once the task has ended is a task that failed, and the host has its words.
 
 use super::{Queue, RECEIVE, SEND, TRY_RECEIVE, field, local};
 use crate::canon::ground_fields;
@@ -39,11 +41,17 @@ struct ChannelCalls {
     done: ForeignId,
 }
 
-/// The host calls on one task, and the function that reads its cell.
+/// The host calls on one task, and the functions its methods call.
 #[derive(Clone, Copy)]
 struct TaskCalls {
     wait: ForeignId,
     ready: ForeignId,
+    /// `(Task) -> String`: what a failed task stopped with.
+    why: ForeignId,
+    /// `task_failed`, which makes `Err` of those words.
+    failed: FuncId,
+    /// `task_peek`, which makes `Some` of an outcome.
+    peek: FuncId,
     /// The function that reads a task's cell.
     read: FuncId,
 }
@@ -53,7 +61,7 @@ fn constant(n: i64) -> Expr {
 }
 
 impl Mono<'_> {
-    fn host_call(&mut self, name: &str, params: Vec<MTy>, ret: MTy) -> ForeignId {
+    pub(super) fn host_call(&mut self, name: &str, params: Vec<MTy>, ret: MTy) -> ForeignId {
         self.imports.register(ForeignFn {
             module: HOST.to_string(),
             name: name.to_string(),
@@ -140,6 +148,8 @@ impl Mono<'_> {
             unreachable!("a lookup is a variant");
         };
         let (found, missing) = (self.layouts.tags["Some"], self.layouts.tags["None"]);
+        let failed_ty = Ty::Func(vec![Ty::Str], Arc::new(message.clone()));
+        let failed = self.prelude_fn("task_failed", failed_ty, span).0;
         let message_mty = self.lower_ty(message);
         let peek_ty = Ty::Func(vec![message.clone()], Arc::new(lookup.as_ref().clone()));
         let peek = self.prelude_fn("task_peek", peek_ty, span).0;
@@ -155,6 +165,9 @@ impl Mono<'_> {
         let calls = TaskCalls {
             wait: self.host_call("task-wait", vec![task_handle], MTy::Unit),
             ready: self.host_call("task-ready", vec![task_handle], MTy::Bool),
+            why: self.host_call("task-why", vec![task_handle], MTy::Ptr(HeapKind::Str)),
+            failed,
+            peek,
             read: self.read_cell(cell_mty, lookup_mty),
         };
         let job = self.job_fn(
@@ -177,12 +190,12 @@ impl Mono<'_> {
             .iter()
             .map(|(label, ty)| {
                 let id = self.method_fn(ty, cell_mty, |this, cx, _, _| {
-                    let unwrap = |res| this.unwrap_found(res, found, message);
+                    let unwrap = |res, failure| this.unwrap_found(res, found, message, failure);
                     task_method(
                         cx,
                         label,
-                        (cell_mty, task_handle),
-                        (calls, (lookup_layout, missing)),
+                        (cell_mty, task_handle, message_mty),
+                        (calls, (lookup_layout, found, missing)),
                         unwrap,
                     )
                 });
@@ -360,12 +373,21 @@ fn channel_method(
 fn task_method(
     cx: &mut FnCx,
     label: &str,
-    (cell_mty, handle): (MTy, MTy),
-    (calls, (lookup_layout, missing)): (TaskCalls, (LayoutId, u32)),
-    unwrap: impl FnOnce(Local) -> Expr,
+    (cell_mty, handle, message): (MTy, MTy, MTy),
+    (calls, (lookup_layout, found, missing)): (TaskCalls, (LayoutId, u32, u32)),
+    unwrap: impl FnOnce(Local, Expr) -> Expr,
 ) -> Expr {
     let (cell, id) = (cx.fresh(cell_mty), cx.fresh(handle));
     let lookup = MTy::Ptr(HeapKind::Variant(lookup_layout));
+    let text = MTy::Ptr(HeapKind::Str);
+    let (why, outcome) = (cx.fresh(text), cx.fresh(message));
+    let failure = Expr::lets(
+        vec![
+            (why, Expr::CallForeign(calls.why, vec![id])),
+            (outcome, Expr::CallDirect(calls.failed, vec![local(why)])),
+        ],
+        local(outcome),
+    );
     let body = if label == RECEIVE {
         let (waited, result) = (cx.fresh(MTy::Unit), cx.fresh(lookup));
         Expr::lets(
@@ -373,16 +395,29 @@ fn task_method(
                 (waited, Expr::CallForeign(calls.wait, vec![id])),
                 (result, Expr::CallDirect(calls.read, vec![local(cell)])),
             ],
-            unwrap(result),
+            unwrap(result, failure),
         )
     } else {
-        let done = cx.fresh(MTy::Bool);
+        let (done, result, failed) = (cx.fresh(MTy::Bool), cx.fresh(lookup), cx.fresh(message));
+        let read = Expr::Let(
+            result,
+            Box::new(Expr::CallDirect(calls.read, vec![local(cell)])),
+            Box::new(Expr::Switch(
+                result,
+                vec![(found, local(result))],
+                Box::new(Expr::Let(
+                    failed,
+                    Box::new(failure),
+                    Box::new(Expr::CallDirect(calls.peek, vec![local(failed)])),
+                )),
+            )),
+        );
         Expr::Let(
             done,
             Box::new(Expr::CallForeign(calls.ready, vec![id])),
             Box::new(Expr::If(
                 Box::new(local(done)),
-                Box::new(Expr::CallDirect(calls.read, vec![local(cell)])),
+                Box::new(read),
                 Box::new(Expr::AllocVariant(lookup_layout, missing, Vec::new())),
             )),
         )
@@ -408,9 +443,9 @@ impl Mono<'_> {
         self.funcs.task_main = Some(id);
     }
 
-    /// The result in `Some` cell `res`: a switch whose one arm reads the payload, as a `match`
-    /// on `Some(value)` binds it.
-    fn unwrap_found(&mut self, res: Local, tag: u32, message: &Ty) -> Expr {
+    /// The result in `Some` cell `res`: a switch whose `Some` arm reads the payload, as a
+    /// `match` on `Some(value)` binds it, and whose other arm is `failure`.
+    fn unwrap_found(&mut self, res: Local, tag: u32, message: &Ty, failure: Expr) -> Expr {
         let value = match (message.unfold_head(), positional_fields(message)) {
             (Ty::Unit, _) => Expr::Const(Const::Unit),
             (Ty::Record(row), Some(_)) => {
@@ -426,10 +461,6 @@ impl Mono<'_> {
             _ => Expr::Payload(res, tag, 0),
         };
         debug_assert!(payload_fields(message).len() <= 1 || positional_fields(message).is_some());
-        Expr::Switch(
-            res,
-            vec![(tag, value)],
-            Box::new(Expr::Trap("a task ended without a result".to_string())),
-        )
+        Expr::Switch(res, vec![(tag, value)], Box::new(failure))
     }
 }

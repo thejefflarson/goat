@@ -17,7 +17,7 @@ rust ^(prelude|editor|examples|grammar)/
 rust ^bench/workloads/
 rust ^docs/llm\.md$
 rust ^firmware/wamr-defines\.txt$
-rust ^firmware/esp32/tests/atomics\.(wat|wasm)$
+rust ^firmware/esp32/tests/(atomics\.(wat|wasm)|failed_task\.goat)$
 rust ^proofs/(goat_ln\.ott|Syntax/(Shape|Precedence/Table|Printer/Table|Printer/TagTable)\.v)$
 rust ^\.github/workflows/ci\.yml$
 rust ^\.github/scripts/

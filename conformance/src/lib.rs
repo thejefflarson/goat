@@ -4,6 +4,7 @@
 //! each, and [`suite!`] registers a test per runtime.
 
 mod agree;
+pub mod failures;
 mod generate;
 mod host;
 mod interp;
@@ -27,6 +28,45 @@ pub enum Runtime {
     Wasmtime,
     Wamr,
     Native,
+}
+
+/// Where a program's tasks run, as far as a task that fails goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaskHost {
+    Interp,
+    Native,
+    WasmtimeThreads,
+    /// Wasmtime running each task at `spawn`.
+    Wasmtime,
+    Pulley,
+    Wamr,
+}
+
+/// What a task that fails does to its program (ADR 0050).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OnFailure {
+    /// Its `receive()` answers `Err` and the program carries on.
+    Contains,
+    /// The program stops with the task's words.
+    Stops,
+}
+
+pub fn on_failure(host: TaskHost) -> OnFailure {
+    match host {
+        TaskHost::Interp | TaskHost::Native | TaskHost::WasmtimeThreads => OnFailure::Contains,
+        TaskHost::Wasmtime | TaskHost::Pulley | TaskHost::Wamr => OnFailure::Stops,
+    }
+}
+
+/// The host the suite's `runtime` runs a task on.
+pub fn task_host(runtime: Runtime) -> TaskHost {
+    match runtime {
+        Runtime::Interp => TaskHost::Interp,
+        Runtime::Native => TaskHost::Native,
+        Runtime::Wasmtime if goat_wasmtime::pulley_selected() => TaskHost::Pulley,
+        Runtime::Wasmtime => TaskHost::Wasmtime,
+        Runtime::Wamr => TaskHost::Wamr,
+    }
 }
 
 /// Whether the cases registered for `runtime` run here. The native backend runs only under

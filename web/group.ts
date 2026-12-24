@@ -98,13 +98,13 @@ export class WorkerGroup {
         this.#lines.push(message.text);
         return true;
       case "call":
-        this.#call(role, control, message.name, message.args);
+        this.#call(role, control, message.name, message.args, message.into);
         return true;
       case "task_finished":
         this.#tasks.finish(role, { table: message.table, live: message.live });
         return true;
       case "task_trapped":
-        this.#tasks.trapped(role, message.message);
+        this.#tasks.trapped(role, { message: message.message, contained: message.contained }, message.seat);
         return true;
       case "task_ended":
         return true;
@@ -118,14 +118,21 @@ export class WorkerGroup {
     return (outcome) => answer(control, outcome.ok ? ok(outcome.value) : this.#halted(role, outcome.halt));
   }
 
-  #call(role: Role, control: SharedArrayBuffer, name: string, args: number[]): void {
+  // A text answer is its length in bytes, after writing them to `into` if the caller gave one.
+  #text(value: string, into: SharedArrayBuffer | undefined): number {
+    const bytes = new TextEncoder().encode(value);
+    if (into) new Uint8Array(into).set(bytes.subarray(0, into.byteLength));
+    return bytes.byteLength;
+  }
+
+  #call(role: Role, control: SharedArrayBuffer, name: string, args: number[], into?: SharedArrayBuffer): void {
     if (name === "enter-task") {
       this.#tasks.enterTask(role, this.#answering(role, control, () => ({ kind: "ok", value: 0 })));
     } else if (name === "settle") {
       this.#tasks.leaveRoot();
       this.#tasks.settle(
         this.#answering(role, control, (stopped: string | null) => {
-          if (stopped !== null) return { kind: "trap", message: stopped };
+          if (stopped !== null) return { kind: "trap", message: stopped, contained: false };
           this.#host.output(this.#lines);
           return { kind: "ok", value: this.#tasks.withIdle((idle) => idle.reduce((sum, seat) => (sum + seat.live) >>> 0, 0)) };
         }),
@@ -139,7 +146,14 @@ export class WorkerGroup {
         start,
         this.#answering(role, control, (reply: Reply) => ({
           kind: "ok",
-          value: reply.kind === "unit" ? 0 : reply.kind === "bool" ? Number(reply.value) : reply.id,
+          value:
+            reply.kind === "unit"
+              ? 0
+              : reply.kind === "bool"
+                ? Number(reply.value)
+                : reply.kind === "handle"
+                  ? reply.id
+                  : this.#text(reply.value, into),
         })),
       );
     }
@@ -147,7 +161,8 @@ export class WorkerGroup {
 
   #halted(role: Role, halt: Parameters<typeof Tasks.halted>[1]): Answer {
     const message = Tasks.halted(role, halt, this.#policy.waitingForAMessage);
-    return message === null ? { kind: "silent" } : { kind: "trap", message };
+    const contained = halt.kind === "trap" && halt.contained;
+    return message === null ? { kind: "silent" } : { kind: "trap", message, contained };
   }
 
   // Starts task `id` in a Worker of its own, running `job`, a closure the caller still holds,
@@ -157,7 +172,7 @@ export class WorkerGroup {
     const size = this.#memory.buffer.byteLength;
     for (const address of [job, cell]) {
       if (address % ALIGNED !== 0 || address < 0 || address + OBJECT_HEADER > size) {
-        throw new Halted({ kind: "trap", message: "task-start was given an address outside the memory" });
+        throw new Halted({ kind: "trap", message: "task-start was given an address outside the memory", contained: false });
       }
     }
     const seat = this.#tasks.begin(id, cell);
@@ -166,7 +181,11 @@ export class WorkerGroup {
       worker = this.#host.spawn();
     } catch (e) {
       this.#tasks.unbegin(id);
-      throw new Halted({ kind: "trap", message: refused(e instanceof Error ? e.message : String(e)) });
+      throw new Halted({
+        kind: "trap",
+        message: refused(e instanceof Error ? e.message : String(e)),
+        contained: true,
+      });
     }
     // The task's own reference, which its job releases when it returns.
     this.#retain(job);
