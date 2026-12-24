@@ -12,7 +12,7 @@ churn = program(n) do
   job = spawn(program() do
     length(lists.receive()) + length(lists.receive()) + records.receive().base - n
   done);
-  job.receive()
+  unwrap(job.receive())
 done
 
 total = program(n, sum) do

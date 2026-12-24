@@ -221,10 +221,11 @@ let _: Unit
 type Unit
 
 == examples/canvas/background.goat
-error user:1099..1104 Other: unknown tag `Frame`
-error user:1270..1273 Other: unknown name `Dot`
-error user:1465..1468 Other: unknown name `Box`
-error user:1529..1534 Other: unknown name `Label`
+error user:1160..1165 Other: unknown tag `Frame`
+error user:1331..1334 Other: unknown name `Dot`
+error user:1613..1616 Other: unknown name `Box`
+error user:1681..1686 Other: unknown name `Label`
+error user:1779..1784 Other: unknown name `Label`
 
 == examples/canvas/bounce.goat
 error user:757..762 Other: unknown tag `Frame`
@@ -254,8 +255,8 @@ error user:1120..1123 Other: unknown name `Box`
 
 == examples/channels.goat
 let square: (a) -> a
-let three: {receive: () -> Number, try_receive: () -> Option(Number)}
-let four: {receive: () -> Number, try_receive: () -> Option(Number)}
+let three: {receive: () -> Result(Number, String), try_receive: () -> Option(Result(Number, String))}
+let four: {receive: () -> Result(Number, String), try_receive: () -> Option(Result(Number, String))}
 let _: Unit
 let talk: {receive: () -> String, send: (String) -> Unit, try_receive: () -> Option(String)}
 let _: Unit
@@ -264,7 +265,7 @@ let _: Unit
 let _: Unit
 let _: Unit
 let greet: ({send: …}) -> a
-let _: {receive: () -> Unit, try_receive: () -> Option(Unit)}
+let _: {receive: () -> Result(Unit, String), try_receive: () -> Option(Result(Unit, String))}
 let _: Unit
 let small: {receive: () -> Number, send: (Number) -> Unit, try_receive: () -> Option(Number)}
 let _: Unit
@@ -310,9 +311,9 @@ type Unit
 
 == examples/creatures.goat
 let listen: ({name: a, energy: b}, Message(b, {send: …})) -> Option({name: a, energy: b})
-let adopt: (a, b, b) -> {job: {receive: () -> {name: a, energy: b}, try_receive: () -> Option({name: a, energy: b})}, replies: {receive: () -> {name: a, energy: b}, send: ({name: a, energy: b}) -> Unit, try_receive: () -> Option({name: a, energy: b})}}
-let fido: {job: {receive: () -> {name: String, energy: Number}, try_receive: () -> Option({name: String, energy: Number})}, replies: {receive: () -> {name: String, energy: Number}, send: ({name: String, energy: Number}) -> Unit, try_receive: () -> Option({name: String, energy: Number})}}
-let tilly: {job: {receive: () -> {name: String, energy: Number}, try_receive: () -> Option({name: String, energy: Number})}, replies: {receive: () -> {name: String, energy: Number}, send: ({name: String, energy: Number}) -> Unit, try_receive: () -> Option({name: String, energy: Number})}}
+let adopt: (a, b, b) -> {job: {receive: () -> Result({name: a, energy: b}, String), try_receive: () -> Option(Result({name: a, energy: b}, String))}, replies: {receive: () -> {name: a, energy: b}, send: ({name: a, energy: b}) -> Unit, try_receive: () -> Option({name: a, energy: b})}}
+let fido: {job: {receive: () -> Result({name: String, energy: Number}, String), try_receive: () -> Option(Result({name: String, energy: Number}, String))}, replies: {receive: () -> {name: String, energy: Number}, send: ({name: String, energy: Number}) -> Unit, try_receive: () -> Option({name: String, energy: Number})}}
+let tilly: {job: {receive: () -> Result({name: String, energy: Number}, String), try_receive: () -> Option(Result({name: String, energy: Number}, String))}, replies: {receive: () -> {name: String, energy: Number}, send: ({name: String, energy: Number}) -> Unit, try_receive: () -> Option({name: String, energy: Number})}}
 let _: Unit
 let _: Unit
 let _: Unit
@@ -640,17 +641,17 @@ error user:17997..18039 Other: the tag `Empty` is not allowed here; the other si
 error user:18209..18216 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
 error user:18175..18218 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
 error user:18428..18463 Other: the tag `ValNumber` is not allowed here; the other side never has it. Your `ValNumber` and goat's `ValNumber` are different tags.
-error user:20260..20265 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
-error user:20090..20336 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
-error user:20510..20533 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
-error user:20582..20587 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
-error user:20431..20628 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
-error user:20801..20838 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
-error user:20710..20880 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
-error user:21298..21321 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
-error user:21281..21398 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
-error user:21401..21425 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
-error user:21401..21425 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:20367..20372 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:20197..20443 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:20617..20640 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:20689..20694 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:20538..20735 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:20914..20959 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:20817..21001 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:21419..21442 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:21402..21519 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:21522..21546 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:21522..21546 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
 
 == prelude/turtle.goat
 let forward: (Number) -> Unit

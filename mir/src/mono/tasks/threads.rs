@@ -7,7 +7,7 @@
 //! with `SetField`, and gives the lock back with `done`, which also tells the host how many
 //! messages the queue gained. Nothing blocks between taking the lock and giving it back.
 //!
-//! A task's cell holds `None` until the task's own thread replaces it with `Some(result)`;
+//! A task's cell holds `None` until the task's own thread replaces it with `Some(Ok(result))`;
 //! the handle's `receive` waits on the host for the task to end and then reads the cell. The job
 //! the host runs is a closure that calls the task and stores what it returned.
 
@@ -126,7 +126,7 @@ impl Mono<'_> {
     pub(super) fn spawn_body(
         &mut self,
         cx: &mut FnCx,
-        (task, task_mty): (Local, MTy),
+        (task, task_mty, finished): (Local, MTy, FuncId),
         (methods, handle): (&[(String, Ty)], &Ty),
         message: &Ty,
         span: Span,
@@ -140,6 +140,7 @@ impl Mono<'_> {
             unreachable!("a lookup is a variant");
         };
         let (found, missing) = (self.layouts.tags["Some"], self.layouts.tags["None"]);
+        let message_mty = self.lower_ty(message);
         let peek_ty = Ty::Func(vec![message.clone()], Arc::new(lookup.as_ref().clone()));
         let peek = self.prelude_fn("task_peek", peek_ty, span).0;
 
@@ -156,7 +157,11 @@ impl Mono<'_> {
             ready: self.host_call("task-ready", vec![task_handle], MTy::Bool),
             read: self.read_cell(cell_mty, lookup_mty),
         };
-        let job = self.job_fn((task_mty, cell_mty, lookup_mty), peek);
+        let job = self.job_fn(
+            (task_mty, cell_mty, lookup_mty),
+            (finished, message_mty),
+            peek,
+        );
         let job_mty = self.job_ty();
         self.task_main_fn(job_mty);
 
@@ -236,9 +241,14 @@ impl Mono<'_> {
             .push(cx.into_func(vec![(param, cell)], None, lookup, Expr::Field(param, 0)))
     }
 
-    /// The closure the host runs on the task's thread: it calls the task, stores `Some(result)`
-    /// in the cell, and returns.
-    fn job_fn(&mut self, (task, cell, lookup): (MTy, MTy, MTy), peek: FuncId) -> FuncId {
+    /// The closure the host runs on the task's thread: it calls the task, stores
+    /// `Some(Ok(result))` in the cell, and returns.
+    fn job_fn(
+        &mut self,
+        (task, cell, lookup): (MTy, MTy, MTy),
+        (finished, outcome_mty): (FuncId, MTy),
+        peek: FuncId,
+    ) -> FuncId {
         let MTy::Ptr(HeapKind::Closure(sig)) = self.job_ty() else {
             unreachable!("a job is a closure");
         };
@@ -248,8 +258,9 @@ impl Mono<'_> {
         };
         let mut cx = FnCx::new(Subst::new());
         let env = cx.fresh(MTy::Ptr(HeapKind::Closure(sig)));
-        let (result, wrapped, cell_local, stored) = (
+        let (result, outcome, wrapped, cell_local, stored) = (
             cx.fresh(task_ret),
+            cx.fresh(outcome_mty),
             cx.fresh(lookup),
             cx.fresh(cell),
             cx.fresh(MTy::Unit),
@@ -260,7 +271,8 @@ impl Mono<'_> {
                     result,
                     Expr::CallClosure(Box::new(Expr::Capture(0)), Vec::new()),
                 ),
-                (wrapped, Expr::CallDirect(peek, vec![local(result)])),
+                (outcome, Expr::CallDirect(finished, vec![local(result)])),
+                (wrapped, Expr::CallDirect(peek, vec![local(outcome)])),
                 (cell_local, Expr::Capture(1)),
                 (
                     stored,

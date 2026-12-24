@@ -4,7 +4,8 @@
 //! A handle is a record of closures. A channel's closures share a cell, a record of one field
 //! that holds the waiting messages as the prelude's `queue_*` functions keep them; `send` and
 //! `receive` replace the field with `SetField`, the one node that mutates. `spawn` calls the task
-//! at once, so a task's handle holds its result already and its two functions hand it back. A
+//! at once, so a task's handle holds `Ok` of its result already and its two functions hand that
+//! back. A
 //! `send` that finds the channel full, or a `receive` that finds it empty, would wait for a task
 //! that cannot run, so it traps with the message of a program that is stuck.
 
@@ -50,11 +51,11 @@ impl Mono<'_> {
         }
         let id = self.funcs.reserve();
         self.funcs.tasks.insert((builtin, ty.clone()), id);
-        let Ty::Func(params, handle) = ty else {
+        let Ty::Func(tys, handle) = ty else {
             unreachable!("a task built-in has a function type");
         };
         let mut cx = FnCx::new(Subst::new());
-        let params: Vec<(Local, MTy)> = params
+        let params: Vec<(Local, MTy)> = tys
             .iter()
             .map(|p| {
                 let mty = self.lower_ty(p);
@@ -74,11 +75,14 @@ impl Mono<'_> {
         };
         let threads = self.src.threads;
         let body = match (builtin, params.first()) {
-            (Builtin::Spawn, Some(&(task, task_ty))) if threads => {
-                self.spawn_body(&mut cx, (task, task_ty), (&methods, handle), &message, span)
-            }
-            (Builtin::Spawn, Some(&(task, _))) => {
-                self.task_body(&mut cx, task, (&methods, handle), &message, span)
+            (Builtin::Spawn, Some(&(task, task_ty))) => {
+                let finished = self.task_finished(&tys[0], &message, span);
+                let task = (task, task_ty, finished);
+                if threads {
+                    self.spawn_body(&mut cx, task, (&methods, handle), &message, span)
+                } else {
+                    self.task_body(&mut cx, task, (&methods, handle), &message, span)
+                }
             }
             (_, limit) => {
                 let limit = limit.map_or(Expr::Const(Const::Int(-1)), |&(limit, _)| local(limit));
@@ -103,6 +107,15 @@ impl Mono<'_> {
             return (FuncId(0), Ty::Unit);
         };
         self.request(&Subst::new(), Target::Named(symbol), use_ty, span)
+    }
+
+    /// `task_finished` at the type of `task`, a `() -> a`, answering `outcome`.
+    fn task_finished(&mut self, task: &Ty, outcome: &Ty, span: Span) -> FuncId {
+        let Ty::Func(_, value) = task.unfold_head() else {
+            unreachable!("a task is a function");
+        };
+        let use_ty = Ty::Func(vec![(*value).clone()], Arc::new(outcome.clone()));
+        self.prelude_fn("task_finished", use_ty, span).0
     }
 
     /// `queue_new` at the message type, and the type of the queue it makes.
@@ -233,11 +246,11 @@ impl Mono<'_> {
         )
     }
 
-    /// A task already run: its result, and the closures that hand it back.
+    /// A task already run: its outcome, and the closures that hand it back.
     fn task_body(
         &mut self,
         cx: &mut FnCx,
-        task: Local,
+        (task, _, finished): (Local, MTy, FuncId),
         (methods, handle): (&[(String, Ty)], &Ty),
         message: &Ty,
         span: Span,
@@ -261,9 +274,10 @@ impl Mono<'_> {
             })
             .collect();
         let handle_layout = self.record_layout(handle);
+        let ran = Expr::CallClosure(Box::new(local(task)), Vec::new());
         Expr::Let(
             result,
-            Box::new(Expr::CallClosure(Box::new(local(task)), Vec::new())),
+            Box::new(Expr::CallDirect(finished, vec![ran])),
             Box::new(Expr::AllocRecord(handle_layout, closures)),
         )
     }

@@ -261,7 +261,7 @@ mod window_host {
         let source = "start = program(inbox) do\n  {inbox: inbox, job: spawn(program() do inbox.receive() * 2 done), answer: None}\ndone\n\
                       init = start(channel())\n\
                       update = program(model, event) do\n  match event do\n    KeyPress(key) then\n      model.inbox.send(21);\n      model\n    Frame(dt) then {inbox: model.inbox, job: model.job, answer: model.job.try_receive()}\n    else model\n  done\ndone\n\
-                      draw = program(model) do\n  match model.answer do\n    Some(n) then [Dot({x: n, y: 10, r: 5, fill: \"red\"})]\n    None then [Dot({x: 10, y: 10, r: 5, fill: \"red\"})]\n  done\ndone\n";
+                      draw = program(model) do\n  match model.answer do\n    Some(n) then [Dot({x: unwrap(n), y: 10, r: 5, fill: \"red\"})]\n    None then [Dot({x: 10, y: 10, r: 5, fill: \"red\"})]\n  done\ndone\n";
         let exe = canvas(dir.path(), "waits", source);
         let ran = headless(&exe, &["60", "--key", "a"]);
         assert!(
@@ -1049,8 +1049,8 @@ fn a_binary_run_with_goat_deterministic_prints_its_tasks_in_a_fixed_order() {
     let source = "a = spawn(program() do print(\"task a\") done);
 b = spawn(program() do print(\"task b\") done);
 print(\"root\");
-a.receive();
-b.receive();
+ignored = a.receive();
+also = b.receive();
 print(\"root again\")";
     let exe = build_native(dir.path(), "ordered", source).unwrap_or_else(|e| panic!("{e}"));
     for _ in 0..5 {

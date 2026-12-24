@@ -128,7 +128,7 @@ fn background() -> Program {
 job = spawn(program() do primes_to(3000, 2, 0) done)
 wait = program(job, polls) do
   match job.try_receive() do
-    Some(count) then count
+    Some(count) then unwrap(count)
     None then wait(job, polls + 1)
   done
 done
@@ -473,7 +473,7 @@ walker = program() do walk(xs, 0) done
 one = spawn(walker)
 two = spawn(walker)
 three = spawn(walker)
-note(walk(xs, 0) + one.receive() + two.receive() + three.receive())"
+note(walk(xs, 0) + unwrap(one.receive()) + unwrap(two.receive()) + unwrap(three.receive()))"
         ),
     }
 }
