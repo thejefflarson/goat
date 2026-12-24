@@ -28,26 +28,68 @@ impl<T: PartialEq + Clone> Uses<T> {
     }
 }
 
+/// Whether an instance says nothing of the row: a use that reads none of those entries.
+fn says_nothing(r: &Row) -> bool {
+    matches!(r, Row::Var(_) | Row::Empty)
+}
+
 #[derive(Default)]
 pub(super) struct Instances {
     types: BTreeMap<Atom, Uses<Typ>>,
     rows: BTreeMap<Atom, Uses<Row>>,
+    /// Whether an instance that says nothing of a row yields to the others, rather than being
+    /// one more instance of it.
+    blanks_yield: bool,
+    /// The instances that say nothing, which count only for a row with no other.
+    blank_rows: BTreeMap<Atom, Uses<Row>>,
+    /// Each row variable with a variable it was instantiated to.
+    aliases: BTreeSet<(Atom, Atom)>,
     /// The variables of each scheme with a use its instance could not be spelled for.
     unfit: BTreeSet<Atom>,
 }
 
 impl Instances {
+    pub(super) fn new(blanks_yield: bool) -> Instances {
+        Instances {
+            blanks_yield,
+            ..Instances::default()
+        }
+    }
+
     pub(super) fn record(&mut self, cs: &TypeMap, cr: &RowMap, fits: bool) {
         for (a, t) in cs {
             Uses::record(&mut self.types, *a, t);
         }
         for (a, r) in cr {
-            Uses::record(&mut self.rows, *a, r);
+            if let Row::Var(v) = r
+                && self.blanks_yield
+            {
+                self.aliases.insert((*a, *v));
+            }
+            let rows = if self.blanks_yield && says_nothing(r) {
+                &mut self.blank_rows
+            } else {
+                &mut self.rows
+            };
+            Uses::record(rows, *a, r);
         }
         if !fits {
             self.unfit.extend(cs.keys());
             self.unfit.extend(cr.keys());
         }
+    }
+
+    /// Adds the aliases of an earlier pass over the same program, whose variables a later pass
+    /// may have grounded.
+    pub(super) fn add_aliases(&mut self, earlier: &Instances) {
+        self.aliases.extend(&earlier.aliases);
+    }
+
+    fn only_row(&self, a: Atom) -> Option<&Row> {
+        self.rows
+            .get(&a)
+            .or_else(|| self.blank_rows.get(&a))
+            .and_then(Uses::only)
     }
 
     /// The unfit variables and those their instances mention: an instance pins what it mentions
@@ -64,7 +106,7 @@ impl Instances {
                 cx::ftv_typ(t, &mut mentioned);
                 cx::frv_typ(t, &mut mentioned);
             }
-            if let Some(r) = self.rows.get(&a).and_then(Uses::only) {
+            if let Some(r) = self.only_row(a) {
                 cx::ftv_row(r, &mut mentioned);
                 cx::frv_row(r, &mut mentioned);
             }
@@ -101,8 +143,16 @@ impl Fixed {
             }
             if let Some(t) = instances.types.get(&a).and_then(Uses::only) {
                 grew |= self.fix_type(a, t);
-            } else if let Some(r) = instances.rows.get(&a).and_then(Uses::only) {
+            } else if let Some(r) = instances.only_row(a) {
                 grew |= self.fix_row(a, r);
+                if says_nothing(r) {
+                    continue;
+                }
+                for (_, v) in instances.aliases.iter().filter(|(of, _)| *of == a) {
+                    if !self.contains(*v) {
+                        grew |= self.fix_row(*v, r);
+                    }
+                }
             }
         }
         grew
@@ -166,6 +216,21 @@ mod tests {
         let mut fixed = Fixed::default();
         assert!(!fixed.extend(&seen(&[(1, Typ::Int)], true)));
         assert!(!fixed.extend(&seen(&[(1, Typ::Int), (1, Typ::Bool)], false)));
+    }
+
+    #[test]
+    fn a_use_that_says_nothing_of_a_row_takes_the_instance_of_the_others() {
+        let entries = Row::ext(3, Typ::Int, Row::Empty);
+        let mut instances = Instances::new(true);
+        for row in [Row::Var(2), entries.clone()] {
+            instances.record(&TypeMap::new(), &RowMap::from([(1, row)]), false);
+        }
+        let mut fixed = Fixed::default();
+        assert!(fixed.extend(&instances));
+        for row in [1, 2] {
+            let fixed = fixed.apply(Typ::record(Row::Var(row)));
+            assert!(fixed == Typ::record(entries.clone()));
+        }
     }
 
     #[test]

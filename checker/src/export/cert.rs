@@ -127,11 +127,21 @@ enum Recursion {
     AsInferred,
 }
 
+/// What a later attempt changes when no usual way of writing the types verifies: a row's blank
+/// instances yield to its others, and the entries a spread adds to an object get a `mu`. Some
+/// programs verify only this way and some only the usual way.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reach {
+    Usual,
+    Extended,
+}
+
 /// The choices only the verifier can judge.
 #[derive(Clone, Copy)]
 struct Writing {
     quot: Quot,
     recursion: Recursion,
+    reach: Reach,
 }
 
 fn sort_of(kinds: Option<&Kinds>) -> Sort {
@@ -1565,7 +1575,7 @@ fn run(
         left_open: BTreeSet::new(),
         assumed_lacks: false,
         fixed,
-        instances: Instances::default(),
+        instances: Instances::new(writing.reach == Reach::Extended),
     };
     for labels in &reader.objects {
         let labels = labels.iter().map(|l| ex.label(l)).collect();
@@ -1622,6 +1632,8 @@ struct Certifying<'a> {
     core: &'a Core,
     reader: &'a Reader<'a>,
     spellings: Spellings,
+    /// How many types the usual attempts spelled, once `spellings` is replaced.
+    usual_spellings: usize,
     exports: usize,
 }
 
@@ -1637,14 +1649,13 @@ impl Certifying<'_> {
     }
 
     fn export(&mut self, writing: Writing, fixed: &Fixed) -> R<Attempt> {
-        let quantified = {
-            let first = self.run(None, writing, fixed)?;
-            if !first.regrounds {
-                return Ok(first);
-            }
-            first.quantified
-        };
-        self.run(Some(quantified), writing, fixed)
+        let first = self.run(None, writing, fixed)?;
+        if !first.regrounds {
+            return Ok(first);
+        }
+        let mut second = self.run(Some(first.quantified), writing, fixed)?;
+        second.instances.add_aliases(&first.instances);
+        Ok(second)
     }
 
     /// Exports the program as `writing` says and verifies it.
@@ -1745,12 +1756,16 @@ fn certify_here(checked: &Checked, work: &mut Work) -> Result<(), Failure> {
         core: &core,
         reader: &reader,
         spellings: Spellings::default(),
+        usual_spellings: 0,
         exports: 0,
     };
-    let outcome = program.certify_any(recursions, quots);
+    let mut outcome = program.certify_any(recursions, quots);
+    if matches!(outcome, Err(Failure::Recursive(_))) && program.certify_extended().is_ok() {
+        outcome = Ok(());
+    }
     *work = Work {
         exports: program.exports,
-        spellings: program.spellings.count(),
+        spellings: program.usual_spellings + program.spellings.count(),
     };
     outcome
 }
@@ -1763,6 +1778,7 @@ impl Certifying<'_> {
                 let writing = Writing {
                     quot: *quot,
                     recursion,
+                    reach: Reach::Usual,
                 };
                 let Err(why) = self.certify_as(writing) else {
                     return Ok(());
@@ -1776,6 +1792,17 @@ impl Certifying<'_> {
             }
         }
         Err(failure.unwrap_or_else(|| Failure::Internal("no way to write the types".into())))
+    }
+
+    /// One more attempt, for a recursive type that no usual writing verifies.
+    fn certify_extended(&mut self) -> Result<(), Failure> {
+        self.usual_spellings = self.spellings.count();
+        self.spellings = Spellings::binding_extensions();
+        self.certify_as(Writing {
+            quot: Quot::Float,
+            recursion: Recursion::OneSpelling,
+            reach: Reach::Extended,
+        })
     }
 }
 

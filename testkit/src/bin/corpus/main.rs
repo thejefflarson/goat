@@ -57,6 +57,9 @@
 //! outside the class `unify_plain`'s most-general claim covers because a reading holds an entry
 //! of uncertain presence (`goat_unify::stats::CallClass`).
 //!
+//! With `--certify` it writes no corpus. It certifies each accepted program (ADR 0045), of the
+//! sources above and of the other test directories, and counts the outcomes.
+//!
 //! With `--coverage` it writes no corpus. It checks each source with the shipped prelude and
 //! counts, on stdout, the accepted programs that use a construct `typing` in `proofs/Calculus/Defs.v`
 //! has no rule for (`docs/design/certified-acceptance-inventory.md`).
@@ -76,12 +79,13 @@ use std::path::Path;
 
 fn main() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let (sources, origins) = walk::collect(&root);
+    let (mut sources, origins) = walk::collect(&root);
     let flag = |name| std::env::args().any(|arg| arg == name);
 
     if flag("--coverage") {
         coverage::report(&sources, &origins);
     } else if flag("--certify") {
+        sources.extend(goat_testkit::corpus::other_test_programs());
         certify::report(&sources, flag("--samples"));
     } else if flag("--sources") {
         for source in &sources {

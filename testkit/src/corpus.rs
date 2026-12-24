@@ -1,9 +1,14 @@
-//! The sources the corpus tests feed the parser: every `.goat` file in the
-//! repo, and the text of every string literal in its Rust sources, which holds
-//! the goat programs the tests quote.
+//! The sources the corpus tests read: every `.goat` file in the repo, and the
+//! text of the string literals in its Rust sources, which holds the goat
+//! programs the tests quote.
 
+use crate::turtle;
+use goat_checker::Checked;
+use goat_interface::{HostInterface, HostKind};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
@@ -111,9 +116,110 @@ pub fn string_literals(rust: &str) -> Vec<String> {
     out
 }
 
+/// The text of each `const NAME: &str` of a Rust source.
+fn string_constants(rust: &str) -> HashMap<&str, String> {
+    rust.split("const ")
+        .skip(1)
+        .filter_map(|declaration| {
+            let (name, value) = declaration.split_once(": &str =")?;
+            let value = value.trim_start();
+            if !value.starts_with(['"', 'r']) {
+                return None;
+            }
+            Some((name, string_literals(value).into_iter().next()?))
+        })
+        .collect()
+}
+
+/// `literal` as `format!` writes it when each `{NAME}` it holds names a constant.
+fn formatted(literal: &str, constants: &HashMap<&str, String>) -> String {
+    let mut out = String::new();
+    let mut rest = literal;
+    while let Some(at) = rest.find(['{', '}']) {
+        out.push_str(&rest[..at]);
+        let brace = &rest[at..at + 1];
+        rest = &rest[at + 1..];
+        if let Some(after) = rest.strip_prefix(brace) {
+            rest = after;
+        } else if brace == "{"
+            && let Some((name, after)) = rest.split_once('}')
+            && let Some(value) = constants.get(name)
+        {
+            out.push_str(value);
+            rest = after;
+            continue;
+        }
+        out.push_str(brace);
+    }
+    out + rest
+}
+
+/// The programs a Rust source quotes: its string literals, and those `format!` builds out of
+/// its string constants.
+pub fn quoted_programs(rust: &str) -> Vec<String> {
+    let constants = string_constants(rust);
+    let mut programs = Vec::new();
+    for literal in string_literals(rust) {
+        let built = formatted(&literal, &constants);
+        if built != literal {
+            programs.push(built);
+        }
+        programs.push(literal);
+    }
+    programs
+}
+
+/// The programs of the test directories outside `checker/` and `parser/`, whose sources the
+/// corpus reads whole.
+pub fn other_test_programs() -> Vec<String> {
+    let tests = |extension| {
+        files_with(extension).into_iter().filter(|path| {
+            let path = path.strip_prefix(repo()).expect("a file of the repo");
+            !path.starts_with("checker")
+                && !path.starts_with("parser")
+                && (path.starts_with("conformance")
+                    || path.components().any(|part| part.as_os_str() == "tests"))
+        })
+    };
+    let read = |path: PathBuf| fs::read_to_string(path).expect("readable");
+    tests("goat")
+        .map(read)
+        .chain(tests("rs").flat_map(|path| quoted_programs(&read(path))))
+        .collect()
+}
+
+/// `source` as the first of the hosts that accepts it checks it, the turtle first.
+pub fn check_under_a_host(source: &str) -> Option<Checked> {
+    static OTHERS: LazyLock<[HostInterface; 4]> = LazyLock::new(|| {
+        [
+            HostKind::Canvas,
+            HostKind::Editor,
+            HostKind::Theme,
+            HostKind::Document,
+        ]
+        .map(HostInterface::of)
+    });
+    turtle::check(source)
+        .ok()
+        .or_else(|| OTHERS.iter().find_map(|host| host.check(source).ok()))
+}
+
 pub fn rust_sources() -> Vec<String> {
     files_with("rs")
         .iter()
         .map(|p| fs::read_to_string(p).expect("readable"))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_program_formatted_from_a_constant_is_quoted_as_it_runs() {
+        let rust = r##"const F: &str = "f = program(x) do {v: x} done\n";
+            fn t() { run(&format!("{F}print({{a: f(1)}})")); }"##;
+        let built = "f = program(x) do {v: x} done\nprint({a: f(1)})";
+        assert!(quoted_programs(rust).iter().any(|p| p == built));
+    }
 }

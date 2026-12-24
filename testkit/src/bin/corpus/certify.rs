@@ -1,4 +1,5 @@
 use goat_checker::export::{Failure, certify};
+use goat_testkit::corpus::check_under_a_host;
 use std::collections::{BTreeMap, HashSet};
 
 fn reason(failure: &Failure) -> String {
@@ -18,7 +19,7 @@ pub fn report(sources: &[String], samples: bool) {
         if !seen.insert(source.as_str()) {
             continue;
         }
-        let Ok(checked) = goat_testkit::turtle::check(source) else {
+        let Some(checked) = check_under_a_host(source) else {
             continue;
         };
         accepted += 1;

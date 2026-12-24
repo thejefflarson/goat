@@ -131,8 +131,9 @@ gets that claim program by program.
 **Status: shadow mode.** With `GOAT_CERT_SHADOW` set, `goat_checker::check` certifies every accepted
 program, counts the outcome (`export::shadow_counts`), and changes nothing a user sees. Nothing in
 CI sets that variable. A disagreement shows through the per-PR tests that call the certifier
-directly (`checker/tests/certify.rs`, `certify_scale.rs`); the corpus tool's `--certify` mode
-(`cargo run -p goat_testkit --bin corpus -- --certify`) runs on demand. Enforcement,
+directly (`checker/tests/certify.rs`, `certify_scale.rs`); `certify.rs` also certifies every
+accepted program the other test directories quote. The corpus tool's `--certify` mode
+(`cargo run -p goat_testkit --bin corpus -- --certify`) runs on demand and adds them to its corpus. Enforcement,
 which would reject a program whose certificate fails with a diagnostic that says the compiler has
 a bug, is not on. The inventory of which HIR node maps to which rule is
 [`docs/design/certified-acceptance-inventory.md`](design/certified-acceptance-inventory.md).
