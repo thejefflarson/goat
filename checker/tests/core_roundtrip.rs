@@ -1514,14 +1514,10 @@ fn a_group_member_reads_a_later_member() {
 }
 
 #[test]
-fn a_function_sees_a_later_function_of_its_block_not_a_later_value() {
+fn a_value_shadows_a_later_function_of_its_name_from_where_it_is_written() {
     let source = "g = 1; f = program(y) do g done; g = program(z) do z done; f";
     let (bound, read) = symbols_of_chain(source);
-    assert_ne!(
-        read, bound[0],
-        "the body of `f` does not read the earlier `g`"
-    );
-    assert_eq!(read, bound[2]);
+    assert_eq!(read, bound[0]);
 }
 
 #[test]

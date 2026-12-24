@@ -120,6 +120,15 @@ Definition is_fn_decl (d : tree) : bool :=
   | _ => false
   end.
 
+Definition is_host_decl (d : tree) : bool :=
+  match d with
+  | Node R_declaration (_ :: _ :: Node R_foreign_decl _ :: _) => true
+  | _ => false
+  end.
+
+Definition link_of (d : tree) (x : termvar) (v : exp) : blk_link :=
+  if is_host_decl d then L_host x v else decl_link (is_fn_decl d) x v.
+
 (* A multi-field spread is the nest of single ones, and a rest pattern with k
    labels is k restricts (ADR 0033). *)
 Fixpoint spread_nest (b : exp) (fs : fields) {struct fs} : exp :=
@@ -1445,11 +1454,11 @@ Section Denotation.
         Den_decl d x v ->
         Den_blk e_unit cs ls t ->
         Den (Node R_local [d; Node R_expr cs])
-            (assemble (decl_link (is_fn_decl d) (var_of x) v :: ls) t)
+            (assemble (link_of d (var_of x) v :: ls) t)
     | D_local_end : forall d x v,
         Den_decl d x v ->
         Den (Node R_local [d])
-            (assemble [decl_link (is_fn_decl d) (var_of x) v] (e_fvar_f (var_of x)))
+            (assemble [link_of d (var_of x) v] (e_fvar_f (var_of x)))
     | D_str : forall q s,
         Den (Node R_string [Leaf (TStr s)]) (e_str q)
     | D_cond : forall cs1 cs2 cs3 e1 e2 e3,
@@ -1680,7 +1689,7 @@ Section Denotation.
     | DK_decl : forall fin d rest x v ls t,
         Den_decl d x v ->
         Den_blk (e_fvar_f (var_of x)) rest ls t ->
-        Den_blk fin (d :: rest) (decl_link (is_fn_decl d) (var_of x) v :: ls) t
+        Den_blk fin (d :: rest) (link_of d (var_of x) v :: ls) t
   with Den_math : list tree -> exp -> Prop :=
     | DM_run : forall cs is e,
         Den_run cs is ->
@@ -1999,10 +2008,10 @@ Proof.
     exact (conj IHv Hclose).
   - (* local *)
     intros d x v cs ls t Hd IHd Hblk IHblk. destruct (IHblk I) as [IHls IHt].
-    apply lc_assemble; [ constructor; [ destruct (is_fn_decl d); exact IHd | exact IHls ] | exact IHt ].
+    apply lc_assemble; [ constructor; [ unfold link_of; destruct (is_host_decl d), (is_fn_decl d); exact IHd | exact IHls ] | exact IHt ].
   - (* local, no body: its value *)
     intros d x v Hd IHd. apply lc_assemble; [ | exact I ].
-    constructor; [ destruct (is_fn_decl d); exact IHd | constructor ].
+    constructor; [ unfold link_of; destruct (is_host_decl d), (is_fn_decl d); exact IHd | constructor ].
   - (* string *) intros q s. exact I.
   - (* conditional *)
     intros cs1 cs2 cs3 e1 e2 e3 H1 IH1 H2 IH2 H3 IH3. exact (conj IH1 (conj IH2 IH3)).
@@ -2091,7 +2100,7 @@ Proof.
   - (* block, a binding *)
     intros fin d rest x v ls t Hd IHd Hrest IHrest Hfin.
     destruct (IHrest I) as [IHls IHt]. split; [ | exact IHt ].
-    constructor; [ destruct (is_fn_decl d); exact IHd | exact IHls ].
+    constructor; [ unfold link_of; destruct (is_host_decl d), (is_fn_decl d); exact IHd | exact IHls ].
   - (* math: the run_precedence resolved *)
     intros cs is e Hrun IH Hres. exact (resolve_lc is e IH Hres).
   - (* operand, a chain *)

@@ -104,7 +104,8 @@ The functions of a scope are one group however many statements stand between
 them. A function may call one written after a `;`, and a `;` between two
 functions gives the same verdict and output as a value binding there.
 
-The group's names are bound at the scope's first function:
+The group's names are bound at the scope's first function (superseded by the
+2026-12-23 amendment, which binds them at the top of the block):
 
 - **A function wins over an earlier value of the same name.** A value bound
   before the scope's first function is hidden from that function on, so in
@@ -127,3 +128,43 @@ above the destructuring to a function below it unbound.
 
 Typing of accepted programs rests on the certificate (ADR 0045), not on the
 denotation.
+
+## Amendment (2026-12-23): functions are visible from the top of their block
+
+A block's function names are bound before its first line, as a Rust `fn` is.
+Binding them at the first function let a function nothing names decide whether a
+program ran. This replaces the first two rules of the 2026-12-22 amendment.
+
+**A name means the last definition above it. With none above, it means the
+function of that name later in the block.** A function's own line counts as above
+its body.
+
+- Any line may call any function of its block. Running one before a value it
+  reads is bound is still the error above, wherever the call stands.
+- A function of the block wins over the prelude, an enclosing block, a parameter
+  or a pattern binding in every line that has no nearer definition.
+- A value shadows from the line where it is written, as any value does, until
+  the function's own line. So in `x = 1  a = program() do x done
+  x = program() do 2 done`, `a` reads the value.
+- A name defined twice is unchanged: lines above the second definition get the
+  first, and lines after it get the second.
+- Where nothing in the block is a function called `x`, `x = x + 1` reads what it
+  read before.
+
+Two other rules for a shared name were weighed. Letting the function win over
+every earlier value hides `x` in `x = 1  print(x);  x = program() do 2 done`,
+which prints 1. Refusing the shared name rejects programs that run. Over 3,527
+programs (every `.goat` file and every goat program quoted in a test), two have a
+value above a function of its name, both tests of this rule, so the choice rests
+on the rule being short.
+
+The Rocq denotation follows the rule (`definition_at` in
+`proofs/Syntax/Denotation/Blocks.v`). A host's declaration is a link of its own
+there, which no name of the block reaches into. The denotation still reads what
+follows a destructuring as a block of its own. So it leaves a call from above the
+destructuring to a function below it unbound, and where a value above the
+destructuring shares its name with a function below it, the lines between them
+get the function, while the checker gives them the value.
+
+The editor offers every function of the surrounding blocks at any cursor
+(`checker/src/query.rs`).

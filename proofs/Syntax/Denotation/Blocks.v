@@ -11,25 +11,33 @@ Require Import Goat.Calculus.OttLemmas.
 Require Import Goat.Soundness.Meta.
 Require Import Goat.Syntax.Denotation.Closing.
 
-(* A link of a block: a value binding, a function binding, or a statement. *)
+(* A link of a block: a value binding, a function binding, a statement, or a
+   binding of a host's declaration. The last is a value whose term stands for
+   the host's and names nothing in the block. *)
 Inductive blk_link : Set :=
   | L_val (x : termvar) (v : exp)
   | L_fn (x : termvar) (v : exp)
-  | L_run (e : exp).
+  | L_run (e : exp)
+  | L_host (x : termvar) (v : exp).
 
 Definition decl_link (fn : bool) (x : termvar) (v : exp) : blk_link :=
   if fn then L_fn x v else L_val x v.
 
 Definition term (l : blk_link) : exp :=
-  match l with L_val _ v | L_fn _ v => v | L_run e => e end.
+  match l with L_val _ v | L_fn _ v | L_host _ v => v | L_run e => e end.
+
+(* The term as far as the block's names go. *)
+Definition seen (l : blk_link) : exp :=
+  match l with L_host _ _ => e_unit | _ => term l end.
 
 Definition defs (l : blk_link) : list termvar :=
-  match l with L_val x _ | L_fn x _ => [x] | L_run _ => [] end.
+  match l with L_val x _ | L_fn x _ | L_host x _ => [x] | L_run _ => [] end.
 
 Definition names (ls : list blk_link) : list termvar := flat_map defs ls.
 
 Definition is_fn (l : blk_link) : bool := match l with L_fn _ _ => true | _ => false end.
-Definition is_val (l : blk_link) : bool := match l with L_val _ _ => true | _ => false end.
+Definition is_val (l : blk_link) : bool :=
+  match l with L_val _ _ | L_host _ _ => true | _ => false end.
 
 Definition binds (x : termvar) (l : blk_link) : bool :=
   existsb (fun y => if y == x then true else false) (defs l).
@@ -73,22 +81,21 @@ Section Resolve.
   Definition term_at (i : nat) : exp :=
     match nth_error ls i with Some l => term l | None => t end.
 
+  Definition seen_at (i : nat) : exp :=
+    match nth_error ls i with Some l => seen l | None => t end.
+
   (* The definition [x] names at position [i]: the last one above it, or its own
-     for a function. From the block's first function on, the first function
-     named [x] also reaches back over any value above that first function. *)
+     for a function; with none above, the first function named [x]. *)
   Definition definition_at (i : nat) (x : termvar) : option nat :=
-    let here := find_last (binds x) (firstn (if fn_at i then S i else i) ls) in
-    match find_first (fun l => is_fn l && binds x l) ls, find_first is_fn ls with
-    | Some m, Some p =>
-        if (p <=? i) && match here with Some j => j <? p | None => true end
-        then Some m else here
-    | _, _ => here
+    match find_last (binds x) (firstn (if fn_at i then S i else i) ls) with
+    | Some j => Some j
+    | None => find_first (fun l => is_fn l && binds x l) ls
     end.
 
   (* The functions position [i] names. *)
   Definition calls (i : nat) : list nat :=
     filter fn_at
-      (flat_map (fun x => if mentions x (term_at i)
+      (flat_map (fun x => if mentions x (seen_at i)
                           then match definition_at i x with Some j => [j] | None => [] end
                           else [])
                 (names ls)).
@@ -119,8 +126,9 @@ Section Resolve.
 
   (* ---- one variable for each definition ---- *)
 
-  (* A value above the block's functions. No group opens around it, so a name
-     it takes from outside the block cannot be captured. *)
+  (* A value above the block's functions. A name it takes from outside the block
+     is no function's, and every value of the name is bound below it, so nothing
+     in the block can capture it. *)
   Definition leading (i : nat) : bool :=
     match nth_error ls i with
     | Some l => is_val l && negb (existsb is_fn (firstn i ls))
@@ -130,7 +138,7 @@ Section Resolve.
   (* [x] is named where no definition in the block reaches and a group or a
      value of that name could capture it: it means something outside there. *)
   Definition unbound (x : termvar) : bool :=
-    existsb (fun i => mentions x (term_at i)
+    existsb (fun i => mentions x (seen_at i)
                       && match definition_at i x with None => true | Some _ => false end
                       && negb (leading i))
             (seq 0 (S (length ls))).
@@ -152,12 +160,18 @@ Section Resolve.
 
   (* The term at position [i], with each name replaced by the variable of the
      definition it names. *)
-  Definition renamed (i : nat) : exp :=
+  Definition resolved (i : nat) (e : exp) : exp :=
     fold_left (fun e x => match definition_at i x with
                           | Some j => rename x (symbol j x) e
                           | None => e
                           end)
-      (names ls) (term_at i).
+      (names ls) e.
+
+  Definition renamed (i : nat) : exp :=
+    match nth_error ls i with
+    | Some (L_host _ v) => v
+    | _ => resolved i (term_at i)
+    end.
 
   (* ---- placing the groups ---- *)
 
@@ -171,6 +185,7 @@ Section Resolve.
     | L_val x _ => B_val (symbol i x) (renamed i)
     | L_fn x _ => B_fn (group_level i) (symbol i x) (renamed i)
     | L_run _ => B_run (renamed i)
+    | L_host x v => B_val (symbol i x) v
     end.
 
   Fixpoint rows_from (i : nat) (suffix : list blk_link) : list brow :=
@@ -215,13 +230,16 @@ Qed.
 Lemma lc_renamed : forall ls t i,
   Forall (fun l => lc (term l)) ls -> lc t -> lc (renamed ls t i).
 Proof.
-  intros ls t i Hls Ht. unfold renamed.
+  intros ls t i Hls Ht.
   assert (H : lc (term_at ls t i)).
   { unfold term_at. destruct (nth_error ls i) as [l | ] eqn:E; [ | exact Ht ].
     rewrite Forall_forall in Hls. exact (Hls l (nth_error_In _ _ E)). }
-  revert H. generalize (term_at ls t i). induction (names ls) as [| x xs IH]; intros e He.
+  assert (Hres : lc (resolved ls t i (term_at ls t i))).
+  { unfold resolved. revert H. generalize (term_at ls t i). induction (names ls) as [| x xs IH]; intros e He.
   - exact He.
-  - simpl. apply IH. destruct (definition_at ls i x); [ apply lc_rename; exact He | exact He ].
+  - simpl. apply IH. destruct (definition_at ls i x); [ apply lc_rename; exact He | exact He ]. }
+  unfold renamed. unfold term_at in H.
+  destruct (nth_error ls i) as [[ | | | x v ] | ]; try exact Hres. exact H.
 Qed.
 
 Definition brow_lc (r : brow) : Prop :=
@@ -259,11 +277,14 @@ Lemma lc_assemble : forall ls t,
   Forall (fun l => lc (term l)) ls -> lc t -> lc (assemble ls t).
 Proof.
   intros ls t Hls Ht. unfold assemble, place.
-  assert (Hrows : forall suffix i, Forall brow_lc (rows_from ls t i suffix)).
-  { induction suffix as [| l r IH]; intros i; constructor; [ | apply IH ].
-    destruct l; exact (lc_renamed ls t i Hls Ht). }
-  apply lc_open_group; [ | apply lc_group; apply Hrows ].
-  apply lc_walk; [ apply Hrows | apply Hrows | exact (lc_renamed ls t _ Hls Ht) ].
+  assert (Hrows : forall suffix i, Forall (fun l => lc (term l)) suffix ->
+                    Forall brow_lc (rows_from ls t i suffix)).
+  { induction suffix as [| l r IH]; intros i Hs; [ constructor | ].
+    inversion Hs; subst. constructor; [ | apply IH; assumption ].
+    destruct l; try exact (lc_renamed ls t i Hls Ht). assumption. }
+  apply lc_open_group; [ | apply lc_group; apply Hrows; exact Hls ].
+  apply lc_walk; [ apply Hrows; exact Hls | apply Hrows; exact Hls
+                 | exact (lc_renamed ls t _ Hls Ht) ].
 Qed.
 
 (* ---- a block read top to bottom ---- *)
@@ -281,7 +302,8 @@ Fixpoint let_chain (ls : list blk_link) (t : exp) : exp :=
   | [] => t
   | L_fn _ _ :: r => let_chain r t
   | L_run e :: r => e_let e (let_chain r t)
-  | L_val x v :: r => e_let v (close_exp x (open_group (segment r) (let_chain r t)))
+  | L_val x v :: r | L_host x v :: r =>
+      e_let v (close_exp x (open_group (segment r) (let_chain r t)))
   end.
 
 Definition straight (ls : list blk_link) (t : exp) : exp :=
@@ -291,7 +313,7 @@ Definition straight (ls : list blk_link) (t : exp) : exp :=
 Fixpoint past_run (ls : list blk_link) : list termvar :=
   match ls with
   | [] => []
-  | L_val x _ :: r => x :: names r
+  | L_val x _ :: r | L_host x _ :: r => x :: names r
   | _ :: r => past_run r
   end.
 
@@ -299,24 +321,16 @@ Definition unnamed (v : exp) (ys : list termvar) : Prop :=
   forall y, List.In y ys -> y `notin` fv_exp v.
 
 (* A function names nothing bound at or after the next value; a value or a
-   statement names nothing bound from itself on. A value above every function
-   ([fns] is false there) is exempt: nothing later can capture its names. *)
-Fixpoint forward_free (fns : bool) (ls : list blk_link) : Prop :=
+   statement names nothing bound from itself on. *)
+Fixpoint forward_free (ls : list blk_link) : Prop :=
   match ls with
   | [] => True
   | l :: r =>
-      (fns || negb (is_val l) = true ->
-       unnamed (term l) (if is_fn l then past_run r else names (l :: r)))
-      /\ forward_free (fns || is_fn l) r
+      unnamed (seen l) (if is_fn l then past_run r else names (l :: r))
+      /\ forward_free r
   end.
 
-Definition InOrder (ls : list blk_link) : Prop := NoDup (names ls) /\ forward_free false ls.
-
-Lemma forward_free_weaken : forall ls b, forward_free true ls -> forward_free b ls.
-Proof.
-  induction ls as [| l r IH]; intros b H; [ exact I | ].
-  destruct H as [H1 H2]. split; [ intros _; exact (H1 eq_refl) | exact (IH _ H2) ].
-Qed.
+Definition InOrder (ls : list blk_link) : Prop := NoDup (names ls) /\ forward_free ls.
 
 Lemma mentions_in : forall x e, mentions x e = true -> x `in` fv_exp e.
 Proof. intros x e H. exact (AtomSetImpl.mem_2 H). Qed.
@@ -335,6 +349,7 @@ Proof.
   - exact H.
   - right. exact (IH y H).
   - exact (IH y H).
+  - exact H.
 Qed.
 
 Lemma find_last_some : forall f ls j,
@@ -409,7 +424,8 @@ Section Straight.
       assert (Hin : List.In x (names r))
         by (apply in_flat_map; exists o; split; [ exact (nth_error_In _ _ Hn) | exact Ho ]).
       destruct a; cbn [defs app] in Ha, Hnd;
-        [ destruct Ha as [<- | []] | destruct Ha as [<- | []] | destruct Ha ];
+        [ destruct Ha as [<- | []] | destruct Ha as [<- | []] | destruct Ha
+        | destruct Ha as [<- | []] ];
         inversion Hnd; contradiction. }
     destruct i as [| i], j as [| j]; cbn [nth_error] in Hi, Hj.
     - reflexivity.
@@ -419,26 +435,18 @@ Section Straight.
   Qed.
 
   (* What position [i] names is bound above it, or is a function of its own run
-     of functions, unless [i] is a value above every function. *)
+     of functions. *)
   Lemma reaches_back : forall i j l d x,
     nth_error ls i = Some l -> nth_error ls j = Some d ->
-    leading ls i = false ->
-    List.In x (defs d) -> x `in` fv_exp (term l) ->
+    List.In x (defs d) -> x `in` fv_exp (seen l) ->
     j < i \/ (is_fn l = true /\ is_fn d = true /\ vals_before ls j = vals_before ls i).
   Proof.
-    intros i j l d x Hi Hj Hlead.
-    assert (Hflag : false || existsb is_fn (firstn i ls) || negb (is_val l) = true).
-    { unfold leading in Hlead. rewrite Hi in Hlead.
-      destruct (is_val l), (existsb is_fn (firstn i ls)); try reflexivity; discriminate Hlead. }
-    clear Hlead. revert Hflag Hi Hj.
-    destruct Hord as [_ Hf]. clear Hord. revert Hf. generalize false as b.
-    generalize ls as ks. clear ls. revert i j l d x.
-    intros i j l d x ks. revert i j.
-    induction ks as [| a r IH]; intros i j b Hf Hflag Hi Hj Hd Hx.
+    destruct Hord as [_ Hf]. clear Hord. revert Hf.
+    generalize ls as ks. clear ls. intros ks Hf i j l d x. revert i j Hf.
+    induction ks as [| a r IH]; intros i j Hf Hi Hj Hd Hx.
     { destruct i; discriminate Hi. }
     destruct Hf as [Ha Hr]. destruct i as [| i]; cbn [nth_error] in Hi.
-    - injection Hi as ->. cbn [firstn existsb] in Hflag. rewrite orb_false_r in Hflag.
-      specialize (Ha Hflag). destruct (is_fn l) eqn:El.
+    - injection Hi as ->. destruct (is_fn l) eqn:El.
       + right. destruct j as [| j]; cbn [nth_error] in Hj.
         { injection Hj as <-. auto. }
         assert (Hback : is_fn d = true /\ vals_before r j = 0).
@@ -450,20 +458,21 @@ Section Straight.
             + exfalso. apply Hlater. destruct Hd as [<- | []]. left. reflexivity.
             + auto.
             + destruct Hd.
+            + exfalso. apply Hlater. destruct Hd as [<- | []]. left. reflexivity.
           - destruct b; cbn [past_run] in Hlater.
             + exfalso. apply Hlater. right. apply in_flat_map.
               exists d. split; [ exact (nth_error_In _ _ Hj) | exact Hd ].
             + exact (IHr Hlater j Hj).
-            + exact (IHr Hlater j Hj). }
+            + exact (IHr Hlater j Hj).
+            + exfalso. apply Hlater. right. apply in_flat_map.
+              exists d. split; [ exact (nth_error_In _ _ Hj) | exact Hd ]. }
         destruct Hback as [Hfn Hv]. repeat split; [ exact Hfn | ].
         unfold vals_before in *. cbn [firstn filter].
         destruct l; try discriminate El. exact Hv.
       + exfalso. refine (Ha x _ Hx). apply in_flat_map. exists d.
         split; [ exact (nth_error_In _ _ Hj) | exact Hd ].
     - destruct j as [| j]; cbn [nth_error] in Hj; [ left; lia | ].
-      assert (Hflag' : (b || is_fn a) || existsb is_fn (firstn i r) || negb (is_val l) = true).
-      { cbn [firstn existsb] in Hflag. destruct b, (is_fn a); exact Hflag. }
-      destruct (IH i j _ Hr Hflag' Hi Hj Hd Hx) as [H | (H1 & H2 & H3)]; [ left; lia | right ].
+      destruct (IH i j Hr Hi Hj Hd Hx) as [H | (H1 & H2 & H3)]; [ left; lia | right ].
       repeat split; [ exact H1 | exact H2 | ].
       unfold vals_before in *. cbn [firstn filter].
       destruct (is_val a); cbn [length]; rewrite H3; reflexivity.
@@ -472,49 +481,31 @@ Section Straight.
   (* A name the block binds resolves to its one definition wherever it occurs. *)
   Lemma definition_named : forall i j d x,
     i <= length ls -> nth_error ls j = Some d -> List.In x (defs d) ->
-    leading ls i = false ->
-    x `in` fv_exp (term_at ls t i) -> definition_at ls i x = Some j.
+    x `in` fv_exp (seen_at ls t i) -> definition_at ls i x = Some j.
   Proof.
-    intros i j d x Hi Hj Hd Hlead Hx.
+    intros i j d x Hi Hj Hd Hx.
     assert (Hjlen : j < length ls) by (apply nth_error_Some; rewrite Hj; discriminate).
     assert (Hbinds : binds x d = true) by (apply binds_in; exact Hd).
     assert (Honly : forall n o, nth_error ls n = Some o -> binds x o = true -> n = j).
     { intros n o Hn Ho. apply binds_in in Ho. exact (one_definition x n j o d Hn Hj Ho Hd). }
-    assert (Hhere : find_last (binds x) (firstn (if fn_at ls i then S i else i) ls) = Some j
-                    \/ (find_last (binds x) (firstn (if fn_at ls i then S i else i) ls) = None
-                        /\ fn_at ls i = true /\ is_fn d = true)).
-    { set (seen := if fn_at ls i then S i else i).
-      destruct (find_last (binds x) (firstn seen ls)) as [n | ] eqn:E.
-      - left. destruct (find_last_some _ _ _ E) as (o & Ho & Hb).
-        destruct (nth_error_firstn_some _ _ _ _ Ho) as [_ Hn].
-        rewrite (Honly n o Hn Hb). reflexivity.
-      - right. split; [ reflexivity | ].
-        assert (Hnot : ~ j < seen).
-        { intros Hlt. exact (find_last_found (binds x) _ j d
-            (nth_error_firstn_lt _ _ _ _ Hlt Hj) Hbinds E). }
-        unfold seen, fn_at, term_at in *.
+    unfold definition_at. set (above := if fn_at ls i then S i else i).
+    destruct (find_last (binds x) (firstn above ls)) as [n | ] eqn:E.
+    - destruct (find_last_some _ _ _ E) as (o & Ho & Hb).
+      destruct (nth_error_firstn_some _ _ _ _ Ho) as [_ Hn].
+      rewrite (Honly n o Hn Hb). reflexivity.
+    - assert (Hnot : ~ j < above).
+      { intros Hlt. exact (find_last_found (binds x) _ j d
+          (nth_error_firstn_lt _ _ _ _ Hlt Hj) Hbinds E). }
+      assert (Hfnd : is_fn d = true).
+      { unfold above, fn_at, seen_at in *.
         destruct (nth_error ls i) as [l | ] eqn:El.
-        + destruct (reaches_back i j l d x El Hj Hlead Hd Hx) as [H | (H1 & H2 & _)].
-          * destruct (is_fn l); lia.
-          * auto.
-        + apply nth_error_None in El. lia. }
-    unfold definition_at.
-    destruct (find_first (fun l => is_fn l && binds x l) ls) as [m | ] eqn:Em.
-    - destruct (find_first_some _ _ _ Em) as (o & Ho & Hb).
-      apply andb_prop in Hb as [Hfn Hb].
-      assert (m = j) by exact (Honly m o Ho Hb). subst m.
-      destruct (find_first_found is_fn ls j o Ho Hfn) as (p & Ep & Hp). rewrite Ep.
-      destruct Hhere as [-> | (-> & Hfni & _)].
-      + destruct ((p <=? i) && (j <? p)); reflexivity.
-      + assert (Hpi : p <= i).
-        { unfold fn_at in Hfni. destruct (nth_error ls i) as [l | ] eqn:El; [ | discriminate ].
-          destruct (find_first_found is_fn ls i l El Hfni) as (p' & Ep' & Hp').
-          rewrite Ep in Ep'. injection Ep' as <-. exact Hp'. }
-        apply Nat.leb_le in Hpi. rewrite Hpi. reflexivity.
-    - destruct Hhere as [-> | (_ & _ & Hfnd)]; [ reflexivity | exfalso ].
-      destruct (find_first_found (fun l => is_fn l && binds x l) ls j d Hj) as (m & E & _).
+        - destruct (reaches_back i j l d x El Hj Hd Hx) as [H | (_ & H & _)];
+            [ destruct (is_fn l); lia | exact H ].
+        - apply nth_error_None in El. lia. }
+      destruct (find_first_found (fun l => is_fn l && binds x l) ls j d Hj) as (m & Em & _).
       { rewrite Hfnd, Hbinds. reflexivity. }
-      rewrite Em in E. discriminate E.
+      rewrite Em. destruct (find_first_some _ _ _ Em) as (o & Ho & Hb).
+      apply andb_prop in Hb as [_ Hb]. rewrite (Honly m o Ho Hb). reflexivity.
   Qed.
 
   Lemma plain_names : forall x, List.In x (names ls) -> plain_name ls t x = true.
@@ -532,22 +523,22 @@ Section Straight.
         apply filter_In in Hb as [Hb Eb]. apply binds_in in E, Eb.
         assert (Hin : List.In x (names r)) by (apply in_flat_map; exists b; auto).
         destruct a; cbn [defs app] in E, Hnd;
-          [ destruct E as [<- | []] | destruct E as [<- | []] | destruct E ];
+          [ destruct E as [<- | []] | destruct E as [<- | []] | destruct E
+          | destruct E as [<- | []] ];
           inversion Hnd; contradiction. }
       rewrite Hnone. cbn. lia. }
     unfold plain_name. apply andb_true_intro. split.
     - apply Nat.leb_le. exact (Hcount ls (proj1 Hord)).
     - apply negb_true_iff. apply not_true_is_false. intros H.
       apply existsb_exists in H as (i & Hi & H). apply in_seq in Hi.
-      apply andb_prop in H as [H Hl]. apply andb_prop in H as [Hm Hr].
-      apply negb_true_iff in Hl.
-      rewrite (definition_named i j d x ltac:(lia) Hj Hxd Hl (mentions_in _ _ Hm)) in Hr.
+      apply andb_prop in H as [H _]. apply andb_prop in H as [Hm Hr].
+      rewrite (definition_named i j d x ltac:(lia) Hj Hxd (mentions_in _ _ Hm)) in Hr.
       discriminate Hr.
   Qed.
 
   Lemma renamed_id : forall i, renamed ls t i = term_at ls t i.
   Proof.
-    intros i. unfold renamed.
+    intros i.
     assert (H : forall xs, incl xs (names ls) -> forall e,
               fold_left (fun e x => match definition_at ls i x with
                                     | Some j => rename x (symbol ls t j x) e
@@ -563,34 +554,10 @@ Section Straight.
       - destruct (definition_at ls i x) as [j | ]; [ | reflexivity ].
         unfold symbol. rewrite (plain_names x (Hincl x (or_introl eq_refl))).
         unfold rename. destruct (x == x); [ reflexivity | contradiction ]. }
-    apply H. apply incl_refl.
-  Qed.
-
-  Lemma leading_back : forall i j x,
-    leading ls i = true -> definition_at ls i x = Some j -> j < i.
-  Proof.
-    intros i j x Hlead H. unfold leading in Hlead.
-    destruct (nth_error ls i) as [l | ] eqn:El; [ | discriminate ].
-    apply andb_prop in Hlead as [Hval Hnone]. apply negb_true_iff in Hnone.
-    assert (Hfn : fn_at ls i = false).
-    { unfold fn_at. rewrite El. destruct l; try discriminate Hval. reflexivity. }
-    unfold definition_at in H. rewrite Hfn in H.
-    assert (Hlast : find_last (binds x) (firstn i ls) = Some j -> j < i).
-    { intros E. destruct (find_last_some _ _ _ E) as (o & Ho & _).
-      exact (proj1 (nth_error_firstn_some _ _ _ _ Ho)). }
-    destruct (find_first (fun m => is_fn m && binds x m) ls) as [m | ]; [ | exact (Hlast H) ].
-    destruct (find_first is_fn ls) as [p | ] eqn:Ep; [ | exact (Hlast H) ].
-    assert (Hp : (p <=? i) = false).
-    { apply Nat.leb_gt. destruct (find_first_some _ _ _ Ep) as (o & Ho & Hf).
-      destruct (Nat.lt_ge_cases i p) as [Hlt | Hge]; [ exact Hlt | exfalso ].
-      assert (p <> i).
-      { intros ->. rewrite El in Ho. injection Ho as <-.
-        destruct l; try discriminate Hval. discriminate Hf. }
-      assert (Hin : existsb is_fn (firstn i ls) = true).
-      { apply existsb_exists. exists o. split; [ | exact Hf ].
-        apply (nth_error_In _ p). apply nth_error_firstn_lt; [ lia | exact Ho ]. }
-      rewrite Hnone in Hin. discriminate Hin. }
-    rewrite Hp in H. exact (Hlast H).
+    assert (Hres : resolved ls t i (term_at ls t i) = term_at ls t i)
+      by exact (H (names ls) (incl_refl _) _).
+    unfold renamed. destruct (nth_error ls i) as [[ | | | x v ] | ] eqn:E; try exact Hres.
+    unfold term_at. rewrite E. reflexivity.
   Qed.
 
   Lemma calls_back : forall i d,
@@ -598,22 +565,16 @@ Section Straight.
   Proof.
     intros i d Hi H. unfold calls in H. apply filter_In in H as [H _].
     apply in_flat_map in H as (x & _ & H).
-    destruct (mentions x (term_at ls t i)) eqn:Hm; [ | destruct H ].
+    destruct (mentions x (seen_at ls t i)) eqn:Hm; [ | destruct H ].
     destruct (definition_at ls i x) as [j | ] eqn:Hr; [ | destruct H ].
     destruct H as [<- | []].
     assert (Hbind : exists o, nth_error ls j = Some o /\ binds x o = true).
     { unfold definition_at in Hr.
-      assert (Hlast : forall n,
-                find_last (binds x) (firstn (if fn_at ls i then S i else i) ls) = Some n ->
-                exists o, nth_error ls n = Some o /\ binds x o = true).
-      { intros n Hn. destruct (find_last_some _ _ _ Hn) as (o & Ho & Hb).
-        destruct (nth_error_firstn_some _ _ _ _ Ho) as [_ Ho']. exists o. auto. }
-      destruct (find_first (fun l => is_fn l && binds x l) ls) as [m | ] eqn:Em;
-        [ | exact (Hlast j Hr) ].
-      destruct (find_first is_fn ls) as [p | ]; [ | exact (Hlast j Hr) ].
-      destruct ((p <=? i) && _); [ | exact (Hlast j Hr) ].
-      injection Hr as <-. destruct (find_first_some _ _ _ Em) as (o & Ho & Hb).
-      apply andb_prop in Hb as [_ Hb]. exists o. auto. }
+      destruct (find_last (binds x) (firstn (if fn_at ls i then S i else i) ls)) as [n | ] eqn:E.
+      - injection Hr as <-. destruct (find_last_some _ _ _ E) as (o & Ho & Hb).
+        destruct (nth_error_firstn_some _ _ _ _ Ho) as [_ Ho']. exists o. auto.
+      - destruct (find_first_some _ _ _ Hr) as (o & Ho & Hb).
+        apply andb_prop in Hb as [_ Hb]. exists o. auto. }
     destruct Hbind as (o & Ho & Hb). apply binds_in in Hb.
     assert (Hmono : forall a b, a <= b -> vals_before ls a <= vals_before ls b).
     { intros a b Hab. unfold vals_before.
@@ -621,12 +582,10 @@ Section Straight.
         by (rewrite firstn_firstn; replace (Nat.min a b) with a by lia; reflexivity).
       rewrite <- (firstn_skipn a (firstn b ls)) at 2.
       rewrite filter_app, length_app. lia. }
-    pose proof (mentions_in _ _ Hm) as Hx. unfold term_at in Hx.
+    pose proof (mentions_in _ _ Hm) as Hx. unfold seen_at in Hx.
     destruct (nth_error ls i) as [l | ] eqn:El.
-    - destruct (leading ls i) eqn:Hlead.
-      + apply Hmono. apply Nat.lt_le_incl. exact (leading_back i j x Hlead Hr).
-      + destruct (reaches_back i j l o x El Ho Hlead Hb Hx) as [H | (_ & _ & H)]; [ | lia ].
-        apply Hmono. lia.
+    - destruct (reaches_back i j l o x El Ho Hb Hx) as [H | (_ & _ & H)]; [ | lia ].
+      apply Hmono. lia.
     - apply Hmono. apply nth_error_None in El.
       assert (j < length ls) by (apply nth_error_Some; rewrite Ho; discriminate). lia.
   Qed.
@@ -694,7 +653,7 @@ Section Straight.
   Fixpoint placed (k : nat) (suffix : list blk_link) : list brow :=
     match suffix with
     | [] => []
-    | L_val x v :: r => B_val x v :: placed (S k) r
+    | L_val x v :: r | L_host x v :: r => B_val x v :: placed (S k) r
     | L_fn x v :: r => B_fn k x v :: placed k r
     | L_run e :: r => B_run e :: placed k r
     end.
@@ -725,11 +684,12 @@ Section Straight.
       rewrite (plain_names x Hin). reflexivity. }
     assert (Hterm : renamed ls t (length pre) = term l).
     { rewrite renamed_id. unfold term_at. rewrite Hl. reflexivity. }
-    destruct l as [x v | x v | e]; cbn [brow_at placed is_val Nat.add]; rewrite Hterm;
-      cbn [term]; [ | | reflexivity ].
+    destruct l as [x v | x v | e | x v]; cbn [brow_at placed is_val Nat.add];
+      rewrite ?Hterm; cbn [term]; [ | | reflexivity | ].
     - rewrite (Hdef x (or_introl eq_refl)). reflexivity.
     - rewrite (Hdef x (or_introl eq_refl)), level_in_place; [ reflexivity | ].
       apply nth_error_Some. rewrite Hl. discriminate.
+    - rewrite (Hdef x (or_introl eq_refl)). reflexivity.
   Qed.
 
   Lemma group_placed_below : forall suffix k j, j < k -> group j (placed k suffix) = [].
@@ -739,6 +699,7 @@ Section Straight.
     - apply IH. lia.
     - assert (E : (k =? j) = false) by (apply Nat.eqb_neq; lia). rewrite E. apply IH. exact H.
     - apply IH. exact H.
+    - apply IH. lia.
   Qed.
 
   Lemma group_placed : forall suffix k, group k (placed k suffix) = segment suffix.
@@ -748,6 +709,7 @@ Section Straight.
     - apply group_placed_below. lia.
     - rewrite Nat.eqb_refl. simpl. f_equal. apply IH.
     - apply IH.
+    - apply group_placed_below. lia.
   Qed.
 
   Lemma walk_placed : forall all suffix k,
@@ -755,7 +717,7 @@ Section Straight.
     walk all k (placed k suffix) t = let_chain suffix t.
   Proof.
     intros all. induction suffix as [| l r IH]; intros k H; [ reflexivity | ].
-    destruct l as [x v | x v | e]; cbn [placed walk let_chain].
+    destruct l as [x v | x v | e | x v]; cbn [placed walk let_chain].
     - assert (Hr : forall j, k < j -> group j all = group j (placed (S k) r))
         by (intros j Hj; exact (H j Hj)).
       rewrite (IH (S k)) by (intros j Hj; apply Hr; lia).
@@ -763,6 +725,10 @@ Section Straight.
     - apply IH. intros j Hj. rewrite (H j Hj). unfold group. cbn [placed flat_map].
       assert (E : (k =? j) = false) by (apply Nat.eqb_neq; lia). rewrite E. reflexivity.
     - f_equal. apply IH. intros j Hj. exact (H j Hj).
+    - assert (Hr : forall j, k < j -> group j all = group j (placed (S k) r))
+        by (intros j Hj; exact (H j Hj)).
+      rewrite (IH (S k)) by (intros j Hj; apply Hr; lia).
+      rewrite (Hr (S k) (Nat.lt_succ_diag_r k)), group_placed. reflexivity.
   Qed.
 
   Theorem assemble_straight : assemble ls t = straight ls t.

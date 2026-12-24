@@ -92,7 +92,7 @@ Proof.
             (e_fvar_f (var_of "f"))).
   - eapply DK_decl; [ apply fn_call_decl_den | ].
     eapply DK_decl; [ apply fn_call_decl_den | apply ident_block_den ].
-  - split; [ | repeat split; intros _ y [] ].
+  - split; [ | repeat split; intros y [] ].
     repeat constructor; [ intros [E | []]; exact (Hfg (eq_sym E)) | intros [] ].
   - reflexivity.
 Qed.
@@ -121,7 +121,6 @@ Proof.
     eapply DK_decl; [ apply fn_call_decl_den | apply ident_block_den ].
   - split.
     + repeat constructor; simpl; intuition congruence.
-    + repeat split; intros H y Hy; simpl in Hy |- *; try contradiction;
-        discriminate H.
+    + repeat split; intros y Hy; simpl in Hy |- *; try contradiction; fsetdec.
   - reflexivity.
 Qed.

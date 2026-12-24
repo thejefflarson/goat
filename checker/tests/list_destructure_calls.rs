@@ -84,3 +84,61 @@ fn what_follows_a_list_destructuring_is_not_part_of_the_interactive_contract() {
     let checked = check(source).unwrap_or_else(|e| panic!("{e:?}"));
     assert!(checked.interactive.is_none());
 }
+
+#[test]
+fn plain_lines_above_a_destructuring_call_a_function_below_it() {
+    for (pattern, list) in [("[m]", "[3]"), ("[m, ...rest]", "[3, 4]")] {
+        for lines in [
+            "x = b()\n@\n",
+            "print(b());\nx = 1\n@\n",
+            "b();\nx = b()\n@\nprint(m);\n",
+        ] {
+            let lines = lines.replace('@', &format!("xs = {list}\n{pattern} = xs"));
+            let program = format!("{lines}b = program() do 2 done\nprint(x + 1)");
+            for source in [
+                program.clone(),
+                format!("o = program() do\n{program}\ndone\no()"),
+            ] {
+                let checked = check(&source).unwrap_or_else(|e| panic!("{source}: {e:?}"));
+                certify(&checked).unwrap_or_else(|e| panic!("{source}: {e}"));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_plain_line_cannot_run_a_function_before_the_pattern_it_reads() {
+    for pattern in ["[m]", "[m, ...rest]"] {
+        for call in ["x = b()", "print(b());"] {
+            let program = format!("{call}\nxs = [3]\n{pattern} = xs\nb = program() do m done\n1");
+            for source in [
+                program.clone(),
+                format!("o = program() do\n{program}\ndone\no()"),
+            ] {
+                assert_eq!(
+                    blame(PRELUDE, &source),
+                    (
+                        "b".to_string(),
+                        "`b` uses `m` before it is defined".to_string()
+                    ),
+                    "{source}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn an_ill_typed_plain_call_across_a_destructuring_is_refused() {
+    for program in [
+        "x = join_text(b(), \"x\")\n@\nb = program() do 2 done\nprint(1)",
+        "print(b() + 1);\n@\nb = program() do \"two\" done\nprint(1)",
+    ] {
+        let [list, plain, record] = bound_each_way(program).map(|source| {
+            let errors = check(&source).map(|_| ()).expect_err(&source);
+            errors.into_iter().map(|e| e.message).collect::<Vec<_>>()
+        });
+        assert_eq!(list, plain, "{program}");
+        assert_eq!(list, record, "{program}");
+    }
+}

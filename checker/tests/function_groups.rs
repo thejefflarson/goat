@@ -48,14 +48,56 @@ fn a_later_function_is_the_one_an_earlier_function_calls() {
 }
 
 #[test]
-fn a_function_wins_over_an_earlier_value_of_its_name() {
+fn a_value_shadows_a_later_function_of_its_name_from_where_it_is_written() {
     let source = CASES[3].replace("STMT", "0;");
-    let (message, at) = spanned_error(PRELUDE, &source);
-    assert_eq!(
-        message,
-        "`+` needs numbers or records of numbers, but this is `() -> Number`"
-    );
-    assert_eq!(at, "x");
+    assert_eq!(type_or_error(PRELUDE, &source), Ok("Number".to_string()));
+}
+
+#[test]
+fn a_call_above_a_block_s_first_function_has_the_function_s_type() {
+    for source in [
+        "x = b()  b = program() do 2 done  x",
+        "b();  y = b()  b = program() do 2 done  y",
+        "h = b  x = h()  b = program() do 2 done  x",
+        "x = b()  a = program() do 9 done  b = program() do 2 done  x",
+        "x = b()  {n} = {n: 1}  print(n);  b = program() do 2 done  x",
+        "x = 1 + y = b() y  b = program() do 2 done  x",
+    ] {
+        for source in [source.to_string(), nested(source)] {
+            assert_eq!(
+                type_or_error(PRELUDE, &source),
+                Ok("Number".to_string()),
+                "{source}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_name_nothing_defines_is_still_unknown() {
+    for source in ["x = c()  b = program() do 2 done  x", "x = x + 1  x"] {
+        let (message, _) = spanned_error(PRELUDE, source);
+        assert!(message.starts_with("unknown name"), "{source}: {message}");
+    }
+}
+
+#[test]
+fn a_function_of_the_block_wins_over_a_parameter_from_the_top() {
+    let source = "f = program(g) do x = g()  g = program() do \"mine\" done  x done  \
+                  f(program() do 1 done)";
+    assert_eq!(type_or_error(PRELUDE, source), Ok("String".to_string()));
+}
+
+#[test]
+fn running_a_function_above_the_first_one_before_a_value_it_reads_is_rejected() {
+    for call in ["b();", "x = b()", "h = b"] {
+        let source = format!("{call}  m = 5  b = program() do m done  b()");
+        for source in [source.clone(), nested(&source)] {
+            let (message, at) = spanned_error(PRELUDE, &source);
+            assert_eq!(message, "`b` uses `m` before it is defined", "{source}");
+            assert_eq!(at, "b", "{source}");
+        }
+    }
 }
 
 #[test]

@@ -184,11 +184,38 @@ apply = program(f, x) do f(x) done
 apply(double, 21)   # 42
 ```
 
-Functions defined together in a scope are **mutually recursive** — order does
-not matter; each can call the others and itself. That includes the values
-between them: a function may be defined above or below a value that uses it,
-and the whole group is typed before such a value is, so the value does not
-fix the types the functions can take.
+Every function of a block is visible **from the top of the block**, so order
+does not matter: functions call each other and themselves, and a line may call
+one written below it. A function a value uses is typed before the value is, so
+the value does not fix the types it can take.
+
+```goat
+x = twice(4)
+twice = program(n) do n * 2 done
+x                # 8
+```
+
+Running a function before a value it reads exists is refused:
+
+```goat error
+b();             # error: `b` uses `m` before it is defined
+m = 5
+b = program() do m done
+b()
+```
+
+A function's name wins in its whole block over a built-in and over an enclosing
+block or parameter: with your own `sum`, lines above it call yours. A value of
+the same name shadows it from the line where the value is written, as any value
+does, until the function's own line:
+
+```goat
+print(f());      # 2: the function
+f = 1
+print(f);        # 1: the value
+f = program() do 2 done
+f()              # 2: the function again
+```
 
 ### Closures
 
