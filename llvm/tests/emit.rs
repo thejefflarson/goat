@@ -441,14 +441,14 @@ fn reused_record() -> Program {
     let body = let_(
         0,
         alloc_record(40),
-        let_(
-            1,
-            Expr::Hollow(Local(0)),
-            let_(
+        Expr::TakeFields(
+            Local(0),
+            Vec::new(),
+            Box::new(let_(
                 2,
-                Expr::RefillRecord(Local(1), RECORD, vec![int(41)]),
+                Expr::RefillRecord(Local(0), RECORD, vec![int(41)]),
                 let_(3, Expr::Field(Local(2), 0), let_(4, drop_(2), local(3))),
-            ),
+            )),
         ),
     );
     program(vec![func(MTy::Int, body)])

@@ -28,8 +28,9 @@
 //!   keeps the verifier's exactly-once rule uniform.
 //! - `ReuseRecord` moves its base after its fields, like a by-value use of it.
 //! - `SetField` borrows its record, like `Field`, and moves its value in.
-//! - `Hollow` moves its operand and yields a reuse token, which one
-//!   `RefillRecord` consumes; neither is ever dropped.
+//! - `TakeFields` moves its record into a reuse token and binds the fields it
+//!   takes; one `RefillRecord` or `Free` consumes the token, which is never
+//!   dropped.
 //! - `Unpack`, `ReuseVariant` and `Free` (in-place reuse) are produced before
 //!   this walk, not by mono, and are passed through with their operand treated
 //!   as consumed.
@@ -98,6 +99,7 @@ pub(crate) fn max_local(func: &Func) -> u32 {
         match e {
             Expr::Let(x, ..) => note(x),
             Expr::Unpack(_, _, binds, _) => binds.iter().for_each(note),
+            Expr::TakeFields(_, taken, _) => taken.iter().for_each(|(_, x)| note(x)),
             _ => {}
         }
     });
@@ -334,21 +336,21 @@ impl<'p> Cx<'p> {
                     pending: &record.pending | &value.pending,
                 }
             }
-            Expr::Hollow(x) => {
-                let mut out = self.consumed(e.clone(), *x);
-                if after.contains(x) {
-                    out.expr =
-                        Expr::Let(self.fresh(), Box::new(Expr::Dup(*x)), Box::new(e.clone()));
-                }
-                out
-            }
             Expr::RefillRecord(token, layout, fields) => {
                 let parts = self.seq(&fields.iter().collect::<Vec<_>>(), after);
                 let mut out = parts.into_out(|fields| Expr::RefillRecord(*token, *layout, fields));
                 out.uses.insert(*token);
                 out
             }
-            Expr::Unpack(x, tag, binds, body) => self.unpack(*x, *tag, binds, body, after),
+            Expr::Unpack(x, tag, binds, body) => self.destructure(*x, binds, body, after, |body| {
+                Expr::Unpack(*x, *tag, binds.clone(), body)
+            }),
+            Expr::TakeFields(x, taken, body) => {
+                let binds: Vec<Local> = taken.iter().map(|t| t.1).collect();
+                self.destructure(*x, &binds, body, after, |body| {
+                    Expr::TakeFields(*x, taken.clone(), body)
+                })
+            }
         }
     }
 
@@ -567,14 +569,21 @@ impl<'p> Cx<'p> {
         out
     }
 
-    fn unpack(&mut self, x: Local, tag: u32, binds: &[Local], body: &Expr, after: &Set) -> Out {
+    fn destructure(
+        &mut self,
+        x: Local,
+        binds: &[Local],
+        body: &Expr,
+        after: &Set,
+        build: impl FnOnce(Box<Expr>) -> Expr,
+    ) -> Out {
         let body = self.go(body, after);
         let (body_expr, mut uses, pending) = self.scope(binds, body);
         if self.owned(x) {
             uses.insert(x);
         }
         Out {
-            expr: Expr::Unpack(x, tag, binds.to_vec(), Box::new(body_expr)),
+            expr: build(Box::new(body_expr)),
             uses,
             pending,
         }
