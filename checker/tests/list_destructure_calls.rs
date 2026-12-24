@@ -21,6 +21,7 @@ fn a_call_across_a_destructuring_is_typed_like_any_other() {
          b = program(y, n) do if n < 1 then y else a(1, n - 1) done done\nprint(1)",
         "o = program() do\n a = program() do join_text(b(), \"x\") done\n @\n \
          b = program() do 2 done\n 1\ndone\nprint(o())",
+        "a = program() do join_text(b(), \"x\") done\n@\nprint(0);\nb = program() do 2 done\nprint(1)",
         "a = program() do b() + 1 done\n@\n[n] = [m]\nys = [n]\n[p] = ys\n\
          b = program() do \"two\" done\nprint(1)",
     ] {

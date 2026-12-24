@@ -121,6 +121,14 @@ fn a_function_is_called_across_a_destructuring(runtime: Runtime) {
     ] {
         assert_eq!(run(runtime, source), "2", "{source}");
     }
+    assert_eq!(
+        run(
+            runtime,
+            "a = program() do b() done\nxs = [3]\n[m] = xs\nprint(m);\n\
+             b = program() do 2 done\nprint(a())"
+        ),
+        "3\n2"
+    );
     for (answer, printed) in [("\"two\"", "two"), ("[2, 3]", "[2, 3]")] {
         let source = format!(
             "a = program() do b() done\nxs = [\"x\", \"y\"]\n[m, ...r] = xs\n\

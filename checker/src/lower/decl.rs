@@ -264,7 +264,7 @@ impl Lower {
                         }
                     }
                     Some(Rule::Destructure) => chains.extend(link.children().nth(2)),
-                    _ => break,
+                    _ => {}
                 }
             }
         }
