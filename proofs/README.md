@@ -148,7 +148,7 @@ versions when the switch is missing.
 | `make check-gates` | Run `check-names.py`, `check-axioms.py` and `check-assumptions.py` on a scratch project with injected cheats and fail unless each is rejected (`gates-test.sh`). |
 | `make differential` | Extract the lexer and the parser to OCaml and compare them with the Rust ones (`differential/README.md`). |
 | `make check-cache` | Self-test `cache.sh` on a two-file project. |
-| `make ci` | `check-gen`, `check-grammar`, `check-admits`, `check-links`, `check-cache`, `check-gates`, `coq`, `check-names`, `check-axioms`, `check-assumptions`, `differential`. |
+| `make ci` | `check-gen`, `check-grammar`, `check-admits`, `check-links`, `check-cache`, `check-gates`, `coq`, `check-names`, `check-axioms`, `check-assumptions`, `differential`, then `check-axioms.py` again so that no step leaves compiled files beside a source. |
 
 `FILETIMES=1` prints `TIME <seconds> <file>` after each compiled file, and `ci` prints a
 `==> <time> <phase>` line before each phase; CI writes both to the job summary.

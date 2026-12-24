@@ -110,14 +110,14 @@ differential: coq
 	rm -rf $(DIFF_DIR)
 	mkdir $(DIFF_DIR)
 	@$(call phase,differential: extract lexer)
-	cd $(DIFF_DIR) && rocq compile -R .. Goat ../Extract/Lexer.v
+	cd $(DIFF_DIR) && rocq compile -R .. Goat -o Lexer.vo ../Extract/Lexer.v
 	cp ../differential/lex_driver.ml $(DIFF_DIR)/
 	cd $(DIFF_DIR) && ocamlfind ocamlopt -w -a goat_lex.mli goat_lex.ml lex_driver.ml -o lex_driver
 	$(CORPUS) -- --sources | $(LEXDUMP) > $(DIFF_DIR)/lex.tsv
 	@$(call phase,differential: run lexer)
 	$(DIFF_DIR)/lex_driver $(DIFF_DIR)/lex.tsv
 	@$(call phase,differential: extract parser)
-	cd $(DIFF_DIR) && rocq compile -R .. Goat ../Extract/Parser.v
+	cd $(DIFF_DIR) && rocq compile -R .. Goat -o Parser.vo ../Extract/Parser.v
 	cp ../differential/parse_driver.ml $(DIFF_DIR)/
 	cd $(DIFF_DIR) && ocamlfind ocamlopt -w -a goat_parse.mli goat_parse.ml parse_driver.ml -o parse_driver
 	@$(call phase,differential: run parser)
@@ -161,6 +161,8 @@ ci:
 	@$(call phase,check-assumptions)
 	@$(MAKE) --no-print-directory check-assumptions
 	@$(MAKE) --no-print-directory differential
+# Again, so a step that leaves compiled files beside a source fails a clean checkout too.
+	@python3 -I check-axioms.py
 
 clean:
 	-$(MAKE) -f CoqMakefile clean 2>/dev/null || true
