@@ -28,6 +28,7 @@ mod known;
 mod lists;
 mod loops;
 mod matches;
+pub(crate) use matches::is_program_literal;
 mod nested;
 pub mod payload;
 mod prune;

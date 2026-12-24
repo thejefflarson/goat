@@ -34,14 +34,13 @@ Section Reads.
   Definition Reads (P : nat) (cs : list tree) (e : exp) : Prop :=
     exists ls t,
       (forall fin, Den_blk var_of tbl fin cs ls t) /\
-      NoDup (names ls) /\ forward_free true ls /\
+      NoDup (names ls) /\ forward_free ls /\
       (forall x, List.In x (names ls) -> Above P x) /\
       straight ls t = e /\
       (NonRec e -> segment ls = []).
 
-  (* The weaker form a block has behind the host's declarations, whose values
-     stand above every function and so need no fresh names (Blocks.v,
-     [forward_free]). *)
+  (* The weaker form a block has behind the host's declarations, which name
+     nothing and so need no fresh names (Blocks.v, [seen]). *)
   Definition ReadsOutside (P : nat) (cs : list tree) (e : exp) : Prop :=
     exists ls t,
       (forall fin, Den_blk var_of tbl fin cs ls t) /\ InOrder ls /\
@@ -51,7 +50,7 @@ Section Reads.
   Proof.
     intros P cs e (ls & t & Hblk & Hnd & Hff & Habove & Hs & _). exists ls, t.
     split; [ exact Hblk | ].
-    split; [ split; [ exact Hnd | exact (forward_free_weaken _ _ Hff) ] | auto ].
+    split; [ split; [ exact Hnd | exact Hff ] | auto ].
   Qed.
 
   Lemma reads_outside_den : forall P cs e, ReadsOutside P cs e -> Den var_of tbl (Node R_expr cs) e.
@@ -192,35 +191,42 @@ Section Reads.
     set (x := var_of (nm P)).
     assert (Hx : Above P x) by (left; exists P; split; [ lia | reflexivity ]).
     pose proof (fresh_above P ls Habove) as Hfresh. fold x in Hfresh.
-    exists (L_val x v :: ls), t.
+    assert (Hl : link_of d x v = L_val x v \/ link_of d x v = L_host x v).
+    { unfold link_of. rewrite Hfn. destruct (is_host_decl d); auto. }
+    exists (link_of d x v :: ls), t.
     split; [ | split; [ | split; [ | split; [ | split ] ] ] ].
-    - intros fin. replace (L_val x v) with (decl_link (is_fn_decl d) x v)
-        by (rewrite Hfn; reflexivity).
-      eapply DK_decl; [ exact Hd | exact (Hblk _) ].
-    - constructor; assumption.
+    - intros fin. eapply DK_decl; [ exact Hd | exact (Hblk _) ].
+    - destruct Hl as [-> | ->]; constructor; assumption.
     - split; [ | exact Hff ].
-      intros _ y Hy. apply Hv. destruct Hy as [<- | Hy]; [ exact Hx | ].
-      exact (above_le P (S P) y ltac:(lia) (Habove y Hy)).
-    - intros y [<- | Hy]; [ exact Hx | exact (above_le P (S P) y ltac:(lia) (Habove y Hy)) ].
-    - rewrite <- Hs. reflexivity.
-    - reflexivity.
+      intros y Hy.
+      assert (Hy' : Above P y).
+      { assert (List.In y (x :: names ls)) as [<- | Hin]
+          by (destruct Hl as [E | E]; rewrite E in Hy; exact Hy);
+          [ exact Hx | exact (above_le P (S P) y ltac:(lia) (Habove y Hin)) ]. }
+      destruct Hl as [-> | ->]; [ exact (Hv y Hy') | cbn; fsetdec ].
+    - intros y Hy.
+      assert (List.In y (x :: names ls)) as [<- | Hin]
+        by (destruct Hl as [E | E]; rewrite E in Hy; exact Hy);
+        [ exact Hx | exact (above_le P (S P) y ltac:(lia) (Habove y Hin)) ].
+    - rewrite <- Hs. destruct Hl as [-> | ->]; reflexivity.
+    - destruct Hl as [-> | ->]; reflexivity.
   Qed.
 
   Lemma reads_outside_let : forall P d v cs e,
     ReadsOutside (S P) cs e ->
     Den_decl var_of tbl d (nm P) v ->
-    is_fn_decl d = false ->
+    is_host_decl d = true ->
     ReadsOutside P (d :: cs) (e_let v (close_exp (var_of (nm P)) e)).
   Proof.
-    intros P d v cs e (ls & t & Hblk & [Hnd Hff] & Habove & Hs) Hd Hfn.
+    intros P d v cs e (ls & t & Hblk & [Hnd Hff] & Habove & Hs) Hd Hhost.
     set (x := var_of (nm P)).
     assert (Hx : Above P x) by (left; exists P; split; [ lia | reflexivity ]).
-    exists (L_val x v :: ls), t. split; [ | split; [ split | split ] ].
-    - intros fin. replace (L_val x v) with (decl_link (is_fn_decl d) x v)
-        by (rewrite Hfn; reflexivity).
+    exists (L_host x v :: ls), t. split; [ | split; [ split | split ] ].
+    - intros fin. replace (L_host x v) with (link_of d x v)
+        by (unfold link_of; rewrite Hhost; reflexivity).
       eapply DK_decl; [ exact Hd | exact (Hblk _) ].
     - constructor; [ exact (fresh_above P ls Habove) | exact Hnd ].
-    - split; [ intros H; discriminate H | exact Hff ].
+    - split; [ intros y _; cbn; fsetdec | exact Hff ].
     - intros y [<- | Hy]; [ exact Hx | exact (above_le P (S P) y ltac:(lia) (Habove y Hy)) ].
     - rewrite <- Hs. reflexivity.
   Qed.
@@ -248,8 +254,10 @@ Section Reads.
       try (destruct Hm; fail).
     - exact (Hblk fin).
     - destruct Hm as (Hd & Hfn & Hm). cbn [app member_links].
-      replace (L_fn (var_of (gm P i)) v)
-        with (decl_link (is_fn_decl d) (var_of (gm P i)) v) by (rewrite Hfn; reflexivity).
+      replace (L_fn (var_of (gm P i)) v) with (link_of d (var_of (gm P i)) v).
+      2: { unfold link_of. rewrite Hfn.
+           destruct (is_host_decl d) eqn:Eh; [ exfalso | reflexivity ].
+           destruct d as [ | [] [| a [| b [| [ | [] ?] ?]]]]; discriminate. }
       eapply DK_decl; [ exact Hd | exact (IH vs (S i) cs ls t Hm Hblk _) ].
   Qed.
 
@@ -295,11 +303,11 @@ Section Reads.
   Qed.
 
   Lemma member_in_order : forall P vs i ls,
-    NoDup (names ls) -> forward_free true ls ->
+    NoDup (names ls) -> forward_free ls ->
     (forall x, List.In x (names ls) -> Above (S P) x) ->
     (forall v, List.In v vs -> forall y, Above (S P) y -> y `notin` fv_exp v) ->
     NoDup (names (member_links P i vs ++ ls)) /\
-    forward_free true (member_links P i vs ++ ls).
+    forward_free (member_links P i vs ++ ls).
   Proof.
     intros P vs. induction vs as [| v vs IH]; intros i ls Hn Hf Habove Hv; [ split; assumption | ].
     destruct (IH (S i) ls Hn Hf Habove (fun w Hw => Hv w (or_intror Hw))) as [Hnd Hff].
@@ -312,7 +320,7 @@ Section Reads.
       + destruct (Habove _ Hin) as [(m & _ & E) | (d & j & Hd & E)].
         * exact (Hng _ _ _ (eq_sym E)).
         * apply Hg in E as [E _]. lia.
-    - split; [ | exact Hff ]. intros _ y Hy. apply (Hv v (or_introl eq_refl)).
+    - split; [ | exact Hff ]. intros y Hy. apply (Hv v (or_introl eq_refl)).
       cbn [is_fn] in Hy. apply Habove.
       clear - Hy. induction vs as [| w ws IH] in i, Hy |- *; [ exact (names_past_run _ _ Hy) | ].
       exact (IH (S i) Hy).

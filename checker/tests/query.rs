@@ -77,6 +77,36 @@ fn item(marked: &str, label: &str) -> Item {
 }
 
 #[test]
+fn every_function_of_a_block_is_in_scope_above_it() {
+    let below = "bee = program() do 2 done";
+    for marked in [
+        format!("|\n{below}"),
+        format!("x = 1;\nbe|;\n{below}"),
+        format!("x = be|\n;{below}"),
+        format!("wrap = program() do\nbe|;\n{below}\ndone"),
+        format!("wrap = program() do\n|\n{below}\ndone"),
+        format!("be|;\n{{n}} = {{n: 1}}\n{below}"),
+        format!("a = program() do\nbe|;\ndone;\n{below}"),
+    ] {
+        assert!(own_names(&marked).contains(&"bee".to_string()), "{marked}");
+        assert!(labels(&marked).contains(&"bee".to_string()), "{marked}");
+    }
+}
+
+#[test]
+fn a_binding_above_shadows_a_later_function_of_its_name() {
+    let marked = "x = 1\n|\nx = program() do \"a\" done";
+    assert_eq!(own(marked), [pair("x", "Number")]);
+    let above = "|\nx = 1\nx = program() do \"a\" done";
+    assert_eq!(own(above), [pair("x", "() -> String")]);
+}
+
+#[test]
+fn a_later_value_is_not_in_scope() {
+    assert!(own_names("|\nm = 5").is_empty());
+}
+
+#[test]
 fn scope_lists_earlier_bindings_latest_first_with_their_types() {
     assert_eq!(
         own("a = 1\nb = \"x\"\n|"),
@@ -124,20 +154,18 @@ fn a_user_binding_shadows_a_prelude_name() {
 #[test]
 fn scope_shows_a_parameter_only_inside_its_function() {
     let found = own("f = program(s, k) do\n  s == \"a\" and |\ndone");
-    assert_eq!(found.len(), 2, "{found:?}");
+    assert_eq!(found.len(), 3, "{found:?}");
     assert_eq!(found[0].0, "k");
     assert_eq!(found[1], pair("s", "String"));
+    assert_eq!(found[2].0, "f");
     assert_eq!(own_names("f = program(n, m) do\n  n\ndone\n|"), ["f"]);
-    assert_eq!(
-        own_names("f = program(n|, m) do\n  n\ndone"),
-        Vec::<String>::new()
-    );
+    assert_eq!(own_names("f = program(n|, m) do\n  n\ndone"), ["f"]);
 }
 
 #[test]
-fn a_function_is_in_scope_inside_its_own_body_after_it_is_defined() {
+fn a_function_is_in_scope_inside_its_own_body() {
     let names = own_names("f = program(n) do\n  1\ndone\ng = program(k) do\n  |\ndone");
-    assert_eq!(names, ["k", "f"]);
+    assert_eq!(names, ["k", "f", "g"]);
 }
 
 #[test]

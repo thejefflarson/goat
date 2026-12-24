@@ -29,7 +29,7 @@ pub(super) fn scalar_kind(literal: &Expr) -> std::mem::Discriminant<ExprKind> {
     }
 }
 
-pub(super) fn is_program_literal(expr: &Node) -> bool {
+pub(crate) fn is_program_literal(expr: &Node) -> bool {
     let mut kids = expr.clone().children();
     matches!((kids.next(), kids.next()), (Some(p), None) if p.is_rule(Rule::Function))
 }

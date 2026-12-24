@@ -92,7 +92,40 @@ fn functions_reading_values_call_across_statements(runtime: Runtime) {
     both_forms(runtime, source, "2");
 }
 
+fn lines_above_the_first_function_call_it(runtime: Runtime) {
+    for first in ["", "a = program() do 9 done\n"] {
+        for call in ["x = b()", "x = 0\nprint(b());"] {
+            let printed = if call == "x = b()" { "2" } else { "2\n0" };
+            let source = format!("{first}{call}\nb = program() do 2 done\nprint(x)");
+            assert_eq!(run(runtime, &source), printed, "{source}");
+            assert_eq!(run(runtime, &nested(&source)), printed, "{source}");
+        }
+    }
+    let captured = "k = 3\n\
+                    print(b());\n\
+                    y = if true then b() else 0 done\n\
+                    j = 4\n\
+                    b = program() do k done\n\
+                    print(y + j)";
+    assert_eq!(run(runtime, captured), "3\n7");
+    assert_eq!(run(runtime, &nested(captured)), "3\n7");
+}
+
+fn a_value_shadows_a_later_function_of_its_name(runtime: Runtime) {
+    let source = "print(x());\n\
+                  x = 1\n\
+                  a = program() do x done\n\
+                  print(x);\n\
+                  x = program() do 2 done\n\
+                  print(a());\n\
+                  print(x())";
+    assert_eq!(run(runtime, source), "2\n1\n1\n2");
+    assert_eq!(run(runtime, &nested(source)), "2\n1\n1\n2");
+}
+
 conformance::suite!(Wasmtime Wamr Native;
+    lines_above_the_first_function_call_it
+    a_value_shadows_a_later_function_of_its_name
     a_function_calls_one_defined_after_a_statement
     a_later_function_shadows_an_outer_one
     a_later_function_shadows_a_prelude_one
