@@ -30,8 +30,11 @@ export function answer(control: SharedArrayBuffer, reply: Answer): void {
   const words = new Int32Array(control);
   if (reply.kind === "ok") Atomics.store(words, VALUE, reply.value);
   if (reply.kind === "trap") {
-    const bytes = new Uint8Array(control, MESSAGE_AT, MESSAGE_BYTES);
-    Atomics.store(words, LENGTH, new TextEncoder().encodeInto(reply.message, bytes).written);
+    // A browser won't encode into shared memory, so the bytes are copied there.
+    const bytes = new Uint8Array(MESSAGE_BYTES);
+    const { written } = new TextEncoder().encodeInto(reply.message, bytes);
+    new Uint8Array(control, MESSAGE_AT, MESSAGE_BYTES).set(bytes);
+    Atomics.store(words, LENGTH, written);
     Atomics.store(words, CONTAINED, Number(reply.contained));
   }
   Atomics.store(words, STATE, reply.kind === "ok" ? OK : reply.kind === "trap" ? TRAP : SILENT);
