@@ -89,10 +89,15 @@ Example forward_denotes : forall var_of,
 Proof.
   intros var_of. exists [], [Node R_expr (Node R_declaration [ident "forward"; sym "="; Node R_foreign_decl forward_foreign] :: forward_call)].
   split; [ reflexivity | split; [ apply Forall_nil | ] ].
-  apply DBo_some. apply D_expr. apply (DB_top var_of _ _ [] [] _).
-  eapply DK_value.
+  apply DBo_some. apply D_expr.
+  set (f := var_of "forward"). set (host := e_fvar_f (var_of (host_name "forward"))).
+  set (body := e_app (e_fvar_f f) (e_num (z_of_nat 10))).
+  assert (Hterm : assemble [L_val f host] body = e_let host (close_exp f body)).
+  { apply assemble_in_order. split; [ repeat constructor; intros [] | ].
+    split; [ intros H; discriminate H | exact I ]. }
+  rewrite <- Hterm. apply DB_top.
+  eapply DK_decl.
   - eapply DD_foreign. apply forward_entry.
-  - reflexivity.
   - apply DK_chain. apply DM_chain. eapply DC_head.
     + apply D_name. reflexivity.
     + eapply DP_call.

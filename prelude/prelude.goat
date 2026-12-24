@@ -656,9 +656,11 @@ queue_peek = program(queue) do
   done
 done
 
-# What a task handle's `try_receive` finds: the result, which `spawn` has
-# already computed.
-task_peek = program(result) do Some(result) done
+# What a task handle's `receive` answers for a task that finished (ADR 0050).
+task_finished = program(value) do Ok(value) done
+
+# What a task handle's `try_receive` finds once the task has finished.
+task_peek = program(outcome) do Some(outcome) done
 
 # The most tasks `change_together` starts: it cuts the list into this many
 # parts, in order, and gives each to a task of its own.
@@ -688,7 +690,8 @@ done
 # Takes each task's results off in order, joined into one list.
 collect_parts = program(tasks, results) do
   match tasks do
-    [task, ...later] then collect_parts(later, reverse_onto(task.receive(), results))
+    [task, ...later] then
+      collect_parts(later, reverse_onto(unwrap(task.receive()), results))
     [] then reverse(results)
   done
 done
@@ -719,7 +722,7 @@ done
 # A task that owns `state` and changes it one message at a time. Messages go
 # to `inbox`, a `channel()`; the task takes each off in turn and sets its state
 # to what `update(state, message)` finds. When `update` says `None` the task
-# ends, and `agent(...).receive()` is the state it ended with. Everything sent
+# ends, and `agent(...).receive()` is `Ok` of the state it ended with. Everything sent
 # to `inbox` before the agent starts is handled first, in order.
 agent = program(inbox, state, update) do
   spawn(program() do agent_loop(inbox, state, update) done)

@@ -38,6 +38,7 @@ Require Import Goat.Syntax.Printer.Decl.
 Require Import Goat.Syntax.Printer.Labels.
 Require Import Goat.Syntax.Printer.Parses.
 Require Import Goat.Syntax.Printer.Instantiate.
+Require Import Goat.Syntax.Printer.Reads.
 Require Import Goat.Syntax.Printer.Denotes.
 Require Import Goat.Syntax.Printer.Top.
 Require Import Goat.Syntax.Printer.Recover.
@@ -312,31 +313,31 @@ Qed.
 Section HostDen.
 Context {TT : TagTable}.
 
-Lemma host_blkg : forall var_of tbl e ft, FtsOk ft -> forall Ts P n,
+Lemma host_reads : forall var_of tbl (Hdist : names_distinct var_of) e ft, FtsOk ft -> forall Ts P n,
   n = P + length Ts -> host_items ft P Ts -> incl (tynames P Ts) ft -> scoped [] n e ->
-  BlkG var_of tbl (block [] n e) (inst_instantiate var_of [] n e) ->
-  BlkG var_of tbl (hdecls P Ts ++ block [] n e) (hden var_of P Ts (inst_instantiate var_of [] n e)).
+  ReadsOutside var_of tbl n (block [] n e) (inst_instantiate var_of [] n e) ->
+  ReadsOutside var_of tbl P (hdecls P Ts ++ block [] n e)
+    (hden var_of P Ts (inst_instantiate var_of [] n e)).
 Proof.
-  intros var_of tbl e ft Hft Ts. induction Ts as [| T Ts IH]; intros P n Hn Hts Hnames Hs Hbody.
+  intros var_of tbl Hdist e ft Hft Ts.
+  induction Ts as [| T Ts IH]; intros P n Hn Hts Hnames Hs Hbody.
   - cbn [hdecls hden app length] in *. subst n. rewrite Nat.add_0_r in *. exact Hbody.
   - cbn [length] in Hn. assert (Hn' : n = S P + length Ts) by lia. clear Hn. subst n.
     destruct Hts as [HT HTs]. cbn [hdecls hden app].
     assert (Hrest : incl (tynames (S P) Ts) ft).
     { intros y Hy. apply Hnames. cbn [tynames]. apply List.in_or_app. right. exact Hy. }
-    intros ctx fin_parses.
+    pose proof (IH (S P) _ eq_refl HTs Hrest Hs Hbody) as Hr.
     unfold hdecl, hval. destruct (is_type_item T) eqn:Ety.
-    + eapply DK_value.
+    + apply (reads_outside_let var_of tbl Hdist P _ _ _ _ Hr).
       * unfold host_type_decl_semi, foreign_type_tree.
         apply DD_foreign_type_semi; [ apply nm_not_boundary | | apply DFy ].
         apply (proj1 Hft). apply Hnames. cbn [tynames]. rewrite Ety. left. reflexivity.
       * reflexivity.
-      * exact (IH (S P) _ eq_refl HTs Hrest Hs Hbody _ _).
     + try rewrite Ety in HT.
       destruct (foreign_den tbl ft T Hft HT) as (fc & Hf & Hfc).
-      eapply DK_value.
+      apply (reads_outside_let var_of tbl Hdist P _ _ _ _ Hr).
       * unfold host_decl_semi. rewrite Hf. apply (DD_foreign_semi var_of tbl (nm P) fc T). exact Hfc.
       * reflexivity.
-      * exact (IH (S P) _ eq_refl HTs Hrest Hs Hbody _ _).
 Qed.
 
 End HostDen.
@@ -394,11 +395,12 @@ Proof.
       unfold host_block. cbn [hdecls app length hwrap]. rewrite <- Hi at 2. exact (proj1 Hbase).
     - rewrite <- (inst_hwrap_closed var_of Ts e Hscoped).
       rewrite <- (hden_inst var_of Hdistinct Hap Ts e 0 (length Ts) eq_refl Hscoped).
-      apply D_expr_g. unfold host_block.
-      apply (@host_blkg (mk_tables (tab D) (tynames 0 Ts)) var_of (labels t) e
+      apply (reads_outside_den var_of (labels t) 0).
+      unfold host_block.
+      apply (@host_reads (mk_tables (tab D) (tynames 0 Ts)) var_of (labels t) Hdistinct e
                (tynames 0 Ts) (conj (fun y Hy => Hy) (fun n _ => eq_refl)) Ts 0 (length Ts)
                eq_refl Hts (fun y Hy => Hy) Hscoped).
-      exact (proj1 (proj2 Hbase) Hnr). }
+      apply reads_outside. exact (proj1 (proj2 Hbase)). }
   assert (Hden : Den_goat_with var_of [] (tynames 0 Ts) t (hwrap var_of 0 Ts e)).
   { exists (print_decls D), [Node R_expr (host_block Ts e)].
     split; [ reflexivity | split ].

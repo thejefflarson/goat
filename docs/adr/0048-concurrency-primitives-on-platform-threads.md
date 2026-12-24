@@ -455,3 +455,10 @@ tail as it was loaded, then a release of the cell, whose death released the tail
 3. **Not elided.** A closure's captured environment is still retained at each call of a closure the
    caller keeps, a match outside tail position still releases its cell, and no parameter is borrowed
    across a call: each needs a calling-convention change (ADR 0004).
+
+**Amendment (2026-12-23): a task's handle answers a `Result` (ADR 0050).**
+
+`spawn(f)`, for `f : () -> a`, gives `{receive, try_receive}` with `receive() : Result(a, String)`
+and `try_receive() : Option(Result(a, String))`. A channel's handle is unchanged. A finished task
+answers `Ok`; a failed task still stops the program, so no handle answers `Err` yet. The calculus
+(`host_poly`) and the certificate checker type the two handles separately.

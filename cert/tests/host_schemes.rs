@@ -19,7 +19,7 @@ const SEND: Label = 0;
 const RECEIVE: Label = 1;
 const TRY_RECEIVE: Label = 2;
 
-fn lookup(tags: Vec<Vec<u32>>) -> Group {
+fn group(tags: Vec<Vec<u32>>) -> Group {
     Arc::new(Gdecl { name: 7, tags })
 }
 
@@ -43,17 +43,47 @@ fn try_receive_ty(w: &Group) -> Typ {
     arrow(var(H), Typ::grp(w, arrow(var(A), Typ::Unit)))
 }
 
-fn task_row(w: &Group, receive: Label, try_receive: Label) -> Row {
+/// `Result(a, why)` in the group `r`.
+fn outcome(r: &Group, why: Typ) -> Typ {
+    Typ::grp(r, arrow(var(A), arrow(why, Typ::Unit)))
+}
+
+fn task_receive_ty(r: &Group) -> Typ {
+    arrow(var(H), outcome(r, Typ::String))
+}
+
+fn task_try_receive_ty(w: &Group, r: &Group) -> Typ {
+    arrow(
+        var(H),
+        Typ::grp(w, arrow(outcome(r, Typ::String), Typ::Unit)),
+    )
+}
+
+fn handle_row(labels: [Label; 2], receive: Typ, try_receive: Typ) -> Row {
+    let [at_receive, at_try_receive] = labels;
     Row::ext(
+        at_receive,
         receive,
-        receive_ty(),
-        Row::ext(try_receive, try_receive_ty(w), Row::Empty),
+        Row::ext(at_try_receive, try_receive, Row::Empty),
+    )
+}
+
+fn channel_tail(w: &Group, receive: Label, try_receive: Label) -> Row {
+    handle_row([receive, try_receive], receive_ty(), try_receive_ty(w))
+}
+
+fn task_row(r: &Group, receive: Label, try_receive: Label) -> Row {
+    let w = option_group();
+    handle_row(
+        [receive, try_receive],
+        task_receive_ty(r),
+        task_try_receive_ty(&w, r),
     )
 }
 
 fn channel_row(w: &Group, labels: [Label; 3]) -> Row {
     let [send, receive, try_receive] = labels;
-    Row::ext(send, send_ty(), task_row(w, receive, try_receive))
+    Row::ext(send, send_ty(), channel_tail(w, receive, try_receive))
 }
 
 fn poly(body: Typ) -> Scheme {
@@ -66,22 +96,27 @@ fn poly(body: Typ) -> Scheme {
     }
 }
 
-fn lookup_group() -> Group {
-    lookup(vec![vec![], vec![6]])
+fn option_group() -> Group {
+    group(vec![vec![], vec![6]])
+}
+
+fn result_group() -> Group {
+    group(vec![vec![6], vec![7]])
 }
 
 fn channel(param: Typ) -> Scheme {
     poly(arrow(
         param,
-        Typ::record(channel_row(&lookup_group(), [SEND, RECEIVE, TRY_RECEIVE])),
+        Typ::record(channel_row(&option_group(), [SEND, RECEIVE, TRY_RECEIVE])),
     ))
 }
 
+fn task(row: Row) -> Scheme {
+    poly(arrow(arrow(Typ::Unit, var(A)), Typ::record(row)))
+}
+
 fn spawn() -> Scheme {
-    poly(arrow(
-        arrow(Typ::Unit, var(A)),
-        Typ::record(task_row(&lookup_group(), RECEIVE, TRY_RECEIVE)),
-    ))
+    task(task_row(&result_group(), RECEIVE, TRY_RECEIVE))
 }
 
 fn with_host(scheme: Scheme) -> Cert {
@@ -144,8 +179,15 @@ fn bounded_channel_is_a_host_scheme_and_instantiates() {
 }
 
 #[test]
-fn spawn_is_a_host_scheme() {
+fn spawn_is_a_host_scheme_and_instantiates() {
     assert_eq!(check(&with_host(spawn())), Ok(()));
+    let task = Exp::Abs(bx(Exp::Num(1)));
+    let typed = Deriv::Abs {
+        x: 30,
+        t1: Typ::Unit,
+        body: bx(Deriv::Num(Typ::Int)),
+    };
+    assert_eq!(check(&instantiated(spawn(), task, typed)), Ok(()));
 }
 
 #[test]
@@ -175,16 +217,16 @@ fn a_poly_entry_that_is_not_built_in_is_rejected() {
 
 #[test]
 fn a_handle_whose_send_ignores_the_message_is_rejected() {
-    let w = lookup_group();
+    let w = option_group();
     let bad_send = arrow(var(H), Typ::Unit);
-    let row = Row::ext(SEND, bad_send, task_row(&w, RECEIVE, TRY_RECEIVE));
+    let row = Row::ext(SEND, bad_send, channel_tail(&w, RECEIVE, TRY_RECEIVE));
     let s = poly(arrow(Typ::Unit, Typ::record(row)));
     rejected(&with_host(s), "host");
 }
 
 #[test]
 fn a_channel_with_a_repeated_label_is_rejected() {
-    let w = lookup_group();
+    let w = option_group();
     let s = poly(arrow(
         Typ::Unit,
         Typ::record(channel_row(&w, [SEND, RECEIVE, SEND])),
@@ -194,22 +236,68 @@ fn a_channel_with_a_repeated_label_is_rejected() {
 
 #[test]
 fn a_spawn_with_equal_labels_is_rejected() {
-    let w = lookup_group();
-    let s = poly(arrow(
-        arrow(Typ::Unit, var(A)),
-        Typ::record(task_row(&w, RECEIVE, RECEIVE)),
-    ));
+    let s = task(task_row(&result_group(), RECEIVE, RECEIVE));
     rejected(&with_host(s), "host");
 }
 
 #[test]
-fn a_try_receive_outside_the_lookup_group_is_rejected() {
-    let option = lookup(vec![vec![], vec![1]]);
-    let s = poly(arrow(
-        arrow(Typ::Unit, var(A)),
-        Typ::record(task_row(&option, RECEIVE, TRY_RECEIVE)),
-    ));
+fn a_task_handle_that_gives_the_plain_value_is_rejected() {
+    let row = channel_tail(&option_group(), RECEIVE, TRY_RECEIVE);
+    rejected(&with_host(task(row)), "host");
+}
+
+#[test]
+fn a_task_result_with_wrong_slots_is_rejected() {
+    for slots in [
+        vec![vec![7], vec![6]],
+        vec![vec![6], vec![6]],
+        vec![vec![], vec![6]],
+        vec![vec![6], vec![1]],
+    ] {
+        let s = task(task_row(&group(slots), RECEIVE, TRY_RECEIVE));
+        rejected(&with_host(s), "host");
+    }
+}
+
+#[test]
+fn a_task_result_whose_failure_is_not_text_is_rejected() {
+    let (w, r) = (option_group(), result_group());
+    let row = handle_row(
+        [RECEIVE, TRY_RECEIVE],
+        arrow(var(H), outcome(&r, Typ::Int)),
+        task_try_receive_ty(&w, &r),
+    );
+    rejected(&with_host(task(row)), "host");
+}
+
+#[test]
+fn a_task_that_tries_for_the_plain_value_is_rejected() {
+    let (w, r) = (option_group(), result_group());
+    let row = handle_row(
+        [RECEIVE, TRY_RECEIVE],
+        task_receive_ty(&r),
+        try_receive_ty(&w),
+    );
+    rejected(&with_host(task(row)), "host");
+}
+
+#[test]
+fn a_channel_that_receives_a_result_is_rejected() {
+    let r = result_group();
+    let row = Row::ext(SEND, send_ty(), task_row(&r, RECEIVE, TRY_RECEIVE));
+    let s = poly(arrow(Typ::Unit, Typ::record(row)));
     rejected(&with_host(s), "host");
+}
+
+#[test]
+fn a_try_receive_outside_the_option_group_is_rejected() {
+    let (other, r) = (group(vec![vec![], vec![1]]), result_group());
+    let row = handle_row(
+        [RECEIVE, TRY_RECEIVE],
+        task_receive_ty(&r),
+        task_try_receive_ty(&other, &r),
+    );
+    rejected(&with_host(task(row)), "host");
 }
 
 #[test]

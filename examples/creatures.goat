@@ -35,5 +35,5 @@ print(fido.replies.receive());
 print(fido.replies.receive());
 print(tilly.replies.receive());
 print(tilly.replies.receive());
-print(fido.job.receive());
-print(tilly.job.receive())
+print(unwrap(fido.job.receive()));
+print(unwrap(tilly.job.receive()))

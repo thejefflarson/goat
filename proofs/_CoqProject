@@ -50,9 +50,9 @@ Examples/Methods.v
 Syntax/Grammar.v
 Syntax/Peg/Peg.v
 Syntax/Precedence/Precedence.v
+Syntax/Denotation/Closing.v
+Syntax/Denotation/Blocks.v
 Syntax/Denotation/Denotation.v
-Syntax/Denotation/Runs.v
-Syntax/Denotation/Late.v
 Syntax/Shape.v
 Syntax/Parse.v
 Syntax/Peg/Exec.v
@@ -65,6 +65,7 @@ Examples/Concurrency.v
 Examples/Foreign.v
 Examples/Block.v
 Examples/Groups.v
+Examples/FunctionGroups.v
 Examples/ListPatterns.v
 Examples/Options.v
 Examples/Results.v
@@ -88,8 +89,8 @@ Syntax/Printer/Lookup.v
 Syntax/Printer/Induction.v
 Syntax/Printer/Parses.v
 Syntax/Printer/Instantiate.v
-Syntax/Printer/Occurrence.v
 Syntax/Printer/Slots.v
+Syntax/Printer/Reads.v
 Syntax/Printer/Denotes.v
 Syntax/Printer/Labels.v
 Syntax/Printer/Top.v

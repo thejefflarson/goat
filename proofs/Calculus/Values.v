@@ -82,10 +82,13 @@ Inductive host_val : typ -> exp -> Prop :=
    though the runtime's functions need nothing from it.  The calculus types the
    record's type as a second quantified variable [h], so a handle's type, which
    the checker infers recursive, is the instance [h := the handle type]; the
-   unrolling is an equality of [typing_eq].  The labels are free but distinct,
-   and [lookup_group] is any group of those two shapes, as the prelude's
-   [tag Option = None | Some(_)] is. *)
-Definition lookup_group (w : gdecl) : Prop := gtags w = nil :: (6 :: nil) :: nil.
+   unrolling is an equality of [typing_eq].  The labels are free but distinct.
+   A channel's [receive] gives the message; a task's gives [Result(a, String)],
+   and each [try_receive] an [Option] of what [receive] gives.  [option_group]
+   and [result_group] are any groups of those shapes, as the prelude's
+   [tag Option = None | Some(_)] and [tag Result = Ok(_) | Err(_)] are. *)
+Definition option_group (w : gdecl) : Prop := gtags w = nil :: (6 :: nil) :: nil.
+Definition result_group (w : gdecl) : Prop := gtags w = (6 :: nil) :: (7 :: nil) :: nil.
 
 Definition poly_scheme (a h : atom) (T : typ) : scheme :=
   Sch ({{a}} `union` {{h}}) {} T (fun _ => k_Any) (fun _ => rk_any).
@@ -96,26 +99,33 @@ Definition receive_ty (a h : atom) : typ := typ_Arrow (typ_Var h) (typ_Var a).
 Definition try_receive_ty (w : gdecl) (a h : atom) : typ :=
   typ_Arrow (typ_Var h) (typ_Grp w (typ_Arrow (typ_Var a) typ_Unit)).
 
+Definition outcome_ty (r : gdecl) (a : atom) : typ :=
+  typ_Grp r (typ_Arrow (typ_Var a) (typ_Arrow typ_String typ_Unit)).
+Definition task_receive_ty (r : gdecl) (a h : atom) : typ :=
+  typ_Arrow (typ_Var h) (outcome_ty r a).
+Definition task_try_receive_ty (w r : gdecl) (a h : atom) : typ :=
+  typ_Arrow (typ_Var h) (typ_Grp w (typ_Arrow (outcome_ty r a) typ_Unit)).
+
 Definition channel_handle (ls lr lt : label) (w : gdecl) (a h : atom) : typ :=
   typ_Record (row_Ext ls (send_ty a h)
     (row_Ext lr (receive_ty a h)
       (row_Ext lt (try_receive_ty w a h) row_Empty))).
 
-Definition task_handle (lr lt : label) (w : gdecl) (a h : atom) : typ :=
-  typ_Record (row_Ext lr (receive_ty a h)
-    (row_Ext lt (try_receive_ty w a h) row_Empty)).
+Definition task_handle (lr lt : label) (w r : gdecl) (a h : atom) : typ :=
+  typ_Record (row_Ext lr (task_receive_ty r a h)
+    (row_Ext lt (task_try_receive_ty w r a h) row_Empty)).
 
 Inductive host_poly : scheme -> Prop :=
  | hp_channel : forall a h ls lr lt w,
-     a <> h -> NoDup (ls :: lr :: lt :: nil) -> lookup_group w ->
+     a <> h -> NoDup (ls :: lr :: lt :: nil) -> option_group w ->
      host_poly (poly_scheme a h (typ_Arrow typ_Unit (channel_handle ls lr lt w a h)))
  | hp_bounded_channel : forall a h ls lr lt w,
-     a <> h -> NoDup (ls :: lr :: lt :: nil) -> lookup_group w ->
+     a <> h -> NoDup (ls :: lr :: lt :: nil) -> option_group w ->
      host_poly (poly_scheme a h (typ_Arrow typ_Int (channel_handle ls lr lt w a h)))
- | hp_spawn : forall a h lr lt w,
-     a <> h -> lr <> lt -> lookup_group w ->
+ | hp_spawn : forall a h lr lt w r,
+     a <> h -> lr <> lt -> option_group w -> result_group r ->
      host_poly (poly_scheme a h
-       (typ_Arrow (typ_Arrow typ_Unit (typ_Var a)) (task_handle lr lt w a h))).
+       (typ_Arrow (typ_Arrow typ_Unit (typ_Var a)) (task_handle lr lt w r a h))).
 
 #[export] Hint Constructors host_poly : core.
 
