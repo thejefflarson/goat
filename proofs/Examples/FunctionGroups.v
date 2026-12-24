@@ -168,15 +168,15 @@ Proof.
       apply stf_here. exact (IH _ _ E).
 Qed.
 
-Fixpoint run (fuel : nat) (e : exp) : exp :=
+Fixpoint iterate (fuel : nat) (e : exp) : exp :=
   match fuel with
   | O => e
-  | S f => match step1 e with Some e' => run f e' | None => e end
+  | S f => match step1 e with Some e' => iterate f e' | None => e end
   end.
 
-Lemma run_sound : forall fuel e, multistep e (run fuel e).
+Lemma iterate_sound : forall fuel e, multistep e (iterate fuel e).
 Proof.
-  induction fuel as [| f IH]; intros e; cbn [run]; [ apply ms_refl | ].
+  induction fuel as [| f IH]; intros e; cbn [iterate]; [ apply ms_refl | ].
   destruct (step1 e) as [e' |] eqn:E; [ | apply ms_refl ].
   exact (ms_step _ _ _ (step1_sound _ _ E) (IH e')).
 Qed.
@@ -245,8 +245,8 @@ Proof.
   apply AtomSetImpl.mem_2 in E. contradiction.
 Qed.
 
-Lemma run_to : forall fuel e v, run fuel e = v -> multistep e v.
-Proof. intros fuel e v <-. apply run_sound. Qed.
+Lemma iterate_to : forall fuel e v, iterate fuel e = v -> multistep e v.
+Proof. intros fuel e v <-. apply iterate_sound. Qed.
 
 Lemma mem_union : forall x s t,
   AtomSetImpl.mem x (s `union` t) = AtomSetImpl.mem x s || AtomSetImpl.mem x t.
@@ -318,7 +318,7 @@ Ltac apart_all Hinj names :=
    to be distinct, one part of [assemble] at a time. The tests are matched with
    their [EqDec] instance, which [a == b] alone does not fix. *)
 Ltac reduce :=
-  cbn - [assemble definition_at level symbol used fresh_vars
+  cbn - [assemble definition_at group_level symbol used fresh_vars
          AtomSetImpl.mem AtomSetImpl.union AtomSetImpl.singleton AtomSetImpl.empty].
 
 (* A case of a test that the known distinctness rules out. *)
@@ -345,10 +345,10 @@ Ltac definitions :=
       rewrite !H; clear H; reduce
   end.
 
-(* [level] reads the block's terms only through [calls]. So each position's calls
+(* [group_level] reads the block's terms only through [calls]. So each position's calls
    are decided once, and the levels are computed from that table. *)
 Section Table.
-  Variables (ls : list link) (t : exp) (tab : list (list nat)).
+  Variables (ls : list blk_link) (t : exp) (tab : list (list nat)).
   Hypothesis tabulated :
     Forall2 (fun i c => calls ls t i = c) (seq 0 (List.length ls)) tab.
 
@@ -384,12 +384,12 @@ Section Table.
     apply Nat.ltb_lt in E. refine (H _ _ O _ tabulated i E). rewrite length_seq. reflexivity.
   Qed.
 
-  Lemma level_computed : forall d, level ls t d = level_of d.
+  Lemma level_computed : forall d, group_level ls t d = level_of d.
   Proof.
     assert (H : forall n found, closure ls t n found = closure_of n found).
     { induction n as [| n IH]; intros found; [ reflexivity | ]. cbn [closure closure_of].
       rewrite (flat_map_ext _ _ entry_calls). apply IH. }
-    intros d. unfold level, level_of, users, reach. rewrite H. f_equal. f_equal.
+    intros d. unfold group_level, level_of, users, reach. rewrite H. f_equal. f_equal.
     apply List.filter_ext. intros i. rewrite H, entry_calls. reflexivity.
   Qed.
 
@@ -404,9 +404,9 @@ Ltac levels :=
         repeat first [ apply Forall2_cons | apply Forall2_nil ];
         unfold calls, names, mentions; reduce; definitions; atom_tests; definitions;
         reflexivity
-      | unfold assemble, place; cbn - [level symbol renamed used];
+      | unfold assemble, place; cbn - [group_level symbol renamed used];
         repeat match goal with
-        | |- context [level ls t ?d] =>
+        | |- context [group_level ls t ?d] =>
             rewrite !(level_computed ls t _ tab d);
             match goal with
             | |- context [level_of ?a ?b ?c d] =>
@@ -505,7 +505,7 @@ Ltac compute_blocks :=
 
 Ltac evaluates Hinj names :=
   read_program; apart_all Hinj names; compute_blocks;
-  apply (run_to 100); vm_compute; reflexivity.
+  apply (iterate_to 100); vm_compute; reflexivity.
 
 (* ---- the programs ---- *)
 
@@ -647,7 +647,7 @@ Proof.
   eexists _, _, _. split; [ lazy; reflexivity | split;
     [ eexists [], _; split; [ reflexivity | split; [ apply Forall_nil | den ] ] | ] ].
   apart_all Hinj ["x"; "a"; "r"]. compute_blocks.
-  split; [ apply (run_to 100); vm_compute; reflexivity | ].
+  split; [ apply (iterate_to 100); vm_compute; reflexivity | ].
   apply stuck_adding_to_a_function.
 Qed.
 

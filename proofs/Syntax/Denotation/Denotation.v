@@ -1664,7 +1664,7 @@ Section Denotation.
         Den_block cs (assemble ls t)
   (* [Den_blk fin cs ls t]: [cs] has the links [ls] and the result [t], where
      [fin] is the result if [cs] ends without an expression. *)
-  with Den_blk : exp -> list tree -> list link -> exp -> Prop :=
+  with Den_blk : exp -> list tree -> list blk_link -> exp -> Prop :=
     | DK_chain : forall fin cs e,
         Den_math cs e ->
         Den_blk fin cs [] e

@@ -12,35 +12,35 @@ Require Import Goat.Soundness.Meta.
 Require Import Goat.Syntax.Denotation.Closing.
 
 (* A link of a block: a value binding, a function binding, or a statement. *)
-Inductive link : Set :=
+Inductive blk_link : Set :=
   | L_val (x : termvar) (v : exp)
   | L_fn (x : termvar) (v : exp)
   | L_run (e : exp).
 
-Definition decl_link (fn : bool) (x : termvar) (v : exp) : link :=
+Definition decl_link (fn : bool) (x : termvar) (v : exp) : blk_link :=
   if fn then L_fn x v else L_val x v.
 
-Definition term (l : link) : exp :=
+Definition term (l : blk_link) : exp :=
   match l with L_val _ v | L_fn _ v => v | L_run e => e end.
 
-Definition defs (l : link) : list termvar :=
+Definition defs (l : blk_link) : list termvar :=
   match l with L_val x _ | L_fn x _ => [x] | L_run _ => [] end.
 
-Definition names (ls : list link) : list termvar := flat_map defs ls.
+Definition names (ls : list blk_link) : list termvar := flat_map defs ls.
 
-Definition is_fn (l : link) : bool := match l with L_fn _ _ => true | _ => false end.
-Definition is_val (l : link) : bool := match l with L_val _ _ => true | _ => false end.
+Definition is_fn (l : blk_link) : bool := match l with L_fn _ _ => true | _ => false end.
+Definition is_val (l : blk_link) : bool := match l with L_val _ _ => true | _ => false end.
 
-Definition binds (x : termvar) (l : link) : bool :=
+Definition binds (x : termvar) (l : blk_link) : bool :=
   existsb (fun y => if y == x then true else false) (defs l).
 
-Fixpoint find_first (f : link -> bool) (ls : list link) : option nat :=
+Fixpoint find_first (f : blk_link -> bool) (ls : list blk_link) : option nat :=
   match ls with
   | [] => None
   | l :: r => if f l then Some 0 else option_map S (find_first f r)
   end.
 
-Fixpoint find_last (f : link -> bool) (ls : list link) : option nat :=
+Fixpoint find_last (f : blk_link -> bool) (ls : list blk_link) : option nat :=
   match ls with
   | [] => None
   | l :: r => match find_last f r with
@@ -64,7 +64,7 @@ Fixpoint fresh_vars (a : atoms) (n : nat) : list termvar :=
 (* A position is an index into the links; [length ls] is the block's result. *)
 Section Resolve.
 
-  Variable ls : list link.
+  Variable ls : list blk_link.
   Variable t : exp.
 
   Definition fn_at (i : nat) : bool :=
@@ -112,7 +112,7 @@ Section Resolve.
   (* The number of values above the group of function [d]: enough to be below
      every value written above [d] or above a function [d] calls, but no more
      than are above the first statement or value that may run [d]. *)
-  Definition level (d : nat) : nat :=
+  Definition group_level (d : nat) : nat :=
     fold_right Nat.min
       (fold_right Nat.max 0 (List.map vals_before (closure (length ls) [d])))
       (List.map vals_before (users d)).
@@ -166,14 +166,14 @@ Section Resolve.
     | B_fn (lvl : nat) (s : termvar) (v : exp)
     | B_run (e : exp).
 
-  Definition brow_at (i : nat) (l : link) : brow :=
+  Definition brow_at (i : nat) (l : blk_link) : brow :=
     match l with
     | L_val x _ => B_val (symbol i x) (renamed i)
-    | L_fn x _ => B_fn (level i) (symbol i x) (renamed i)
+    | L_fn x _ => B_fn (group_level i) (symbol i x) (renamed i)
     | L_run _ => B_run (renamed i)
     end.
 
-  Fixpoint rows_from (i : nat) (suffix : list link) : list brow :=
+  Fixpoint rows_from (i : nat) (suffix : list blk_link) : list brow :=
     match suffix with
     | [] => []
     | l :: r => brow_at i l :: rows_from (S i) r
@@ -201,7 +201,7 @@ Fixpoint walk (all : list brow) (k : nat) (rows : list brow) (t : exp) : exp :=
 Definition place (rows : list brow) (t : exp) : exp :=
   open_group (group 0 rows) (walk rows 0 rows t).
 
-Definition assemble (ls : list link) (t : exp) : exp :=
+Definition assemble (ls : list blk_link) (t : exp) : exp :=
   place (rows_from ls t 0 ls) (renamed ls t (length ls)).
 
 (* ---- local closure ---- *)
@@ -269,26 +269,26 @@ Qed.
 (* ---- a block read top to bottom ---- *)
 
 (* The functions up to the next value. *)
-Fixpoint segment (ls : list link) : list (termvar * exp) :=
+Fixpoint segment (ls : list blk_link) : list (termvar * exp) :=
   match ls with
   | L_fn x v :: r => (x, v) :: segment r
   | L_run _ :: r => segment r
   | _ => []
   end.
 
-Fixpoint chain (ls : list link) (t : exp) : exp :=
+Fixpoint let_chain (ls : list blk_link) (t : exp) : exp :=
   match ls with
   | [] => t
-  | L_fn _ _ :: r => chain r t
-  | L_run e :: r => e_let e (chain r t)
-  | L_val x v :: r => e_let v (close_exp x (open_group (segment r) (chain r t)))
+  | L_fn _ _ :: r => let_chain r t
+  | L_run e :: r => e_let e (let_chain r t)
+  | L_val x v :: r => e_let v (close_exp x (open_group (segment r) (let_chain r t)))
   end.
 
-Definition straight (ls : list link) (t : exp) : exp :=
-  open_group (segment ls) (chain ls t).
+Definition straight (ls : list blk_link) (t : exp) : exp :=
+  open_group (segment ls) (let_chain ls t).
 
 (* The names bound from the next value on. *)
-Fixpoint past_run (ls : list link) : list termvar :=
+Fixpoint past_run (ls : list blk_link) : list termvar :=
   match ls with
   | [] => []
   | L_val x _ :: r => x :: names r
@@ -301,7 +301,7 @@ Definition unnamed (v : exp) (ys : list termvar) : Prop :=
 (* A function names nothing bound at or after the next value; a value or a
    statement names nothing bound from itself on. A value above every function
    ([fns] is false there) is exempt: nothing later can capture its names. *)
-Fixpoint forward_free (fns : bool) (ls : list link) : Prop :=
+Fixpoint forward_free (fns : bool) (ls : list blk_link) : Prop :=
   match ls with
   | [] => True
   | l :: r =>
@@ -310,7 +310,7 @@ Fixpoint forward_free (fns : bool) (ls : list link) : Prop :=
       /\ forward_free (fns || is_fn l) r
   end.
 
-Definition InOrder (ls : list link) : Prop := NoDup (names ls) /\ forward_free false ls.
+Definition InOrder (ls : list blk_link) : Prop := NoDup (names ls) /\ forward_free false ls.
 
 Lemma forward_free_weaken : forall ls b, forward_free true ls -> forward_free b ls.
 Proof.
@@ -375,14 +375,14 @@ Proof.
     destruct (IH j l Hj Hf) as (m & -> & Hm). exists (S m). split; [ reflexivity | lia ].
 Qed.
 
-Lemma nth_error_firstn_some : forall (ls : list link) n j l,
+Lemma nth_error_firstn_some : forall (ls : list blk_link) n j l,
   nth_error (firstn n ls) j = Some l -> j < n /\ nth_error ls j = Some l.
 Proof.
   intros ls n j l H. rewrite nth_error_firstn in H.
   destruct (j <? n) eqn:E; [ | discriminate H ]. apply Nat.ltb_lt in E. auto.
 Qed.
 
-Lemma nth_error_firstn_lt : forall (ls : list link) n j l,
+Lemma nth_error_firstn_lt : forall (ls : list blk_link) n j l,
   j < n -> nth_error ls j = Some l -> nth_error (firstn n ls) j = Some l.
 Proof.
   intros ls n j l H E. rewrite nth_error_firstn. apply Nat.ltb_lt in H. rewrite H. exact E.
@@ -390,7 +390,7 @@ Qed.
 
 Section Straight.
 
-  Variable ls : list link.
+  Variable ls : list blk_link.
   Variable t : exp.
   Hypothesis Hord : InOrder ls.
 
@@ -657,9 +657,9 @@ Section Straight.
     apply IH. apply nodup_In, in_or_app. left. exact H.
   Qed.
 
-  Lemma level_in_place : forall d, d < length ls -> level ls t d = vals_before ls d.
+  Lemma level_in_place : forall d, d < length ls -> group_level ls t d = vals_before ls d.
   Proof.
-    intros d Hd. unfold level.
+    intros d Hd. unfold group_level.
     assert (Hmax : fold_right Nat.max 0 (List.map (vals_before ls) (closure ls t (length ls) [d]))
                    = vals_before ls d).
     { apply Nat.le_antisymm.
@@ -691,7 +691,7 @@ Section Straight.
   Qed.
 
   (* The rows when every definition keeps its name and its place. *)
-  Fixpoint placed (k : nat) (suffix : list link) : list brow :=
+  Fixpoint placed (k : nat) (suffix : list blk_link) : list brow :=
     match suffix with
     | [] => []
     | L_val x v :: r => B_val x v :: placed (S k) r
@@ -752,10 +752,10 @@ Section Straight.
 
   Lemma walk_placed : forall all suffix k,
     (forall j, k < j -> group j all = group j (placed k suffix)) ->
-    walk all k (placed k suffix) t = chain suffix t.
+    walk all k (placed k suffix) t = let_chain suffix t.
   Proof.
     intros all. induction suffix as [| l r IH]; intros k H; [ reflexivity | ].
-    destruct l as [x v | x v | e]; cbn [placed walk chain].
+    destruct l as [x v | x v | e]; cbn [placed walk let_chain].
     - assert (Hr : forall j, k < j -> group j all = group j (placed (S k) r))
         by (intros j Hj; exact (H j Hj)).
       rewrite (IH (S k)) by (intros j Hj; apply Hr; lia).

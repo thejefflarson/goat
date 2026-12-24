@@ -234,7 +234,7 @@ Section Reads.
     | _, _ => False
     end.
 
-  Fixpoint member_links (P i : nat) (vs : list exp) : list link :=
+  Fixpoint member_links (P i : nat) (vs : list exp) : list blk_link :=
     match vs with
     | [] => []
     | v :: vs' => L_fn (var_of (gm P i)) v :: member_links P (S i) vs'
@@ -281,7 +281,7 @@ Section Reads.
   Qed.
 
   Lemma member_chain : forall P vs i ls t,
-    chain (member_links P i vs ++ ls) t = chain ls t.
+    let_chain (member_links P i vs ++ ls) t = let_chain ls t.
   Proof.
     intros P vs. induction vs as [| v vs IH]; intros i ls t; [ reflexivity | exact (IH _ _ _) ].
   Qed.
@@ -348,7 +348,7 @@ Section Reads.
       + destruct (in_gnames _ _ _ _ Hx) as (j & _ & ->). right. exists P, j. auto.
       + exact (above_le P (S P) x ltac:(lia) (Habove x Hx)).
     - unfold straight in *. rewrite member_segment, member_chain, Hseg, app_nil_r.
-      rewrite Hseg in Hs. change (chain ls t = e) in Hs. rewrite Hs.
+      rewrite Hseg in Hs. change (let_chain ls t = e) in Hs. rewrite Hs.
       apply open_group_combine. rewrite length_map, gnames_length. reflexivity.
     - intros Hw. destruct vs as [| v vs]; [ | destruct Hw ].
       cbn. exact Hseg.
