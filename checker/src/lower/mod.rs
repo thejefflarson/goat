@@ -364,8 +364,9 @@ struct Names {
     continuations: HashSet<usize>,
     /// Every binding some use has resolved to.
     used: HashSet<Symbol>,
-    /// The hidden name each chained list destructuring holds its list in.
-    list_sources: HashSet<Symbol>,
+    /// The starts of the top-level list destructurings that the
+    /// `init`/`update`/`draw` contract needs in the block's chain.
+    contract_chains: HashSet<usize>,
     /// The names the prelude defines, in scope for the user's source.
     prelude_scope: HashMap<String, Symbol>,
     /// The foreign types in scope by the symbol their declaration binds, each

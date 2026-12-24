@@ -66,7 +66,13 @@ impl Lower {
     pub(super) fn lower_goat(&mut self, goat: Goat) -> Expr {
         let span = self.span_of(&goat.node());
         self.names.scopes.push();
-        let body = goat.body().map(|block| self.lower_expr(block.node()));
+        let body = goat.body().map(|block| {
+            if self.file == FileId::User {
+                self.names.contract_chains =
+                    interactive::contract_chains(block.node(), |link| self.span_of(link).start);
+            }
+            self.lower_expr(block.node())
+        });
         self.names.scopes.pop();
         body.unwrap_or_else(|| self.node(span, ExprKind::Unit))
     }

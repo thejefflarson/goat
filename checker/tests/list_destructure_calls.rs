@@ -76,16 +76,6 @@ fn the_items_of_one_list_share_a_type() {
 }
 
 #[test]
-fn what_follows_a_list_destructuring_is_not_part_of_the_interactive_contract() {
-    let source = "helped = program() do helper() done\nxs = [3]\n[m] = xs\n\
-                  helper = program() do 1 done\n\
-                  init = 0\nupdate = program(model, event) do model done\n\
-                  draw = program(model) do [] done\nprint(helped())";
-    let checked = check(source).unwrap_or_else(|e| panic!("{e:?}"));
-    assert!(checked.interactive.is_none());
-}
-
-#[test]
 fn plain_lines_above_a_destructuring_call_a_function_below_it() {
     for (pattern, list) in [("[m]", "[3]"), ("[m, ...rest]", "[3, 4]")] {
         for lines in [
