@@ -546,8 +546,8 @@ done
 | append to end | `add(xs, x)` |
 | `concat` | `join(a, b)` (also strings; `appendable` constraint) |
 | `length` | `length(xs)` |
-| `nth` | `item(xs, 0)` |
-| `head` / `tail` | `first(xs)` / `rest(xs)` |
+| `nth` | `item(xs, 0)`, an option |
+| `head` / `tail` | `first(xs)` / `rest(xs)`, options |
 | `map` | name TBD (`change_each`?) |
 | `iter` (for effects) | `each(xs, f)` |
 | `filter` | `keep(xs, test)` |
@@ -560,7 +560,8 @@ the table:
 - `change_each(xs, f)` is the `map` name (a one-line rename if `map` wins).
 - `join` appends lists only; strings are joined with `join_text`.
 - `count(xs, test)` is how many items pass `test`; `length` counts them all.
-- `sum`, `biggest`, `smallest` and `sort` work on numbers.
+- `sum` works on numbers. `item`, `first`, `rest`, `biggest`, `smallest` and `char_at` answer an
+  option (ADR 0050), with `unwrap_or`, `expect` and `and_then` to use it.
 - `byte_length(s)` and `byte_at(s, i)` read a string's UTF-8 bytes (bytes, not
   characters, per ADR 0009). `byte_at` counts from 0 like `item` (negative
   positions count from the end), gives an `Int`, and traps outside the string. Both are `foreign "text"` bindings that
@@ -568,7 +569,7 @@ the table:
   lower to `FloatFn` (ADR 0017); neither allocates.
 - `char_count(s)` and `char_at(s, i)` count Unicode code points, not graphemes
   (UAX #29 tables cost space on wasm and the RP2040). `char_at` counts from 0
-  (negative positions count from the end), traps outside the string, and returns a new one-code-point `String` allocated
+  (negative positions count from the end), answers `None` outside the string, and otherwise `Some` of a new one-code-point `String` allocated
   through the runtime allocator (`rc = 1`, freed by the normal drop path; on the
   embedded profile it draws on the fixed arena and traps when it is full, ADR
   0026). They lower to MIR's `StrChars` and `StrChar`. Each is O(n).
@@ -593,10 +594,9 @@ the table:
   not yet (it needs a conversion between a function type and its unrolling).
 - Every function that walks a whole list is tail-recursive, so long lists use
   constant stack.
-- `first`, `rest`, `item` (out of range, or not a whole position inside the
-  list), `biggest` and `smallest` of nothing stop the program with
-  `trap("first of an empty list")` and the like. `trap(message)` is a builtin
-  taking a string literal; its type fits anywhere. The interpreter reports the
+- `first`, `rest`, `item` (out of range), `biggest` and `smallest` of nothing
+  answer `None`. `expect` stops the program with the caller's words.
+  `trap(message)` is a builtin taking any text; its type fits anywhere. The interpreter reports the
   message; wasm executes `unreachable` and the host reports a bare trap, since
   neither backend carries a source span at run time yet.
 

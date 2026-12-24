@@ -31,6 +31,20 @@ fn programs_without_a_builtin_certify() {
 }
 
 #[test]
+fn a_computed_trap_message_certifies() {
+    for source in [
+        "name = \"goat\"\ntrap(join_text(\"bad \", name))",
+        "f = program(n, why) do if n > 0 then n else trap(why) done done\nf(1, \"no\")",
+        "f = program(why) do trap(join_text(why, \"!\")) done\nx = 1.5 + f(\"a\")",
+        "why = \"w\"\ng = program(a) do if a then trap(why) else 2 done done\ng(false)",
+    ] {
+        if let Err(failure) = certified(source) {
+            panic!("{source:?} does not certify: {failure}");
+        }
+    }
+}
+
+#[test]
 fn programs_that_print_certify() {
     for source in [
         "print(1)",
@@ -89,7 +103,7 @@ fn methods_certify() {
         "o = {x: 1, get: program(self) do self.x done, twice: program(self) do self.get() * 2 done}\no.twice()",
         "o = {x: 1, me: program(self) do self done}\no.me().me().x",
         "o = {x: 1, moved: program(self) do {...self, x: self.x + 1} done}\no.moved().moved().x",
-        "xs = [{x: 1, get: program(self) do self.x done}, {x: 2, get: program(self) do self.x done}]\nitem(xs, 1).get()",
+        "xs = [{x: 1, get: program(self) do self.x done}, {x: 2, get: program(self) do self.x done}]\nexpect(item(xs, 1), \"there\").get()",
         "o = {inner: {x: 4, get: program(self) do self.x done}}\no.inner.get()",
         "o = {x: 1, get: program(self) do self.x done}\np = {...o, z: 5}\np.get() + p.z",
         "o = {x: 1, get: program(self) do self.x done}\nread = program(b) do b.get() done\nread(o)",
@@ -200,13 +214,13 @@ fn a_dictionary_certifies() {
 fn a_match_that_joins_a_fraction_with_a_whole_number_certifies() {
     for whole in ["w = round(2.5)", "w = truncate(2.5)"] {
         for join in [
-            "match Found(1.5) do Found(q) then q Missing then w done",
-            "match Found(1.5) do Missing then w Found(q) then q done",
-            "match Found(1.5) do Found(q) then w Missing then 0.5 done",
-            "match Found(1.5) do Found(q) then q else w done",
-            "match Found(1.5) do Found(q) then w else 0.5 done",
-            "match Found(Found(1.5)) do Found(r) then match r do Found(q) then q Missing then w done Missing then w done",
-            "x = match Found(1.5) do Found(q) then q Missing then w done\n[x, w]",
+            "match Some(1.5) do Some(q) then q None then w done",
+            "match Some(1.5) do None then w Some(q) then q done",
+            "match Some(1.5) do Some(q) then w None then 0.5 done",
+            "match Some(1.5) do Some(q) then q else w done",
+            "match Some(1.5) do Some(q) then w else 0.5 done",
+            "match Some(Some(1.5)) do Some(r) then match r do Some(q) then q None then w done None then w done",
+            "x = match Some(1.5) do Some(q) then q None then w done\n[x, w]",
         ] {
             assert_certifies(&[&format!("{whole}\n{join}")]);
         }
@@ -349,7 +363,7 @@ fn a_host_value_certifies_at_tag_sets_with_different_payload_types() {
 #[test]
 fn an_open_variant_stays_open_through_the_values_that_hold_it() {
     for program in [
-        "xs = [Tick(5)]\nnarrow(item(xs, 0)) + wide(item(xs, 0))",
+        "xs = [Tick(5)]\nnarrow(expect(item(xs, 0), \"w\")) + wide(expect(item(xs, 0), \"w\"))",
         "r = {e: Tick(5)}\nnarrow(r.e) + wide(r.e)",
         "outer = program(v) do g = program() do v done; narrow(g()) + wide(g()) done\nouter(Tick(1))",
         "loop = program(v, n) do if n < 1 then narrow(v) else loop(v, n - 1) done done\ns = Tick(5)\nloop(s, 3) + wide(s)",
@@ -470,4 +484,4 @@ fn the_examples_certify_by_count() {
 }
 
 /// accepted, certified, no rule or recursive type, and any other failure.
-const PINNED_EXAMPLES: (usize, usize, usize, usize) = (40, 40, 0, 0);
+const PINNED_EXAMPLES: (usize, usize, usize, usize) = (42, 42, 0, 0);

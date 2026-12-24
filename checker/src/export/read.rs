@@ -545,19 +545,27 @@ impl Reader<'_> {
     }
 
     /// What lowering's `Trap` is to the calculus: `letrec f = program(x) do f(x) done in f()`,
-    /// a term of every type that never returns, as the checker types a trap.
-    fn diverge(&mut self) -> Core {
+    /// a term of every type that never returns, as the checker types a trap. A computed
+    /// message is the argument instead, with `f` applied outside the group so it is checked.
+    fn diverge(&mut self, message: Option<Core>) -> Core {
         let label = self.label("@trap");
         let call = |depth| Core::Proj(Box::new(Core::Var(depth)), label);
         let step = Core::App(Box::new(call(1)), Box::new(Core::Var(0)));
+        let functions = vec![(label, Core::Abs(Box::new(step)))];
         let meta = Meta {
             diverge: true,
             ..Meta::default()
         };
-        let trap = Core::Letrec(
-            vec![(label, Core::Abs(Box::new(step)))],
-            Box::new(Core::App(Box::new(call(0)), Box::new(Core::Unit))),
-        );
+        let trap = match message {
+            Some(message) => {
+                let function = Core::Letrec(functions, Box::new(call(0)));
+                Core::App(Box::new(function), Box::new(message))
+            }
+            None => {
+                let called = Core::App(Box::new(call(0)), Box::new(Core::Unit));
+                Core::Letrec(functions, Box::new(called))
+            }
+        };
         Core::Node(meta, Box::new(trap))
     }
 
@@ -616,7 +624,7 @@ impl Reader<'_> {
             Some(Expr {
                 kind: ExprKind::Trap(_),
                 ..
-            }) => Some(Box::new(self.diverge())),
+            }) => Some(Box::new(self.diverge(None))),
             Some(body) => Some(Box::new(self.branch(body, result)?)),
             None if self
                 .host_group
@@ -624,7 +632,7 @@ impl Reader<'_> {
                 .is_some_and(|h| Arc::ptr_eq(h, group))
                 && (0..group.tags.len()).any(|t| !read.iter().any(|(at, _)| *at == t)) =>
             {
-                Some(Box::new(self.diverge()))
+                Some(Box::new(self.diverge(None)))
             }
             None => None,
         };
@@ -658,7 +666,7 @@ impl Reader<'_> {
                 ExprKind::Bool(_) => "a bool",
                 ExprKind::Var { .. } => "a variable no binder in scope binds",
                 ExprKind::Builtin(_) => "a builtin",
-                ExprKind::Trap(_) => "trap",
+                ExprKind::Trap(_) | ExprKind::TrapText(_) => "trap",
                 ExprKind::Foreign { .. } => "foreign",
                 ExprKind::Func { .. } => "a function",
                 ExprKind::App { .. } => "a call",
@@ -818,7 +826,11 @@ impl Reader<'_> {
                 self.host_sigs.push(HostSig::Task(*task));
                 Some(Core::Host(self.host_sigs.len() - 1))
             }
-            ExprKind::Trap(_) if self.certify => Some(self.diverge()),
+            ExprKind::Trap(_) if self.certify => Some(self.diverge(None)),
+            ExprKind::TrapText(message) if self.certify => {
+                let message = self.read(message)?;
+                Some(self.diverge(Some(message)))
+            }
             ExprKind::Foreign { params, ret, .. } => {
                 let mut ty = boundary_sexp(ret)?.to_string();
                 if params.is_empty() {
@@ -944,7 +956,7 @@ impl Reader<'_> {
                 })
             }
             ExprKind::Builtin(Builtin::Describe) if self.certify => {
-                Some(Core::Abs(Box::new(self.diverge())))
+                Some(Core::Abs(Box::new(self.diverge(None))))
             }
             ExprKind::Tag {
                 name,

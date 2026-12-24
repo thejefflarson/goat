@@ -535,9 +535,9 @@ impl<'a> Exporter<'a> {
         let (a, h) = (self.fresh(), self.fresh());
         let (message, handle) = (CTyp::Var(a), CTyp::Var(h));
         let at = self
-            .group_index(&[("Missing", &Ty::Unit), ("Found", &Ty::Unit)])
+            .group_index(&[("None", &Ty::Unit), ("Some", &Ty::Unit)])
             .ok_or(Failure::Gap(
-                "a channel without the prelude's `Lookup` group",
+                "a channel without the prelude's `Option` group",
             ))?;
         let lookup = CTyp::grp(&self.gdecl(at)?, cx::spine(std::slice::from_ref(&message)));
         let [send, receive, try_receive] =
@@ -895,7 +895,11 @@ impl<'a> Exporter<'a> {
     fn go(&mut self, d: &Denv, core: &Core, want: Option<&CTyp>) -> R<Out> {
         if let Core::Node(meta, inner) = core {
             if meta.diverge {
-                let out = self.diverge(want)?;
+                let message = match &**inner {
+                    Core::App(_, message) => Some(&**message),
+                    _ => None,
+                };
+                let out = self.diverge(d, message, want)?;
                 return Ok(self.fit(out, want));
             }
             if let (Some(_), Core::Let(v, b)) = (meta.symbol, &**inner) {
@@ -1301,44 +1305,61 @@ impl<'a> Exporter<'a> {
         ))
     }
 
-    /// A trap, which has every type: `letrec f = program(x) do f(x) done in f()`.
-    fn diverge(&mut self, want: Option<&CTyp>) -> R<Out> {
+    /// A trap, which has every type: `letrec f = program(x) do f(x) done in f()`,
+    /// or `f(message)` for a computed message.
+    fn diverge(&mut self, d: &Denv, message: Option<&Core>, want: Option<&CTyp>) -> R<Out> {
         let Some(t) = want else {
             return internal("a trap has no type");
         };
+        let (arg, arg_d, arg_t) = match message {
+            Some(message) => {
+                let (exp, deriv, _) = self.go(d, message, Some(&CTyp::String))?;
+                (exp, deriv, CTyp::String)
+            }
+            None => (Exp::Unit, Deriv::Unit, CTyp::Unit),
+        };
         let (p, q, x) = (self.fresh(), self.fresh(), self.fresh());
         let label = self.label("@trap");
-        let row = CRow::ext(label, CTyp::arrow(CTyp::Unit, t.clone()), CRow::Empty);
+        let row = CRow::ext(label, CTyp::arrow(arg_t.clone(), t.clone()), CRow::Empty);
         let group = CTyp::record(row.clone());
         let (vt, vr) = self.quantify(&group, None);
         self.quantified.extend(&vt);
         self.quantified.extend(&vr);
         let _ = (vt, vr);
         let call = |depth| Exp::Proj(bx(Exp::Bvar(depth)), label);
-        let exp = Exp::Letrec(
-            vec![Field {
-                label,
-                value: Exp::Abs(bx(Exp::App(bx(call(1)), bx(Exp::Bvar(0))))),
-                method: false,
-            }],
-            bx(Exp::App(bx(call(0)), bx(Exp::Unit))),
-        );
+        let functions = vec![Field {
+            label,
+            value: Exp::Abs(bx(Exp::App(bx(call(1)), bx(Exp::Bvar(0))))),
+            method: false,
+        }];
         let var = || Deriv::Var {
             cs: vec![],
             cr: vec![],
         };
-        let deriv = Deriv::Letrec {
+        let fields = vec![Deriv::Abs {
+            x,
+            t1: arg_t,
+            body: bx(Deriv::App(bx(Deriv::Proj(bx(var()))), bx(var()))),
+        }];
+        let letrec = |body| Deriv::Letrec {
             row,
             ks: vec![],
             rks: vec![],
             p,
             q,
-            fields: vec![Deriv::Abs {
-                x,
-                t1: CTyp::Unit,
-                body: bx(Deriv::App(bx(Deriv::Proj(bx(var()))), bx(var()))),
-            }],
-            body: bx(Deriv::App(bx(Deriv::Proj(bx(var()))), bx(Deriv::Unit))),
+            fields,
+            body: bx(body),
+        };
+        // A computed message is applied outside the group, so its variables keep their depth.
+        let (exp, deriv) = match message {
+            Some(_) => (
+                Exp::App(bx(Exp::Letrec(functions, bx(call(0)))), bx(arg)),
+                Deriv::App(bx(letrec(Deriv::Proj(bx(var())))), bx(arg_d)),
+            ),
+            None => (
+                Exp::Letrec(functions, bx(Exp::App(bx(call(0)), bx(arg)))),
+                letrec(Deriv::App(bx(Deriv::Proj(bx(var()))), bx(arg_d))),
+            ),
         };
         Ok((exp, deriv, t.clone()))
     }

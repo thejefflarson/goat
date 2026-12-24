@@ -125,7 +125,7 @@ fn assert_both_orders(params: &str, first: &str, second: &str, result: &str, sho
     }
 }
 
-const WHOLE_X: &str = "a = item([1, 2], x)";
+const WHOLE_X: &str = "a = unwrap_or(item([1, 2], x), 0)";
 
 #[test]
 fn a_whole_number_is_divided_in_either_statement_order() {
@@ -149,7 +149,10 @@ fn a_whole_number_is_divided_in_either_statement_order() {
 fn either_open_operand_of_a_division_may_be_a_whole_number() {
     for (whole, shown) in [
         (WHOLE_X, "(Int, Float) -> Float"),
-        ("a = item([1, 2], x) + item([1], y)", "(Int, Int) -> Float"),
+        (
+            "a = unwrap_or(item([1, 2], x), 0) + unwrap_or(item([1], y), 0)",
+            "(Int, Int) -> Float",
+        ),
     ] {
         assert_both_orders("x, y", "b = x / y", whole, "a + b", shown);
     }
@@ -159,7 +162,7 @@ fn either_open_operand_of_a_division_may_be_a_whole_number() {
 /// typed `Int` by a defect in how widening flows meet a `Float`-only variable.
 #[test]
 fn the_divisor_of_an_open_division_may_be_a_whole_number() {
-    let (division, whole) = ("b = x / y", "a = item([1, 2], y)");
+    let (division, whole) = ("b = x / y", "a = unwrap_or(item([1, 2], y), 0)");
     for (first, second) in [(division, whole), (whole, division)] {
         let source = format!("f = program(x, y) do\n{first}\n{second}\na + b\ndone\nf");
         let shown = exact_type_or_error(PRELUDE, &source).expect(&source);
@@ -172,7 +175,7 @@ fn chained_and_shared_divisions_take_a_whole_number_in_either_order() {
     assert_both_orders(
         "x, y, z",
         "b = x / y / z",
-        "a = item([1, 2], x) + item([1], z)",
+        "a = unwrap_or(item([1, 2], x), 0) + unwrap_or(item([1], z), 0)",
         "a + b",
         "(Int, Float, Int) -> Float",
     );
@@ -199,7 +202,7 @@ fn a_quotient_used_as_a_number_leaves_its_operands_free_to_be_whole() {
 #[test]
 fn an_inner_binding_leaves_another_functions_division_undecided() {
     let halve = "program(x) do x / 2 done";
-    let take = "program(y) do k = 1\n item([1, 2], y) * 1.5 + k done";
+    let take = "program(y) do k = 1\n unwrap_or(item([1, 2], y), 0) * 1.5 + k done";
     for (first, second) in [(halve, take), (take, halve)] {
         let source = format!("fs = [{first}, {second}]\n1");
         assert_eq!(
@@ -232,10 +235,10 @@ fn a_record_divided_by_a_record_is_typed_alike_in_either_order() {
 #[test]
 fn a_quotient_is_not_a_whole_number_in_either_order() {
     for source in [
-        "f = program(x, y) do\nb = x / y\na = item([1, 2], b)\na\ndone",
-        "f = program(x) do\nb = x / 2\na = item([1, 2], b)\na\ndone",
-        "f = program(x) do\nb = x / x\na = item([1, 2], x)\nc = a + b\nitem([1, 2], c)\ndone",
-        "f = program(x) do\na = item([1, 2], x)\nb = x / x\nc = a + b\nitem([1, 2], c)\ndone",
+        "f = program(x, y) do\nb = x / y\na = unwrap_or(item([1, 2], b), 0)\na\ndone",
+        "f = program(x) do\nb = x / 2\na = unwrap_or(item([1, 2], b), 0)\na\ndone",
+        "f = program(x) do\nb = x / x\na = unwrap_or(item([1, 2], x), 0)\nc = a + b\nitem([1, 2], c)\ndone",
+        "f = program(x) do\na = unwrap_or(item([1, 2], x), 0)\nb = x / x\nc = a + b\nitem([1, 2], c)\ndone",
     ] {
         exact_type_or_error(PRELUDE, source).expect_err(source);
     }

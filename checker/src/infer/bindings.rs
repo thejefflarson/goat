@@ -1,4 +1,4 @@
-use super::Inferer;
+use super::{Inferer, Unsolved};
 use crate::error::GoatError;
 use crate::groups;
 use crate::hir::walk::for_each_node;
@@ -298,24 +298,24 @@ impl Inferer {
     pub(super) fn infer_binding(&mut self, binding: &Expr) {
         let (symbol, name, value) = let_parts(binding);
         let symbol = &symbol;
-        let flows_from = self.flows.pending.len();
-        let value_ty = self.infer(value);
+        let from = self.flows.pending.mark();
+        let mut value_ty = self.infer(value);
+        if self.explain_loop_bound(value, &value_ty) {
+            value_ty = Ty::Int;
+        }
         match value.kind {
             ExprKind::Func { .. } => {
                 let seed = self.scope.env[symbol].ty.clone();
                 self.solver.unify(&value_ty, &seed, value.span);
-                let flows = self.flows.pending.split_off(flows_from);
-                self.flows.members.insert(*symbol, flows);
+                let recorded = self.flows.pending.split_off(from);
+                self.flows.members.insert(*symbol, recorded);
             }
             _ => {
                 let rec = value_ty;
                 if is_syntactic_value(value) {
-                    let bound = (&mut self.scope, std::slice::from_ref(&rec));
-                    self.solver.settle_quotients(&mut self.flows, Some(bound));
-                    let flows = self.flows.pending.split_off(flows_from);
-                    self.solver.solve_flows(flows);
-                    let bound = (&mut self.scope, std::slice::from_ref(&rec));
-                    self.solver.settle_floats(Some(bound));
+                    let inherited = Unsolved::default();
+                    self.solver
+                        .settle(&mut self.flows, from, inherited, Some(&mut self.scope));
                 }
                 let bare_numeral = is_bare_numeral(value);
                 if bare_numeral || is_syntactic_value(value) {
@@ -339,23 +339,20 @@ impl Inferer {
     /// Generalize `members` together: take them all out of the environment
     /// first, so none holds back another's variables.
     pub(super) fn generalize_members(&mut self, members: Vec<Symbol>) {
-        let mut flows: Vec<_> = members
-            .iter()
-            .filter_map(|m| self.flows.members.remove(m))
-            .flatten()
-            .collect();
+        let mut recorded = Unsolved::default();
+        for member in &members {
+            if let Some(own) = self.flows.members.remove(member) {
+                recorded.append(own);
+            }
+        }
         let seeds: Vec<(Symbol, Ty)> = members
             .iter()
             .filter_map(|m| Some((*m, self.scope.unbind(&mut self.solver.u, m)?.ty)))
             .collect();
         let (symbols, tys): (Vec<Symbol>, Vec<Ty>) = seeds.into_iter().unzip();
-        let settled_from = self.flows.pending.len();
-        let bound = (&mut self.scope, tys.as_slice());
-        self.solver.settle_quotients(&mut self.flows, Some(bound));
-        flows.extend(self.flows.pending.split_off(settled_from));
-        self.solver.solve_flows(flows);
-        let bound = (&mut self.scope, tys.as_slice());
-        self.solver.settle_floats(Some(bound));
+        let from = self.flows.pending.mark();
+        self.solver
+            .settle(&mut self.flows, from, recorded, Some(&mut self.scope));
         self.solver.decide_held(&mut self.scope);
         assert!(
             tys.iter().all(|ty| !matches!(

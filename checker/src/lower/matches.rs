@@ -180,6 +180,7 @@ impl Lower {
             _ => (self.fresh_symbol(), Some(scrutinee)),
         };
         let name: String = "match".into();
+        let written = bind.as_ref().map(|value| value.span);
         for (literal, body) in rows.into_iter().rev() {
             let subject = self.node(
                 literal.span,
@@ -188,6 +189,9 @@ impl Lower {
                     name: name.clone(),
                 },
             );
+            if let Some(written) = written {
+                self.known.stands_for.insert(subject.id, written);
+            }
             let test = self.node(
                 literal.span,
                 ExprKind::Bin {
@@ -269,8 +273,12 @@ impl Lower {
         let span = self.span_of(&pair);
         let mut inner = pair.children();
         let head = required(inner.next(), "a pattern begins with a tag name");
-        let tag = head.text().to_string();
-        if !self.tags.by_name.contains_key(&tag) {
+        let mut tag = head.text().to_string();
+        let mut renamed = false;
+        if let Some(now) = self.old_tag_name(&tag, self.span_of(&head)) {
+            tag = now.to_string();
+            renamed = true;
+        } else if !self.tags.by_name.contains_key(&tag) {
             let hint = self
                 .tags
                 .similar(&tag)
@@ -298,6 +306,8 @@ impl Lower {
             });
         }
         let payload = match binders.len() {
+            0 if renamed => PatternPayload::None,
+            1 if renamed => PatternPayload::Whole(binders.remove(0)),
             0 => {
                 let head_span = self.span_of(&head);
                 tags::check_not_bare(&self.tags, &mut self.diag, &tag, head_span);

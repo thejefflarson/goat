@@ -46,10 +46,12 @@ fn rendered(source: &str, stop: &Stopped) -> String {
 fn a_trap_renders_exactly_as_wasm_renders_it() {
     need_clang!();
     for source in [
-        "x = 1\nfirst([]) + x",
-        "x = 1\nfirst(rest([1]))",
-        "x = 1\nitem([1, 2], 3)",
+        "x = 1\nexpect(first([]), \"no first\") + x",
+        "x = 1\nexpect(and_then(rest([1]), first), \"none left\")",
+        "x = 1\nbyte_at(\"ab\", 3)",
         "x = 1\ntrap(\"stop here\")",
+        "x = 1\nname = join_text(\"né \", \"goat\")\ntrap(join_text(name, name))",
+        "x = 1\ntrap(join_text(\"\", \"\"))",
         "x = 9223372036854775807\nprint(x + 1)",
         "f = program(n) do n * n done\nx = 1\nf(4611686018427387904)",
         "x = 0\n1 // x",

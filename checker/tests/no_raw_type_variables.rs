@@ -107,13 +107,18 @@ fn the_programs_that_once_leaked_a_variable_are_clean() {
 
 #[test]
 fn a_cycle_names_how_the_value_contains_itself() {
-    let text = rendered("h = program(r) do if true then r.g else h done done  1").join("\n");
+    let text = rendered("h = program(r) do h(r.g) done  1").join("\n");
     assert!(
-        text.contains(
-            "this value would have to contain itself (through its argument, then its `g` field)"
-        ),
+        text.contains("this value would have to contain itself (through its `g` field)"),
         "{text}"
     );
+    for source in [
+        "h = program(r) do if true then r.g else h done done  1",
+        "h = program(r) do if true then h else r.g done done  1",
+    ] {
+        let text = rendered(source).join("\n");
+        assert!(text.contains("through its result"), "{text}");
+    }
     let text = rendered("f = program(x) do if true then x else {a: x} done done  1").join("\n");
     assert!(text.contains("through its `a` field"), "{text}");
     let text = rendered("f = program(x) do if true then x else program() do x done done done  1")

@@ -17,7 +17,7 @@ fn certified(source: &str) -> Result<(), Failure> {
 fn a_channel_is_written_without_the_handle_it_passes_itself() {
     assert_eq!(
         shown_type_of(PRELUDE, "talk = channel();\ntalk.send(3);\ntalk"),
-        "{receive: () -> Number, send: (Number) -> Unit, try_receive: () -> Lookup(Number)}"
+        "{receive: () -> Number, send: (Number) -> Unit, try_receive: () -> Option(Number)}"
     );
 }
 
@@ -28,7 +28,7 @@ fn a_task_handle_has_receive_and_try_receive() {
             PRELUDE,
             "job = spawn(program() do \"done\" done);\njob.receive();\njob"
         ),
-        "{receive: () -> String, try_receive: () -> Lookup(String)}"
+        "{receive: () -> String, try_receive: () -> Option(String)}"
     );
 }
 
@@ -36,15 +36,15 @@ fn a_task_handle_has_receive_and_try_receive() {
 fn the_built_ins_are_functions() {
     assert_eq!(
         shown_type_of(PRELUDE, "channel"),
-        "() -> {receive: () -> a, send: (a) -> Unit, try_receive: () -> Lookup(a)}"
+        "() -> {receive: () -> a, send: (a) -> Unit, try_receive: () -> Option(a)}"
     );
     assert_eq!(
         shown_type_of(PRELUDE, "bounded_channel"),
-        "(Number) -> {receive: () -> a, send: (a) -> Unit, try_receive: () -> Lookup(a)}"
+        "(Number) -> {receive: () -> a, send: (a) -> Unit, try_receive: () -> Option(a)}"
     );
     assert_eq!(
         shown_type_of(PRELUDE, "spawn"),
-        "(() -> a) -> {receive: () -> a, try_receive: () -> Lookup(a)}"
+        "(() -> a) -> {receive: () -> a, try_receive: () -> Option(a)}"
     );
 }
 
@@ -59,7 +59,7 @@ fn what_a_receive_gives_is_what_was_sent() {
     );
     assert_eq!(
         ty(
-            "c = bounded_channel(2);\nc.send(1);\nmatch c.try_receive() do Found(v) then v Missing then 0 done"
+            "c = bounded_channel(2);\nc.send(1);\nmatch c.try_receive() do Some(v) then v None then 0 done"
         ),
         "Int"
     );
@@ -158,7 +158,7 @@ fn a_capacity_is_a_whole_number() {
 #[test]
 fn a_prelude_without_lookup_cannot_make_a_channel() {
     let message = message_of(goat_testkit::NO_PRELUDE, "channel()");
-    assert!(message.contains("`Lookup`"), "{message}");
+    assert!(message.contains("`Option`"), "{message}");
 }
 
 #[test]
@@ -176,7 +176,7 @@ fn programs_that_use_handles_certify() {
         "talk = channel();\ntalk",
         "job = spawn(program() do 6 * 7 done);\njob.receive()",
         "job = spawn(program() do 6 * 7 done);\njob.try_receive()",
-        "c = bounded_channel(2);\nc.send(1);\nmatch c.try_receive() do Found(v) then v Missing then 0 done",
+        "c = bounded_channel(2);\nc.send(1);\nmatch c.try_receive() do Some(v) then v None then 0 done",
         "c = channel();\nc.send(c)",
     ] {
         if let Err(failure) = certified(source) {

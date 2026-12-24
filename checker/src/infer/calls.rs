@@ -1,6 +1,6 @@
 use super::bindings::is_path;
 use super::diagnose::count;
-use super::numbers::{is_certainly_number, may_be_number, require_number};
+use super::numbers::{could_be_number, is_certainly_number, may_be_number, require_number};
 use super::{FLOAT_FOR_INT, Flow, Inferer, ProgramFacts};
 use crate::error::{ErrorKind, GoatError};
 use crate::hir::{Builtin, Expr, ExprId, ExprKind, Span};
@@ -77,7 +77,8 @@ impl Inferer {
                 {
                     self.solver.unify(&hole, &receiver, args[0].span);
                 }
-                if self.solver.diag.errors.len() > before
+                if self.explain_arguments(before, id, span, (callee, args), &head) {
+                } else if self.solver.diag.errors.len() > before
                     && let Some(message) = self.dot_call_message(id, &head, args, before)
                 {
                     self.solver.diag.errors.truncate(before);
@@ -226,14 +227,10 @@ impl Inferer {
                 *arg = param.clone();
                 continue;
             }
-            if resolved_param == Ty::Float && self.solver.defer_argument(arg, expr.span) {
-                *arg = param.clone();
-                continue;
-            }
             let takes_any_number =
                 matches!(resolved_param, Ty::Var(_)) && may_be_number(&self.solver.u, param);
             if !(resolved_param == Ty::Float || takes_any_number)
-                || !may_be_number(&self.solver.u, arg)
+                || !could_be_number(&self.solver.u, arg)
             {
                 continue;
             }
@@ -242,10 +239,11 @@ impl Inferer {
                 require_number(&mut self.solver.u, &resolved_param);
             }
             if resolved_arg != Ty::Int && resolved_arg != Ty::Float || takes_any_number {
-                self.flows.pending.push(Flow {
+                self.flows.pending.flows.push(Flow {
                     producer: arg.clone(),
                     slot: param.clone(),
                     span: expr.span,
+                    divided: false,
                 });
             }
             if resolved_arg != Ty::Float || takes_any_number {

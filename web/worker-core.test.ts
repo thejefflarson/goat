@@ -87,7 +87,7 @@ test("input before the program is running, or for an unsubscribed event, is drop
 
 test("a trap in setup fails the run and never reports ready", async () => {
   const { posted, run } = worker();
-  await run("interactive", `init = {x: first([])}
+  await run("interactive", `init = {x: expect(first([]), "no first item")}
 update = program(model, event) do
   match event do KeyDown(key) then model else model done
 done
@@ -112,7 +112,7 @@ test("a run-once program posts its output, animates, then finishes", async () =>
 
 test("a run-once trap is reported as a failure", async () => {
   const { posted, run } = worker();
-  await run("once", "first([])");
+  await run("once", 'expect(first([]), "no first item")');
   assert.equal(posted.length, 1);
   assert.equal(posted[0]!.type, "failed");
   assert.match((posted[0] as Extract<FromWorker, { type: "failed" }>).message, /^your program stopped: /);
@@ -167,7 +167,7 @@ test("a reload that cannot take the program leaves the old one running", async (
   const { core, posted, frame, run } = worker();
   const { calls } = await run("interactive", KEYS, compileLive);
   await core.handle({ type: "reload", module: await moduleOf("forward(10)", compileLive) });
-  await core.handle({ type: "reload", module: await moduleOf(KEYS.replace("{x: 0}", "{x: first([])}"), compileLive) });
+  await core.handle({ type: "reload", module: await moduleOf(KEYS.replace("{x: 0}", '{x: expect(first([]), "no first item")}'), compileLive) });
   assert.deepEqual(posted.slice(1).map((m) => m.type), ["reloading", "reload_failed", "reloading", "reload_failed"]);
   frame(16);
   assert.ok(calls.includes("lineTo(0,5)"), calls.join(" "));

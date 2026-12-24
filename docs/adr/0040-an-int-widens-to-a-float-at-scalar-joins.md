@@ -118,3 +118,18 @@ in a branch that is converted is not a tail call. The differential test writes
 No rule changes. `proofs/Examples/Recursion.v` gains an example that pins the elaborated form
 of a widened program as derivable, and `docs/semantics.md` records where the
 elaborator writes `float(e)`. The differential corpus exercises each join site.
+
+## Amendment (2026-12-22): flows are solved by the binding that owns them
+
+This replaces **Where it runs**, and removes the dependence on source order it records.
+
+- A binding solves only the flows that no name still in scope can add to. Flows and open
+  divisions that share a variable form a set, and a set that touches a variable the scope
+  mentions, or one in a receiver's record, passes whole to the enclosing function. The variables
+  passed on are not generalized. What is left at the end of the program is solved there.
+- A join of two variables that may be numbers records flows even when neither is known to be one,
+  where it used to unify them. Arguments to `Float` parameters and scalar operands of `/` are
+  flows too ([ADR 0012](0012-built-in-constraints-and-derived-functions.md), 2026-12-22).
+
+No rule changes: what changes is when the checker commits to one of the typings they give.
+

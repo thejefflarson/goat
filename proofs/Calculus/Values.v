@@ -83,7 +83,8 @@ Inductive host_val : typ -> exp -> Prop :=
    record's type as a second quantified variable [h], so a handle's type, which
    the checker infers recursive, is the instance [h := the handle type]; the
    unrolling is an equality of [typing_eq].  The labels are free but distinct,
-   and [lookup_group] is the prelude's [tag Lookup = Missing | Found(_)]. *)
+   and [lookup_group] is any group of those two shapes, as the prelude's
+   [tag Option = None | Some(_)] is. *)
 Definition lookup_group (w : gdecl) : Prop := gtags w = nil :: (6 :: nil) :: nil.
 
 Definition poly_scheme (a h : atom) (T : typ) : scheme :=

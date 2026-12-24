@@ -682,6 +682,7 @@ impl<'p> FuncCx<'_, 'p> {
                 Ok(Some(MTy::Unit))
             }
             Expr::Trap(message) => self.trap(message, out),
+            Expr::TrapText(s) => self.trap_text(*s, out),
             Expr::Site(start, end) => self.site(*start, *end, out),
             Expr::Switch(x, arms, default) => {
                 let (ptr, kind) = self.pointer(*x)?;

@@ -32,7 +32,7 @@ impl Lcg {
     }
 }
 
-const NUMBERS: [&str; 14] = [
+const NUMBERS: [&str; 18] = [
     "a{} = item([1, 2], x)",
     "b{} = item([1, 2], y)",
     "c{} = sqrt(x)",
@@ -47,6 +47,10 @@ const NUMBERS: [&str; 14] = [
     "l{} = x * w",
     "m{} = program() do x / 2 done",
     "n{} = if true then x else y done",
+    "o{} = x == y",
+    "p{} = x / x",
+    "q{} = program(v) do v / x done",
+    "r{} = x / y\n  s{} = r{} + 1",
 ];
 
 fn numbers(rng: &mut Lcg) -> String {
