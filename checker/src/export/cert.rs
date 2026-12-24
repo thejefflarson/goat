@@ -63,6 +63,52 @@ fn bx<T>(t: T) -> Box<T> {
     Box::new(t)
 }
 
+struct Generalized {
+    scheme: CScheme,
+    /// The type that names what the `let` keeps monomorphic.
+    tm: CTyp,
+    ks: CSort,
+    rks: CRKind,
+}
+
+struct Bound {
+    exp: Exp,
+    deriv: Deriv,
+    ty: CTyp,
+    generalized: Option<Generalized>,
+}
+
+impl Bound {
+    fn scheme(&self) -> CScheme {
+        match &self.generalized {
+            Some(generalized) => generalized.scheme.clone(),
+            None => CScheme::mono(self.ty.clone()),
+        }
+    }
+
+    /// The `let` of this value around `body`.
+    #[inline(never)]
+    fn around(self: Box<Self>, x: Atom, (be, bd, bt): Out) -> Out {
+        let deriv = match self.generalized {
+            Some(Generalized { tm, ks, rks, .. }) => Deriv::Let {
+                t1: self.ty,
+                tm,
+                ks,
+                rks,
+                x,
+                value: bx(self.deriv),
+                body: bx(bd),
+            },
+            None => Deriv::LetMono {
+                x,
+                value: bx(self.deriv),
+                body: bx(bd),
+            },
+        };
+        (Exp::Let(bx(self.exp), bx(be)), deriv, bt)
+    }
+}
+
 struct Entry {
     scheme: CScheme,
 }
@@ -76,6 +122,8 @@ const FIRST_TAIL_VAR: Atom = 1 << 31;
 
 struct Exporter<'a> {
     typed: &'a Typed,
+    /// The declaration of each group of `groups` that has been written.
+    decls: Vec<Option<cx::Group>>,
     label_ids: HashMap<String, usize>,
     groups: Vec<Arc<Group>>,
     /// Whether `groups[0]` is the group of the host's tags.
@@ -636,10 +684,23 @@ impl<'a> Exporter<'a> {
         tags.iter().all(|(t, _)| has(t)).then_some(0)
     }
 
-    fn gdecl(&self, at: usize) -> R<cx::Group> {
+    fn gdecl(&mut self, at: usize) -> R<cx::Group> {
+        if let Some(Some(w)) = self.decls.get(at) {
+            return Ok(w.clone());
+        }
         let slots = group_slots(&self.groups[at], true)
             .ok_or(Failure::Gap("a tag payload with no slot"))?;
-        Ok(Arc::new(group_decl_of(&(at, slots))))
+        Ok(self.declare((at, slots)))
+    }
+
+    fn declare(&mut self, decl: GroupDecl) -> cx::Group {
+        let at = decl.0;
+        let w = Arc::new(group_decl_of(&decl));
+        if self.decls.len() <= at {
+            self.decls.resize(at + 1, None);
+        }
+        self.decls[at] = Some(w.clone());
+        w
     }
 
     /// A variant of a declared group, as the group applied to the types in its parameter slots.
@@ -668,9 +729,9 @@ impl<'a> Exporter<'a> {
             coded.extend(uncoded_slots(&group, pattern, actual));
         }
         let unit = Ty::Unit;
-        let slots = group_slots(&group, true);
+        let w = self.gdecl(at)?;
         // A parameter that occurs only inside a compound slot is named by no slot code.
-        let unnamed = |j: usize| !slots.iter().flatten().flatten().any(|code| *code == 6 + j);
+        let unnamed = |j: usize| !w.tags.iter().flatten().any(|code| *code as usize == 6 + j);
         let open = tail_var(row).filter(|_| host);
         let params = params
             .into_iter()
@@ -706,7 +767,7 @@ impl<'a> Exporter<'a> {
         if knot.is_some() {
             self.binders.pop();
         }
-        let t = CTyp::grp(&self.gdecl(at)?, cx::spine(&ts?));
+        let t = CTyp::grp(&w, cx::spine(&ts?));
         Ok(if knot.is_some() { CTyp::mu(t) } else { t })
     }
 
@@ -746,18 +807,13 @@ impl<'a> Exporter<'a> {
         }
     }
 
-    /// The variables of `t` free in neither `pin` nor the context.
-    fn quantify(&self, t: &CTyp, pin: Option<&CTyp>) -> (BTreeSet<Atom>, BTreeSet<Atom>) {
+    /// The variables of `t` free in neither the context nor `pinned`.
+    fn quantify(&self, t: &CTyp, pinned: &BTreeSet<Atom>) -> (BTreeSet<Atom>, BTreeSet<Atom>) {
         let (mut vt, mut vr) = (BTreeSet::new(), BTreeSet::new());
         cx::ftv_typ(t, &mut vt);
         cx::frv_typ(t, &mut vr);
-        let (mut pinned_t, mut pinned_r) = (BTreeSet::new(), BTreeSet::new());
-        if let Some(pin) = pin {
-            cx::ftv_typ(pin, &mut pinned_t);
-            cx::frv_typ(pin, &mut pinned_r);
-        }
-        vt.retain(|a| !self.scope_free_t.contains_key(a) && !pinned_t.contains(a));
-        vr.retain(|a| !self.scope_free_r.contains_key(a) && !pinned_r.contains(a));
+        vt.retain(|a| !self.scope_free_t.contains_key(a) && !pinned.contains(a));
+        vr.retain(|a| !self.scope_free_r.contains_key(a) && !pinned.contains(a));
         (vt, vr)
     }
 
@@ -807,7 +863,9 @@ impl<'a> Exporter<'a> {
             cr: RowMap::new(),
             seen: Vec::new(),
         };
-        if let Some(actual) = actual {
+        if let Some(actual) = actual
+            && !(s.tq.is_empty() && s.rq.is_empty())
+        {
             m.typ(pattern, actual);
         }
         let (mut cs, mut cr) = (m.cs, m.cr);
@@ -883,21 +941,24 @@ impl<'a> Exporter<'a> {
         let Some(at) = self.scope.len().checked_sub(i as usize + 1) else {
             return internal("a variable has no binder");
         };
-        let scheme = self.scope[at].scheme.clone();
+        let scheme = &self.scope[at].scheme;
         let pattern = match field {
-            None => scheme.body.clone(),
+            None => &scheme.body,
             Some(l) => match &scheme.body {
                 CTyp::Record(r) => match entry_type(r, l) {
-                    Some(t) => t.clone(),
+                    Some(t) => t,
                     None => return internal("a group has no such member"),
                 },
                 _ => return internal("a group is not a record"),
             },
         };
-        let (cs, cr) = self.instance(&scheme, &pattern, want);
+        let (cs, cr) = self.instance(scheme, pattern, want);
         let t = ap_typ(&cs, &cr, &scheme.body);
-        if let Some(want) = want {
-            let used = ap_typ(&cs, &cr, &pattern);
+        // A scheme that quantifies nothing has no instance to record.
+        let used = want
+            .filter(|_| !(cs.is_empty() && cr.is_empty()))
+            .map(|want| (ap_typ(&cs, &cr, pattern), want));
+        if let Some((used, want)) = used {
             let fits = self.fit((Exp::Unit, Deriv::Unit, used), Some(want)).2 == *want;
             self.instances.record(&cs, &cr, fits);
         }
@@ -909,6 +970,20 @@ impl<'a> Exporter<'a> {
     }
 
     fn go(&mut self, d: &Denv, core: &Core, want: Option<&CTyp>) -> R<Out> {
+        if let Core::Node(meta, inner) = core
+            && !meta.diverge
+            && meta.symbol.is_some()
+            && let Core::Let(v, b) = &**inner
+        {
+            let out = self.let_(d, meta.symbol, v, b, want)?;
+            return Ok(self.fit(out, want));
+        }
+        self.go_nested(d, core, want)
+    }
+
+    /// Every term but a named `let`, out of the frame that a long block repeats.
+    #[inline(never)]
+    fn go_nested(&mut self, d: &Denv, core: &Core, want: Option<&CTyp>) -> R<Out> {
         if let Core::Node(meta, inner) = core {
             if meta.diverge {
                 let message = match &**inner {
@@ -916,10 +991,6 @@ impl<'a> Exporter<'a> {
                     _ => None,
                 };
                 let out = self.diverge(d, message, want)?;
-                return Ok(self.fit(out, want));
-            }
-            if let (Some(_), Core::Let(v, b)) = (meta.symbol, &**inner) {
-                let out = self.let_(d, meta.symbol, v, b, want)?;
                 return Ok(self.fit(out, want));
             }
             let node = match meta.id {
@@ -1171,6 +1242,8 @@ impl<'a> Exporter<'a> {
         ))
     }
 
+    /// A long block is a `let` inside a `let` as deep as it is long, so what stays on the
+    /// stack across the body is kept small: the two halves are their own frames.
     fn let_(
         &mut self,
         d: &Denv,
@@ -1180,6 +1253,16 @@ impl<'a> Exporter<'a> {
         want: Option<&CTyp>,
     ) -> R<Out> {
         let x = self.fresh();
+        let bound = self.bound(d, symbol, v)?;
+        self.enter(bound.scheme());
+        let body = self.go(d, b, want);
+        self.leave();
+        Ok(bound.around(x, body?))
+    }
+
+    /// The value of a `let`, generalized when it may be.
+    #[inline(never)]
+    fn bound(&mut self, d: &Denv, symbol: Option<Symbol>, v: &Core) -> R<Box<Bound>> {
         let t1 = match (symbol, is_value(v)) {
             (Some(_), true) => self.own_type(v, None)?,
             _ => None,
@@ -1199,55 +1282,44 @@ impl<'a> Exporter<'a> {
                     .into_iter()
                     .filter(|a| !kept.contains(self.tail_vars.get(a).unwrap_or(a)))
                     .collect();
-                let (mut vt, mut vr) = self.quantify(&t1, Some(&pin_type(&t1, &pinned)));
+                let (mut vt, vr) = self.quantify(&t1, &pinned);
                 if !is_open(v) {
-                    let literal: Vec<Atom> = vt
-                        .iter()
-                        .filter(|a| self.var_sort(**a) == Sort::Literal)
-                        .copied()
-                        .collect();
-                    if !literal.is_empty() {
-                        pinned.extend(literal);
-                        (vt, vr) = self.quantify(&t1, Some(&pin_type(&t1, &pinned)));
-                    }
+                    vt.retain(|a| {
+                        let literal = self.var_sort(*a) == Sort::Literal;
+                        if literal {
+                            pinned.insert(*a);
+                        }
+                        !literal
+                    });
                 }
                 let tm = pin_type(&t1, &pinned);
                 let (ks, rks) = self.kinds(&vt, &vr);
                 let inner = gen_env(d, &vt, &vr, &ks, &rks);
                 let (ve, vd, t1) = self.go(&inner, v, Some(&t1))?;
                 let scheme = generalize(vt, vr, t1.clone(), &ks, &rks);
-                (ve, vd, t1, Some((scheme, tm, ks, rks)))
+                (
+                    ve,
+                    vd,
+                    t1,
+                    Some(Generalized {
+                        scheme,
+                        tm,
+                        ks,
+                        rks,
+                    }),
+                )
             }
             _ => {
                 let (ve, vd, vt) = self.go(d, v, None)?;
                 (ve, vd, vt, None)
             }
         };
-        let scheme = match &generalized {
-            Some((scheme, ..)) => scheme.clone(),
-            None => CScheme::mono(vt.clone()),
-        };
-        self.enter(scheme);
-        let body = self.go(d, b, want);
-        self.leave();
-        let (be, bd, bt) = body?;
-        let deriv = match generalized {
-            Some((_, tm, ks, rks)) => Deriv::Let {
-                t1: vt,
-                tm,
-                ks,
-                rks,
-                x,
-                value: bx(vd),
-                body: bx(bd),
-            },
-            None => Deriv::LetMono {
-                x,
-                value: bx(vd),
-                body: bx(bd),
-            },
-        };
-        Ok((Exp::Let(bx(ve), bx(be)), deriv, bt))
+        Ok(Box::new(Bound {
+            exp: ve,
+            deriv: vd,
+            ty: vt,
+            generalized,
+        }))
     }
 
     fn letrec(
@@ -1275,7 +1347,7 @@ impl<'a> Exporter<'a> {
                 CRow::ext(*l as Label, t.clone(), rest)
             });
         let group = CTyp::record(row.clone());
-        let (vt, vr) = self.quantify(&group, None);
+        let (vt, vr) = self.quantify(&group, &BTreeSet::new());
         let (ks, rks) = self.kinds(&vt, &vr);
         let inner = gen_env(d, &vt, &vr, &ks, &rks);
         self.enter(CScheme::mono(group.clone()));
@@ -1338,7 +1410,7 @@ impl<'a> Exporter<'a> {
         let label = self.label("@trap");
         let row = CRow::ext(label, CTyp::arrow(arg_t.clone(), t.clone()), CRow::Empty);
         let group = CTyp::record(row.clone());
-        let (vt, vr) = self.quantify(&group, None);
+        let (vt, vr) = self.quantify(&group, &BTreeSet::new());
         self.quantified.extend(&vt);
         self.quantified.extend(&vr);
         let _ = (vt, vr);
@@ -1380,8 +1452,12 @@ impl<'a> Exporter<'a> {
         Ok((exp, deriv, t.clone()))
     }
 
-    fn group_of(&self, decl: &GroupDecl) -> cx::Group {
-        Arc::new(group_decl_of(decl))
+    /// The declaration the reader read a `Con` or a `match` against.
+    fn group_of(&mut self, decl: &GroupDecl) -> cx::Group {
+        match self.decls.get(decl.0) {
+            Some(Some(w)) => w.clone(),
+            _ => self.declare(decl.clone()),
+        }
     }
 
     fn con(
@@ -1550,6 +1626,7 @@ fn run(
     let typed = &checked.typed;
     let mut ex = Exporter {
         typed,
+        decls: Vec::new(),
         label_ids: reader
             .labels
             .iter()

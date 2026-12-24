@@ -213,6 +213,14 @@ fn a_dictionary_certifies() {
 }
 
 #[test]
+fn a_let_keeps_a_numeral_monomorphic_and_generalizes_the_rest() {
+    assert_certifies(&[
+        "r = {v: 1, same: fn(a) do a done}\n{n: r.v + 2.5, t: r::same(\"s\"), b: r::same(true)}",
+        "r = {v: 1, w: 2, same: fn(a) do a done}\n{n: r::same(r.v), m: r::same(r.w + 0.5)}",
+    ]);
+}
+
+#[test]
 fn a_match_that_joins_a_fraction_with_a_whole_number_certifies() {
     for whole in ["w = round(2.5)", "w = truncate(2.5)"] {
         for join in [
