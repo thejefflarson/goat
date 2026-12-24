@@ -74,7 +74,8 @@ pub(crate) fn emit_module(
     let frame_import = writes_base + if uses.writes { WRITE_IMPORTS } else { 0 };
     let foreign_base = frame_import + uses.frames as u32;
     let trap_import = foreign_base + program.foreign.len() as u32;
-    let refill_import = trap_import + !uses.traps.is_empty() as u32;
+    let calls_trap = uses.calls_trap();
+    let refill_import = trap_import + calls_trap as u32;
     let rc_import = refill_import + threads as u32;
     let imports = rc_import + if locked { RC_IMPORTS } else { 0 };
     let foreign_types: Vec<u32> = program
@@ -285,7 +286,7 @@ pub(crate) fn emit_module(
     for (foreign, ty) in program.foreign.iter().zip(&foreign_types) {
         import_section.import(&foreign.module, &foreign.name, EntityType::Function(*ty));
     }
-    if !uses.traps.is_empty() {
+    if calls_trap {
         runtime_import(&mut import_section, RuntimeImport::Trap, print_bool);
     }
     if threads {

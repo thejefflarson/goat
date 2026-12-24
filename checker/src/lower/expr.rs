@@ -374,18 +374,18 @@ impl Lower {
     }
 
     pub(super) fn lower_trap(&mut self, span: Span, args: Vec<Expr>) -> Expr {
-        match <[Expr; 1]>::try_from(args)
-            .map(|[mut arg]| std::mem::replace(&mut arg.kind, ExprKind::Unit))
-        {
-            Ok(ExprKind::Str(message)) => self.node(span, ExprKind::Trap(message)),
-            _ => {
-                self.diag.errors.push(GoatError::new(
-                    span,
-                    "`trap` takes one message, written out in quotes",
-                ));
-                self.node(span, ExprKind::Unit)
-            }
-        }
+        let Ok([mut message]) = <[Expr; 1]>::try_from(args) else {
+            self.diag.errors.push(GoatError::new(
+                span,
+                "`trap` takes one message, like `trap(\"what went wrong\")`",
+            ));
+            return self.node(span, ExprKind::Unit);
+        };
+        let kind = match &mut message.kind {
+            ExprKind::Str(text) => ExprKind::Trap(std::mem::take(text)),
+            _ => ExprKind::TrapText(Box::new(message)),
+        };
+        self.node(span, kind)
     }
 
     /// A literal with a `.` or an exponent is a `Float`; bare digits are an

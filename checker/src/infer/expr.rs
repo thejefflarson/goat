@@ -56,6 +56,20 @@ impl Inferer {
         Ty::Bool
     }
 
+    fn infer_trap_text(&mut self, message: &Expr) -> Ty {
+        let ty = self.infer(message);
+        let before = self.solver.diag.errors.len();
+        self.solver.unify_use(message, &ty, &Ty::Str, message.span);
+        if let Some(err) = self.solver.diag.errors[before..].first_mut()
+            && err.kind == ErrorKind::Mismatch
+        {
+            err.message = "`trap` stops the program with a message, so give it text: \
+                           `trap(\"what went wrong\")`"
+                .into();
+        }
+        self.solver.u.fresh()
+    }
+
     pub(super) fn infer_kind(&mut self, expr: &Expr) -> Ty {
         match &expr.kind {
             ExprKind::Unit => Ty::Unit,
@@ -146,6 +160,7 @@ impl Inferer {
                 self.solver.u.fresh()
             }
             ExprKind::Trap(_) => self.solver.u.fresh(),
+            ExprKind::TrapText(message) => self.infer_trap_text(message),
             ExprKind::Record { fields } => self.infer_record(fields, expr.span),
             ExprKind::Spread { base, fields } => self.infer_spread(base, fields),
             ExprKind::Restrict { record, labels } => self.infer_restrict(expr.span, record, labels),

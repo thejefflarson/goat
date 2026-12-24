@@ -42,7 +42,7 @@ impl FuncLower<'_, '_> {
     }
 
     /// The bytes of string `s` and their count, as a pointer and an `i64`.
-    fn string_text(&mut self, s: &str) -> (String, String) {
+    pub(crate) fn string_text(&mut self, s: &str) -> (String, String) {
         let bytes = self.emit(format!(
             "getelementptr inbounds i8, ptr {s}, i64 {STR_BYTES_AT}"
         ));

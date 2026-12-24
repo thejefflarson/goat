@@ -145,6 +145,7 @@ pub(crate) fn mentioned(e: &Expr, f: &mut impl FnMut(Local)) {
         | Expr::Hollow(x)
         | Expr::StrLen(x)
         | Expr::StrChars(x)
+        | Expr::TrapText(x)
         | Expr::Addr(x)
         | Expr::Shared(x)
         | Expr::Retain(x, _)

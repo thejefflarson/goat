@@ -84,6 +84,16 @@ test("a task that traps stops the program, and every worker exits", async () => 
   await Promise.all(threads.map((thread) => thread.exited));
 });
 
+test("a task that traps with a computed message stops the program with that text", async () => {
+  const { supervisor, threads, events, sink, until } = harness();
+  const source = 'why = join_text("né ", "boom")\njob = spawn(program() do trap(join_text(why, "!")) done)\nprint(job.receive())';
+  supervisor.start({ mode: "once", module: await build(source, "threads"), compiler }, sink);
+  await until(() => events.length > 0);
+  assert.deepEqual(events, ["failed:your program stopped: né boom!"]);
+  supervisor.stop();
+  await Promise.all(threads.map((thread) => thread.exited));
+});
+
 test("a receive nobody can answer stops the root with what it waits for, and every worker exits", async () => {
   const { supervisor, threads, events, sink, until } = harness();
   const module = await build("talk = channel();\nspawn(program() do talk.receive() done);\ntalk.receive()", "threads");

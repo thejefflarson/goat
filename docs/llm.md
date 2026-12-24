@@ -731,6 +731,20 @@ That is fine for a line or a label and slow for a large document.
 turn a number into text; `examples/building_text.goat` writes a whole number out
 digit by digit with `byte_slice("0123456789", d, 1)`.
 
+### Stopping on purpose: `trap`
+
+`trap` stops the program with a message. It fits wherever a value is expected, and the
+message is any text, written out or built while the program runs:
+
+```goat
+half = program(n) do
+  if n % 2 == 0 then n // 2 else trap(join_text("not even: ", "odd")) done
+done
+print(half(4))
+```
+
+This prints `2`. The message must be text (`trap(3)` is an error), and there is exactly one.
+
 ### Working together: `change_together`
 
 ```goat

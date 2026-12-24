@@ -31,6 +31,20 @@ fn programs_without_a_builtin_certify() {
 }
 
 #[test]
+fn a_computed_trap_message_certifies() {
+    for source in [
+        "name = \"goat\"\ntrap(join_text(\"bad \", name))",
+        "f = program(n, why) do if n > 0 then n else trap(why) done done\nf(1, \"no\")",
+        "f = program(why) do trap(join_text(why, \"!\")) done\nx = 1.5 + f(\"a\")",
+        "why = \"w\"\ng = program(a) do if a then trap(why) else 2 done done\ng(false)",
+    ] {
+        if let Err(failure) = certified(source) {
+            panic!("{source:?} does not certify: {failure}");
+        }
+    }
+}
+
+#[test]
 fn programs_that_print_certify() {
     for source in [
         "print(1)",

@@ -127,6 +127,14 @@ test("a trap in the program reaches the host with its message", async () => {
   await assert.rejects(run(empty), /first of an empty list/);
 });
 
+test("a computed trap message reaches the host: empty, long and non-ASCII", async () => {
+  const long = "né 日本 🐐".repeat(200);
+  for (const message of ["", "bad goat", long]) {
+    const wasm = await compileOk(`text = join_text("", "${message}")\ntrap(text)`);
+    await assert.rejects(run(wasm), (e) => (e as Error).message === message);
+  }
+});
+
 test("a comparison nested too deeply stops in goat's words, not the engine's", async () => {
   const wasm = await compileOk(
     "nest = program(n, acc) do if n < 1 then acc else nest(n - 1, [acc]) done done\n" +

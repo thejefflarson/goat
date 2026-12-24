@@ -675,6 +675,17 @@ impl<'m, 'a> FuncLower<'m, 'a> {
         self.line("unreachable".to_string());
     }
 
+    fn trap_text(&mut self, x: Local) -> Result<(), EmitError> {
+        let text = self.string(x)?;
+        let (bytes, len) = self.string_text(&text);
+        let (trap, ctx) = self.host_entry("trap");
+        self.line(format!(
+            "call void {trap}(ptr {ctx}, ptr {bytes}, i64 {len}) noreturn nounwind"
+        ));
+        self.line("unreachable".to_string());
+        Ok(())
+    }
+
     /// Lowers `expr`, failing once nesting passes `MAX_NESTING` so a deep
     /// program is a diagnostic, not a stack overflow.
     fn expr(&mut self, expr: &Expr) -> Result<Lowered, EmitError> {
@@ -743,6 +754,10 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                     .ok_or(EmitError::UnboundLocal(*l))?,
             ),
             Expr::CallDirect(callee, args) => self.call(*callee, args, false)?,
+            Expr::TrapText(x) => {
+                self.trap_text(*x)?;
+                None
+            }
             Expr::Trap(message) => {
                 self.trap(message);
                 None

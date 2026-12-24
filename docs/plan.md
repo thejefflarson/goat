@@ -596,7 +596,7 @@ the table:
 - `first`, `rest`, `item` (out of range, or not a whole position inside the
   list), `biggest` and `smallest` of nothing stop the program with
   `trap("first of an empty list")` and the like. `trap(message)` is a builtin
-  taking a string literal; its type fits anywhere. The interpreter reports the
+  taking any text; its type fits anywhere. The interpreter reports the
   message; wasm executes `unreachable` and the host reports a bare trap, since
   neither backend carries a source span at run time yet.
 
