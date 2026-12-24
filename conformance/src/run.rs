@@ -62,7 +62,7 @@ pub fn trap_text(runtime: Runtime, src: &str) -> String {
         Runtime::Interp => {
             let checked = crate::interp::check_turtle(src).expect("program type-checks");
             let program =
-                goat_mir::mono_for(&checked, default_profile()).expect("program monomorphizes");
+                crate::interp::mono(&checked, default_profile()).expect("program monomorphizes");
             match interp::run(&program) {
                 Err(InterpError::Trap(message)) => format!("trap: {message}"),
                 _ => panic!("the program should halt: {src}"),

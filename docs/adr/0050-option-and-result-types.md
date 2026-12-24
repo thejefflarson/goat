@@ -1,7 +1,8 @@
 # ADR 0050 — Errors are values: Rust's `Option` and `Result`, and a stop when the program is wrong
 
-- Status: accepted (2026-12-21); `Option`, `Result` and the must-handle rule are built, and a
-  task's handle answers a `Result`. Containing a task's failure and `?` are not. The brief is
+- Status: accepted (2026-12-21); `Option`, `Result` and the must-handle rule are built, a task's
+  handle answers a `Result`, and a task's failure is contained where tasks run on threads and in the
+  interpreter. Hosts that run a task inside `spawn` still stop, and `?` is not built. The brief is
   [docs/ideas/option-and-result.md](../ideas/option-and-result.md).
 - Context: ADR 0016 (declared tags), ADR 0023 (`trap`), ADR 0031 (dot calls), ADR 0048 (tasks).
   Amends all but 0031 as each part lands.
@@ -53,7 +54,9 @@ There is no `try`/`catch`.
 - One name can't serve both types, so `expect` is for options and `unwrap` for results.
 - The spawn handle's type changes in the calculus and the certificate checker, so that part needs proofs and
   Verus. The other parts need no new typing rule.
-- A task that fails natively parks its thread for good, so a program with thousands of failures runs out of
-  threads.
+- A contained failure keeps the blocks its unfinished calls held until the program ends, since a
+  stopped frame has no way to release them. The smallest is one block, the task's own job. The thread
+  ends and its instance is reused: natively a task's trap jumps back to where its thread called the
+  program (`native/src/leave.c`), since generated code cannot be returned into or unwound.
 - This is not runtime rescue. The author asks for the outcome with `receive()`; nothing restarts, retries,
   times out or is capped.

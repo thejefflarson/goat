@@ -1,5 +1,6 @@
 mod arith;
 mod machine;
+mod tasks;
 
 use machine::{Body, Interp, Pending};
 
@@ -92,6 +93,9 @@ fn run_entry(program: &Program, mut interp: Interp) -> Result<Outcome, InterpErr
         args: Vec::new(),
     };
     let value = interp.call(entry, 0)?;
+    if let Some(message) = interp.tasks.unheard() {
+        return Err(InterpError::Trap(message.to_string()));
+    }
     let root_string = interp.root_string(value)?;
     Ok(Outcome {
         value,

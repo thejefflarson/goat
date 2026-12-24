@@ -594,6 +594,7 @@ jobs:
           export PATH="$HOME/esp-toolchain/riscv32-esp-elf/bin:$HOME/qemu-esp/qemu/bin:$HOME/qemu-esp/bin:$PATH"
           firmware/esp32/qemu.sh --release
           PROGRAM="$PWD/examples/tasks_stress.goat" PROGRAM_PRINTS=900 firmware/esp32/qemu.sh --release
+          PROGRAM="$PWD/firmware/esp32/tests/failed_task.goat" PROGRAM_STOPS='a task failed' firmware/esp32/qemu.sh --release
           PROGRAM_WASM="$PWD/firmware/esp32/tests/atomics.wasm" firmware/esp32/qemu.sh
 
   # Type-checks and builds the TypeScript web runtime, then runs it against

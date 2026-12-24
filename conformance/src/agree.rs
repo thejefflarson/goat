@@ -39,7 +39,7 @@ pub fn run(runtime: Runtime, src: &str) -> String {
 /// overflows) must trap in wasm with the same message.
 pub fn agree_or_trap(runtime: Runtime, src: &str) {
     let checked = crate::interp::check_turtle(src).expect("program type-checks");
-    let program = goat_mir::mono_for(&checked, default_profile()).expect("program monomorphizes");
+    let program = crate::interp::mono(&checked, default_profile()).expect("program monomorphizes");
     match interp::run(&program) {
         Err(InterpError::Trap(message)) => {
             assert_eq!(trap_text(runtime, src), format!("trap: {message}"), "{src}");

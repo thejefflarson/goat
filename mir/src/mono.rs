@@ -54,6 +54,10 @@ pub enum Tasks {
     /// address, so it is lowered as [`Tasks::AtSpawn`]. A caller whose host has no thread for an
     /// interactive program's tasks (a wasm window host) asks for [`Tasks::AtSpawn`] itself.
     Threads,
+    /// To the end, at the call, on a host that contains a task's failure: the MIR interpreter.
+    /// A task goes through the same host calls as one on a thread; a channel stays in the
+    /// program, and a wait on one says so to the host.
+    Caught,
     /// To the end, at the call, like [`Tasks::AtSpawn`], on a page that has no thread to give a
     /// task (one that is not cross-origin isolated): a task that would wait says so in the
     /// page's words.
@@ -108,9 +112,10 @@ fn lower(
             profile,
             waiting: match tasks {
                 Tasks::InPage => BROWSER_CANNOT_WAIT,
-                Tasks::AtSpawn | Tasks::Threads => profile.waiting_message(),
+                Tasks::AtSpawn | Tasks::Threads | Tasks::Caught => profile.waiting_message(),
             },
             threads: tasks == Tasks::Threads && profile == Profile::Desktop,
+            caught: tasks == Tasks::Caught,
             typed: &checked.typed,
             vocab: &checked.vocab,
             decoders: checked.interactive.as_ref().map_or(&[], |i| &i.decoders),
@@ -556,6 +561,8 @@ struct Source<'a> {
     /// Whether `spawn` and `channel` call the host's threads and locks instead of running at the
     /// call.
     threads: bool,
+    /// Whether `spawn` calls the host to run a task at once and catch its failure.
+    caught: bool,
     typed: &'a Typed,
     /// What the host sends and draws, which the interactive glue marshals.
     vocab: &'a Vocab,

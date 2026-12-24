@@ -659,6 +659,9 @@ done
 # What a task handle's `receive` answers for a task that finished (ADR 0050).
 task_finished = program(value) do Ok(value) done
 
+# And for one that failed, where the host contains a failure.
+task_failed = program(why) do Err(why) done
+
 # What a task handle's `try_receive` finds once the task has finished.
 task_peek = program(outcome) do Some(outcome) done
 

@@ -462,3 +462,20 @@ tail as it was loaded, then a release of the cell, whose death released the tail
 and `try_receive() : Option(Result(a, String))`. A channel's handle is unchanged. A finished task
 answers `Ok`; a failed task still stops the program, so no handle answers `Err` yet. The calculus
 (`host_poly`) and the certificate checker type the two handles separately.
+
+**Amendment (2026-12-24): a failed task answers `Err` (ADR 0050).**
+
+Replaces point 4 of the runtime rules for the failures ADR 0050 contains. `goat_abi::tasks::Stop`
+classifies a stop where it is raised, never by its words, since `trap` takes computed text.
+
+- A contained failure waits in the task. `receive` and `try_receive` answer `Err` with its words,
+  however often they are asked, through the host call `task-why`. The task's thread ends and its
+  instance, or on the web and wasmtime its seat, goes to a later task.
+- Any other stop (memory, stack, the user's Stop, a wait nobody can end, a fault) is raised again in
+  the receiver, as before, and its thread stays where it stopped.
+- A failure nobody hears stops the program: at once if no handle is left, when the last holder lets
+  go, or at the latest when the program ends. The last covers a handle that a stopped frame still
+  holds. A program that runs until it is closed never ends, so there such a handle's failure goes
+  unreported.
+- The interpreter runs each task inside `spawn` through the same host calls (`Tasks::Caught`).
+

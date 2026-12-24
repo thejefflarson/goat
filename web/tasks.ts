@@ -13,13 +13,23 @@ export const ROOT: Role = -1;
 export type Halt =
   // Every live thread waits: the root reports it, a task ends.
   | { kind: "stuck" }
-  // A task nobody held trapped, or the root did: the program is over.
+  // A task nobody held failed, or the root did: the program is over.
   | { kind: "stopped"; message: string }
-  // A trap raised in the caller: a spawn the browser refused, or a task's trap re-raised in the
-  // thread that received from it.
-  | { kind: "trap"; message: string };
+  // A trap raised in the caller: a spawn the browser refused, or a task's uncontained failure
+  // re-raised in the thread that received from it.
+  | ({ kind: "trap" } & Failure);
 
-export type Reply = { kind: "unit" } | { kind: "bool"; value: boolean } | { kind: "handle"; id: number };
+// Why a task stopped, what it said, and whether whoever receives from it reads that as `Err`.
+export interface Failure {
+  message: string;
+  contained: boolean;
+}
+
+export type Reply =
+  | { kind: "unit" }
+  | { kind: "bool"; value: boolean }
+  | { kind: "handle"; id: number }
+  | { kind: "text"; value: string };
 
 export type Schedule = { kind: "free" } | { kind: "threads"; limit: number } | { kind: "deterministic" };
 
@@ -58,14 +68,21 @@ interface Channel {
 
 interface Task {
   done: boolean;
-  // What the task trapped with, when someone held its handle to hear it.
-  trapped: string | null;
-  // A receive has raised `trapped` again, so it is no longer the program's to report.
+  // Why the task failed, when someone held its handle to hear it.
+  failure: Failure | null;
+  // A receive has answered for `failure`, so it is no longer the program's to report.
   heard: boolean;
   // The handle went away before the task ended.
   dropped: boolean;
   // The address of the cell the handle's closures share, whose count says whether any hold it.
   cell: number;
+}
+
+const unheard = (task: Task): string | null => (task.heard ? null : (task.failure?.message ?? null));
+
+// A contained failure is the receiver's to read; any other stops the thread that asked.
+function answerFor(failure: Failure | null): void {
+  if (failure && !failure.contained) throw new Halted({ kind: "trap", ...failure });
 }
 
 class Slab<T> {
@@ -81,6 +98,10 @@ class Slab<T> {
 
   get(at: number): T | undefined {
     return this.#items[at];
+  }
+
+  *values(): Iterable<T> {
+    for (const item of this.#items) if (item !== undefined) yield item;
   }
 
   remove(at: number): void {
@@ -206,7 +227,8 @@ export class Tasks<S> {
   }
 
   // Waits until the tasks the root left behind have ended, or are stuck on each other; the
-  // outcome is what stopped the program, if a task nobody held trapped.
+  // outcome is what stopped the program: a failed task nobody held, or one whose handle was
+  // never received from and is still held by something that will not run again.
   settle(done: (outcome: Outcome<string | null>) => void): void {
     this.#submit(this.#settling(), done);
   }
@@ -264,11 +286,12 @@ export class Tasks<S> {
     this.#pump();
   }
 
-  // A task trapped. Its job's reference to the cell is released here, since the thread will
-  // not run again; if that was the last reference nobody holds the handle, so nothing could
-  // ever report the trap and it stops the program. Otherwise the trap waits in the task for
-  // whoever receives, and stops the program if the last holder lets go without receiving.
-  trapped(id: number, message: string): void {
+  // A task failed, leaving `seat` for the next task if it can be reused. Its job's reference to
+  // the cell is released here, since the thread will not run again; if that was the last
+  // reference nobody holds the handle, so nothing could ever report the failure and it stops the
+  // program. Otherwise the failure waits in the task for whoever receives, and stops the program
+  // if the last holder lets go without receiving.
+  trapped(id: number, failure: Failure, seat: S | null): void {
     this.#running -= 1;
     this.#live -= 1;
     this.#turns?.leave(id);
@@ -277,13 +300,14 @@ export class Tasks<S> {
     const held = task !== undefined && task.cell !== 0 && this.#hooks.release(task.cell) > 1;
     if (task) {
       task.done = true;
-      if (held) task.trapped = message;
+      if (held) task.failure = failure;
     }
     const stops = !held && this.#stopped === null;
-    if (stops) this.#stopped = message;
+    if (stops) this.#stopped = failure.message;
+    if (seat !== null) this.#idle.push(seat);
     this.#changed();
     this.#pump();
-    if (stops) this.#hooks.onStop?.(message);
+    if (stops) this.#hooks.onStop?.(failure.message);
   }
 
   #submit<T>(flow: Flow<T>, done: (outcome: Outcome<T>) => void): void {
@@ -445,6 +469,7 @@ export class Tasks<S> {
 
   *#settling(): Flow<string | null> {
     while (this.#live > 0 && !this.#stuck && this.#stopped === null) yield;
+    for (const task of this.#tasks.values()) this.#stopped ??= unheard(task);
     return this.#stopped;
   }
 
@@ -456,7 +481,7 @@ export class Tasks<S> {
   ): Flow<Reply> {
     const word = (i: number) => args[i] ?? 0;
     const handle = word(0);
-    const gone = () => new Halted({ kind: "trap", message: "this channel or task is gone" });
+    const gone = () => new Halted({ kind: "trap", message: "this channel or task is gone", contained: true });
     const channel = (id: number) => {
       const found = this.#channels.get(id);
       if (!found) throw gone();
@@ -507,29 +532,34 @@ export class Tasks<S> {
       case "task-new":
         return {
           kind: "handle",
-          id: this.#tasks.insert({ done: false, trapped: null, heard: false, dropped: false, cell: 0 }),
+          id: this.#tasks.insert({ done: false, failure: null, heard: false, dropped: false, cell: 0 }),
         };
       case "task-start":
         start(handle, word(1), word(2));
         return { kind: "unit" };
       case "task-wait": {
-        const trapped = yield* this.#waitFor<string | null>(role, () => {
+        const failure = yield* this.#waitFor<Failure | null>(role, () => {
           const t = task(handle);
           if (!t.done) return { kind: "blocked" };
           t.heard = true;
-          return { kind: "ready", value: t.trapped };
+          return { kind: "ready", value: t.failure };
         });
-        if (trapped !== null) throw new Halted({ kind: "trap", message: trapped });
+        answerFor(failure);
         return { kind: "unit" };
       }
       case "task-ready": {
         yield* this.#yieldTurn(role);
         const t = task(handle);
-        if (t.done && t.trapped !== null) {
+        if (t.done && t.failure !== null) {
           t.heard = true;
-          throw new Halted({ kind: "trap", message: t.trapped });
+          answerFor(t.failure);
         }
         return { kind: "bool", value: t.done };
+      }
+      case "task-why": {
+        const { failure } = task(handle);
+        if (failure === null) throw gone();
+        return { kind: "text", value: failure.message };
       }
       case "task-drop": {
         const t = this.#tasks.get(handle);
@@ -538,12 +568,12 @@ export class Tasks<S> {
           t.dropped = true;
           return { kind: "unit" };
         }
-        // The last holder let go of a handle whose task trapped and was never received from:
+        // The last holder let go of a handle whose task failed and was never received from:
         // nobody can hear it now, so it stops the program.
-        const unheard = t.heard ? null : t.trapped;
+        const lost = unheard(t);
         this.#tasks.remove(handle);
-        if (unheard !== null) {
-          this.#stopped ??= unheard;
+        if (lost !== null) {
+          this.#stopped ??= lost;
           this.#changed();
         }
         return { kind: "unit" };
@@ -552,6 +582,7 @@ export class Tasks<S> {
         throw new Halted({
           kind: "trap",
           message: `this program asked the runtime for goat.${name}, which it does not have`,
+          contained: true,
         });
     }
   }

@@ -195,18 +195,71 @@ fn a_task_that_is_stuck_just_ends_and_the_root_goes_on() {
 }
 
 #[test]
-fn a_trap_in_a_task_comes_out_of_the_receive_that_asks_for_it() {
+fn a_failed_task_answers_err_and_the_program_carries_on() {
     need_clang!();
-    assert_eq!(
-        stopped("job = spawn(program() do trap(\"boom\") done);\nunwrap(job.receive())"),
-        "boom"
-    );
-    assert_eq!(
-        stopped(
-            "job = spawn(program() do trap(\"boom\") done);\nprint(job.receive());\nignored = job.try_receive()"
-        ),
-        "boom"
-    );
+    let (source, printed, _) = conformance::failures::contained();
+    for limit in [1, 2, 8] {
+        let run = run_with_threads(&source, limit);
+        assert_eq!(run.result, Ok(()), "{limit} threads");
+        assert_eq!(run.printed, printed, "{limit} threads");
+    }
+    let run = run_deterministically(&source);
+    assert_eq!(run.result, Ok(()));
+    assert_eq!(run.printed, printed);
+}
+
+#[test]
+fn a_failed_task_that_must_stop_the_program_does() {
+    need_clang!();
+    for (source, message) in conformance::failures::stopping() {
+        assert_eq!(stopped(&source), message, "{source}");
+    }
+}
+
+#[test]
+fn a_failed_task_out_of_memory_still_stops_the_program() {
+    need_clang!();
+    let source = "grow = program(xs) do grow(link(join_text(\"a long enough line\", \"to fill the heap\"), xs)) done
+job = spawn(program() do grow([]) done)
+match job.receive() do Ok(n) then print(n) Err(why) then print(why) done";
+    assert_eq!(stopped(source), goat::HEAP_BUDGET_EXHAUSTED);
+}
+
+#[test]
+fn a_failed_task_keeps_what_its_unfinished_calls_held() {
+    need_clang!();
+    let run = run("fail = program(n) do
+  if n > 0 then
+    job = spawn(program() do 1 // 0 done);
+    ignored = job.receive();
+    fail(n - 1)
+  else 0 done
+done
+print(fail(100))");
+    assert_eq!(run.printed, ["0"]);
+    // One block each: the job's closure, which the trap left the frame holding.
+    assert_eq!(run.live_allocs, 100);
+}
+
+#[test]
+fn a_failed_task_and_two_waiting_on_it_stress() {
+    need_clang!();
+    let source = "always = program() do true done
+fail = program() do spawn(program() do if always() then trap(\"boom\") else 1 done done) done
+words = program(job) do match job.receive() do Ok(n) then \"ok\" Err(why) then why done done
+once = program(n, total) do
+  if n == 0 then total else
+    job = fail();
+    other = spawn(program() do words(job) done);
+    third = spawn(program() do words(job) done);
+    heard = [words(job), unwrap(other.receive()), unwrap(third.receive())];
+    once(n - 1, total + length(heard))
+  done
+done
+print(once(200, 0))";
+    let run = run(source);
+    assert_eq!(run.result, Ok(()));
+    assert_eq!(run.printed, ["600"]);
 }
 
 #[test]
@@ -467,7 +520,7 @@ fn the_deterministic_scheduler_still_finds_a_stuck_program_and_a_trap() {
     assert_eq!(run.printed, ["before"]);
     match run.result {
         Err(stopped) => assert_eq!(stopped.message, "boom"),
-        Ok(()) => panic!("the task's trap is raised again in the receiver"),
+        Ok(()) => panic!("unwrapping a failed task stops the program"),
     }
 }
 

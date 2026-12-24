@@ -75,7 +75,7 @@ impl Builtin {
                 "queue_rest",
                 "queue_peek",
             ],
-            Builtin::Spawn => &["task_finished", "task_peek"],
+            Builtin::Spawn => &["task_finished", "task_failed", "task_peek"],
             _ => &[],
         }
     }

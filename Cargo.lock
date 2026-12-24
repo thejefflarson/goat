@@ -685,6 +685,7 @@ dependencies = [
 name = "goat_native"
 version = "0.1.0"
 dependencies = [
+ "cc",
  "goat_abi",
  "goat_tasks",
  "goat_turtle",
@@ -698,6 +699,7 @@ version = "0.1.0"
 dependencies = [
  "goat",
  "goat_checker",
+ "goat_conformance",
  "goat_llvm",
  "goat_mir",
  "goat_native",

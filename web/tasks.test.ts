@@ -11,6 +11,8 @@ interface Seat {
   live: number;
 }
 
+const BOOM = { message: "boom", contained: true };
+
 function world(schedule?: Schedule, references = () => 1) {
   const tasks = new Tasks<Seat>({ release: () => references() }, schedule);
   tasks.enterRoot();
@@ -105,28 +107,52 @@ test("a task nobody held that traps stops the program, and the root hears the me
   const id = task();
   tasks.begin(id, 8);
   const waiting = call(ROOT, "channel-receive", c);
-  tasks.trapped(id, "boom");
+  tasks.trapped(id, BOOM, null);
   assert.deepEqual(halted(waiting), { kind: "stopped", message: "boom" });
   assert.equal(tasks.stopped, "boom");
 });
 
-test("a task someone holds that traps tells whoever receives from it, and not the program", () => {
-  const { tasks, call, halted, answered, task } = world(undefined, () => 2);
+test("a task someone holds that fails leaves its words for whoever receives, however often", () => {
+  const { tasks, call, answered, task } = world(undefined, () => 2);
   const id = task();
   tasks.begin(id, 8);
   const waiting = call(ROOT, "task-wait", id);
-  tasks.trapped(id, "boom");
-  assert.deepEqual(halted(waiting), { kind: "trap", message: "boom" });
-  assert.equal(tasks.stopped, null);
+  tasks.trapped(id, BOOM, null);
+  assert.deepEqual(answered(waiting), { kind: "unit" });
+  for (let again = 0; again < 2; again++) {
+    assert.deepEqual(answered(call(ROOT, "task-ready", id)), { kind: "bool", value: true });
+    assert.deepEqual(answered(call(ROOT, "task-why", id)), { kind: "text", value: "boom" });
+  }
   assert.deepEqual(answered(call(ROOT, "task-drop", id)), { kind: "unit" });
   assert.equal(tasks.stopped, null);
+});
+
+test("an uncontained failure is raised again in whoever receives it", () => {
+  const { tasks, call, halted, task } = world(undefined, () => 2);
+  const id = task();
+  tasks.begin(id, 8);
+  tasks.trapped(id, { message: "out", contained: false }, null);
+  for (const name of ["task-wait", "task-ready"]) {
+    assert.deepEqual(halted(call(ROOT, name, id)), { kind: "trap", message: "out", contained: false });
+  }
+});
+
+test("a failure nobody ever receives stops a program that settles", () => {
+  const { tasks, task } = world(undefined, () => 2);
+  const id = task();
+  tasks.begin(id, 8);
+  tasks.trapped(id, BOOM, null);
+  tasks.leaveRoot();
+  let stopped: string | null = null;
+  tasks.settle((outcome) => (stopped = outcome.ok ? outcome.value : null));
+  assert.equal(stopped, "boom");
 });
 
 test("the last holder of a trapped task's handle that never received stops the program", () => {
   const { tasks, call, answered, task } = world(undefined, () => 2);
   const id = task();
   tasks.begin(id, 8);
-  tasks.trapped(id, "boom");
+  tasks.trapped(id, BOOM, null);
   answered(call(ROOT, "task-drop", id));
   assert.equal(tasks.stopped, "boom");
 });

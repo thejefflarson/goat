@@ -35,6 +35,11 @@ fn check_with_prelude(prelude: &str, src: &str) -> Result<Checked, Vec<GoatError
     goat_checker::check(src, &CheckOptions::new(&lowered), &mut Default::default())
 }
 
+/// `checked` lowered for the interpreter, which contains a task's failure.
+pub fn mono(checked: &Checked, profile: Profile) -> Result<goat_mir::Program, Vec<GoatError>> {
+    goat_mir::mono_with(checked, profile, goat_mir::Tasks::Caught)
+}
+
 /// What the interpreter says the program prints, and its live allocations.
 pub fn interpret(src: &str) -> (Vec<String>, usize) {
     interpret_with_prelude(goat::hosts::turtle::PRELUDE, src)
@@ -58,7 +63,7 @@ pub fn interpret_on(
 ) -> (Vec<String>, usize) {
     let checked = check_with_prelude(prelude, src)
         .unwrap_or_else(|e| panic!("unexpected type-check failure for {src:?}: {e:?}"));
-    let program = goat_mir::mono_for(&checked, profile)
+    let program = mono(&checked, profile)
         .unwrap_or_else(|e| panic!("unexpected mono failure for {src:?}: {e:?}"));
     assert_eq!(
         goat_mir::verify(&program),

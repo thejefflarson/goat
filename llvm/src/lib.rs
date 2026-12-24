@@ -24,6 +24,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write as _};
 
+use goat_abi::tasks::Stop;
 use goat_mir::*;
 
 mod closures;
@@ -148,6 +149,7 @@ pub const INSTANCE_FIELDS: &[(&str, &str)] = &[
     ("frame_cap", "i32"),
     ("stack_limit", "ptr"),
     ("heap_share", "ptr"),
+    ("stop", "i32"),
 ];
 
 /// The index of `name` among the fields of the `goat_host` type, where
@@ -658,6 +660,18 @@ impl<'m, 'a> FuncLower<'m, 'a> {
         self.start(&go);
     }
 
+    /// Like [`Self::trap_if`], for a stop the program's own code didn't raise: the instance
+    /// says which before the host's trap is called.
+    fn stop_if(&mut self, cond: &str, stop: Stop, message: &str) {
+        let (trap, go) = (self.label("trap"), self.label("go"));
+        self.line(format!("br i1 {cond}, label %{trap}, label %{go}"));
+        self.start(&trap);
+        let slot = self.instance_field("stop");
+        self.line(format!("store i32 {}, ptr {slot}", stop as u32));
+        self.trap(message);
+        self.start(&go);
+    }
+
     /// The address of `field` in the instance.
     fn instance_field(&mut self, field: &str) -> String {
         let slot = instance_slot(field);
@@ -1086,7 +1100,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
         let limit = self.emit(format!("load ptr, ptr {limit}"));
         let limit = self.emit(format!("ptrtoint ptr {limit} to i64"));
         let over = self.emit(format!("icmp ult i64 {here}, {limit}"));
-        self.trap_if(&over, STACK_OVERFLOW);
+        self.stop_if(&over, Stop::StackOverflow, STACK_OVERFLOW);
     }
 
     /// Emits `call`, which waits on a result and returns `ret`. On the
@@ -1105,7 +1119,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
             self.line(format!("store i32 {waiting}, ptr {depth}"));
             let limit = self.module.options.call_depth;
             let over = self.emit(format!("icmp ugt i32 {waiting}, {limit}"));
-            self.trap_if(&over, STACK_OVERFLOW);
+            self.stop_if(&over, Stop::StackOverflow, STACK_OVERFLOW);
         }
         let result = if ret == MTy::Unit {
             self.line(call);

@@ -11,6 +11,7 @@
 use goat::{Boundary, Host, HostValue, NoHost};
 use goat_abi as abi;
 use goat_abi::imports::{RuntimeImport, scene_frame};
+use goat_abi::tasks::Stop;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -61,6 +62,8 @@ struct State<H> {
     /// The source range of each site number, from the module's `goat.sites`.
     sites: Vec<(usize, usize)>,
     stopped: Option<Stopped>,
+    /// Why `stopped` stops the thread.
+    raised: Stop,
     heap: HeapLimit,
     /// The program's tasks and which thread this store runs, when the module is threaded.
     link: Option<threads::Link>,
@@ -665,6 +668,7 @@ fn stop<H>(caller: &mut Caller<'_, State<H>>, message: String) -> wasmtime::Erro
         .and_then(|g| g.get(&mut *caller).i32())
         .and_then(|n| usize::try_from(n).ok()?.checked_sub(1))
         .and_then(|n| caller.data().sites.get(n).copied());
+    caller.data_mut().raised = Stop::Program;
     caller.data_mut().stopped = Some(Stopped {
         message: message.clone(),
         site,
@@ -788,6 +792,7 @@ fn instantiate_loaded<H: Host + 'static>(
             host,
             sites: abi::sites::in_module(wasm),
             stopped: None,
+            raised: Stop::Program,
             heap: HeapLimit::new(heap_limit),
             link: None,
             silent: false,

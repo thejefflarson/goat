@@ -1,7 +1,7 @@
 ; goat native backend: textual LLVM IR
 
 %goat_host = type { i32, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr }
-%goat_instance = type { i32, i32, i32, i32, i32, ptr, i64, ptr, ptr, [8 x i64], i64, i64, [55 x ptr], ptr, ptr, ptr, ptr, i32, i32, ptr, ptr }
+%goat_instance = type { i32, i32, i32, i32, i32, ptr, i64, ptr, ptr, [8 x i64], i64, i64, [55 x ptr], ptr, ptr, ptr, ptr, i32, i32, ptr, ptr, i32 }
 %goat_value = type { i32, i64, i64 }
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
@@ -64,7 +64,7 @@ bad_host:
   ret i32 1
 check_instance:
   %instance_version = load i32, ptr %inst
-  %instance_old = icmp ult i32 %instance_version, 5
+  %instance_old = icmp ult i32 %instance_version, 6
   br i1 %instance_old, label %bad_instance, label %run
 bad_instance:
   ret i32 2
@@ -94,6 +94,8 @@ entry:
   %held = icmp ne i32 %rc, 0
   br i1 %held, label %twice, label %go
 twice:
+  %stop.twice.at = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 21
+  store i32 6, ptr %stop.twice.at
   %host.twice.at = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 7
   %host.twice = load ptr, ptr %host.twice.at
   %ctx.twice.at = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 8
@@ -164,6 +166,8 @@ live:
   %freed = icmp eq i32 %rc, 0
   br i1 %freed, label %twice, label %dec
 twice:
+  %stop.twice.at = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 21
+  store i32 6, ptr %stop.twice.at
   %host.twice.at = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 7
   %host.twice = load ptr, ptr %host.twice.at
   %ctx.twice.at = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 8

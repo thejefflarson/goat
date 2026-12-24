@@ -109,6 +109,22 @@ function stripZeros(s: string): string {
   return s.includes(".") ? s.replace(/0+$/, "").replace(/\.$/, "") : s;
 }
 
+// What the program's own `trap`, arithmetic or pattern stopped it with.
+export class ProgramTrap extends Error {}
+
+// Writes `bytes` as the string object at `ptr`, a block the program allocated for it.
+export function writeString(memory: WebAssembly.Memory, ptr: number, bytes: Uint8Array): void {
+  // Growing by nothing picks up what another thread has grown a shared memory by.
+  memory.grow(0);
+  const data = memory.buffer;
+  const start = ptr >>> 0;
+  if (start + STR_BYTES + bytes.byteLength > data.byteLength) throw new Error("string out of bounds");
+  new DataView(data).setUint32(start + STR_LEN, bytes.byteLength, true);
+  new Uint8Array(data, start + STR_BYTES, bytes.byteLength).set(bytes);
+}
+
+export const stringBytes = (length: number): number => STR_BYTES + length;
+
 export function readString(memory: WebAssembly.Memory, ptr: number): string {
   const data = memory.buffer;
   const start = ptr >>> 0;
@@ -161,7 +177,7 @@ export function createHost(memory: () => WebAssembly.Memory): Host {
         line += n.toString();
       },
       trap: (ptr: number) => {
-        throw new Error(readString(memory(), ptr));
+        throw new ProgramTrap(readString(memory(), ptr));
       },
     },
     turtle: {
