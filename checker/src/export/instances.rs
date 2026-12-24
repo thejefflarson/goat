@@ -40,9 +40,12 @@ pub(super) struct Instances {
     /// Whether an instance that says nothing of a row yields to the others, rather than being
     /// one more instance of it.
     blanks_yield: bool,
+    /// Whether a type variable is held to the same: an instance that is a variable says nothing
+    /// of it, and is written as whatever it is fixed at.
+    types_yield: bool,
     /// The instances that say nothing, which count only for a row with no other.
     blank_rows: BTreeMap<Atom, Uses<Row>>,
-    /// Each row variable with a variable it was instantiated to.
+    /// Each variable with a variable it was instantiated to.
     aliases: BTreeSet<(Atom, Atom)>,
     /// The variables of each scheme with a use its instance could not be spelled for.
     unfit: BTreeSet<Atom>,
@@ -56,9 +59,26 @@ impl Instances {
         }
     }
 
+    /// [`Instances::new`] with blank rows yielding, and type variables likewise.
+    pub(super) fn yielding_types() -> Instances {
+        Instances {
+            types_yield: true,
+            ..Instances::new(true)
+        }
+    }
+
+    pub(super) fn yields_types(&self) -> bool {
+        self.types_yield
+    }
+
     pub(super) fn record(&mut self, cs: &TypeMap, cr: &RowMap, fits: bool) {
         for (a, t) in cs {
-            Uses::record(&mut self.types, *a, t);
+            match t {
+                Typ::Var(v) if self.types_yield => {
+                    self.aliases.insert((*a, *v));
+                }
+                _ => Uses::record(&mut self.types, *a, t),
+            }
         }
         for (a, r) in cr {
             if let Row::Var(v) = r
@@ -83,6 +103,13 @@ impl Instances {
     /// may have grounded.
     pub(super) fn add_aliases(&mut self, earlier: &Instances) {
         self.aliases.extend(&earlier.aliases);
+    }
+
+    fn aliases_of(&self, a: Atom) -> impl Iterator<Item = Atom> {
+        self.aliases
+            .iter()
+            .filter(move |(of, _)| *of == a)
+            .map(|(_, v)| *v)
     }
 
     fn only_row(&self, a: Atom) -> Option<&Row> {
@@ -143,15 +170,18 @@ impl Fixed {
             }
             if let Some(t) = instances.types.get(&a).and_then(Uses::only) {
                 grew |= self.fix_type(a, t);
+                if instances.types_yield {
+                    for v in instances.aliases_of(a) {
+                        grew |= !self.contains(v) && self.fix_type(v, t);
+                    }
+                }
             } else if let Some(r) = instances.only_row(a) {
                 grew |= self.fix_row(a, r);
                 if says_nothing(r) {
                     continue;
                 }
-                for (_, v) in instances.aliases.iter().filter(|(of, _)| *of == a) {
-                    if !self.contains(*v) {
-                        grew |= self.fix_row(*v, r);
-                    }
+                for v in instances.aliases_of(a) {
+                    grew |= !self.contains(v) && self.fix_row(v, r);
                 }
             }
         }
@@ -230,6 +260,19 @@ mod tests {
         for row in [1, 2] {
             let fixed = fixed.apply(Typ::record(Row::Var(row)));
             assert!(fixed == Typ::record(entries.clone()));
+        }
+    }
+
+    #[test]
+    fn a_variable_instance_of_a_type_takes_the_instance_of_the_others() {
+        let mut instances = Instances::yielding_types();
+        for t in [Typ::Var(2), Typ::Int] {
+            instances.record(&TypeMap::from([(1, t)]), &RowMap::new(), false);
+        }
+        let mut fixed = Fixed::default();
+        assert!(fixed.extend(&instances));
+        for var in [1, 2] {
+            assert!(fixed.apply(Typ::Var(var)) == Typ::Int);
         }
     }
 
