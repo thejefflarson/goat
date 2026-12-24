@@ -212,7 +212,7 @@ impl Tasks {
 
 /// A task trapped: it ends here, for good. It has already left the running count, so
 /// [`goat_tasks::Tasks::quiesce`] does not wait for it.
-fn park_forever() -> ! {
+pub(crate) fn park_forever() -> ! {
     loop {
         std::thread::park();
     }
