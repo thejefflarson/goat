@@ -74,6 +74,7 @@ fn toy() -> Vocab {
         ],
         keys: pad,
         prelude: "pad_of = program(n) do if n == 0 then A else B done done\n".into(),
+        run_once: Vec::new(),
     }
 }
 

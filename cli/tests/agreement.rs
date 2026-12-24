@@ -266,3 +266,27 @@ fn a_native_build_takes_a_canvas_program() {
     assert_eq!(stdout(&built), "");
     assert_eq!(stderr(&built), format!("goat: wrote {out}\n"));
 }
+
+#[test]
+fn check_run_and_build_refuse_a_turtle_command_in_a_window_program() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = write(
+        dir.path(),
+        "forward(1);\ninit = {n: 1}\nupdate = program(m, e) do m done\ndraw = program(m) do [] done\n",
+    );
+    let out = dir.path().join("out");
+    let out = out.to_str().unwrap();
+    let checked = goat(&["check", &file]);
+    assert_eq!(checked.status.code(), Some(1), "{}", stderr(&checked));
+    assert!(
+        stderr(&checked).contains("`forward` is a turtle command"),
+        "{}",
+        stderr(&checked)
+    );
+    for args in [vec!["run", &file], vec!["build", &file, "-o", out]] {
+        let refused = goat(&args);
+        assert_eq!(refused.status.code(), Some(1), "{args:?}");
+        assert_eq!(stderr(&refused), stderr(&checked), "{args:?}");
+    }
+    assert!(!Path::new(out).exists());
+}

@@ -13,7 +13,7 @@ use crate::hir::{
 };
 use crate::invariant::required;
 use crate::ty::{Group, Row, SHADOW_MARK, Ty, TypeVar, surface_name};
-use crate::vocab::{self, LIST_TAGS, Vocab};
+use crate::vocab::{self, LIST_TAGS, RunOnce, Vocab};
 use goat_parser::cst::{Children, Goat, Node};
 use goat_parser::interp;
 use goat_parser::rule::Rule;
@@ -170,6 +170,8 @@ pub struct PreludeLowered {
     ctx: Lower,
     root: Expr,
     vocab: Vocab,
+    /// The prelude's functions from the modules of `vocab.run_once`.
+    run_once: HashMap<Symbol, RunOnce>,
 }
 
 /// Parse and lower `prelude` with the tags and decoders of `vocab` in scope.
@@ -191,7 +193,9 @@ pub fn lower_prelude(prelude: &str, vocab: &Vocab) -> Result<PreludeLowered, Vec
     let root = ctx.lower_source(prelude, FileId::Prelude)?;
     ctx.tags.prelude = ctx.tags.by_name.clone();
     ctx.names.prelude_scope = defined_names(&root);
+    let run_once = interactive::run_once_functions(&root, &vocab.run_once);
     Ok(PreludeLowered {
+        run_once,
         ctx,
         root,
         vocab: vocab.clone(),
@@ -222,6 +226,9 @@ impl PreludeLowered {
             prelude_root
         };
         let interactive = ctx.make_interactive(&mut root, &self.vocab);
+        if interactive.is_some() {
+            ctx.refuse_run_once_uses(&root, &self.run_once);
+        }
         let groups = ctx.tags.named_groups(self.ctx.tags.declared.len());
         let diagnostics = ctx.diag.errors.iter_mut().chain(&mut ctx.diag.warnings);
         diagnostics.for_each(GoatError::unmark_tags);
