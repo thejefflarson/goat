@@ -14,6 +14,10 @@ type CRow = cx::Row;
 /// that grows with every order of them.
 const LARGEST_SPELLING: usize = 50_000;
 
+/// The same for spellings that give the entries of a spread a `mu`, which are one more attempt at
+/// a program that has already failed, so they are held to less.
+const LARGEST_EXTENDED_SPELLING: usize = 2_000;
+
 /// What a type is made of, apart from its parts.
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 enum Head {
@@ -55,10 +59,19 @@ type Graph = (Vec<Node>, usize);
 /// at each export of it.
 #[derive(Default)]
 pub(super) struct Spellings {
+    /// Whether each entry a spread adds to an object gets a `mu`.
+    binds_extensions: bool,
     known: RefCell<HashMap<Graph, Option<CTyp>>>,
 }
 
 impl Spellings {
+    pub(super) fn binding_extensions() -> Spellings {
+        Spellings {
+            binds_extensions: true,
+            ..Spellings::default()
+        }
+    }
+
     /// The spelling of the closed type `t`, or `None` when it would pass `LARGEST_SPELLING`.
     /// `objects` holds the labels of each literal with methods, and is the same at every call.
     /// Such a record gets a `mu` before any other type does: every method's parameter is that
@@ -71,7 +84,7 @@ impl Spellings {
             return known.clone();
         }
         let (merged, root) = merge_equal(graph.0.clone(), root);
-        let spelled = Speller::new(merged, objects).spell(root, &[]);
+        let spelled = Speller::new(merged, objects, self.binds_extensions).spell(root, &[]);
         self.known.borrow_mut().insert(graph, spelled.clone());
         spelled
     }
@@ -372,13 +385,18 @@ struct Speller {
     graph: Vec<Node>,
     binders: BTreeMap<usize, Binder>,
     size: Cell<usize>,
+    largest: usize,
 }
 
 impl Speller {
-    fn new(graph: Vec<Node>, objects: &[Vec<Label>]) -> Speller {
+    fn new(graph: Vec<Node>, objects: &[Vec<Label>], binds_extensions: bool) -> Speller {
         let reached: Vec<BTreeSet<usize>> =
             (0..graph.len()).map(|n| reached_from(&graph, n)).collect();
-        let extensions = extensions(&graph, objects);
+        let extensions = if binds_extensions {
+            extensions(&graph, objects)
+        } else {
+            BTreeSet::new()
+        };
         let mut binders = BTreeMap::new();
         let mut placed = BTreeSet::new();
         for n in 0..graph.len() {
@@ -399,6 +417,11 @@ impl Speller {
             graph,
             binders,
             size: Cell::new(0),
+            largest: if binds_extensions {
+                LARGEST_EXTENDED_SPELLING
+            } else {
+                LARGEST_SPELLING
+            },
         }
     }
 
@@ -407,7 +430,7 @@ impl Speller {
     /// spelling unroll to the spellings of its parts exactly.
     fn spell(&self, node: usize, scope: &[Option<usize>]) -> Option<CTyp> {
         self.size.set(self.size.get() + 1);
-        if self.size.get() > LARGEST_SPELLING {
+        if self.size.get() > self.largest {
             return None;
         }
         let Some(own) = self.binders.get(&node) else {

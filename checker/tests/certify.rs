@@ -527,6 +527,20 @@ fn an_object_and_an_object_that_spreads_it_certify_side_by_side() {
 const SPREADS_BALL: &str = "other = {...ball, twice: program(self, k) do self.x * k done}";
 
 #[test]
+fn spreads_that_certify_only_under_the_usual_spelling_certify() {
+    assert_certifies(&[
+        "a = {x: 1, n: 3, both: program(self, o) do {...self, x: o.x} done}\n\
+         b = {...a, n: 3, me: program(self) do self done}\n\
+         f = program(o) do o.me() done\ng = f(b)\nh = f(b)\nb.x",
+        "a = {x: 7}\n\
+         b = {...a, both: program(self, o) do {...self, x: o.x} done}\n\
+         c = {...a, twice: program(self, k) do self.x * k done, \
+         moved: program(self) do {...self, x: self.x + 1} done, peek: program(self) do self.x done}\n\
+         b.both(a).both(c).x",
+    ]);
+}
+
+#[test]
 fn every_program_quoted_in_the_other_test_directories_certifies() {
     let failures = std::thread::Builder::new()
         .stack_size(256 << 20)

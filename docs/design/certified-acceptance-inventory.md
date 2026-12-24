@@ -296,10 +296,18 @@ reads both, which takes it from 32,852 accepted programs to 34,486. One of the 1
 certify: a method that hands back `{...self}`, called through an object that spreads the first.
 All 34,486 certify with these exporter changes, and no typing rule or verifier code changed.
 
-- A use of a generalized row that reads none of its entries no longer stops the row from being
+When no usual way of writing a program's recursive types verifies, the exporter tries one more,
+which does two things. Some programs verify only this way and others only the usual way, so neither
+replaces the other.
+
+- A use of a generalized row that reads none of its entries does not stop the row from being
   fixed at the instance its other uses give it.
 - The type of an entry a spread adds to an object gets a `mu` of its own, so the object's type is
   spelled as the instance of its row that holds the entry.
+
+A spelling in that attempt has at most 2,000 nodes. On 10,000 generated programs whose objects
+spread each other, it certifies 163 that did not certify and loses none. On the ones that still
+fail it roughly doubles the time `certify` takes, from 47-50 ms to 114-122 ms for the slowest.
 
 Known not to certify, from variants of that program that no source in the corpus holds: a function
 applied both to an object and to one that spreads it, and an object that spreads an object that

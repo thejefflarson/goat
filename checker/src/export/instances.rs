@@ -37,6 +37,9 @@ fn says_nothing(r: &Row) -> bool {
 pub(super) struct Instances {
     types: BTreeMap<Atom, Uses<Typ>>,
     rows: BTreeMap<Atom, Uses<Row>>,
+    /// Whether an instance that says nothing of a row yields to the others, rather than being
+    /// one more instance of it.
+    blanks_yield: bool,
     /// The instances that say nothing, which count only for a row with no other.
     blank_rows: BTreeMap<Atom, Uses<Row>>,
     /// Each row variable with a variable it was instantiated to.
@@ -46,15 +49,24 @@ pub(super) struct Instances {
 }
 
 impl Instances {
+    pub(super) fn new(blanks_yield: bool) -> Instances {
+        Instances {
+            blanks_yield,
+            ..Instances::default()
+        }
+    }
+
     pub(super) fn record(&mut self, cs: &TypeMap, cr: &RowMap, fits: bool) {
         for (a, t) in cs {
             Uses::record(&mut self.types, *a, t);
         }
         for (a, r) in cr {
-            if let Row::Var(v) = r {
+            if let Row::Var(v) = r
+                && self.blanks_yield
+            {
                 self.aliases.insert((*a, *v));
             }
-            let rows = if says_nothing(r) {
+            let rows = if self.blanks_yield && says_nothing(r) {
                 &mut self.blank_rows
             } else {
                 &mut self.rows
@@ -209,7 +221,7 @@ mod tests {
     #[test]
     fn a_use_that_says_nothing_of_a_row_takes_the_instance_of_the_others() {
         let entries = Row::ext(3, Typ::Int, Row::Empty);
-        let mut instances = Instances::default();
+        let mut instances = Instances::new(true);
         for row in [Row::Var(2), entries.clone()] {
             instances.record(&TypeMap::new(), &RowMap::from([(1, row)]), false);
         }
