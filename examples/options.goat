@@ -1,0 +1,26 @@
+# Some lookups may find nothing, so they answer an option: `Some(x)` when it is
+# there and `None` when it isn't.
+colors = ["red", "green", "blue"];
+print(first(colors));
+print(item(colors, 9));
+
+# `match` says what to do each way.
+match item(colors, 1) do
+  Some(color) then print(color)
+  None then print("no such color")
+done;
+
+# `unwrap_or` uses something else when nothing is there.
+print(unwrap_or(item(colors, 9), "gray"));
+
+# `expect` stops the program with your words when nothing is there.
+print(expect(first(colors), "I need at least one color"));
+
+# To compare, put `Some(...)` around the plain value.
+print(first(colors) == Some("red"));
+
+# Your own programs can answer options too, and `and_then` joins them up:
+# it goes on only when there is something to go on with.
+half = program(n) do if n % 2 == 0 then Some(n // 2) else None done done;
+print(and_then(half(12), half));
+print(and_then(half(6), half))

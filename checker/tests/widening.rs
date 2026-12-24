@@ -173,8 +173,8 @@ fn a_float_where_an_int_is_needed_names_the_way_out() {
     for source in [
         "f = program(a) do take(a + 2.5) done  f",
         "f = program(a) do take(2.5 + a) done  f",
-        "take(first(Link(2.5, [whole()])))",
-        "take(first(Link(whole(), [2.5])))",
+        "take(expect(first(Link(2.5, [whole()])), \"w\"))",
+        "take(expect(first(Link(whole(), [2.5])), \"w\"))",
     ] {
         let (message, at) = error_of(&with_count(source));
         assert_eq!(
@@ -215,7 +215,11 @@ fn a_list_position_is_a_whole_number() {
         "n = 2\nitem([1, 2, 3], n)",
         "item([1, 2, 3], truncate(2.5))",
     ] {
-        assert_eq!(exact_type_of(PRELUDE, source), "Int", "{source}");
+        assert_eq!(
+            exact_type_of(PRELUDE, source),
+            "[None, Some: Int]",
+            "{source}"
+        );
     }
 }
 

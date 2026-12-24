@@ -299,7 +299,10 @@ impl Inferer {
         let (symbol, name, value) = let_parts(binding);
         let symbol = &symbol;
         let from = self.flows.pending.mark();
-        let value_ty = self.infer(value);
+        let mut value_ty = self.infer(value);
+        if self.explain_loop_bound(value, &value_ty) {
+            value_ty = Ty::Int;
+        }
         match value.kind {
             ExprKind::Func { .. } => {
                 let seed = self.scope.env[symbol].ty.clone();

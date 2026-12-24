@@ -7,7 +7,7 @@
 //! with `SetField`, and gives the lock back with `done`, which also tells the host how many
 //! messages the queue gained. Nothing blocks between taking the lock and giving it back.
 //!
-//! A task's cell holds `Missing` until the task's own thread replaces it with `Found(result)`;
+//! A task's cell holds `None` until the task's own thread replaces it with `Some(result)`;
 //! the handle's `receive` waits on the host for the task to end and then reads the cell. The job
 //! the host runs is a closure that calls the task and stores what it returned.
 
@@ -121,7 +121,7 @@ impl Mono<'_> {
         )
     }
 
-    /// A task started on a thread: a cell holding `Missing` and the host's handle for the task,
+    /// A task started on a thread: a cell holding `None` and the host's handle for the task,
     /// the job the thread runs, and the record of the two closures that read the cell.
     pub(super) fn spawn_body(
         &mut self,
@@ -139,7 +139,7 @@ impl Mono<'_> {
         let MTy::Ptr(HeapKind::Variant(lookup_layout)) = lookup_mty else {
             unreachable!("a lookup is a variant");
         };
-        let (found, missing) = (self.layouts.tags["Found"], self.layouts.tags["Missing"]);
+        let (found, missing) = (self.layouts.tags["Some"], self.layouts.tags["None"]);
         let peek_ty = Ty::Func(vec![message.clone()], Arc::new(lookup.as_ref().clone()));
         let peek = self.prelude_fn("task_peek", peek_ty, span).0;
 
@@ -236,7 +236,7 @@ impl Mono<'_> {
             .push(cx.into_func(vec![(param, cell)], None, lookup, Expr::Field(param, 0)))
     }
 
-    /// The closure the host runs on the task's thread: it calls the task, stores `Found(result)`
+    /// The closure the host runs on the task's thread: it calls the task, stores `Some(result)`
     /// in the cell, and returns.
     fn job_fn(&mut self, (task, cell, lookup): (MTy, MTy, MTy), peek: FuncId) -> FuncId {
         let MTy::Ptr(HeapKind::Closure(sig)) = self.job_ty() else {
@@ -396,8 +396,8 @@ impl Mono<'_> {
         self.funcs.task_main = Some(id);
     }
 
-    /// The result in `Found` cell `res`: a switch whose one arm reads the payload, as a `match`
-    /// on `Found(value)` binds it.
+    /// The result in `Some` cell `res`: a switch whose one arm reads the payload, as a `match`
+    /// on `Some(value)` binds it.
     fn unwrap_found(&mut self, res: Local, tag: u32, message: &Ty) -> Expr {
         let value = match (message.unfold_head(), positional_fields(message)) {
             (Ty::Unit, _) => Expr::Const(Const::Unit),

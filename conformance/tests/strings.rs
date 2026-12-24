@@ -121,12 +121,6 @@ fn positions_one_past_each_end_trap_on_every_backend(runtime: Runtime) {
         "byte_at(\"abc\", -4)",
         "byte_at(\"\", 0)",
         "byte_at(\"\", -1)",
-        "char_at(\"日本\", 2)",
-        "char_at(\"日本\", -3)",
-        "char_at(\"\", 0)",
-        "char_at(\"\", -1)",
-        "char_at(\"abc\", 0 - 2147483647 - 1)",
-        "char_at(\"abc\", 2147483647)",
     ] {
         assert_eq!(
             conformance::trap_text(runtime, src),
@@ -210,19 +204,19 @@ fn char_at_gives_the_code_point_at_each_position(runtime: Runtime) {
         for (at, one) in chars.iter().enumerate() {
             assert_eq!(
                 run(runtime, &format!("print(char_at(\"{text}\", {at}))")),
-                *one,
+                format!("Some(\"{one}\")"),
                 "{text} {at}"
             );
             let from_end = at as i64 - chars.len() as i64;
             assert_eq!(
                 run(runtime, &format!("print(char_at(\"{text}\", {from_end}))")),
-                *one,
+                format!("Some(\"{one}\")"),
                 "{text} {from_end}"
             );
             assert_eq!(
                 run(
                     runtime,
-                    &format!("print(char_at(\"{text}\", {at}) == \"{one}\")")
+                    &format!("print(char_at(\"{text}\", {at}) == Some(\"{one}\"))")
                 ),
                 "true",
                 "{text} {at}"
@@ -233,10 +227,19 @@ fn char_at_gives_the_code_point_at_each_position(runtime: Runtime) {
 
 fn a_character_is_a_string_of_its_own(runtime: Runtime) {
     assert_eq!(
-        run(runtime, "print(byte_length(char_at(\"a日b\", 1)))"),
+        run(
+            runtime,
+            "print(byte_length(expect(char_at(\"a日b\", 1), \"c\")))"
+        ),
         "3"
     );
-    assert_eq!(run(runtime, "print(char_count(char_at(\"a日b\", 1)))"), "1");
+    assert_eq!(
+        run(
+            runtime,
+            "print(char_count(expect(char_at(\"a日b\", 1), \"c\")))"
+        ),
+        "1"
+    );
     assert_eq!(
         run(runtime, "print(char_at(\"ab\", 0) == char_at(\"ba\", 1))"),
         "true"
@@ -247,14 +250,18 @@ fn a_character_is_a_string_of_its_own(runtime: Runtime) {
     );
 }
 
-#[test]
-fn char_at_outside_the_string_traps() {
-    assert_traps("char_at(\"\", 0)", OUT_OF_RANGE);
-    assert_traps("char_at(\"日本\", 2)", OUT_OF_RANGE);
-    assert_traps("char_at(\"日本\", 3)", OUT_OF_RANGE);
-    assert_traps("char_at(\"日本\", -3)", OUT_OF_RANGE);
-    assert_traps("char_at(\"abc\", 0 - 2147483647 - 1)", OUT_OF_RANGE);
-    assert_traps("char_at(\"abc\", 2147483647)", OUT_OF_RANGE);
+fn char_at_outside_the_string_is_none(runtime: Runtime) {
+    for src in [
+        "char_at(\"\", 0)",
+        "char_at(\"\", -1)",
+        "char_at(\"日本\", 2)",
+        "char_at(\"日本\", 3)",
+        "char_at(\"日本\", -3)",
+        "char_at(\"abc\", 0 - 2147483647 - 1)",
+        "char_at(\"abc\", 2147483647)",
+    ] {
+        assert_eq!(run(runtime, src), "None", "{src}");
+    }
 }
 
 fn many_one_character_strings_are_built_and_freed(runtime: Runtime) {
@@ -262,7 +269,7 @@ fn many_one_character_strings_are_built_and_freed(runtime: Runtime) {
   if at >= char_count(s)
     then same
     else
-      more = if char_at(s, at) == \"é\" then same + 1 else same done
+      more = if char_at(s, at) == Some(\"é\") then same + 1 else same done
       walk(s, at + 1, more)
   done
 done
@@ -281,7 +288,10 @@ fn the_character_functions_work_as_values(runtime: Runtime) {
         ),
         "[1, 2, 0]"
     );
-    assert_eq!(run(runtime, "at = char_at\nprint(at(\"日本\", 1))"), "本");
+    assert_eq!(
+        run(runtime, "at = char_at\nprint(at(\"日本\", 1))"),
+        "Some(\"本\")"
+    );
 }
 
 fn the_letters_example_prints_each_character(runtime: Runtime) {
@@ -452,4 +462,4 @@ fn the_building_text_example_prints_its_text(runtime: Runtime) {
     );
 }
 
-conformance::suite!(Wasmtime Native; byte_length_counts_ascii byte_length_counts_bytes_not_characters the_empty_string_has_no_bytes byte_at_counts_from_zero byte_at_counts_a_negative_position_from_the_end positions_one_past_each_end_trap_on_every_backend byte_at_reads_each_byte_of_a_multi_byte_character byte_at_is_only_checked_when_reached the_functions_work_as_values the_bytes_of_a_string_sum_in_a_loop the_vowels_example_counts_nine char_count_counts_code_points char_at_gives_the_code_point_at_each_position a_character_is_a_string_of_its_own many_one_character_strings_are_built_and_freed the_character_functions_work_as_values the_letters_example_prints_each_character join_text_appends_one_string_to_another join_text_with_an_empty_string_gives_the_other_back byte_slice_cuts_a_range_out_of_a_string byte_slice_counts_a_negative_start_from_the_end a_slice_is_a_string_of_its_own every_bad_slice_traps_on_every_backend building_in_a_loop_frees_every_intermediate_string the_join_and_slice_functions_work_as_values the_building_text_example_prints_its_text);
+conformance::suite!(Wasmtime Native; byte_length_counts_ascii byte_length_counts_bytes_not_characters the_empty_string_has_no_bytes byte_at_counts_from_zero byte_at_counts_a_negative_position_from_the_end positions_one_past_each_end_trap_on_every_backend byte_at_reads_each_byte_of_a_multi_byte_character byte_at_is_only_checked_when_reached the_functions_work_as_values the_bytes_of_a_string_sum_in_a_loop the_vowels_example_counts_nine char_count_counts_code_points char_at_gives_the_code_point_at_each_position a_character_is_a_string_of_its_own char_at_outside_the_string_is_none many_one_character_strings_are_built_and_freed the_character_functions_work_as_values the_letters_example_prints_each_character join_text_appends_one_string_to_another join_text_with_an_empty_string_gives_the_other_back byte_slice_cuts_a_range_out_of_a_string byte_slice_counts_a_negative_start_from_the_end a_slice_is_a_string_of_its_own every_bad_slice_traps_on_every_backend building_in_a_loop_frees_every_intermediate_string the_join_and_slice_functions_work_as_values the_building_text_example_prints_its_text);

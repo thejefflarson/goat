@@ -205,7 +205,7 @@ fn closing_a_session_returns_while_the_program_spins() {
 /// the task for its answer. It can only run with the task on a thread of its own.
 const WAITS_FOR_A_KEY: &str = r#"
 start = program(inbox) do
-  {inbox: inbox, job: spawn(program() do inbox.receive() * 2 done), answer: Missing}
+  {inbox: inbox, job: spawn(program() do inbox.receive() * 2 done), answer: None}
 done
 init = start(channel())
 update = program(model, event) do
@@ -223,8 +223,8 @@ update = program(model, event) do
 done
 draw = program(model) do
   match model.answer do
-    Found(n) then [Dot({x: n, y: 10, r: 5, fill: "red"})]
-    Missing then [Dot({x: 10, y: 10, r: 5, fill: "red"})]
+    Some(n) then [Dot({x: n, y: 10, r: 5, fill: "red"})]
+    None then [Dot({x: 10, y: 10, r: 5, fill: "red"})]
   done
 done
 "#;

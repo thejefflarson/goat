@@ -6,22 +6,22 @@ use goat_testkit::turtle::{PRELUDE, check};
 use goat_testkit::{checks, first_error, type_of, type_or_error};
 
 #[test]
-fn functions_that_answer_with_a_plain_value() {
+fn functions_that_answer_with_a_value() {
     for (source, ty) in [
         ("length([1])", "Number"),
         ("length([\"a\", \"b\"])", "Number"),
         ("length([])", "Number"),
-        ("item([\"a\"], 1)", "String"),
-        ("item([true], 1)", "Bool"),
-        ("first([true])", "Bool"),
-        ("first([\"a\"])", "String"),
-        ("first([{x: 1}])", "{x: Number}"),
+        ("item([\"a\"], 1)", "[None, Some: String]"),
+        ("item([true], 1)", "[None, Some: Bool]"),
+        ("first([true])", "[None, Some: Bool]"),
+        ("first([\"a\"])", "[None, Some: String]"),
+        ("first([{x: 1}])", "[None, Some: {x: Number}]"),
         ("each([1], print)", "Unit"),
         ("each([\"a\"], print)", "Unit"),
         ("count([1], program(n) do n > 1 done)", "Number"),
         ("sum([1])", "Number"),
-        ("biggest([1])", "Number"),
-        ("smallest([1])", "Number"),
+        ("biggest([1])", "[None, Some: Number]"),
+        ("smallest([1])", "[None, Some: Number]"),
         ("has([\"a\"], \"a\")", "Bool"),
         ("has([{x: 1}], {x: 1})", "Bool"),
         ("has([[1]], [1])", "Bool"),
@@ -55,8 +55,8 @@ fn functions_that_answer_with_a_list_keep_the_element_type() {
 
 #[test]
 fn one_function_serves_several_element_types_in_one_program() {
-    let src = "a = first([\"a\"])\n\
-               b = first([1])\n\
+    let src = "a = unwrap_or(first([\"a\"]), \"\")\n\
+               b = unwrap_or(first([1]), 0)\n\
                c = reverse([true])\n\
                d = reverse([1])\n\
                length(c) + length(d) + length(join([a], [a])) + b";
@@ -66,11 +66,11 @@ fn one_function_serves_several_element_types_in_one_program() {
 #[test]
 fn results_feed_back_into_the_list_functions() {
     for source in [
-        "length(rest(rest([1, 2, 3])))",
+        "length(unwrap_or(and_then(rest([1, 2, 3]), rest), []))",
         "first(add(link(0, [1]), 2))",
         "sum(change_each(keep([1, 2, 3], program(n) do n > 1 done), program(n) do n * 2 done))",
         "item(sort(join([3], [1, 2])), 1)",
-        "has(reverse([1]), first([1]))",
+        "has(reverse([1]), unwrap_or(first([1]), 0))",
     ] {
         assert!(
             checks(PRELUDE, source),

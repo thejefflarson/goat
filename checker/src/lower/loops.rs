@@ -53,6 +53,7 @@ impl Lower {
         (start, stop, compare): (Expr, Expr, BinOp),
         body: Option<Node>,
     ) -> Expr {
+        self.known.loop_bounds.extend([start.id, stop.id]);
         let start_symbol = self.fresh_symbol();
         let stop_symbol = self.fresh_symbol();
         let go = self.fresh_symbol();

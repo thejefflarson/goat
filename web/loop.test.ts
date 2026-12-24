@@ -165,7 +165,7 @@ done
 const trapping = `
 init = {n: 0}
 update = program(model, event) do
-  match event do Tick(dt) then first([]) done
+  match event do Tick(dt) then expect(first([]), "no first item") done
 done
 draw = program(model) do [] done
 `;
@@ -360,7 +360,7 @@ test("many reloads leave the live count and the heap's high-water mark where the
 test("a reloaded program that cannot start leaves the old one running", async () => {
   const { scene, page, loop, reload } = await liveProgram(counter("", "model.x"));
   loop.send({ kind: "KeyDown", key: "a" });
-  await assert.rejects(reload(counter("", "model.x").replace("{x: 0}", "{x: first([])}")));
+  await assert.rejects(reload(counter("", "model.x").replace("{x: 0}", '{x: expect(first([]), "no first item")}')));
   assert.equal(loop.running, true);
   page.frame(16);
   assert.deepEqual(lineEnds(scene), [10]);

@@ -510,7 +510,7 @@ fn a_number_bound_with_equals_runs_at_int_and_at_float(runtime: Runtime) {
     let swapped = "n = 3  print({b: n // 2, a: n + 1.5})";
     assert_eq!(run(runtime, both), "{a: 4.5, b: 1}");
     assert_eq!(run(runtime, swapped), "{a: 4.5, b: 1}");
-    let indexed = "n = 3  xs = [10, 20, 30, 40]  print(n + 0.5);  print(item(xs, n))";
+    let indexed = "n = 3  xs = [10, 20, 30, 40]  print(n + 0.5);  print(unwrap_or(item(xs, n), 0))";
     assert_eq!(run(runtime, indexed), "3.5\n40");
 }
 
@@ -555,7 +555,7 @@ fn a_negated_zero_float_is_zero(runtime: Runtime) {
 }
 
 fn a_divided_whole_number_prints_the_same_in_either_statement_order(runtime: Runtime) {
-    let taken = "a = item([1, 2], x)";
+    let taken = "a = unwrap_or(item([1, 2], x), 0)";
     for (division, result, printed) in [
         ("b = x / 2", "a + b", "2.5"),
         ("b = 2 / x", "a + b", "4"),
@@ -583,7 +583,7 @@ fn a_divided_whole_number_prints_the_same_in_either_statement_order(runtime: Run
 /// `x // 2` flows into a sum with a quotient, so the sum must be a `Float` though every flow into
 /// it that is already decided is an `Int`.
 fn a_sum_of_a_quotient_and_whole_numbers_is_a_float_in_either_statement_order(runtime: Runtime) {
-    let (division, taken) = ("b = x / x", "a = x // 2 + item([5, 6, 7], x)");
+    let (division, taken) = ("b = x / x", "a = x // 2 + unwrap_or(item([5, 6, 7], x), 0)");
     for (first, second) in [(division, taken), (taken, division)] {
         let source = format!("f = program(x) do\n{first}\n{second}\na + b\ndone\nprint(f(1))");
         assert_eq!(run(runtime, &source), "7", "{source}");
@@ -618,7 +618,11 @@ fn numbers_joined_before_anything_is_known_print_the_same_in_either_order(runtim
     assert_prints_in_both_orders(
         runtime,
         "g = program(x, y) do",
-        &["a = item([1, 2], y)", "b = sqrt(x)", "r = [x, y]"],
+        &[
+            "a = unwrap_or(item([1, 2], y), 0)",
+            "b = sqrt(x)",
+            "r = [x, y]",
+        ],
         "r\ndone\nprint(g(2.5, 1))",
         "[2.5, 1]",
     );
@@ -633,12 +637,20 @@ fn numbers_joined_before_anything_is_known_print_the_same_in_either_order(runtim
 
 fn a_divisor_used_as_an_index_prints_the_same_in_either_order(runtime: Runtime) {
     for (statements, call, printed) in [
-        (["b = x / y", "a = item([1, 2], y)"], "f(3, 1)", "5"),
-        (["b = y / x", "a = item([1, 2], y)"], "f(4, 1)", "2.25"),
+        (
+            ["b = x / y", "a = unwrap_or(item([1, 2], y), 0)"],
+            "f(3, 1)",
+            "5",
+        ),
+        (
+            ["b = y / x", "a = unwrap_or(item([1, 2], y), 0)"],
+            "f(4, 1)",
+            "2.25",
+        ),
         (
             [
                 "g = program() do x / y done\nb = g()",
-                "a = item([1, 2], y)",
+                "a = unwrap_or(item([1, 2], y), 0)",
             ],
             "f(3, 1)",
             "5",

@@ -4,8 +4,8 @@ scores = dict().set("ana", 3).set("bo", 5).set("cy", 1)
 
 # `get` finds a value or says it is missing.
 points = match scores.get("ana") do
-  Found(n) then n
-  Missing then 0
+  Some(n) then n
+  None then 0
 done
 print(points);
 print(scores.has("bo"));

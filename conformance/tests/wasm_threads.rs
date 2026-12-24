@@ -294,7 +294,7 @@ inbox.send(2);
 inbox.send(3);
 inbox.send(0);
 inbox.send(100);
-add = program(total, n) do if n == 0 then Missing else Found(total + n) done done
+add = program(total, n) do if n == 0 then None else Some(total + n) done done
 worker = agent(inbox, 10, add);
 print(worker.receive());
 print(inbox.receive())",

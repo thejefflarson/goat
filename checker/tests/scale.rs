@@ -265,7 +265,7 @@ fn many_functions_that_spread_onto_a_parameter_scale_linearly() {
 fn many_functions_that_divide_a_whole_number_scale_linearly() {
     let shape = |n| {
         let functions = repeated(n, |i| {
-            format!("f{i} = fn(x, y) do b = x / 2 + x / (y + 1)\n item([1], x) + b done")
+            format!("f{i} = fn(x, y) do b = x / 2 + x / (y + 1)\n byte_at(\"a\", x) + b done")
         });
         format!("{functions}\nf0(0, 1)")
     };
@@ -282,7 +282,7 @@ fn many_functions_that_pass_a_whole_number_to_a_float_scale_linearly() {
     let shape = |n| {
         let functions = repeated(n, |i| {
             format!(
-                "f{i} = fn(x, y) do b = sqrt(x) + sqrt(y + 1) + sqrt(2)\n item([1], x) + b done"
+                "f{i} = fn(x, y) do b = sqrt(x) + sqrt(y + 1) + sqrt(2)\n byte_at(\"a\", x) + b done"
             )
         });
         format!("{functions}\nf0(0, 1)")

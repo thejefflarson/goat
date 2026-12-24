@@ -340,7 +340,7 @@ handle every tag, with no `else`. Tags that go together are declared together,
 `tag Shape = Circle(Number) | Dot`, and a lone `tag Done` is a group of one. Two
 groups never mix, so `if c then Done else Dot done` is an error.
 
-A tag of yours may use a name the prelude uses, such as `Found`, `Missing`,
+A tag of yours may use a name the prelude uses, such as `Some`, `None`,
 `Empty` or `Link`. Throughout your program the name then means your tag, and you
 cannot name the prelude's one. The prelude's functions still answer their own,
 and `[..]`, list patterns and `for` still mean the built-in list. Within one
@@ -520,7 +520,8 @@ print(y)     # 1
 
 Lists come with a toolbox, no setup needed: `length`, `first`, `rest`, `item`
 (counts from 0; a negative position counts from the end), `add`, `join`, `reverse`, `sort`, `sum`, `biggest`, `smallest`,
-`has`, `each`, `change_each`, `keep` and `count`.
+`has`, `each`, `change_each`, `keep` and `count`. `first`, `rest`, `item`, `biggest` and
+`smallest` may find nothing, so they answer an [option](#options-something-or-nothing).
 
 ```goat
 scores = [7, 1, 9, 4]
@@ -528,7 +529,7 @@ big = program(n) do n > 3 done
 double = program(n) do n * 2 done
 print(sort(scores));                          # [1, 4, 7, 9]
 print(change_each(keep(scores, big), double)); # [14, 18, 8]
-print(item(scores, 2));                       # 1
+print(item(scores, 2));                       # Some(1)
 print(join(scores, [5, 6]));                  # [7, 1, 9, 4, 5, 6]
 print(has(scores, 4));                        # true
 sum(scores)                                   # 21
@@ -571,7 +572,8 @@ sort(h)                              # [[1, 9], [2, 3], [2, 8]]
 ```
 
 `sort`, `biggest`, `smallest` and `insert_sorted` use the same order, so they
-work on strings, records and lists too: `sort(["pear", "apple", "fig"])`.
+work on strings, records and lists too: `sort(["pear", "apple", "fig"])`. `None`
+is below every `Some`.
 
 ```goat error
 f = program(n) do n done
@@ -587,14 +589,14 @@ every rule.
 Use `dict()` where you would use an object as a map in JavaScript. It maps keys
 to values and keeps them in key order. `set` and `remove` don't change the
 dictionary; they give back a new one, so they chain and the old one stays as it
-was. `get` gives back `Found(value)` or `Missing`, so a lookup never fails.
+was. `get` gives back `Some(value)` or `None`, so a lookup never fails.
 
 ```goat
 scores = dict().set("ana", 3).set("bo", 5)
 more = scores.set("cy", 1)
 points = match more.get("ana") do
-  Found(n) then n
-  Missing then 0
+  Some(n) then n
+  None then 0
 done
 print(points);                 # 3
 print(more.has("bo"));         # true
@@ -618,6 +620,37 @@ change_each(people.keys(), program(p) do p.name done)   # ["Amy", "Zed"]
 ```
 
 Each operation takes about log2(n) steps (`size` visits every entry).
+
+### Options: something or nothing
+
+Some lookups may find nothing: `item`, `first`, `rest`, `biggest`, `smallest`,
+`char_at`, a dictionary's `get` and `try_receive`. They answer an option, which
+is `Some(value)` when there is something and `None` when there isn't. An option
+is a value of its own, not the thing inside it, so `item(xs, 0) + 1` is an error.
+
+```goat
+colors = ["red", "green", "blue"];
+print(first(colors));                          # Some("red")
+print(item(colors, 9));                        # None
+match item(colors, 1) do
+  Some(color) then print(color)                # green
+  None then print("no such color")
+done;
+print(unwrap_or(item(colors, 9), "gray"));     # gray
+print(expect(first(colors), "no colors"));     # red
+print(first(colors) == Some("red"));           # true
+half = program(n) do if n % 2 == 0 then Some(n // 2) else None done done;
+print(and_then(half(12), half));               # Some(3)
+print(and_then(half(6), half))                 # None
+```
+
+- `unwrap_or(option, fallback)` is what is inside, or `fallback` for `None`.
+- `expect(option, why)` is what is inside, and stops the program with the text `why` for `None`.
+- `and_then(option, next)` hands what is inside to `next`, which answers an option itself, and
+  stays `None` for `None`.
+
+A program may make options of its own with `Some` and `None`. Dropping an option as a statement
+is fine. `byte_at` and `byte_slice` are not options: a bad position stops the program.
 
 ### Turtle drawing
 
@@ -683,15 +716,17 @@ one character.
 print(char_count("goat"));       # 4
 print(char_count("é"));          # 1 (byte_length says 2)
 print(char_count("日本"));        # 2
-print(char_at("goat", 0));       # "g", a new one-character String
-print(char_at("日本", 1));        # "本"
-print(char_at("日本", -1));       # "本": -1 is the last character
-print(char_at("goat", 0) == "g") # true
+print(char_at("goat", 0));       # Some("g")
+print(expect(char_at("日本", 1), "two characters"));    # 本
+print(unwrap_or(char_at("日本", -1), "?"));            # 本: -1 is the last character
+print(char_at("日本", 2));        # None
+print(char_at("goat", 0) == Some("g")) # true
 ```
 
 `char_at(s, i)` counts from 0, like `item(xs, 0)`, and a negative position
-counts from the end. A position before the first character or past the last one
-stops the program with a trap pointing at the call. Both read
+counts from the end. It answers `Some(character)`, or `None` for a position
+before the first character or past the last one, so take the character out as
+below. `char_count` and `char_at` read
 the whole string up to the position, so use them for short words, not in a hot
 loop over a long text.
 
@@ -760,7 +795,7 @@ would in `change_each`. It is written in goat on top of `spawn`; see `prelude/pr
 
 `agent(inbox, state, update)` is the other helper: a task that owns `state` and changes it one
 message at a time. Messages go to `inbox`, a `channel()`. For each one the task asks
-`update(state, message)`, which answers `Found(new_state)` to go on or `Missing` to stop; the
+`update(state, message)`, which answers `Some(new_state)` to go on or `None` to stop; the
 handle's `receive()` is then the state it stopped with. A message can carry a reply channel for the
 agent to answer on. See `examples/creatures.goat`, and `examples/canvas/mandelbrot.goat` for
 `change_together`.
@@ -804,14 +839,14 @@ type of message, and `c = channel()` fixes it at the first `send`.
 
 ```goat
 talk = channel();
-print(talk.try_receive());             # Missing: nothing has arrived
+print(talk.try_receive());             # None: nothing has arrived
 talk.send(7);
-print(talk.try_receive())              # Found(7)
+print(talk.try_receive())              # Some(7)
 ```
 
-`try_receive()` on a channel is `Found(message)` when one is waiting, taking it off, and `Missing`
-when none is; it never waits. On a task's handle it is `Found(result)` once the task is done and
-`Missing` before, so a program that must not stand still, such as an interactive one, can start a
+`try_receive()` on a channel is `Some(message)` when one is waiting, taking it off, and `None`
+when none is; it never waits. On a task's handle it is `Some(result)` once the task is done and
+`None` before, so a program that must not stand still, such as an interactive one, can start a
 task in `init` and ask on every frame. See `examples/canvas/background.goat`.
 
 On the hosts that run a task to the end when it is spawned (the interpreter, wasm, the editor's
@@ -944,7 +979,9 @@ sum(change_each([1, 2, 3], triple)) / 3
   with `::` (`tools::double(5)`); never `ball::moved()` or `tools.double(5)`.
 - Keep the result of a method: `ball2 = ball.moved()`. A method never changes
   `ball`.
-- Use `dict()` for a map (`dict().set(k, v)`, `.get(k)` is `Found(v)` or
-  `Missing`), not a record with computed keys.
+- Use `dict()` for a map (`dict().set(k, v)`, `.get(k)` is `Some(v)` or
+  `None`), not a record with computed keys.
+- `item`, `first`, `rest`, `biggest`, `smallest` and `char_at` answer an option:
+  `match` it, or use `unwrap_or`, `expect` or `and_then`.
 - No field assignment, no `::` namespaces, no methods on strings or lists.
 - No type annotations anywhere.

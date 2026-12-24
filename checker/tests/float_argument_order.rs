@@ -4,7 +4,7 @@
 use goat_testkit::exact_type_or_error;
 use goat_testkit::turtle::{PRELUDE, check};
 
-const WHOLE_X: &str = "a = item([1, 2], x)";
+const WHOLE_X: &str = "a = unwrap_or(item([1, 2], x), 0)";
 
 fn both_orders(first: &str, second: &str) -> [String; 2] {
     [(first, second), (second, first)]
@@ -55,7 +55,7 @@ fn an_unrelated_mistake_is_the_only_error_in_either_order() {
 fn a_program_that_checks_once_its_divisions_wait_keeps_its_types() {
     let source = "f = program(x, y) do\n\
                   a = x / 2\n\
-                  b = item([1, 2], x)\n\
+                  b = unwrap_or(item([1, 2], x), 0)\n\
                   c = sqrt(if true then x else y done)\n\
                   a + b + c\n\
                   done\nf";

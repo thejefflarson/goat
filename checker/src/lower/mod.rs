@@ -24,6 +24,7 @@ use std::sync::Arc;
 mod decl;
 mod expr;
 mod interactive;
+mod known;
 mod lists;
 mod loops;
 mod matches;
@@ -34,6 +35,7 @@ mod tags;
 #[cfg(test)]
 mod tests;
 
+pub use known::{Known, PreludeFn};
 pub use prune::{Pruned, prune_unreached_prelude};
 use prune::{defined_names, graft};
 
@@ -119,6 +121,7 @@ pub struct Lowered {
     pub dot_calls: HashMap<ExprId, DotCall>,
     /// Each `r::f`'s `Field`, by id.
     pub takes: HashMap<ExprId, Take>,
+    pub known: Known,
     pub errors: Vec<GoatError>,
     pub warnings: Vec<GoatError>,
     pub interactive: Option<Interactive>,
@@ -222,11 +225,14 @@ impl PreludeLowered {
         diagnostics.for_each(GoatError::unmark_tags);
         let replaced = ctx.tags.replacements();
         let tag_groups = ctx.tags.group_labels();
+        let mut known = ctx.known;
+        known.prelude = PreludeFn::bound_in(&self.ctx.names.prelude_scope);
         Ok(Lowered {
             replaced,
             root,
             dot_calls: ctx.rewrites.dot_calls,
             takes: ctx.rewrites.takes,
+            known,
             errors: ctx.diag.errors,
             warnings: ctx.diag.warnings,
             interactive,
@@ -448,6 +454,7 @@ struct Lower {
     names: Names,
     tags: Tags,
     rewrites: Rewrites,
+    known: Known,
     budget: Budget,
     file: FileId,
 }

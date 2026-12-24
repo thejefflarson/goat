@@ -27,6 +27,7 @@ mod diagnose;
 mod expr;
 mod held;
 mod numbers;
+mod option;
 mod quotient;
 mod records;
 mod scheme;
@@ -37,7 +38,7 @@ mod tasks;
 use crate::error::GoatError;
 use crate::hir::{Expr, ExprId, Interactive, Span, Symbol};
 use crate::kinds::Kinds;
-use crate::lower::{DotCall, Take};
+use crate::lower::{DotCall, Known, Take};
 use crate::ty::{self, Group, Scheme, Ty, TypeVar};
 use crate::vocab::Vocab;
 use goat_unify::env::track::EnvTracker;
@@ -115,6 +116,8 @@ pub struct ProgramFacts {
     pub groups: Vec<Arc<Group>>,
     /// Each prelude tag the program replaces, with the program's group.
     pub replaced: HashMap<String, Arc<Group>>,
+    /// What the lowered tree's symbols and generated nodes are.
+    pub known: Known,
 }
 
 impl ProgramFacts {
@@ -132,6 +135,7 @@ impl ProgramFacts {
             pruned_matches: HashSet::new(),
             groups: Vec::new(),
             replaced: HashMap::new(),
+            known: Known::default(),
         }
     }
 }

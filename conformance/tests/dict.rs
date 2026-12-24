@@ -8,12 +8,12 @@ fn set_get_has_and_size(runtime: Runtime) {
     let src = r#"
 scores = dict().set("ana", 3).set("bo", 5)
 found = match scores.get("ana") do
-  Found(n) then n
-  Missing then 0 - 1
+  Some(n) then n
+  None then 0 - 1
 done
 absent = match scores.get("cy") do
-  Found(n) then n
-  Missing then 0 - 1
+  Some(n) then n
+  None then 0 - 1
 done
 print(found);
 print(absent);
@@ -104,7 +104,7 @@ fn removal_keeps_the_remaining_keys_in_order_and_balanced(runtime: Runtime) {
         "{}print(d300.size());\nprint(sum(d300.keys()));\nprint(first(d300.keys()));\nprint(dict_height(d300.tree) <= 10)",
         steps(sets.chain(removes))
     );
-    assert_eq!(run(runtime, &src), "100\n10000\n1\ntrue");
+    assert_eq!(run(runtime, &src), "100\n10000\nSome(1)\ntrue");
 }
 
 fn dict_by_orders_keys_with_the_function_it_is_given(runtime: Runtime) {
@@ -113,8 +113,8 @@ backwards = dict_by(program(a, b) do a > b done).set(2, "b").set(3, "c").set(1, 
 print(backwards.keys());
 print(backwards.values());
 match backwards.get(3) do
-  Found(v) then print(v)
-  Missing then print("none")
+  Some(v) then print(v)
+  None then print("none")
 done
 "#;
     assert_eq!(run(runtime, src), "[3, 2, 1]\n[\"c\", \"b\", \"a\"]\nc");
@@ -158,8 +158,8 @@ done
 hits = program(d, i, n, total) do
   if i > n then total
   else hits(d, i + 1, n, total + match d.get(key(i)) do
-    Found(v) then if v == i then 1 else 0 done
-    Missing then 0
+    Some(v) then if v == i then 1 else 0 done
+    None then 0
   done) done
 done
 ascending = program(xs) do
@@ -200,7 +200,7 @@ fn ten_thousand_keys_come_out_sorted(runtime: Runtime) {
     let src = format!(
         "{BIG}keys = d.keys()\nprint(first(keys));\nprint(item(keys, 9999));\nprint(ascending(keys));\nprint(length(d.values()))"
     );
-    assert_eq!(run(runtime, &src), "1\n10006\ntrue\n10000");
+    assert_eq!(run(runtime, &src), "Some(1)\nSome(10006)\ntrue\n10000");
 }
 
 conformance::suite!(Wasmtime Native; set_get_has_and_size setting_a_key_again_replaces_its_value keys_and_values_come_in_key_order each_visits_entries_in_key_order updates_leave_the_old_dictionary_whole removing_a_missing_key_changes_nothing removing_every_key_one_at_a_time_leaves_it_empty removal_keeps_the_remaining_keys_in_order_and_balanced dict_by_orders_keys_with_the_function_it_is_given dict_by_can_compare_a_part_of_each_key dictionaries_hold_any_key_that_orders a_dictionary_can_be_a_function_argument_and_a_record_field a_helper_may_call_set_and_remove_on_the_dictionary_it_takes ten_thousand_keys_insert_look_up_and_stay_balanced ten_thousand_keys_come_out_sorted);

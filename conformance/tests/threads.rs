@@ -128,8 +128,8 @@ fn background() -> Program {
 job = spawn(program() do primes_to(3000, 2, 0) done)
 wait = program(job, polls) do
   match job.try_receive() do
-    Found(count) then count
-    Missing then wait(job, polls + 1)
+    Some(count) then count
+    None then wait(job, polls + 1)
   done
 done
 answer = wait(job, 0);
@@ -489,8 +489,8 @@ conformance::suite!(Wasmtime Wamr Native; mandelbrot_agrees_everywhere creatures
 /// and a poller never is, so it never sees every thread blocked: the program spins for good.
 const DEADLOCK: &str = "relay = program(inbox, outbox) do
   match inbox.try_receive() do
-    Found(n) then outbox.send(n + 1)
-    Missing then relay(inbox, outbox)
+    Some(n) then outbox.send(n + 1)
+    None then relay(inbox, outbox)
   done
 done
 a = channel();

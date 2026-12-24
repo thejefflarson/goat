@@ -3,7 +3,7 @@
 //!
 //! A handle is a record of methods that each take the handle first, so `talk.send(3)` is the dot
 //! call of ADR 0031, and so its type is recursive (ADR 0032): the handle `h` is `{send: (h, a) ->
-//! Unit, receive: (h) -> a, try_receive: (h) -> Lookup(a)}`. The calculus types the same names
+//! Unit, receive: (h) -> a, try_receive: (h) -> Option(a)}`. The calculus types the same names
 //! with `h` a second quantified variable, which the checker instantiates to this type.
 
 use super::Inferer;
@@ -13,11 +13,11 @@ use crate::lower::DotCall;
 use crate::ty::{Group, METHOD, Row, Ty, TypeVar};
 use std::sync::Arc;
 
-/// The group of the prelude's `tag Lookup = Missing | Found(_)`.
-fn lookup_group(groups: &[Arc<Group>]) -> Option<&Arc<Group>> {
+/// The group of the prelude's `tag Option = None | Some(_)`.
+fn option_group(groups: &[Arc<Group>]) -> Option<&Arc<Group>> {
     groups.iter().find(|g| {
         g.params == 1
-            && ["Missing", "Found"]
+            && ["None", "Some"]
                 .iter()
                 .all(|tag| g.tags.iter().any(|(name, _)| name == tag))
     })
@@ -45,10 +45,10 @@ impl Inferer {
     /// The type of the built-in `builtin` used as a value: `() -> handle`, `(Int) -> handle` or
     /// `(() -> a) -> handle`, for a fresh message type `a` and handle variable `h`.
     pub(super) fn task_builtin_ty(&mut self, expr: &Expr, builtin: Builtin) -> Ty {
-        let Some(lookup) = lookup_group(&self.dots.groups).cloned() else {
+        let Some(option) = option_group(&self.dots.groups).cloned() else {
             self.solver.diag.errors.push(GoatError::new(
                 expr.span,
-                "`channel` needs the prelude's `Lookup` group, which this program doesn't have",
+                "`channel` needs the prelude's `Option` group, which this program doesn't have",
             ));
             return self.solver.u.fresh();
         };
@@ -59,7 +59,7 @@ impl Inferer {
         );
         let (a, h) = (Ty::Var(message), Ty::Var(knot));
         let receive = Ty::func(vec![h.clone()], a.clone());
-        let try_receive = Ty::func(vec![h.clone()], lookup.instantiate_with(binder, &[message]));
+        let try_receive = Ty::func(vec![h.clone()], option.instantiate_with(binder, &[message]));
         match builtin {
             Builtin::Spawn => Ty::func(
                 vec![Ty::func(Vec::new(), a)],

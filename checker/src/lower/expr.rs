@@ -210,10 +210,25 @@ impl Lower {
         if first.is_rule(Rule::Negation) {
             return self.lower_negation(first);
         }
-        let expr = if first.is_rule(Rule::Name) && self.is_tag(first.text()) {
-            self.lower_tag(first, inner)
-        } else {
-            self.lower_primary(first)
+        let mut tag = None;
+        if first.is_rule(Rule::Name) {
+            let written = first.text();
+            let span = self.span_of(&first);
+            if let Some(now) = self.old_tag_name(written, span) {
+                let bare = inner.peek().is_none_or(|p| !p.is_rule(Rule::Call));
+                // Written the wrong way for its new name too, which one message covers.
+                if bare == (now == "Some") {
+                    let gone = self.unknown_value(span, now);
+                    return self.lower_postfixes(gone, inner);
+                }
+                tag = Some(now.to_string());
+            } else if self.is_tag(written) {
+                tag = Some(written.to_string());
+            }
+        }
+        let expr = match tag {
+            Some(tag) => self.lower_tag(first, tag, inner),
+            None => self.lower_primary(first),
         };
         self.lower_postfixes(expr, inner)
     }
@@ -565,6 +580,13 @@ impl Lower {
             }
         }
         out
+    }
+
+    /// A stand-in, bound to nothing, for a value already reported.
+    fn unknown_value(&mut self, span: Span, name: &str) -> Expr {
+        let symbol = self.fresh_symbol();
+        let name = name.to_string();
+        self.node(span, ExprKind::Var { symbol, name })
     }
 
     pub(super) fn var(&mut self, span: Span, name: String) -> Expr {
