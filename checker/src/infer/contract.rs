@@ -161,6 +161,8 @@ impl Inferer {
         if let Some(var) = tail {
             self.solver.u.store.bind_row(var, Rc::new(Row::Empty));
         }
+        // The host matches what `draw` returns.
+        self.out.matched.extend(tags);
     }
 
     /// Report the tags outside `known`; true if there were any.

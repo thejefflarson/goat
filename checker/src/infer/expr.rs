@@ -12,8 +12,8 @@ use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// One warning per tag that is constructed but never named in a `match`
-/// arm: the usual sign of a misspelled tag.
+/// One warning per tag that is constructed but that neither a `match` arm
+/// nor the host reads: the usual sign of a misspelled tag.
 pub(super) fn unused_tag_warnings(out: &Outputs) -> Vec<GoatError> {
     let mut seen = HashSet::new();
     out.constructed
