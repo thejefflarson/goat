@@ -3,11 +3,14 @@
 
 use goat_checker::Checked;
 use goat_checker::export::{Failure, certify};
+use goat_checker::hir::walk::for_each_node;
 use goat_checker::hir::{Expr, ExprKind};
+use goat_checker::ty::{Row, Ty};
 use goat_testkit::corpus::{check_under_a_host, other_test_programs};
 use goat_testkit::turtle::check;
 use std::collections::HashSet;
 use std::path::Path;
+use std::sync::Arc;
 
 fn certified(source: &str) -> Result<(), Failure> {
     certify(&check(source).expect("the program is accepted"))
@@ -630,6 +633,93 @@ fn a_chain_of_spreads_whose_receiver_grows_too_large_is_given_up_on() {
     );
     assert!(matches!(failure, Err(Failure::Recursive(_))), "{failure:?}");
 }
+
+/// The type of an object a spread built, which certifies only with a receiver over the whole
+/// object, is still compared with the certificate's.
+#[test]
+fn a_wrong_program_type_does_not_certify_beside_a_receiver() {
+    let source = format!("{ONE}\n{BOTH}\nb.both(b).both(a)");
+    assert_certifies(&[&source]);
+    let wrong: [(&str, Tamper); 4] = [
+        ("an Int", |t| *t = Ty::Int),
+        ("a record with a field missing", |t| {
+            edit_row(t, &mut |row| drop_field(row, "x"))
+        }),
+        ("a record with a field of another type", |t| {
+            edit_row(t, &mut |row| *field_of(row, "x") = Ty::Str)
+        }),
+        ("a method with another result", |t| {
+            edit_row(t, &mut |row| match field_of(row, "both") {
+                Ty::Func(_, result) => *result = Arc::new(Ty::Int),
+                other => panic!("a method is a function, not {other:?}"),
+            })
+        }),
+    ];
+    for (what, tamper) in wrong {
+        let mut checked = check(&source).expect("the program is accepted");
+        tamper(&mut checked.typed.root_ty);
+        let failure = certify(&checked).expect_err(what);
+        assert!(
+            matches!(failure, Failure::Recursive(_)),
+            "{what}: {failure}"
+        );
+    }
+}
+
+/// A node the checker typed with no record or function is derived at that type.
+#[test]
+fn a_wrong_type_of_a_number_does_not_certify_beside_a_receiver() {
+    let source = format!("{ONE}\n{MOVES}\nb.moved().moved().x + b.moved().x");
+    let mut ids = Vec::new();
+    let checked = check(&source).expect("the program is accepted");
+    for_each_node(&checked.root, &mut |e| {
+        let block = matches!(e.kind, ExprKind::Let { .. });
+        if !block && checked.typed.node_types.get(&e.id) == Some(&Ty::Int) {
+            ids.push(e.id);
+        }
+    });
+    assert!(!ids.is_empty());
+    for id in ids {
+        let mut tampered = check(&source).expect("the program is accepted");
+        tampered.typed.node_types.insert(id, Ty::Str);
+        assert!(certify(&tampered).is_err(), "node {id:?} as a String");
+    }
+}
+
+fn edit_row(t: &mut Ty, edit: &mut dyn FnMut(&mut Row)) {
+    match t {
+        Ty::Rec(_, body) => edit_row(Arc::make_mut(body), edit),
+        Ty::Record(row) => edit(row),
+        other => panic!("an object is a record, not {other:?}"),
+    }
+}
+
+fn field_of<'r>(row: &'r mut Row, name: &str) -> &'r mut Ty {
+    let Row::Extend {
+        label, field, rest, ..
+    } = row
+    else {
+        panic!("no field {name} in {row:?}");
+    };
+    if label == name {
+        Arc::make_mut(field)
+    } else {
+        field_of(Arc::make_mut(rest), name)
+    }
+}
+
+fn drop_field(row: &mut Row, name: &str) {
+    let Row::Extend { label, rest, .. } = row else {
+        panic!("no field {name} in {row:?}");
+    };
+    if label == name {
+        *row = (**rest).clone();
+    } else {
+        drop_field(Arc::make_mut(rest), name);
+    }
+}
+
+type Tamper = fn(&mut Ty);
 
 const ONE: &str = "a = {x: 1}";
 const BOTH: &str = "b = {...a, both: program(self, o) do {...self, x: o.x} done}";

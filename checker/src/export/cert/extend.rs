@@ -26,6 +26,8 @@ struct Entry<'c> {
 
 pub(super) struct Extension<'c> {
     base: u32,
+    /// The base's type as the checker gave it.
+    base_type: Option<CTyp>,
     cs: TypeMap,
     cr: RowMap,
     entries: Vec<Entry<'c>>,
@@ -143,24 +145,8 @@ fn records_ending_in(t: &CTyp, tail: Atom) -> Vec<CTyp> {
     }
 }
 
-/// Whether `got` is `want` but for its recursive types and receiver variables, which the
-/// checker writes otherwise.
-pub(super) fn stands_for(got: &CTyp, want: &CTyp) -> bool {
-    match (got, want) {
-        (CTyp::Mu(_), _) => true,
-        (CTyp::Var(a), _) if (FIRST_RECEIVER_VAR..FIRST_TAIL_VAR).contains(a) => true,
-        (_, CTyp::Mu(_)) => unrolled(want).is_some_and(|want| stands_for(got, &want)),
-        (CTyp::Arrow(a, b), CTyp::Arrow(c, d)) => stands_for(a, c) && stands_for(b, d),
-        (CTyp::Grp(w, a), CTyp::Grp(x, b)) => w == x && stands_for(a, b),
-        (CTyp::Record(got), CTyp::Record(want)) => {
-            let ((got, _), (want, _)) = (entries_of(got), entries_of(want));
-            got.len() == want.len()
-                && got
-                    .iter()
-                    .all(|(label, t)| want.iter().any(|(l, u)| l == label && stands_for(t, u)))
-        }
-        _ => got == want,
-    }
+pub(super) fn is_receiver_var(a: Atom) -> bool {
+    (FIRST_RECEIVER_VAR..FIRST_TAIL_VAR).contains(&a)
 }
 
 /// What is left of `budget` after a node for each part of `t`, or `None` when it runs out.
@@ -301,7 +287,7 @@ impl Exporter<'_> {
         scheme: &CScheme,
         value: &Core,
         receiver: Option<&CRow>,
-    ) -> R<(TypeMap, RowMap)> {
+    ) -> R<(Option<CTyp>, TypeMap, RowMap)> {
         let want = match base_node(value) {
             Some(id) => self.node_typ(id)?,
             None => None,
@@ -341,7 +327,7 @@ impl Exporter<'_> {
                 }
             });
         }
-        Ok((cs, cr))
+        Ok((want, cs, cr))
     }
 
     /// The fields a spread adds to an object that holds `held`, or `None` when one of them is a
@@ -403,7 +389,7 @@ impl Exporter<'_> {
             return Ok(None);
         }
         let receiver = open.as_ref().map(|(record, _)| record);
-        let (cs, mut cr) = self.base_instance(&scheme, value, receiver)?;
+        let (base_type, cs, mut cr) = self.base_instance(&scheme, value, receiver)?;
 
         let base_row = match &open {
             Some((record, _)) => record.clone(),
@@ -493,6 +479,7 @@ impl Exporter<'_> {
         }
         Ok(Some(Extension {
             base,
+            base_type,
             cs,
             cr,
             entries,
@@ -511,6 +498,13 @@ impl Exporter<'_> {
         want: Option<&CTyp>,
     ) -> R<Out> {
         let (callee, arguments) = spine(f, a);
+        // The applications under this one, whose nodes the flattening passes over.
+        let mut applications = Vec::new();
+        let mut under = f;
+        while let Core::App(f, _) = unnoded(under) {
+            applications.push(under);
+            under = f;
+        }
         let mut typed = Vec::new();
         for argument in &arguments {
             typed.push(self.go(d, argument, None)?);
@@ -538,6 +532,7 @@ impl Exporter<'_> {
                 })
         });
         let mut out = self.go(d, unnoded(callee), expected.as_ref())?;
+        self.same_data_at(callee, &out.2)?;
         for (argument, typed) in arguments.into_iter().zip(typed) {
             let (fe, fd, ft) = Self::unfolded(out);
             let CTyp::Arrow(t1, t2) = ft else {
@@ -546,6 +541,7 @@ impl Exporter<'_> {
             let mut given = self.fit(typed, Some(&t1));
             if !convertible(&given.2, &t1) && matches!(unnoded(argument), Core::Var(_)) {
                 let again = self.go(d, unnoded(argument), Some(&t1))?;
+                self.same_data_at(argument, &again.2)?;
                 given = self.fit(again, Some(&t1));
             }
             let (ae, ad, _) = given;
@@ -554,6 +550,9 @@ impl Exporter<'_> {
                 Deriv::App(bx(fd), bx(ad)),
                 (*t2).clone(),
             );
+            if let Some(application) = applications.pop() {
+                self.same_data_at(application, &out.2)?;
+            }
         }
         Ok(out)
     }
@@ -598,6 +597,7 @@ impl Exporter<'_> {
     pub(super) fn extend(&mut self, d: &Denv, extension: Extension) -> R<Out> {
         let Extension {
             base,
+            base_type,
             cs,
             cr,
             entries,
@@ -608,6 +608,9 @@ impl Exporter<'_> {
             return internal("a variable has no binder");
         };
         let t = ap_typ(&cs, &cr, &self.scope[at].scheme.body);
+        if let Some(base_type) = &base_type {
+            self.same_data(&t, base_type)?;
+        }
         let deriv = Deriv::Var {
             cs: cs.into_iter().collect(),
             cr: cr.into_iter().collect(),

@@ -53,7 +53,9 @@ impl std::fmt::Display for Failure {
     }
 }
 
+mod agrees;
 mod extend;
+use agrees::agrees;
 use extend::replace;
 
 type R<T> = Result<T, Failure>;
@@ -271,6 +273,15 @@ fn is_value(core: &Core) -> bool {
         Core::Letrec(fields, body) => fields.iter().all(|(_, v)| is_value(v)) && is_value(body),
         Core::Con(_, _, slots) => slots.iter().all(is_value),
         Core::Spread(base, _, value) => is_value(base) && is_value(value),
+        _ => false,
+    }
+}
+
+/// Whether `t` holds no record and no function, which both sides write alike.
+fn is_data(t: &CTyp) -> bool {
+    match t {
+        CTyp::Int | CTyp::Float | CTyp::Bool | CTyp::Unit | CTyp::String => true,
+        CTyp::Grp(_, spine) => unspine(spine).iter().all(is_data),
         _ => false,
     }
 }
@@ -1014,6 +1025,30 @@ impl<'a> Exporter<'a> {
         self.go_nested(d, core, want)
     }
 
+    /// Where a receiver's types replace the checker's, a node the checker typed with no record
+    /// or function is still derived at that type.
+    fn same_data(&self, got: &CTyp, node: &CTyp) -> R<()> {
+        if self.writing.reach == Reach::Receivers && is_data(node) && !agrees(got, node) {
+            return internal("a node's type is not the checker's");
+        }
+        Ok(())
+    }
+
+    /// [`Exporter::same_data`] at each node `core` was read from, for a term typed with its
+    /// origins taken off.
+    fn same_data_at(&mut self, core: &Core, got: &CTyp) -> R<()> {
+        let mut at = core;
+        while let Core::Node(meta, inner) = at
+            && !meta.diverge
+        {
+            if let Some(node) = meta.id.map(|id| self.node_typ(id)).transpose()?.flatten() {
+                self.same_data(got, &node)?;
+            }
+            at = inner;
+        }
+        Ok(())
+    }
+
     /// Every term but a named `let`, out of the frame that a long block repeats.
     #[inline(never)]
     fn go_nested(&mut self, d: &Denv, core: &Core, want: Option<&CTyp>) -> R<Out> {
@@ -1032,6 +1067,9 @@ impl<'a> Exporter<'a> {
             };
             let w = node.as_ref().or(want);
             let out = self.go(d, inner, w)?;
+            if let Some(node) = &node {
+                self.same_data(&out.2, node)?;
+            }
             return Ok(self.fit(out, want));
         }
         let out = self.rule(d, core, want)?;
@@ -1185,6 +1223,7 @@ impl<'a> Exporter<'a> {
     }
 
     fn proj(&mut self, d: &Denv, e: &Core, label: Label, want: Option<&CTyp>) -> R<Out> {
+        let base = e;
         let e = match (self.writing.reach, unnoded(e)) {
             (Reach::Receivers, var @ Core::Var(i)) if self.holds(*i, label) => var,
             _ => e,
@@ -1192,6 +1231,7 @@ impl<'a> Exporter<'a> {
         let (ee, ed, et) = match e {
             Core::Var(i) => {
                 let (ee, ed, et) = self.var_use(*i as u32, Some(label), want)?;
+                self.same_data_at(base, &et)?;
                 (ee, ed, et)
             }
             _ => self.go(d, e, None)?,
@@ -1358,7 +1398,7 @@ impl<'a> Exporter<'a> {
                     .unwrap_or_default();
                 let mut pinned: BTreeSet<Atom> = free
                     .into_iter()
-                    .filter(|a| !(extend::FIRST_RECEIVER_VAR..FIRST_TAIL_VAR).contains(a))
+                    .filter(|a| !extend::is_receiver_var(*a))
                     .filter(|a| !kept.contains(self.tail_vars.get(a).unwrap_or(a)))
                     .collect();
                 let (mut vt, vr) = self.quantify(&t1, &pinned);
@@ -1375,7 +1415,11 @@ impl<'a> Exporter<'a> {
                 let (ks, rks) = self.kinds(&vt, &vr);
                 let inner = gen_env(d, &vt, &vr, &ks, &rks);
                 let (ve, vd, t1) = match extension {
-                    Some(extension) => self.extend(&inner, extension)?,
+                    Some(extension) => {
+                        let out = self.extend(&inner, extension)?;
+                        self.same_data_at(v, &out.2)?;
+                        out
+                    }
                     None => self.go(&inner, v, Some(&t1))?,
                 };
                 let scheme = generalize(vt, vr, t1.clone(), &ks, &rks);
@@ -1393,7 +1437,11 @@ impl<'a> Exporter<'a> {
             }
             _ => {
                 let (ve, vd, vt) = match called_on {
-                    Some(want) => self.go(d, unnoded(v), Some(&want))?,
+                    Some(want) => {
+                        let out = self.go(d, unnoded(v), Some(&want))?;
+                        self.same_data_at(v, &out.2)?;
+                        out
+                    }
                     None => self.go(d, v, None)?,
                 };
                 (ve, vd, vt, None)
@@ -1772,7 +1820,7 @@ fn run(
     let built = ex.typ(&typed.root_ty).and_then(|root| {
         let out = ex.go(&Denv::default(), core, Some(&root))?;
         // A receiver's type replaces the checker's, so the program's own type is compared here.
-        if writing.reach == Reach::Receivers && !extend::stands_for(&out.2, &root) {
+        if writing.reach == Reach::Receivers && !agrees(&out.2, &root) {
             return internal("the program's type is not the checker's");
         }
         Ok(out)
