@@ -683,8 +683,8 @@ fn run_in_env(source: &str, vars: &[(&str, Option<&str>)]) -> Output {
 const TASKS_THAT_PRINT: &str = "a = spawn(program() do print(\"task a\") done);
 b = spawn(program() do print(\"task b\") done);
 print(\"root\");
-a.receive();
-b.receive();
+ignored = a.receive();
+also = b.receive();
 print(\"root again\")";
 
 #[test]
@@ -694,7 +694,7 @@ fn a_task_runs_on_a_thread_under_goat_run() {
         "job = spawn(program() do 6 * 7 done);\nprint(job.receive())",
     );
     assert!(out.status.success(), "{}", stderr(&out));
-    assert_eq!(stdout(&out), "42\n");
+    assert_eq!(stdout(&out), "Ok(42)\n");
 }
 
 #[test]
@@ -739,7 +739,7 @@ fn the_pulley_runtime_runs_each_task_at_spawn() {
         "pulley",
     );
     assert!(out.status.success(), "{}", stderr(&out));
-    assert_eq!(stdout(&out), "working\nspawned\n42\n");
+    assert_eq!(stdout(&out), "working\nspawned\nOk(42)\n");
 }
 
 #[test]

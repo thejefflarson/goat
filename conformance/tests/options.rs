@@ -126,7 +126,7 @@ fn the_preludes_own_lookups_still_work(runtime: Runtime) {
 talk.send(join_text(\"a\", \"b\"));
 talk.send(\"c\");
 job = spawn(program() do talk.receive() done);
-print(job.receive());
+print(unwrap(job.receive()));
 print(talk.receive());
 print(talk.try_receive());
 d = dict().set(2, [\"two\"]).set(1, [\"one\"]).remove(2)
@@ -138,7 +138,7 @@ inbox.send(3);
 inbox.send(0);
 count = program(total, n) do if n == 0 then None else Some(total + n) done done
 done_job = agent(inbox, 0, count);
-print(done_job.receive())";
+print(unwrap(done_job.receive()))";
     assert_eq!(
         run(runtime, src),
         "ab\nc\nNone\nSome([\"one\"])\nNone\ntrue\n3"

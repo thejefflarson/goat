@@ -92,7 +92,38 @@ moving one definition could accept or reject the program.
 - Value bindings are still inferred in source order. A value pulls up the
   functions it uses, with what those read, and nothing else.
 
-The Rocq denotation (`proofs/Syntax/Denotation/`) still writes a run of
-functions linked by forward mentions as one `letrec`. It states which term a
-program denotes and evaluates alike; typing of accepted programs rests on the
-certificate (ADR 0045), which is read with the finer groups.
+The Rocq denotation (`proofs/Syntax/Denotation/`) does not group by call cycle:
+it puts every function whose group opens at the same place into one `letrec`. It
+states which term a program denotes and evaluates alike; typing of accepted
+programs rests on the certificate (ADR 0045), which is read with the finer
+groups.
+
+## Amendment (2026-12-22): a statement does not end the group
+
+The functions of a scope are one group however many statements stand between
+them. A function may call one written after a `;`, and a `;` between two
+functions gives the same verdict and output as a value binding there.
+
+The group's names are bound at the scope's first function:
+
+- **A function wins over an earlier value of the same name.** A value bound
+  before the scope's first function is hidden from that function on, so in
+  `x = 1  a = program() do x done  x = program() do 2 done`, `a` reads the
+  function `x`. A value bound after the first function shadows from where it is
+  written, like any value.
+- **A name defined twice.** The first definition is the group's member: every
+  function written before the second one sees the first, even across a
+  statement. The second definition shadows it from where it is written, for
+  what follows.
+- A later function also wins over a name from an enclosing scope or the prelude.
+
+The Rocq denotation follows the same rules (`proofs/Syntax/Denotation/Blocks.v`).
+It reads a block as a list of bindings and statements, decides which definition
+each name is, and opens each function's group above the values it can be, as
+`proofs/Examples/FunctionGroups.v` works through on the programs above. One
+difference remains: the checker also binds the functions written after a
+destructuring (`{n} = r`), and the denotation does not, so it leaves a call from
+above the destructuring to a function below it unbound.
+
+Typing of accepted programs rests on the certificate (ADR 0045), not on the
+denotation.

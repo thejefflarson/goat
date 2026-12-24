@@ -108,7 +108,7 @@ p = {n: 1, xs: link(1, [])}
 work = program() do again(100, p, 0) + step(p).n + rebuild(p).n done
 one = spawn(work)
 two = spawn(work)
-print(work() + one.receive() + two.receive())",
+print(work() + unwrap(one.receive()) + unwrap(two.receive()))",
     );
 }
 
@@ -229,7 +229,7 @@ talk = make();
 talk.send(5);
 start = spawn;
 job = start(program() do talk.receive() * 2 done);
-print(job.receive())",
+print(unwrap(job.receive()))",
     );
 }
 
@@ -241,7 +241,7 @@ fn many_channels_and_tasks_are_freed() {
     talk = channel();
     talk.send(n);
     job = spawn(program() do talk.receive() done);
-    total(n - 1, sum + job.receive())
+    total(n - 1, sum + unwrap(job.receive()))
   done
 done
 print(total(200, 0))",
@@ -296,7 +296,7 @@ inbox.send(0);
 inbox.send(100);
 add = program(total, n) do if n == 0 then None else Some(total + n) done done
 worker = agent(inbox, 10, add);
-print(worker.receive());
+print(unwrap(worker.receive()));
 print(inbox.receive())",
     );
 }
@@ -330,11 +330,13 @@ talk.receive()",
 #[test]
 fn a_task_that_traps_is_heard_by_whoever_receives_from_it() {
     assert_eq!(
-        halts("job = spawn(program() do trap(\"boom\") done);\njob.receive()"),
+        halts("job = spawn(program() do trap(\"boom\") done);\nunwrap(job.receive())"),
         "boom"
     );
     assert_eq!(
-        halts("job = spawn(program() do trap(\"quiet\") done);\njob.try_receive();\njob.receive()"),
+        halts(
+            "job = spawn(program() do trap(\"quiet\") done);\nignored = job.try_receive();\nunwrap(job.receive())"
+        ),
         "quiet"
     );
 }
@@ -349,7 +351,7 @@ fn goat_sets_no_cap_on_the_tasks_running_at_once() {
     job = spawn(program() do gate.receive() done);
     rest = waits(n - 1);
     gate.send(1);
-    rest + job.receive()
+    rest + unwrap(job.receive())
   done
 done
 print(waits(300))",
@@ -375,7 +377,7 @@ fn a_task_cannot_use_the_hosts_functions_but_the_root_can() {
     };
     let root = run("note(1);\nprint(\"root noted\")");
     assert_eq!(root.host.log, ["note(1)"]);
-    let task = run("job = spawn(program() do note(2) done);\njob.receive()");
+    let task = run("job = spawn(program() do note(2) done);\nunwrap(job.receive())");
     let message = task
         .result
         .expect_err("the task cannot call the host")
@@ -392,7 +394,7 @@ fn deep_recursion_in_a_task_ends_in_the_stack_overflow_trap() {
     let message = halts(
         "down = program(n) do 1 + down(n + 1) done
 job = spawn(program() do down(0) done);
-job.receive()",
+unwrap(job.receive())",
     );
     assert_eq!(message, goat::STACK_OVERFLOW);
 }
@@ -402,8 +404,8 @@ fn the_deterministic_scheduler_repeats_the_prints_of_tasks() {
     let src = "a = spawn(program() do print(\"task a\") done);
 b = spawn(program() do print(\"task b\") done);
 print(\"root\");
-a.receive();
-b.receive();
+ignored = a.receive();
+also = b.receive();
 print(\"root again\")";
     let host = HostInterface::of(HostKind::Turtle);
     let module = goat::compile(src, Target::WasmThreads, &host).unwrap().code;
@@ -425,14 +427,14 @@ fn a_plain_module_still_runs_each_task_at_spawn() {
     .unwrap()
     .code;
     let finished = goat_wasmtime::run_to_end(&plain, NoHost).unwrap();
-    assert_eq!(finished.printed, ["working", "spawned", "42"]);
+    assert_eq!(finished.printed, ["working", "spawned", "Ok(42)"]);
 }
 
 #[test]
 fn a_trap_with_a_computed_message_in_a_task_reports_that_text() {
     let src = "why = program(who) do join_text(\"no 日本 \", who) done
 job = spawn(program() do trap(why(\"here\")) done);
-job.receive()";
+unwrap(job.receive())";
     for _ in 0..RUNS {
         assert_eq!(halts(src), "no 日本 here");
     }

@@ -18,9 +18,8 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::str::Chars;
 
-/// Files whose verdict depends on statement order today. A statement that ends in `;` ends the
-/// group of functions that may name each other ahead of their definitions.
-const KNOWN_FILES: [&str; 1] = ["examples/function_groups.goat"];
+/// Files whose verdict depends on statement order today.
+const KNOWN_FILES: [&str; 0] = [];
 
 /// Generated programs whose verdict depends on statement order today. Remove a program here once
 /// its verdict no longer varies.

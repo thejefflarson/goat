@@ -84,7 +84,8 @@ The headline theorems are the list in `assumptions.expected`. By subject:
   to one message type. Progress never needs the value, because a host name may always trap
   (`tr_host_poly`). The scheme gives a handle's own type as a second quantified variable, since
   each function of a handle takes the handle and ignores it; the checker's recursive handle type
-  is an instance, equal to its unrolling in `typing_eq`. `send`, `receive` and `try_receive` are
+  is an instance, equal to its unrolling in `typing_eq`. A channel's `receive` gives the message
+  and a task's gives `Result(a, String)`. `send`, `receive` and `try_receive` are
   fields of the records the built-ins return, not names.
 - **Recursive types.** `typing` has iso-recursive `fold` and `unfold`; `typing_eq` has none and
   treats a recursive type as equal to its unrolling (`Calculus/Equi.v`, `ceq`: the union of all
@@ -97,7 +98,9 @@ The headline theorems are the list in `assumptions.expected`. By subject:
   `parse_denotes_lc` (T1): every parse of the top rule either is a tree that lowering reports as
   a `Reject` (a spread that is not first or a second one, a `match` that mixes pattern kinds) or
   denotes a term that is locally closed. `print_parse_roundtrip` (T3): printing a term and parsing
-  the result gives it back. The lexer's results (`lex_concat`, `step_longest`, `word_boundary`,
+  the result gives it back. A block's names are resolved and its functions grouped by
+  `Denotation/Blocks.v` (ADR 0003); `assemble_in_order` says that a block which names nothing
+  ahead except a function of the same run reads top to bottom, which is what the printer emits. The lexer's results (`lex_concat`, `step_longest`, `word_boundary`,
   `edits_preserve_tokens`, `edits_preserve_parse`) and `parse_text_denotes` connect text to terms.
 - **Certificates.** `vtyping_sound`: a `vtyping` derivation, the form the certificate checker
   verifies, gives a `typing` derivation.

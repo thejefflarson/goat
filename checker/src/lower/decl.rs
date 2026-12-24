@@ -242,7 +242,7 @@ impl Lower {
                     }
                 }
                 Some(Rule::Destructure) => return link.children().nth(2),
-                _ => return None,
+                _ => {}
             }
         }
         None

@@ -47,6 +47,22 @@ impl Plain {
     }
 }
 
+/// What a task's handle is asked for (ADR 0050).
+#[derive(Clone, Copy)]
+enum Asked {
+    Receive,
+    TryReceive,
+}
+
+impl Asked {
+    fn reason(self) -> &'static str {
+        match self {
+            Asked::Receive => "The task may have failed",
+            Asked::TryReceive => "The task may not be done, or may have failed",
+        }
+    }
+}
+
 /// An expression whose type is goat's `Option` or `Result`.
 struct Wrapped {
     kind: Wrapper,
@@ -199,7 +215,7 @@ impl Inferer {
 
     /// Why the call at `expr` may find nothing, for the lookups goat itself has.
     fn reason(&self, expr: &Expr) -> Option<&'static str> {
-        let ExprKind::App { callee, args } = &expr.kind else {
+        let ExprKind::App { callee, .. } = &expr.kind else {
             return None;
         };
         match self.prelude_fn(callee) {
@@ -208,17 +224,44 @@ impl Inferer {
             Some(PreludeFn::CharAt) => return Some("The text may have no letter there"),
             _ => {}
         }
-        let dot = self.dots.calls.get(&expr.id)?;
-        let receiver = self.node_ty(args.first()?.id)?;
-        let Ty::Record(row) = self.solver.resolve_head(&receiver) else {
-            return None;
-        };
+        if let Some(asked) = self.asked_of_a_task(expr) {
+            return Some(asked.reason());
+        }
+        let (label, row) = self.dot_receiver(expr)?;
         let has = |label: &str| field_of(&row, label).is_some();
-        match dot.label.as_str() {
+        match label {
             "get" if ["tree", "less", "has"].into_iter().all(has) => {
                 Some("The dictionary may not have that key")
             }
             "try_receive" if has("receive") && !has("tree") => Some("There may be no message yet"),
+            _ => None,
+        }
+    }
+
+    /// The label of the dot call at `expr`, and the record it is called on.
+    fn dot_receiver(&self, expr: &Expr) -> Option<(&str, Row)> {
+        let ExprKind::App { args, .. } = &expr.kind else {
+            return None;
+        };
+        let dot = self.dots.calls.get(&expr.id)?;
+        let receiver = self.node_ty(args.first()?.id)?;
+        match self.solver.resolve_head(&receiver) {
+            Ty::Record(row) => Some((dot.label.as_str(), row)),
+            _ => None,
+        }
+    }
+
+    /// Whether `expr` waits or looks for a task: a call on a handle that can receive but not send.
+    fn asked_of_a_task(&self, expr: &Expr) -> Option<Asked> {
+        let (label, row) = self.dot_receiver(expr)?;
+        let fields = row.closed_fields()?;
+        let task = fields.len() == 2
+            && ["receive", "try_receive"]
+                .iter()
+                .all(|method| fields.iter().any(|(label, _)| label == method));
+        match label {
+            "receive" if task => Some(Asked::Receive),
+            "try_receive" if task => Some(Asked::TryReceive),
             _ => None,
         }
     }
@@ -245,6 +288,13 @@ impl Inferer {
     fn option_as_plain(&self, expr: &Expr, option: &Wrapped, needed: Plain) -> String {
         let call = &option.written;
         let not = needed.words();
+        if let Some(asked @ Asked::TryReceive) = self.asked_of_a_task(expr) {
+            return format!(
+                "{}, so `{call}` answers `None`, `Some(Ok(…))` or `Some(Err(why))`. `match` it \
+                 to find out which.",
+                asked.reason()
+            );
+        }
         let subject = match self.reason(expr) {
             Some(reason) => format!("{reason}, so `{call}` answers"),
             None => format!("`{call}` {}", self.verb(expr, option)),
@@ -274,7 +324,11 @@ impl Inferer {
             }
             Some(_) => "`match` it.".to_string(),
         };
-        format!("`{call}` {is} `Ok(…)` or `Err(why)`, not {not}. {advice}")
+        let subject = match self.asked_of_a_task(expr) {
+            Some(asked) => format!("{}, so `{call}` answers", asked.reason()),
+            None => format!("`{call}` {is}"),
+        };
+        format!("{subject} `Ok(…)` or `Err(why)`, not {not}. {advice}")
     }
 
     /// Put `error` in place of everything raised since `before`.

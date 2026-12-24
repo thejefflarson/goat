@@ -122,5 +122,5 @@ test("a page that is not cross-origin isolated runs a task at spawn, and a task 
   const module = await build("talk = channel();\nspawn(program() do talk.receive() done)", "page");
   await assert.rejects(run(module), { message: "tasks can't wait for messages here" });
   const finishing = await build("job = spawn(program() do 6 * 7 done)\nprint(job.receive())", "page");
-  assert.deepEqual((await run(finishing)).output, ["42"]);
+  assert.deepEqual((await run(finishing)).output, ["Ok(42)"]);
 });

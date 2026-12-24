@@ -28,6 +28,6 @@ fn run(source: &str) -> Result<(Vec<String>, u32), String> {
 fn a_task_runs_on_a_thread_and_its_handle_holds_the_result() {
     let (printed, live) =
         run("job = spawn(program() do 6 * 7 done);\nprint(job.receive())").unwrap();
-    assert_eq!(printed, ["42"]);
+    assert_eq!(printed, ["Ok(42)"]);
     assert_eq!(live, 0);
 }
