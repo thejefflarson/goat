@@ -445,13 +445,13 @@ pub enum Expr {
     /// reference (`rc == 1`), and a fresh cell is allocated otherwise. It moves
     /// the local after evaluating the fields, which may still borrow it.
     ReuseRecord(Local, LayoutId, Vec<Expr>),
-    /// Empties the record a local holds so its cell can be written again: a
-    /// cell with `rc == 1` releases the fields it held and is the result (a
-    /// reuse token), and a shared one drops this reference and the result is
-    /// the empty token. A caller that has already loaded the fields it needs
-    /// owns them outright once the cell lets go. Moves the local. The token
-    /// must be consumed by exactly one `RefillRecord`.
-    Hollow(Local),
+    /// The consuming destructure of a record: each listed field moves into its
+    /// local, in the one body below. A cell with `rc == 1` releases the fields
+    /// it held that are not listed, and the record's local is left as a reuse
+    /// token. A shared one has each listed pointer field retained and drops
+    /// this reference, and the token is empty. The token must be consumed by
+    /// exactly one `RefillRecord` or `Free`.
+    TakeFields(Local, Vec<(usize, Local)>, Box<Expr>),
     /// A record of the layout built from the field values: written into the
     /// token's cell when the token holds one, allocated when it is empty.
     /// Consumes the token after evaluating the fields.
@@ -548,7 +548,6 @@ impl Expr {
             | Expr::Field(..)
             | Expr::Payload(..)
             | Expr::Free(_)
-            | Expr::Hollow(_)
             | Expr::StrLit(_)
             | Expr::StrEq(..)
             | Expr::HandleEq(..)
@@ -604,7 +603,7 @@ impl Expr {
                 }
                 args.iter().for_each(f);
             }
-            Expr::Unpack(_, _, _, body) => f(body),
+            Expr::Unpack(_, _, _, body) | Expr::TakeFields(_, _, body) => f(body),
             Expr::IntToFloat(value)
             | Expr::FloatFn(_, value)
             | Expr::SetField(_, _, value)
@@ -621,7 +620,6 @@ impl Expr {
             | Expr::Field(..)
             | Expr::Payload(..)
             | Expr::Free(_)
-            | Expr::Hollow(_)
             | Expr::StrLit(_)
             | Expr::StrEq(..)
             | Expr::HandleEq(..)
@@ -677,7 +675,7 @@ impl Expr {
                 }
                 args.iter_mut().for_each(f);
             }
-            Expr::Unpack(_, _, _, body) => f(body),
+            Expr::Unpack(_, _, _, body) | Expr::TakeFields(_, _, body) => f(body),
             Expr::IntToFloat(value)
             | Expr::FloatFn(_, value)
             | Expr::SetField(_, _, value)

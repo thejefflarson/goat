@@ -400,9 +400,6 @@ impl<'a> Checker<'a> {
                     let rhs = self.expr(value, false);
                     let Ty::Val(ty) = rhs else { break rhs };
                     self.bind(*x, ty);
-                    if matches!(**value, Expr::Hollow(_)) {
-                        self.own.insert(*x, Own::Token);
-                    }
                     bound.push(*x);
                     cursor = body;
                 };
@@ -559,11 +556,7 @@ impl<'a> Checker<'a> {
                     }
                     None => None,
                 };
-                if self.own.get(x) != Some(&Own::Live(1)) {
-                    self.err(ErrorKind::NotUnique(*x));
-                } else {
-                    self.own.insert(*x, Own::Token);
-                }
+                self.tokenize(*x);
                 if let Some(payload) = payload {
                     if payload.len() != binds.len() {
                         self.err(ErrorKind::ArityMismatch {
@@ -575,14 +568,7 @@ impl<'a> Checker<'a> {
                         self.bind(*bind, *ty);
                     }
                 }
-                let result = self.expr(body, tail);
-                if result != Ty::Never {
-                    self.report_leaks(binds.clone());
-                }
-                for bind in binds {
-                    self.own.remove(bind);
-                }
-                result
+                self.scoped(binds, body, tail)
             }
             Expr::ReuseVariant(x, layout, tag, fields) => {
                 let tags = self.variant_tags(*layout);
@@ -605,14 +591,7 @@ impl<'a> Checker<'a> {
                 Ty::Val(MTy::Ptr(HeapKind::Variant(*layout)))
             }
             Expr::ReuseRecord(x, layout, fields) => self.reuse_record(*x, *layout, fields),
-            Expr::Hollow(x) => match self.borrow_ptr(*x) {
-                Some(kind @ HeapKind::Record(_)) => {
-                    self.consume(*x, Own::Moved);
-                    Ty::Val(MTy::Ptr(kind))
-                }
-                Some(other) => self.err(ErrorKind::NotARecord(MTy::Ptr(other))),
-                None => Ty::Bad,
-            },
+            Expr::TakeFields(x, taken, body) => self.take_fields(*x, taken, body, tail),
             Expr::RefillRecord(x, layout, fields) => {
                 let expected = self.record_fields(*layout);
                 self.args(fields, expected);
@@ -826,6 +805,52 @@ impl<'a> Checker<'a> {
             }
             Expr::Site(..) => Ty::Val(MTy::Unit),
         }
+    }
+
+    /// Turns the sole reference `x` holds into the reuse token of its cell.
+    fn tokenize(&mut self, x: Local) {
+        if self.own.get(&x) != Some(&Own::Live(1)) {
+            self.err(ErrorKind::NotUnique(x));
+        } else {
+            self.own.insert(x, Own::Token);
+        }
+    }
+
+    /// `body` as the scope of `binds`, each of which it must consume.
+    fn scoped(&mut self, binds: &[Local], body: &Expr, tail: bool) -> Ty {
+        let result = self.expr(body, tail);
+        if result != Ty::Never {
+            self.report_leaks(binds.to_vec());
+        }
+        for bind in binds {
+            self.own.remove(bind);
+        }
+        result
+    }
+
+    #[inline(never)]
+    fn take_fields(&mut self, x: Local, taken: &[(usize, Local)], body: &Expr, tail: bool) -> Ty {
+        let fields = match self.borrow_ptr(x) {
+            Some(HeapKind::Record(l)) => self.record_fields(l),
+            Some(other) => {
+                self.err(ErrorKind::NotARecord(MTy::Ptr(other)));
+                None
+            }
+            None => None,
+        };
+        self.tokenize(x);
+        for (n, &(i, bind)) in taken.iter().enumerate() {
+            let taken_twice = taken[..n].iter().any(|&(j, _)| j == i);
+            match fields.map(|fields| fields.get(i)) {
+                Some(Some(&ty)) if !taken_twice => self.bind(bind, ty),
+                Some(_) => {
+                    self.err(ErrorKind::BadFieldIndex(i));
+                }
+                None => {}
+            }
+        }
+        let binds: Vec<Local> = taken.iter().map(|t| t.1).collect();
+        self.scoped(&binds, body, tail)
     }
 
     #[inline(never)]

@@ -1,6 +1,378 @@
 {
   "schema": 1,
   "platform": "x86_64-linux",
-  "note": "Placeholder with no results. The first nightly run of .github/workflows/bench.yml uploads bench-result.json as an artifact; a deliberate PR replaces this file with it (bench/README.md, Updating a baseline). Until then bench/compare.py reports that there is nothing to compare and exits 0.",
-  "results": []
+  "cpu": "AMD Ryzen 5 7640HS w/ Radeon 760M Graphics",
+  "cpus": 12,
+  "commit": null,
+  "label": "7b8c56dfee251a2344f98e0bda857eed22772534",
+  "load_avg_before": [
+    3.82,
+    8.7,
+    14.85
+  ],
+  "load_avg_after": [
+    7.39,
+    8.18,
+    14.07
+  ],
+  "reps": {
+    "fast": 7,
+    "slow": 3
+  },
+  "results": [
+    {
+      "workload": "mandelbrot",
+      "engine": "interpreter",
+      "threads": null,
+      "status": "ok",
+      "min_ms": 9764.176,
+      "median_ms": 9771.903,
+      "samples_ms": [
+        9771.903,
+        9764.176,
+        10015.234
+      ],
+      "instructions": null,
+      "instructions_note": "perf is not installed",
+      "output": "8908186",
+      "load_1m": 3.47
+    },
+    {
+      "workload": "mandelbrot",
+      "engine": "wasmtime",
+      "threads": 1,
+      "status": "ok",
+      "min_ms": 60.14,
+      "median_ms": 63.618,
+      "samples_ms": [
+        63.767,
+        60.14,
+        60.907,
+        65.284,
+        63.618,
+        62.83,
+        65.216
+      ],
+      "instructions": null,
+      "instructions_note": "perf is not installed",
+      "output": "8908186",
+      "load_1m": 3.47
+    },
+    {
+      "workload": "mandelbrot",
+      "engine": "wasmtime",
+      "threads": 2,
+      "status": "ok",
+      "min_ms": 47.099,
+      "median_ms": 49.046,
+      "samples_ms": [
+        49.046,
+        48.871,
+        48.166,
+        51.038,
+        49.323,
+        47.099,
+        49.789
+      ],
+      "instructions": null,
+      "instructions_note": "perf is not installed",
+      "output": "8908186",
+      "load_1m": 3.47
+    },
+    {
+      "workload": "mandelbrot",
+      "engine": "wasmtime",
+      "threads": 4,
+      "status": "ok",
+      "min_ms": 38.598,
+      "median_ms": 40.596,
+      "samples_ms": [
+        42.163,
+        41.495,
+        43.228,
+        38.598,
+        40.596,
+        40.238,
+        39.643
+      ],
+      "instructions": null,
+      "instructions_note": "perf is not installed",
+      "output": "8908186",
+      "load_1m": 3.47
+    },
+    {
+      "workload": "mandelbrot",
+      "engine": "wasmtime",
+      "threads": 8,
+      "status": "ok",
+      "min_ms": 37.43,
+      "median_ms": 38.959,
+      "samples_ms": [
+        39.864,
+        37.855,
+        38.959,
+        38.624,
+        39.3,
+        39.136,
+        37.43
+      ],
+      "instructions": null,
+      "instructions_note": "perf is not installed",
+      "output": "8908186",
+      "load_1m": 3.47
+    },
+    {
+      "workload": "mandelbrot",
+      "engine": "pulley",
+      "threads": null,
+      "status": "ok",
+      "min_ms": 1604.601,
+      "median_ms": 1640.168,
+      "samples_ms": [
+        1684.603,
+        1604.601,
+        1640.168
+      ],
+      "instructions": null,
+      "instructions_note": "perf is not installed",
+      "output": "8908186",
+      "load_1m": 3.36
+    },
+    {
+      "workload": "mandelbrot",
+      "engine": "native",
+      "threads": 1,
+      "status": "ok",
+      "min_ms": 27.907,
+      "median_ms": 29.165,
+      "samples_ms": [
+        30.196,
+        29.276,
+        30.701,
+        29.165,
+        28.506,
+        27.907,
+        28.893
+      ],
+      "instructions": null,
+      "instructions_note": "perf is not installed",
+      "output": "8908186",
+      "load_1m": 3.36
+    },
+    {
+      "workload": "mandelbrot",
+      "engine": "native",
+      "threads": 2,
+      "status": "ok",
+      "min_ms": 15.463,
+      "median_ms": 16.072,
+      "samples_ms": [
+        16.385,
+        15.547,
+        17.198,
+        16.072,
+        15.688,
+        15.463,
+        16.523
+      ],
+      "instructions": null,
+      "instructions_note": "perf is not installed",
+      "output": "8908186",
+      "load_1m": 3.36
+    },
+    {
+      "workload": "mandelbrot",
+      "engine": "native",
+      "threads": 4,
+      "status": "ok",
+      "min_ms": 8.924,
+      "median_ms": 9.197,
+      "samples_ms": [
+        9.917,
+        9.459,
+        9.655,
+        8.985,
+        9.197,
+        9.136,
+        8.924
+      ],
+      "instructions": null,
+      "instructions_note": "perf is not installed",
+      "output": "8908186",
+      "load_1m": 3.36
+    },
+    {
+      "workload": "mandelbrot",
+      "engine": "native",
+      "threads": 8,
+      "status": "ok",
+      "min_ms": 8.082,
+      "median_ms": 8.76,
+      "samples_ms": [
+        8.444,
+        8.76,
+        9.407,
+        8.082,
+        8.936,
+        9.622,
+        8.324
+      ],
+      "instructions": null,
+      "instructions_note": "perf is not installed",
+      "output": "8908186",
+      "load_1m": 3.36
+    },
+    {
+      "workload": "particles",
+      "engine": "interpreter",
+      "threads": null,
+      "status": "ok",
+      "min_ms": 5454.674,
+      "median_ms": 5497.523,
+      "samples_ms": [
+        5497.523,
+        5454.674,
+        5533.819
+      ],
+      "instructions": null,
+      "instructions_note": "perf is not installed",
+      "output": "347184.081176782",
+      "load_1m": 3.2
+    },
+    {
+      "workload": "particles",
+      "engine": "wasmtime",
+      "threads": null,
+      "status": "ok",
+      "min_ms": 52.173,
+      "median_ms": 52.99,
+      "samples_ms": [
+        52.99,
+        53.515,
+        52.173,
+        53.141,
+        54.732,
+        52.931,
+        52.812
+      ],
+      "instructions": null,
+      "instructions_note": "perf is not installed",
+      "output": "347184.081176782",
+      "load_1m": 3.2
+    },
+    {
+      "workload": "particles",
+      "engine": "pulley",
+      "threads": null,
+      "status": "ok",
+      "min_ms": 5081.086,
+      "median_ms": 5107.471,
+      "samples_ms": [
+        5107.471,
+        5081.086,
+        5322.594
+      ],
+      "instructions": null,
+      "instructions_note": "perf is not installed",
+      "output": "347184.081176782",
+      "load_1m": 4.29
+    },
+    {
+      "workload": "particles",
+      "engine": "native",
+      "threads": null,
+      "status": "ok",
+      "min_ms": 22.244,
+      "median_ms": 24.019,
+      "samples_ms": [
+        22.244,
+        23.229,
+        30.924,
+        24.836,
+        27.601,
+        24.019,
+        23.164
+      ],
+      "instructions": null,
+      "instructions_note": "perf is not installed",
+      "output": "347184.081176782",
+      "load_1m": 4.29
+    },
+    {
+      "workload": "rc_list",
+      "engine": "interpreter",
+      "threads": null,
+      "status": "ok",
+      "min_ms": 3860.567,
+      "median_ms": 4000.955,
+      "samples_ms": [
+        4000.955,
+        3860.567,
+        4299.353
+      ],
+      "instructions": null,
+      "instructions_note": "perf is not installed",
+      "output": "2401245150",
+      "load_1m": 5.97
+    },
+    {
+      "workload": "rc_list",
+      "engine": "wasmtime",
+      "threads": null,
+      "status": "ok",
+      "min_ms": 48.617,
+      "median_ms": 56.101,
+      "samples_ms": [
+        56.101,
+        59.175,
+        53.119,
+        54.598,
+        58.542,
+        63.37,
+        48.617
+      ],
+      "instructions": null,
+      "instructions_note": "perf is not installed",
+      "output": "2401245150",
+      "load_1m": 5.97
+    },
+    {
+      "workload": "rc_list",
+      "engine": "pulley",
+      "threads": null,
+      "status": "ok",
+      "min_ms": 2165.43,
+      "median_ms": 2203.998,
+      "samples_ms": [
+        2222.568,
+        2203.998,
+        2165.43
+      ],
+      "instructions": null,
+      "instructions_note": "perf is not installed",
+      "output": "2401245150",
+      "load_1m": 7.39
+    },
+    {
+      "workload": "rc_list",
+      "engine": "native",
+      "threads": null,
+      "status": "ok",
+      "min_ms": 13.273,
+      "median_ms": 13.843,
+      "samples_ms": [
+        13.717,
+        13.843,
+        13.997,
+        13.273,
+        15.752,
+        14.412,
+        13.28
+      ],
+      "instructions": null,
+      "instructions_note": "perf is not installed",
+      "output": "2401245150",
+      "load_1m": 7.39
+    }
+  ]
 }

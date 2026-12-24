@@ -236,6 +236,38 @@ fn unpack_requires_sole_ownership() {
     assert!(kinds(&main_returning_int(body)).contains(&ErrorKind::NotUnique(Local(0))));
 }
 
+/// A record holding one list, taken apart into local 1 by `taken` under `body`.
+fn take_then(held_twice: bool, taken: Vec<(usize, Local)>, body: Expr) -> Vec<ErrorKind> {
+    let mut take = Expr::TakeFields(Local(0), taken, Box::new(body));
+    if held_twice {
+        take = let_(2, Expr::Dup(Local(0)), take);
+    }
+    let record = Expr::AllocRecord(LayoutId(1), vec![int(1), int(2)]);
+    let mut p = main_returning_int(let_(0, record, take));
+    p.layouts.resize(1, p.layouts[0].clone());
+    p.layouts.push(Layout::Record(vec![MTy::Int, MTy::Int]));
+    verify(&p)
+        .err()
+        .into_iter()
+        .flatten()
+        .map(|e| e.kind)
+        .collect()
+}
+
+#[test]
+fn taking_fields_requires_sole_ownership_distinct_fields_and_a_spent_token() {
+    let freed = || let_(3, Expr::Free(Local(0)), int(0));
+    let fields = vec![(0, Local(1))];
+    assert_eq!(take_then(false, fields.clone(), freed()), Vec::new());
+    assert!(take_then(true, fields.clone(), freed()).contains(&ErrorKind::NotUnique(Local(0))));
+    assert!(take_then(false, fields, int(0)).contains(&ErrorKind::Leak(Local(0))));
+    assert!(
+        take_then(false, vec![(0, Local(1)), (0, Local(4))], freed())
+            .contains(&ErrorKind::BadFieldIndex(0))
+    );
+    assert!(take_then(false, vec![(2, Local(1))], freed()).contains(&ErrorKind::BadFieldIndex(2)));
+}
+
 #[test]
 fn reuse_rejects_a_differently_sized_cell() {
     let mut p = unpack_then(let_(

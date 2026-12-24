@@ -336,6 +336,9 @@ record inline in its parent.
 
 ## After lending a dead record's cell to the next one (issue 558)
 
+`Hollow` has since become `TakeFields`, which moves the loaded fields out of the
+cell rather than retaining them (ADR 0048, M9b).
+
 `mir/src/refill.rs` runs after the hoisting pass. A pointer-holding record
 whose fields have all been loaded, and which is named nowhere else, is
 emptied with `Hollow` right below its loads, and the next record of its layout

@@ -483,6 +483,45 @@ fn a_list_walked_by_several_tasks_agrees_everywhere(runtime: Runtime) {
     agrees_with_the_interpreter(runtime, &shared_walk());
 }
 
+/// Tasks take apart the same records at once, so their fields are read while others hold them.
+fn shared_records() -> Program {
+    Program {
+        name: "shared records",
+        source: format!(
+            "{NOTE}build = program(i, acc) do
+  if i == 0 then acc else
+    build(i - 1, link({{a: link(i, []), b: link(i, []), c: link(i, [])}}, acc))
+  done
+done
+head = program(xs) do
+  match xs do
+    [x, ...later] then x
+    [] then 0
+  done
+done
+step = program(r) do {{a: r.b, b: r.a, c: r.c}} done
+walk = program(xs, sum) do
+  match xs do
+    [r, ...later] then
+      s = step(r)
+      walk(later, sum + head(s.a) + head(s.c))
+    [] then sum
+  done
+done
+xs = build(500, [])
+walker = program() do walk(xs, 0) done
+one = spawn(walker)
+two = spawn(walker)
+three = spawn(walker)
+note(walk(xs, 0) + unwrap(one.receive()) + unwrap(two.receive()) + unwrap(three.receive()))"
+        ),
+    }
+}
+
+fn records_read_by_several_tasks_agree_everywhere(runtime: Runtime) {
+    agrees_with_the_interpreter(runtime, &shared_records());
+}
+
 fn a_failed_task_does_what_its_host_says(runtime: Runtime) {
     let (source, printed, first) = failures::contained();
     match on_failure(task_host(runtime)) {
@@ -515,7 +554,7 @@ fn a_failed_task_that_must_stop_the_program_does(runtime: Runtime) {
     }
 }
 
-conformance::suite!(Wasmtime Wamr Native; a_failed_task_does_what_its_host_says a_failed_task_that_must_stop_the_program_does mandelbrot_agrees_everywhere creatures_agree_everywhere the_background_job_agrees_everywhere the_increment_pipeline_agrees_everywhere the_filter_pipeline_agrees_everywhere the_worker_pipeline_agrees_everywhere a_list_walked_by_several_tasks_agrees_everywhere);
+conformance::suite!(Wasmtime Wamr Native; a_failed_task_does_what_its_host_says a_failed_task_that_must_stop_the_program_does mandelbrot_agrees_everywhere creatures_agree_everywhere the_background_job_agrees_everywhere the_increment_pipeline_agrees_everywhere the_filter_pipeline_agrees_everywhere the_worker_pipeline_agrees_everywhere a_list_walked_by_several_tasks_agrees_everywhere records_read_by_several_tasks_agree_everywhere);
 
 /// Two tasks that each poll for a message only the other sends, while the root waits on the
 /// first. Stuck detection counts a thread as blocked only inside `receive` or a task's `receive`,
