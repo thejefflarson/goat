@@ -1,20 +1,13 @@
 //! `goat run FILE --interpret`: the MIR reference interpreter as an engine, for programs that run once
 //! and print. It answers no host calls, so a turtle command is a trap.
 
-use goat::{HostInterface, HostKind, Profile};
+use crate::program::Program;
+use goat::Profile;
 use goat_mir::{Piece, Value};
 
-/// Run `source` under the interpreter and return the lines it prints, then its final value.
-pub fn run(source: &str, host: HostKind) -> Result<Vec<String>, String> {
-    let host = HostInterface::of(host);
-    let render = |errors: Vec<goat::GoatError>| {
-        let rendered: Vec<String> = errors
-            .iter()
-            .map(|e| e.render(source, host.prelude()))
-            .collect();
-        rendered.join("\n")
-    };
-    let checked = host.check(source).map_err(render)?;
+/// Run `program` under the interpreter and return the lines it prints, then its final value.
+pub fn run(program: &Program) -> Result<Vec<String>, String> {
+    let checked = program.check()?;
     if checked.interactive.is_some() {
         return Err(
             "--interpret runs a program once through: drop it to run an interactive program"
@@ -22,8 +15,9 @@ pub fn run(source: &str, host: HostKind) -> Result<Vec<String>, String> {
         );
     }
     let tasks = goat_mir::Tasks::Caught;
-    let program = goat_mir::mono_with(&checked, Profile::Desktop, tasks).map_err(render)?;
-    let outcome = goat_mir::run(&program).map_err(|e| format!("trap: {e:?}"))?;
+    let mir = goat_mir::mono_with(&checked, Profile::Desktop, tasks)
+        .map_err(|errors| program.render(&errors))?;
+    let outcome = goat_mir::run(&mir).map_err(|e| format!("trap: {e:?}"))?;
     let mut lines: Vec<String> = outcome
         .printed
         .iter()
