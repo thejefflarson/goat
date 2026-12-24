@@ -133,3 +133,6 @@ This replaces **Where it runs**, and removes the dependence on source order it r
 
 No rule changes: what changes is when the checker commits to one of the typings they give.
 
+2026-12-23: a variable that nothing flows into and that flows into an `Int` is an `Int`, and
+widens wherever else it flows. It was made a `Float` and refused when another of its flows
+reached a `Float` through a second variable.

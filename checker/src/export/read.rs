@@ -490,11 +490,7 @@ impl Reader<'_> {
             },
             _ => return None,
         };
-        let instance = if values.len() > 1 {
-            self.float_slots(expr, name)
-        } else {
-            HashSet::new()
-        };
+        let instance = self.float_slots(expr, name, values.len());
         let mut read = Vec::new();
         for (i, (value, code)) in values.into_iter().zip(&slots[tag]).enumerate() {
             let mut core = self.read(value)?;
@@ -509,7 +505,7 @@ impl Reader<'_> {
 
     /// The slots of the tag `name` that are `Float` at this use. The backend widens an `Int`
     /// into one of several slots by that instance, not only by the declared type.
-    fn float_slots(&self, expr: &Expr, name: &str) -> HashSet<usize> {
+    fn float_slots(&self, expr: &Expr, name: &str, count: usize) -> HashSet<usize> {
         let row = match self.node_ty(expr) {
             Some(Ty::Variant(row)) => Some(row),
             Some(Ty::Rec(_, body)) => match &**body {
@@ -522,14 +518,15 @@ impl Reader<'_> {
             .into_iter()
             .flat_map(|row| tags_before_tail(row))
             .find_map(|(tag, payload)| (tag == name).then_some(payload));
-        let Some(Ty::Record(slots)) = payload else {
-            return HashSet::new();
-        };
-        tags_before_tail(slots)
-            .into_iter()
-            .filter(|(_, ty)| **ty == Ty::Float)
-            .filter_map(|(label, _)| index_of(label))
-            .collect()
+        match payload {
+            Some(Ty::Float) if count == 1 => HashSet::from([0]),
+            Some(Ty::Record(slots)) if count > 1 => tags_before_tail(slots)
+                .into_iter()
+                .filter(|(_, ty)| **ty == Ty::Float)
+                .filter_map(|(label, _)| index_of(label))
+                .collect(),
+            _ => HashSet::new(),
+        }
     }
 
     /// `Tag(p)` for a tag of several slots, as `p`'s slots read off one binding of it.

@@ -436,7 +436,8 @@ Rule by rule:
   `float(e)`. That is every *scalar join site* (ADR 0040): an operand of an
   operator or a comparison, an argument whose parameter is a `Float` or a
   `Numeric` variable, a branch of an `if` or `match`, an item of a list
-  literal. Never under a constructor: a record, a list or a function passed
+  literal, a value in a tag's `_` slot. Never under a constructor already
+  built: a record, a list or a function passed
   whole stays exact. `proofs/Examples/Recursion.v` pins an elaborated widened branch and call
   (`widened_branch_types`, `widened_call_types`). It takes any `Literal` operand and gives a `Float`; on a `Float`
   it is the identity (`ST-ToFloat`), so a generic function can coerce its

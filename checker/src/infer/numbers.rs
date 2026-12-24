@@ -243,6 +243,10 @@ impl Solver {
         let divided = divided_parameters(&flows, &edges);
         edges.extend(divided.iter().map(|&var| float_into(var)));
         let only_divided = &divided - &used_beside_division(&flows, &edges);
+        edges.extend(int_parameters(&edges).into_iter().map(|var| Edge {
+            producer: End::Fixed(Scalar::Int),
+            slot: End::Var(var),
+        }));
         let mut solution = flow::solve(&edges);
         let mut spans: HashMap<TypeVar, Span> = HashMap::new();
         for (flow, edge) in flows.iter().zip(&edges) {
@@ -424,6 +428,25 @@ fn float_into(var: TypeVar) -> Edge {
         producer: End::Fixed(Scalar::Float),
         slot: End::Var(var),
     }
+}
+
+/// The variables that flow into an `Int` and that nothing flows into: each an `Int`, which
+/// widens wherever else it goes.
+fn int_parameters(edges: &[Edge]) -> BTreeSet<TypeVar> {
+    let fed: BTreeSet<TypeVar> = edges
+        .iter()
+        .filter_map(|edge| match edge.slot {
+            End::Var(var) => Some(var),
+            End::Fixed(_) => None,
+        })
+        .collect();
+    edges
+        .iter()
+        .filter_map(|edge| match (edge.producer, edge.slot) {
+            (End::Var(var), End::Fixed(Scalar::Int)) if !fed.contains(&var) => Some(var),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The variables of the flows other than the ones `/` asked for.

@@ -485,3 +485,22 @@ fn the_examples_certify_by_count() {
 
 /// accepted, certified, no rule or recursive type, and any other failure.
 const PINNED_EXAMPLES: (usize, usize, usize, usize) = (43, 43, 0, 0);
+
+#[test]
+fn a_widened_one_value_tag_certifies() {
+    assert_certifies(&[
+        "tag Boxed = Box(_)\n[Box(7 // 2), Box(2.5)]",
+        "tag Boxed = Box(_)\n[Box(2.5), Box(7 // 2)]",
+        "tag Boxed = Box(_)\nmatch expect(first([Box(7 // 2), Box(2.5)]), \"w\") do Box(v) then v done",
+        "tag Boxed = Box(_)\n[Box(Box(7 // 2)), Box(Box(2.5))]",
+        "tag Boxed = Box(_)\nw = floor(2.5)\n[Box(w), Box(2.5)]",
+        "tag Boxed = Box(_)\nw = floor(2.5)\nBox(w + 1) == Box(2.5)",
+        "tag Boxed = Box(_) | Gone\nh = program(p) do\nb = Box(p)\nc = Box(p)\n\
+         s = match b do Box(v) then v Gone then 0.5 done\n\
+         t = match c do Box(u) then expect(item([1, 2], u), \"u\") Gone then 0 done\ns\ndone\nh(1)",
+        "w = round(2.5)\n[Some(w), Some(2.5)]",
+        "w = round(2.5)\n[Ok(2.5), Ok(w)]",
+        "w = round(2.5)\nmatch Err(w) do Ok(v) then v Err(e) then if true then e else 2.5 done done",
+        "w = round(2.5)\nif true then Some(w) else Some(2.5) done",
+    ]);
+}
