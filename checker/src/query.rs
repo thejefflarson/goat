@@ -9,7 +9,8 @@
 //! Healing sets aside what the parser could not place (`ERROR` nodes), the
 //! half-typed word at the cursor (`.fo`, an arm head `Ci`), and fills each
 //! `MISSING` piece with text that checks: a keyword, a bracket, or
-//! `trap("")`, an expression of any type.
+//! `trap("")`, an expression of any type. The unfinished access at the cursor
+//! becomes such an expression too, one that holds its receiver.
 
 use crate::hir::walk::for_each_node;
 use crate::hir::{Builtin, Expr, ExprKind, FileId};
@@ -110,6 +111,7 @@ impl Analysis {
         let program = lowered.ok().map(|lowered| {
             let mut facts =
                 ProgramFacts::new(lowered.dot_calls, lowered.takes, healed.source.clone());
+            facts.known = lowered.known;
             facts.groups = lowered.groups;
             let replaced = lowered.replaced.keys().cloned().collect();
             facts.replaced = lowered.replaced;
@@ -553,9 +555,59 @@ fn fill(expected: &str) -> String {
     .into()
 }
 
+/// Text to write around a receiver so that it keeps its type, whatever that is,
+/// and the whole can stand wherever the access could have: a statement, a
+/// loop's body, a condition, a callee. It opens with `{`, which cannot turn the
+/// line above into a call.
+const HOLD: (&str, &str) = ("{receiver: ", ", any: trap(\"\")}.any");
+
+/// The receiver of the access the cursor is in, and where that access's dot is.
+fn receiver_at(cst: &Cst, cursor: usize) -> Option<(Range<usize>, usize)> {
+    let context = cst.token_context(cursor);
+    match context.role {
+        Role::Field { base } => Some((base, context.previous?.start)),
+        _ => None,
+    }
+}
+
+/// Whether the parser placed all of `node`.
+fn is_whole(node: Node) -> bool {
+    !node.is_error() && !node.is_missing() && node.children().all(is_whole)
+}
+
+/// For each `for x in xs do` around `offset`, a binding of `x` to one of the
+/// items of `xs`, to write after its `do`. A loop is a function of its own that
+/// works on any list, so without this `x` has only the type its uses give it.
+fn loop_items(cst: &Cst, offset: usize) -> Vec<(usize, String)> {
+    cst.enclosing_path(offset)
+        .into_iter()
+        .filter(|node| node.is_rule(Rule::EachLoop))
+        .filter_map(|node| {
+            let name = node.child(Rule::Name)?.text();
+            let list = node
+                .child(Rule::Expr)
+                .filter(|list| is_whole(*list))?
+                .text();
+            let after_do = node.elements().find_map(|e| match e {
+                Child::Token(t) if t.end <= offset && &cst.source()[t.start..t.end] == "do" => {
+                    Some(t.end)
+                }
+                _ => None,
+            })?;
+            let binding = format!(
+                " {name} = match {list} do [head, ...tail] then head else trap(\"\") done; "
+            );
+            Some((after_do, binding))
+        })
+        .collect()
+}
+
 fn heal(cst: &Cst, cursor: usize) -> Healed {
+    let receiver = receiver_at(cst, cursor);
     let mut blanks: Vec<Range<usize>> = Vec::new();
-    let mut fills: Vec<(usize, String)> = Vec::new();
+    let mut fills = receiver
+        .as_ref()
+        .map_or_else(Vec::new, |(_, dot)| loop_items(cst, *dot));
     let mut pending = vec![cst.root()];
     while let Some(node) = pending.pop() {
         let span = node.trimmed_span();
@@ -572,6 +624,10 @@ fn heal(cst: &Cst, cursor: usize) -> Healed {
             Some(Rule::Access | Rule::Take)
                 if touches || node.children().any(|c| c.is_missing()) =>
             {
+                if let Some((base, _)) = receiver.as_ref().filter(|(_, dot)| *dot == span.start) {
+                    fills.push((base.start, HOLD.0.into()));
+                    fills.push((span.end, HOLD.1.into()));
+                }
                 blanks.push(span)
             }
             Some(Rule::Arm)
@@ -710,6 +766,36 @@ fn payload_detail(analysis: &Analysis, payload: &Ty) -> String {
     }
 }
 
+/// How many times a buffer is punctuated and read again. The parser gives up on
+/// the rest of a statement at a forgotten `;`, so one reading can hide the next.
+const PUNCTUATION_ROUNDS: usize = 8;
+
+/// The tree of the buffer with each `;` forgotten before `offset` written in,
+/// and `offset` in that text: nothing is known about what follows such a gap.
+fn punctuate(mut cst: Cst, mut offset: usize) -> (Cst, usize) {
+    for _ in 0..PUNCTUATION_ROUNDS {
+        let mut gaps = Vec::new();
+        let mut pending = vec![cst.root()];
+        while let Some(node) = pending.pop() {
+            if node.expected() == Some(";") && node.span().start < offset {
+                gaps.push(node.span().start);
+            }
+            pending.extend(node.children());
+        }
+        if gaps.is_empty() {
+            break;
+        }
+        gaps.sort_unstable();
+        let mut source = cst.source().to_string();
+        for &gap in gaps.iter().rev() {
+            source.insert(gap, ';');
+        }
+        offset += gaps.len();
+        cst = parse_recovering(&source).cst;
+    }
+    (cst, offset)
+}
+
 /// Complete `source` at the byte `offset`, with a host's `prelude` source and
 /// its `lowered` form. `None` where nothing completes: a comment, a string, a
 /// number, a name being introduced.
@@ -723,12 +809,13 @@ pub fn complete(
     while !source.is_char_boundary(offset) {
         offset -= 1;
     }
-    let cst = parse_recovering(source).cst;
-    let context = cst.token_context(offset);
+    let (cst, at) = punctuate(parse_recovering(source).cst, offset);
+    let context = cst.token_context(at);
     if context.role == Role::Nothing && context.expected.is_empty() {
         return None;
     }
-    let analysis = Analysis::new(prelude, lowered, cst, offset);
+    let analysis = Analysis::new(prelude, lowered, cst, at);
+    let source = analysis.cst().source();
     let prefix = &source[context.prefix.clone()];
     let lowered = prefix.to_lowercase();
 
@@ -830,7 +917,7 @@ pub fn complete(
             && seen.insert(i.label.clone())
     });
     Some(Completions {
-        from: context.prefix.start,
+        from: offset - prefix.len(),
         items,
     })
 }

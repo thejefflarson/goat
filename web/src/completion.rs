@@ -94,6 +94,18 @@ mod tests {
     }
 
     #[test]
+    fn a_field_after_wide_characters_and_a_missing_semicolon_comes_back_from_its_byte() {
+        let source = "p = {x: 1}\nprint(\"é😀\")\np.;";
+        let cursor = source.len() - 1;
+        let payload = complete(source, cursor);
+        assert_eq!(
+            u32::from_le_bytes(payload[..4].try_into().unwrap()) as usize,
+            cursor
+        );
+        assert_eq!(entries(&payload), [(FIELD, "x".into(), "Number".into())]);
+    }
+
+    #[test]
     fn nothing_completes_in_a_comment() {
         assert!(complete("# hello", 7).is_empty());
     }
