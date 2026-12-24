@@ -59,6 +59,80 @@ fn names_in_strings_and_comments_and_a_programs_own_bindings_do_not_count() {
     assert_eq!(detect(own_tag), Ok(HostKind::Turtle));
 }
 
+const CANVAS_UPDATE: &str =
+    "update = program(m, e) do match e do Frame(d) then m else m done done\n";
+
+#[test]
+fn a_name_the_program_binds_is_not_a_hosts_wherever_it_is_bound() {
+    for source in [
+        "Dot = 5;\nforward(Dot)",
+        "dot = 5;\nforward(dot)",
+        "f = program() do forward(Dot) done\nDot = 5;\nf()",
+        "f = program(Dot) do forward(Dot) done\nf(1)",
+        "f = program({Dot}) do forward(Dot) done\nf({Dot: 1})",
+        "{Label, ...Segment} = {Label: 1, b: 2}; forward(Label); print(Segment)",
+        "[Dot, ...Segment] = [1, 2]; forward(Dot); print(Segment)",
+        "for Dot from 1 to 3 do forward(Dot) done",
+        "for Label in [1, 2] do forward(Label) done",
+        "match [1] do [Dot, ...Label] then forward(Dot); print(Label) else forward(1) done",
+        "tag Box = Boxed(Number)\nmatch Boxed(1) do Boxed(Dot) then forward(Dot) done",
+        "tag Dot\nforward(1); print(Dot)",
+        "tag Frame\nforward(1); match Frame do Frame then 1 done",
+        "tag Label = Nil | Cons(_, Label)\nforward(1); print(Cons(1, Nil))",
+    ] {
+        assert_eq!(detect(source), Ok(HostKind::Turtle), "{source}");
+    }
+}
+
+#[test]
+fn a_records_labels_and_fields_are_not_a_hosts_names() {
+    for source in [
+        "r = {Label: 1};\nforward(r.Label)",
+        "r = {label: 1};\nforward(r.label)",
+        "f = program(r) do forward(r::Label(1)) done\nprint(f)",
+        "tag Box = Boxed({Dot: Number})\nforward(1); print(Boxed({Dot: 1}))",
+    ] {
+        assert_eq!(detect(source), Ok(HostKind::Turtle), "{source}");
+    }
+}
+
+#[test]
+fn a_programs_own_forward_leaves_the_canvas_to_be_detected() {
+    let source = format!("forward = program(n) do n done\nx = forward(1);\n{CANVAS_UPDATE}");
+    assert_eq!(detect(&source), Ok(HostKind::Canvas));
+}
+
+#[test]
+fn a_hosts_tag_stays_its_own_beside_a_binding_of_the_same_name() {
+    let source = format!("Frame = 1;\n{CANVAS_UPDATE}");
+    assert_eq!(detect(&source), Ok(HostKind::Canvas));
+}
+
+#[test]
+fn a_program_that_does_not_parse_is_read_from_its_tokens() {
+    let error = detect("Dot = 5;\nforward(Dot").unwrap_err();
+    assert!(
+        error.message.contains("`forward`") && error.message.contains("`Dot`"),
+        "{}",
+        error.message
+    );
+}
+
+#[test]
+fn goat_runs_a_program_with_its_own_names_without_a_flag() {
+    for source in [
+        "Dot = 5;\nforward(Dot)\n",
+        "r = {Label: 1};\nforward(r.Label)\n",
+    ] {
+        let out = run_file("own.goat", source, &[]);
+        assert!(
+            out.status.success(),
+            "{source}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
 #[test]
 fn a_program_naming_both_is_an_error_at_the_first_name_of_each() {
     let source = "forward(10)\nupdate = program(m, e) do match e do Tick(d) then m Frame(d) then m else m done done\n";
