@@ -1,5 +1,13 @@
 //! Programs whose tasks fail (ADR 0050), shared by every suite that runs them.
 
+/// An example as a suite that counts leftovers or runs as a board runs it: without the part
+/// after "# A task can fail.", since what a failed task held stays allocated and a board stops.
+pub fn without_failures(example: &str) -> &str {
+    example
+        .split_once("# A task can fail.")
+        .map_or(example, |(before, _)| before)
+}
+
 /// `fail(why)` starts a task that stops with `why`, and `say(job)` prints what it answers.
 pub const HELPERS: &str = "always = program() do true done
 fail = program(why) do spawn(program() do if always() then trap(why) else 1 done done) done
@@ -102,6 +110,14 @@ print(\"unreached\")",
             with(
                 "talk = channel();
 say(spawn(program() do talk.receive() done));
+print(\"unreached\")",
+            ),
+            WAITING,
+        ),
+        (
+            with(
+                "talk = bounded_channel(1);
+say(spawn(program() do talk.send(1); talk.send(2); 1 done));
 print(\"unreached\")",
             ),
             WAITING,

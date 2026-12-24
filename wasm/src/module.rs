@@ -401,13 +401,13 @@ pub(crate) fn emit_module(
             ExportKind::Func,
             imports + bodies.len() as u32 - 1,
         );
-        if let Some(main) = program.task_main {
-            exports.export(
-                abi::imports::threads::TASK_MAIN,
-                ExportKind::Func,
-                imports + main.0,
-            );
-        }
+    }
+    if let Some(main) = program.task_main {
+        exports.export(
+            abi::imports::threads::TASK_MAIN,
+            ExportKind::Func,
+            imports + main.0,
+        );
     }
     exports.export("goat_alloc", ExportKind::Func, shared.alloc_fn);
     exports.export("goat_live_allocs", ExportKind::Func, shared.alloc_fn + 2);

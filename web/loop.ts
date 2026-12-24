@@ -9,7 +9,7 @@
 // returns takes the page with it.
 
 import type { Policy } from "./policy.ts";
-import { createHost, readString, stopMessage } from "./runtime.ts";
+import { CaughtTasks, type TaskExports, createHost, readString, stopMessage } from "./runtime.ts";
 import {
   CanvasScene,
   type DrawingContext,
@@ -168,8 +168,11 @@ export function startLoop(initial: InteractiveExports, env: LoopEnv): Loop {
     if (handle !== undefined) env.cancelRaf(handle);
     removers.forEach((remove) => remove());
     if (healthy) {
-      exports.goat_release_model(model);
-      exports.goat_shutdown();
+      // Letting go of the model can report a failed task nobody received from.
+      guarded(() => {
+        exports.goat_release_model(model);
+        exports.goat_shutdown();
+      });
     }
   };
 
@@ -225,7 +228,6 @@ export function startLoop(initial: InteractiveExports, env: LoopEnv): Loop {
       model = fresh;
       outcome = { outcome: "reset", reason: { kind: "reshaped", args: [] } };
     } else if (rebuilt !== 0) {
-      next.goat_release_model(fresh);
       model = rebuilt;
       outcome = { outcome: "refreshed" };
     } else {
@@ -234,6 +236,7 @@ export function startLoop(initial: InteractiveExports, env: LoopEnv): Loop {
     }
     exports = next;
     wanted = new Set(subscriptions(next));
+    if (outcome.outcome === "refreshed") guarded(() => next.goat_release_model(fresh));
     if (!trapped) {
       guarded(() => {
         old.goat_shutdown();
@@ -291,17 +294,19 @@ const HOSTED_HEAP_START = 232;
 // Where the allocator's free-list table begins; mirrors `goat_wasm::DATA_BASE`.
 const HOSTED_TABLE_START = 8;
 
-// The memory and allocator state every reloadable module of one program shares,
+// The memory, allocator state and tasks every reloadable module of one program shares,
 // so a model built by one is valid in the next (ADR 0015, addendum).
 export interface Hosted {
   memory: WebAssembly.Memory;
   heap: WebAssembly.Global;
   live: WebAssembly.Global;
+  tasks: CaughtTasks;
 }
 
 export function createHosted(): Hosted {
   const cell = (value: number) => new WebAssembly.Global({ value: "i32", mutable: true }, value);
-  return { memory: new WebAssembly.Memory({ initial: 1 }), heap: cell(HOSTED_HEAP_START), live: cell(0) };
+  const memory = new WebAssembly.Memory({ initial: 1 });
+  return { memory, heap: cell(HOSTED_HEAP_START), live: cell(0), tasks: new CaughtTasks() };
 }
 
 // Forgets every object in the shared heap: empties the free lists, rewinds the
@@ -311,6 +316,7 @@ export function resetHosted(hosted: Hosted): void {
   new Uint8Array(hosted.memory.buffer, HOSTED_TABLE_START, HOSTED_HEAP_START - HOSTED_TABLE_START).fill(0);
   hosted.heap.value = HOSTED_HEAP_START;
   hosted.live.value = 0;
+  hosted.tasks.clear();
 }
 
 export function isReloadableModule(module: WebAssembly.Module): boolean {
@@ -336,12 +342,19 @@ export function instantiateCompiled(
   hosted?: Hosted,
 ): InteractiveExports {
   let memory: WebAssembly.Memory | undefined = hosted?.memory;
-  const host = createHost(() => memory!);
+  let program: TaskExports | undefined;
+  const host = createHost(
+    () => memory!,
+    () => program!,
+    hosted?.tasks,
+  );
+  const shared = hosted && { memory: hosted.memory, heap: hosted.heap, live: hosted.live };
   const instance = new WebAssembly.Instance(module, {
-    goat: { ...host.imports.goat, ...hosted },
+    goat: { ...host.imports.goat, ...shared },
     ...sceneImports(() => memory!, scene),
   });
   memory = instance.exports.memory as WebAssembly.Memory;
+  program = instance.exports as unknown as TaskExports;
   return instance.exports as InteractiveExports;
 }
 

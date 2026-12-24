@@ -2,7 +2,9 @@
 //! it is spawned. Every program runs on the MIR interpreter and as wasm, and the backends must
 //! agree and leave nothing allocated.
 
-use conformance::{Runtime, compiled_on, interpret_on, trap_text};
+use conformance::{
+    OnFailure, Runtime, compiled_on, failures, interpret_on, on_failure, task_host, trap_text,
+};
 use goat::Profile::{self, Desktop, Embedded};
 use std::fs;
 
@@ -194,10 +196,22 @@ print(total(200, 0))";
 
 fn the_channels_example_prints_what_it_says(runtime: Runtime) {
     let path = format!("{}/../examples/channels.goat", env!("CARGO_MANIFEST_DIR"));
-    assert_eq!(
-        run(runtime, &fs::read_to_string(path).unwrap()),
-        "25\nhello\ngoat\nNone\nfrom a task\n3"
-    );
+    let source = fs::read_to_string(path).unwrap();
+    let said = "25\nhello\ngoat\nNone\nfrom a task\n3";
+    let before = failures::without_failures(&source);
+    assert_ne!(before, source, "the example has a task that fails");
+    assert_eq!(run_on(runtime, Embedded, before), said);
+    if on_failure(task_host(runtime)) == OnFailure::Contains {
+        // What the failed task's unfinished calls held stays allocated (ADR 0050).
+        let prelude = goat::hosts::turtle::PRELUDE;
+        let (printed, _) = compiled_on(runtime, Desktop, prelude, &source);
+        assert_eq!(
+            printed.join("\n"),
+            format!("{said}\nthe oven is too hot\nstill baking")
+        );
+    } else {
+        assert_eq!(run_on(runtime, Desktop, before), said);
+    }
 }
 
 fn the_tasks_stress_example_prints_its_total(runtime: Runtime) {

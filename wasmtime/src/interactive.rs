@@ -111,6 +111,10 @@ impl<S: SceneSink + 'static> Interactive<S> {
         let (old, mut new) = (guest.instance, guest.spawn(wasm)?);
         let mut fresh: i32 = guest.on(new, |guest| guest.call("goat_setup", ()))?;
 
+        // A program that stopped left tasks nothing can reach any more.
+        if self.model.is_none() {
+            guest.store.data_mut().tasks = Default::default();
+        }
         let mut abandoned = false;
         let (model, outcome) = match self.model.take() {
             None => (fresh, Reloaded::Reset(ResetReason::reshaped())),
@@ -142,6 +146,7 @@ impl<S: SceneSink + 'static> Interactive<S> {
                         // keeping, `fresh` included: start the heap over and
                         // set the new module up in it again.
                         guest.reset_heap()?;
+                        guest.store.data_mut().tasks = Default::default();
                         new = guest.spawn(wasm)?;
                         fresh = guest.on(new, |guest| guest.call("goat_setup", ()))?;
                         abandoned = true;
@@ -208,6 +213,9 @@ impl<S: SceneSink + 'static> Interactive<S> {
         self.guest.call::<_, ()>("goat_release_model", model)?;
         self.guest.call::<_, ()>("goat_shutdown", ())?;
         let live = self.guest.live_allocs()?;
+        if let Some(unheard) = self.guest.store.data().tasks.unheard() {
+            return Err(unheard.message.clone());
+        }
         Ok((self.guest.into_host().0, live))
     }
 

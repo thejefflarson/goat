@@ -45,7 +45,7 @@ use goat::Profile::{self, Desktop, Embedded};
 use goat_cli::turtle::Command;
 use goat_mir::interp::{self, InterpError};
 
-use conformance::{TestHost, compiled_on, interpret_on};
+use conformance::{TestHost, compiled_on, failures, interpret_on};
 
 const OVERFLOW: &str = "this number got too big";
 
@@ -148,7 +148,8 @@ fn every_example_prints_the_same_on_both_profiles(runtime: Runtime) {
         .iter()
         .any(|f| path.ends_with(f));
         if path.extension().is_some_and(|e| e == "goat") && !driven_by_a_host {
-            same_on_both(runtime, &fs::read_to_string(&path).unwrap());
+            let source = fs::read_to_string(&path).unwrap();
+            same_on_both(runtime, failures::without_failures(&source));
             seen += 1;
         }
     }

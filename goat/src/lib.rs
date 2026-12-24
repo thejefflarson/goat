@@ -21,13 +21,18 @@ pub use goat_interface as hosts;
 /// What [`compile`] emits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
-    /// A wasm module for the number widths of a profile, an embedded one with
-    /// the default budgets.
+    /// A wasm module for the number widths of a profile. The embedded one is a board's module
+    /// with the default budgets. The desktop one runs each `spawn` to the end inside the call
+    /// and its host contains a task's failure: it imports `goat.task-*` and exports
+    /// `goat_task_main` when the program spawns (ADR 0050).
     Wasm(Profile),
+    /// A desktop wasm module for WAMR, the boards' interpreter, which serves no task calls: a
+    /// failed task stops the program at its `spawn`, as on a board.
+    Wamr,
     /// A desktop wasm module for a runtime with wasm threads (wasmtime's Cranelift engine): its
     /// reference counts are atomic, it imports a shared memory, and each `spawn` runs on a
     /// thread of the host's (ADR 0048). An interactive program compiles as [`Target::Wasm`] does,
-    /// since its window host has no thread to give a task yet. Pulley, WAMR and the browser take
+    /// since its window host has no thread to give a task yet. Pulley and the browser take
     /// [`Target::Wasm`].
     WasmThreads,
     /// A desktop wasm module for wasmtime's Pulley interpreter, which has no wasm atomics: each
@@ -95,22 +100,32 @@ pub fn compile(
     let warnings = std::mem::take(&mut checked.typed.warnings);
     let profile = match target {
         Target::Wasm(profile) | Target::Llvm(profile) => profile,
-        Target::WasmThreads | Target::WasmPage => Profile::Desktop,
+        Target::WasmThreads | Target::WasmPage | Target::Wamr => Profile::Desktop,
         Target::Embedded(_) | Target::LlvmEmbedded(..) => Profile::Embedded,
         Target::Reloadable | Target::Live | Target::Pulley | Target::PulleyLive => Profile::Desktop,
     };
     let tasks = match target {
-        Target::WasmThreads if checked.interactive.is_some() => goat_mir::Tasks::AtSpawn,
+        Target::WasmThreads if checked.interactive.is_some() => goat_mir::Tasks::Caught,
         Target::Llvm(_) | Target::WasmThreads => goat_mir::Tasks::Threads,
         Target::WasmPage => goat_mir::Tasks::InPage,
-        _ => goat_mir::Tasks::AtSpawn,
+        Target::Wasm(Profile::Desktop)
+        | Target::Pulley
+        | Target::PulleyLive
+        | Target::Reloadable
+        | Target::Live => goat_mir::Tasks::Caught,
+        Target::Wasm(Profile::Embedded)
+        | Target::Wamr
+        | Target::Embedded(_)
+        | Target::LlvmEmbedded(..) => goat_mir::Tasks::AtSpawn,
     };
     let program = goat_mir::mono_with(&checked, profile, tasks)?;
     verify_mir(&program)?;
     let interactive = program.interactive.is_some();
     let wasm_error = |e: goat_wasm::EmitError| vec![GoatError::new(Span::new(0, 0), e.to_string())];
     let code = match target {
-        Target::Wasm(_) | Target::WasmPage => goat_wasm::emit(&program).map_err(wasm_error)?,
+        Target::Wasm(_) | Target::WasmPage | Target::Wamr => {
+            goat_wasm::emit(&program).map_err(wasm_error)?
+        }
         Target::WasmThreads if interactive => goat_wasm::emit(&program).map_err(wasm_error)?,
         Target::WasmThreads => goat_wasm::emit_threaded(&program).map_err(wasm_error)?,
         Target::Embedded(limits) => {
