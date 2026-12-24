@@ -53,6 +53,11 @@ impl std::fmt::Display for Failure {
     }
 }
 
+mod agrees;
+mod extend;
+use agrees::agrees;
+use extend::replace;
+
 type R<T> = Result<T, Failure>;
 type Out = (Exp, Deriv, CTyp);
 
@@ -156,6 +161,12 @@ struct Exporter<'a> {
     assumed_lacks: bool,
     fixed: &'a Fixed,
     instances: Instances,
+    /// The method receivers being typed: each `self` type the checker gave, and what it is
+    /// written as instead.
+    rewrites: Vec<(CTyp, CTyp)>,
+    receiver_vars: u32,
+    receiver_sorts: HashMap<Atom, Sort>,
+    receiver_rows: HashMap<Atom, RKind>,
 }
 
 /// How a variable only `/` constrains is written. A numeral beside it needs `Float`; a record
@@ -185,6 +196,8 @@ enum Reach {
     Usual,
     Extended,
     ExtendedTypes,
+    /// The methods a spread adds take one recursive type over the whole object (`extend`).
+    Receivers,
 }
 
 /// The choices only the verifier can judge.
@@ -261,6 +274,23 @@ fn is_value(core: &Core) -> bool {
         Core::Con(_, _, slots) => slots.iter().all(is_value),
         Core::Spread(base, _, value) => is_value(base) && is_value(value),
         _ => false,
+    }
+}
+
+/// Whether `t` holds no record and no function, which both sides write alike.
+fn is_data(t: &CTyp) -> bool {
+    match t {
+        CTyp::Int | CTyp::Float | CTyp::Bool | CTyp::Unit | CTyp::String => true,
+        CTyp::Grp(_, spine) => unspine(spine).iter().all(is_data),
+        _ => false,
+    }
+}
+
+/// `core` without the origins it was read from, a trap's aside.
+fn unnoded(core: &Core) -> &Core {
+    match core {
+        Core::Node(meta, inner) if !meta.diverge => unnoded(inner),
+        _ => core,
     }
 }
 
@@ -475,6 +505,9 @@ impl<'a> Exporter<'a> {
 
     /// The sort of a type variable; one that stands for a row's unnamed tag has the row's.
     fn var_sort(&self, a: Atom) -> Sort {
+        if let Some(sort) = self.receiver_sorts.get(&a) {
+            return *sort;
+        }
         match self.tail_vars.get(&a) {
             Some(row) => sort_of(self.typed.row_var_kinds.get(row)),
             None => sort_of(self.typed.var_kinds.get(&a)),
@@ -542,7 +575,11 @@ impl<'a> Exporter<'a> {
 
     fn typ(&mut self, ty: &Ty) -> R<CTyp> {
         let translated = self.translate(ty)?;
-        self.spell(self.fixed.apply(translated))
+        let spelled = self.spell(self.fixed.apply(translated))?;
+        Ok(self
+            .rewrites
+            .iter()
+            .fold(spelled, |t, (from, to)| replace(&t, from, to)))
     }
 
     fn spell(&self, t: CTyp) -> R<CTyp> {
@@ -829,19 +866,11 @@ impl<'a> Exporter<'a> {
             .map(|a| (*a, self.var_sort(*a)))
             .filter(|(_, s)| *s != Sort::Any)
             .collect();
-        let typed = self.typed;
         let mut rks = CRKind::new();
         for r in vr {
-            let sort = sort_of(typed.row_var_kinds.get(r));
-            let lacks: Vec<Label> = typed
-                .row_lacks
-                .get(r)
-                .into_iter()
-                .flatten()
-                .map(|l| self.label(l))
-                .collect();
-            if sort != Sort::Any || !lacks.is_empty() {
-                rks.push((*r, RKind { sort, lacks }));
+            let kind = self.row_kind(*r);
+            if kind.sort != Sort::Any || !kind.lacks.is_empty() {
+                rks.push((*r, kind));
             }
         }
         (ks, rks)
@@ -876,7 +905,13 @@ impl<'a> Exporter<'a> {
             cs.entry(a).or_insert_with(|| self.witness(s, a));
         }
         for &r in &s.rq {
-            cr.entry(r).or_insert(CRow::Empty);
+            let row = cr.entry(r).or_insert(CRow::Empty);
+            // A receiver's tail holds what a later spread added, which no checker's row says.
+            if r >= extend::FIRST_RECEIVER_VAR
+                && matches!(row, CRow::Var(v) if *v < extend::FIRST_RECEIVER_VAR)
+            {
+                *row = CRow::Empty;
+            }
         }
         (cs, cr)
     }
@@ -905,7 +940,8 @@ impl<'a> Exporter<'a> {
             };
             return (Exp::Fold(bx(e)), deriv, want.clone());
         }
-        if self.same_type(&out.2, want) {
+        // A receiver's type converts to nothing the checker wrote, so it is left as it is.
+        if self.writing.reach == Reach::Receivers || self.same_type(&out.2, want) {
             return out;
         }
         Self::converted(out, want)
@@ -989,6 +1025,30 @@ impl<'a> Exporter<'a> {
         self.go_nested(d, core, want)
     }
 
+    /// Where a receiver's types replace the checker's, a node the checker typed with no record
+    /// or function is still derived at that type.
+    fn same_data(&self, got: &CTyp, node: &CTyp) -> R<()> {
+        if self.writing.reach == Reach::Receivers && is_data(node) && !agrees(got, node) {
+            return internal("a node's type is not the checker's");
+        }
+        Ok(())
+    }
+
+    /// [`Exporter::same_data`] at each node `core` was read from, for a term typed with its
+    /// origins taken off.
+    fn same_data_at(&mut self, core: &Core, got: &CTyp) -> R<()> {
+        let mut at = core;
+        while let Core::Node(meta, inner) = at
+            && !meta.diverge
+        {
+            if let Some(node) = meta.id.map(|id| self.node_typ(id)).transpose()?.flatten() {
+                self.same_data(got, &node)?;
+            }
+            at = inner;
+        }
+        Ok(())
+    }
+
     /// Every term but a named `let`, out of the frame that a long block repeats.
     #[inline(never)]
     fn go_nested(&mut self, d: &Denv, core: &Core, want: Option<&CTyp>) -> R<Out> {
@@ -1007,6 +1067,9 @@ impl<'a> Exporter<'a> {
             };
             let w = node.as_ref().or(want);
             let out = self.go(d, inner, w)?;
+            if let Some(node) = &node {
+                self.same_data(&out.2, node)?;
+            }
             return Ok(self.fit(out, want));
         }
         let out = self.rule(d, core, want)?;
@@ -1107,6 +1170,9 @@ impl<'a> Exporter<'a> {
                     CTyp::Arrow(t1.clone(), t2.clone()),
                 ))
             }
+            Core::App(f, a) if self.writing.reach == Reach::Receivers => {
+                self.call_from_arguments(d, f, a, want)
+            }
             Core::App(f, a) => {
                 let (fe, fd, ft) = Self::unfolded(self.go(d, f, None)?);
                 let CTyp::Arrow(t1, t2) = ft else {
@@ -1147,10 +1213,25 @@ impl<'a> Exporter<'a> {
         }
     }
 
+    /// Whether the variable `i` is bound to a record written with the field `label`.
+    fn holds(&self, i: usize, label: Label) -> bool {
+        let at = self.scope.len().checked_sub(i + 1);
+        at.is_some_and(|at| match &self.scope[at].scheme.body {
+            CTyp::Record(row) => entry_type(row, label).is_some(),
+            _ => false,
+        })
+    }
+
     fn proj(&mut self, d: &Denv, e: &Core, label: Label, want: Option<&CTyp>) -> R<Out> {
+        let base = e;
+        let e = match (self.writing.reach, unnoded(e)) {
+            (Reach::Receivers, var @ Core::Var(i)) if self.holds(*i, label) => var,
+            _ => e,
+        };
         let (ee, ed, et) = match e {
             Core::Var(i) => {
                 let (ee, ed, et) = self.var_use(*i as u32, Some(label), want)?;
+                self.same_data_at(base, &et)?;
                 (ee, ed, et)
             }
             _ => self.go(d, e, None)?,
@@ -1214,7 +1295,21 @@ impl<'a> Exporter<'a> {
     }
 
     fn spread(&mut self, d: &Denv, base: &Core, label: Label, value: &Core) -> R<Out> {
-        let (be, bd, bt) = Self::unfolded(self.go(d, base, None)?);
+        let base = self.go(d, base, None)?;
+        self.spread_onto(d, base, label, value, None)
+    }
+
+    /// `{...base, label: value}` over the derivation of `base`; a value the base's row lacks is
+    /// typed at `want`.
+    fn spread_onto(
+        &mut self,
+        d: &Denv,
+        base: Out,
+        label: Label,
+        value: &Core,
+        want: Option<&CTyp>,
+    ) -> R<Out> {
+        let (be, bd, bt) = Self::unfolded(base);
         let CTyp::Record(row) = &bt else {
             return internal("a spread of a non-record");
         };
@@ -1224,7 +1319,7 @@ impl<'a> Exporter<'a> {
         let open = self.ground.is_none() || lacks;
         if open && split_label(row, label).is_none() {
             self.assumed_lacks |= !lacks;
-            let (ve, vd, vt) = self.go(d, value, None)?;
+            let (ve, vd, vt) = self.go(d, value, want)?;
             let t = CTyp::record(CRow::ext(label, vt, (**row).clone()));
             return Ok((
                 Exp::Spread(bx(be), label, bx(ve)),
@@ -1261,7 +1356,11 @@ impl<'a> Exporter<'a> {
         want: Option<&CTyp>,
     ) -> R<Out> {
         let x = self.fresh();
-        let bound = self.bound(d, symbol, v)?;
+        let called_on = match self.writing.reach {
+            Reach::Receivers if symbol.is_none() => self.called_on(d, b)?,
+            _ => None,
+        };
+        let bound = self.bound(d, symbol, v, called_on)?;
         self.enter(bound.scheme());
         let body = self.go(d, b, want);
         self.leave();
@@ -1270,8 +1369,19 @@ impl<'a> Exporter<'a> {
 
     /// The value of a `let`, generalized when it may be.
     #[inline(never)]
-    fn bound(&mut self, d: &Denv, symbol: Option<Symbol>, v: &Core) -> R<Box<Bound>> {
+    fn bound(
+        &mut self,
+        d: &Denv,
+        symbol: Option<Symbol>,
+        v: &Core,
+        called_on: Option<CTyp>,
+    ) -> R<Box<Bound>> {
+        let extension = match (symbol, self.writing.reach) {
+            (Some(_), Reach::Receivers) if is_value(v) => self.extension(v)?,
+            _ => None,
+        };
         let t1 = match (symbol, is_value(v)) {
+            _ if extension.is_some() => extension.as_ref().map(|e| e.ty.clone()),
             (Some(_), true) => self.own_type(v, None)?,
             _ => None,
         };
@@ -1288,6 +1398,7 @@ impl<'a> Exporter<'a> {
                     .unwrap_or_default();
                 let mut pinned: BTreeSet<Atom> = free
                     .into_iter()
+                    .filter(|a| !extend::is_receiver_var(*a))
                     .filter(|a| !kept.contains(self.tail_vars.get(a).unwrap_or(a)))
                     .collect();
                 let (mut vt, vr) = self.quantify(&t1, &pinned);
@@ -1303,7 +1414,14 @@ impl<'a> Exporter<'a> {
                 let tm = pin_type(&t1, &pinned);
                 let (ks, rks) = self.kinds(&vt, &vr);
                 let inner = gen_env(d, &vt, &vr, &ks, &rks);
-                let (ve, vd, t1) = self.go(&inner, v, Some(&t1))?;
+                let (ve, vd, t1) = match extension {
+                    Some(extension) => {
+                        let out = self.extend(&inner, extension)?;
+                        self.same_data_at(v, &out.2)?;
+                        out
+                    }
+                    None => self.go(&inner, v, Some(&t1))?,
+                };
                 let scheme = generalize(vt, vr, t1.clone(), &ks, &rks);
                 (
                     ve,
@@ -1318,7 +1436,14 @@ impl<'a> Exporter<'a> {
                 )
             }
             _ => {
-                let (ve, vd, vt) = self.go(d, v, None)?;
+                let (ve, vd, vt) = match called_on {
+                    Some(want) => {
+                        let out = self.go(d, unnoded(v), Some(&want))?;
+                        self.same_data_at(v, &out.2)?;
+                        out
+                    }
+                    None => self.go(d, v, None)?,
+                };
                 (ve, vd, vt, None)
             }
         };
@@ -1660,6 +1785,10 @@ fn run(
         left_open: BTreeSet::new(),
         assumed_lacks: false,
         fixed,
+        rewrites: Vec::new(),
+        receiver_vars: 0,
+        receiver_sorts: HashMap::new(),
+        receiver_rows: HashMap::new(),
         instances: match writing.reach {
             Reach::ExtendedTypes => Instances::yielding_types(),
             reach => Instances::new(reach == Reach::Extended),
@@ -1688,9 +1817,14 @@ fn run(
         ex.hosts.push((atom, scheme.clone()));
         host.push((atom, scheme));
     }
-    let built = ex
-        .typ(&typed.root_ty)
-        .and_then(|ty| ex.go(&Denv::default(), core, Some(&ty)));
+    let built = ex.typ(&typed.root_ty).and_then(|root| {
+        let out = ex.go(&Denv::default(), core, Some(&root))?;
+        // A receiver's type replaces the checker's, so the program's own type is compared here.
+        if writing.reach == Reach::Receivers && !agrees(&out.2, &root) {
+            return internal("the program's type is not the checker's");
+        }
+        Ok(out)
+    });
     match built {
         Ok((exp, deriv, ty)) => Ok(Attempt {
             cert: Cert {
@@ -1891,8 +2025,13 @@ impl Certifying<'_> {
             recursion: Recursion::OneSpelling,
             reach,
         };
-        self.certify_as(extended(Reach::Extended))
-            .or_else(|_| self.certify_as(extended(Reach::ExtendedTypes)))
+        let outcome = self
+            .certify_as(extended(Reach::Extended))
+            .or_else(|_| self.certify_as(extended(Reach::ExtendedTypes)));
+        if outcome.is_err() && self.reader.spreads_methods {
+            return self.certify_as(extended(Reach::Receivers));
+        }
+        outcome
     }
 }
 

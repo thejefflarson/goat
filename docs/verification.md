@@ -138,6 +138,16 @@ which would reject a program whose certificate fails with a diagnostic that says
 a bug, is not on. The inventory of which HIR node maps to which rule is
 [`docs/design/certified-acceptance-inventory.md`](design/certified-acceptance-inventory.md).
 
+A certificate attests that the program's term is well typed. It attests less about the checker's
+own types when it is written with one receiver type for an object built by spreading (the last
+attempt, `Reach::Receivers` in `checker/src/export/cert.rs`), because the checker types a method's
+`self` as the fields the method reads and the certificate types it as the whole object. Such a
+certificate compares the program's type with the checker's, and the type of each node the checker
+typed with only base types and variants of them. It does not compare the checker's type of a node
+that holds a record, a function or a type variable, so a wrong type of that kind goes unnoticed
+there. The other attempts convert each node to the checker's type, and the verifier refuses a wrong
+one.
+
 What it does not cover: a program the checker rejects but `typing` accepts. Completeness of the
 checker is not scheduled; the differential tests, the fuzzers and the Verus unifier proof are the
 evidence.
