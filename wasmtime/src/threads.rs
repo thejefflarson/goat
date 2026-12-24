@@ -13,7 +13,7 @@ use crate::{Output, State, alloc_string, link, link_runtime, out_of_stack, stop,
 use goat::Host;
 use goat_abi as abi;
 use goat_abi::imports::threads as exports;
-use goat_abi::tasks::Stop;
+use goat_abi::tasks::{Caught, Stop};
 use goat_tasks::{Failure, Halt, Reply, Role, Schedule, Tasks, Word};
 use std::sync::{Arc, Mutex, PoisonError};
 use wasmtime::{
@@ -170,6 +170,7 @@ impl Shared {
                 stopped: None,
                 raised: Stop::Program,
                 heap: HeapLimit::new(None),
+                tasks: Caught::default(),
                 link: Some(Link {
                     shared: self.clone(),
                     role,
@@ -453,6 +454,7 @@ pub(crate) fn run<H: Host + 'static>(
             stopped: None,
             raised: Stop::Program,
             heap: HeapLimit::new(None),
+            tasks: Caught::default(),
             link: Some(Link {
                 shared: shared.clone(),
                 role: Role::Root,

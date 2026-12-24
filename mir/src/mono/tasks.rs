@@ -13,7 +13,7 @@ use super::{FnCx, Mono, Subst};
 
 mod threads;
 use crate::canon::ground_fields;
-use crate::mir::{Const, Env, Expr, ForeignId, FuncId, HeapKind, Local, MTy};
+use crate::mir::{Const, DataId, Env, Expr, ForeignId, FuncId, HeapKind, Local, MTy};
 use goat_checker::hir::{Builtin, Span};
 use goat_checker::ty::{Row, Ty};
 use goat_checker::{GoatError, Target};
@@ -32,6 +32,16 @@ struct Queue {
     first: FuncId,
     rest: FuncId,
     peek: FuncId,
+}
+
+/// The host's call that stops a program waiting for what nothing can bring, and the words it
+/// stops with.
+#[derive(Clone, Copy)]
+struct Stuck {
+    call: ForeignId,
+    words: DataId,
+    /// `queue_is_full`, so a `send` with no room says it is waiting before `queue_put` traps.
+    is_full: FuncId,
 }
 
 fn local(x: Local) -> Expr {
@@ -218,10 +228,14 @@ impl Mono<'_> {
         };
         let (queue_local, cell_local) = (cx.fresh(queue_mty), cx.fresh(cell_mty));
         let waiting = self.src.waiting;
-        let stuck = self
-            .src
-            .caught
-            .then(|| self.host_call("stuck", Vec::new(), MTy::Unit));
+        let stuck = self.src.caught.then(|| {
+            let is_full = Ty::Func(vec![queue_ty.clone()], Arc::new(Ty::Bool));
+            Stuck {
+                call: self.host_call("stuck", vec![MTy::Ptr(HeapKind::Str)], MTy::Unit),
+                words: self.layouts.intern(waiting),
+                is_full: self.prelude_fn("queue_is_full", is_full, span).0,
+            }
+        });
         let closures = methods
             .iter()
             .map(|(label, ty)| {
@@ -295,7 +309,7 @@ fn channel_method(
     label: &str,
     params: &[Local],
     (cell_mty, message, ret): (MTy, MTy, MTy),
-    (queue, (waiting, stuck)): (&Queue, (&str, Option<ForeignId>)),
+    (queue, (waiting, stuck)): (&Queue, (&str, Option<Stuck>)),
 ) -> Expr {
     let cell = cx.fresh(cell_mty);
     let call = |f: FuncId, mut args: Vec<Expr>| {
@@ -305,21 +319,22 @@ fn channel_method(
     let replace = |value: Box<Expr>| Expr::SetField(cell, 0, value);
     let empty = || call(queue.is_empty, Vec::new());
     let body = match label {
-        SEND => replace(call(queue.put, vec![local(params[1])])),
+        SEND => {
+            let put = replace(call(queue.put, vec![local(params[1])]));
+            match stuck {
+                Some(stuck) => Expr::If(
+                    call(stuck.is_full, Vec::new()),
+                    Box::new(wait(cx, waiting, Some(stuck))),
+                    Box::new(put),
+                ),
+                None => put,
+            }
+        }
         RECEIVE => {
             let (taken, unit) = (cx.fresh(message), cx.fresh(MTy::Unit));
-            let mut stop = Expr::Trap(waiting.to_string());
-            if let Some(stuck) = stuck {
-                // The host takes the call as the stop itself, and doesn't return.
-                stop = Expr::Let(
-                    cx.fresh(MTy::Unit),
-                    Box::new(Expr::CallForeign(stuck, Vec::new())),
-                    Box::new(stop),
-                );
-            }
             Expr::If(
                 empty(),
-                Box::new(stop),
+                Box::new(wait(cx, waiting, stuck)),
                 Box::new(Expr::lets(
                     vec![
                         (taken, *call(queue.first, Vec::new())),
@@ -347,4 +362,23 @@ fn channel_method(
         }
     };
     Expr::Let(cell, Box::new(Expr::Capture(0)), Box::new(body))
+}
+
+/// What a `receive` or `send` that would have to wait does: the program stops, and a host that
+/// contains a task's failure hears that this one is not for it to contain.
+fn wait(cx: &mut FnCx, waiting: &str, stuck: Option<Stuck>) -> Expr {
+    let trap = Expr::Trap(waiting.to_string());
+    let Some(stuck) = stuck else {
+        return trap;
+    };
+    // The host takes the call as the stop itself, and doesn't return.
+    let words = cx.fresh(MTy::Ptr(HeapKind::Str));
+    let called = cx.fresh(MTy::Unit);
+    Expr::lets(
+        vec![
+            (words, Expr::StrLit(stuck.words)),
+            (called, Expr::CallForeign(stuck.call, vec![words])),
+        ],
+        trap,
+    )
 }

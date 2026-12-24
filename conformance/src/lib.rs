@@ -53,8 +53,12 @@ pub enum OnFailure {
 
 pub fn on_failure(host: TaskHost) -> OnFailure {
     match host {
-        TaskHost::Interp | TaskHost::Native | TaskHost::WasmtimeThreads => OnFailure::Contains,
-        TaskHost::Wasmtime | TaskHost::Pulley | TaskHost::Wamr => OnFailure::Stops,
+        TaskHost::Interp
+        | TaskHost::Native
+        | TaskHost::WasmtimeThreads
+        | TaskHost::Wasmtime
+        | TaskHost::Pulley => OnFailure::Contains,
+        TaskHost::Wamr => OnFailure::Stops,
     }
 }
 

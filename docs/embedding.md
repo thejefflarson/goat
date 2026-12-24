@@ -45,7 +45,7 @@ Everything is imported from the `goat` crate root, except the runner, which is i
 | `HostInterface::of(kind)`, `HostKind` | experimental | The interface of a host goat ships: `Turtle` (the reference client), `Canvas`, `Editor` or `Theme`. |
 | `HostInterface::prelude()`, `vocab()` | experimental | Read back what the interface carries. |
 | `compile(source, target, &host)` | stable | Source to `Compiled` (its `code`, whether it is `interactive`, and the checker's `warnings`), or the checker's errors. |
-| `Target`, `Profile` | experimental | What `compile` emits: `Wasm(profile)`, with `Profile::Desktop` (`Int` is `i64`, `Float` is `f64`) or `Profile::Embedded` (`i32`, `f32`); `Embedded(limits)`; `Reloadable`, an interactive program whose memory the host owns, so `Interactive::reload` can swap it in; `Live`, reloadable only when interactive; `Llvm(profile)`, LLVM IR for the native backend. |
+| `Target`, `Profile` | experimental | What `compile` emits: `Wasm(profile)`, with `Profile::Desktop` (`Int` is `i64`, `Float` is `f64`) or `Profile::Embedded` (`i32`, `f32`); `Wamr`, the desktop module for WAMR, with no task calls; `Embedded(limits)`; `Reloadable`, an interactive program whose memory the host owns, so `Interactive::reload` can swap it in; `Live`, reloadable only when interactive; `Llvm(profile)`, LLVM IR for the native backend. |
 | `hosts::detect::detect(source)`, `Detected` | experimental | Whether a program is written for the turtle or the canvas, read from the names it uses. |
 | `Host`, `HostValue`, `Boundary`, `NoHost` | stable | The `foreign` boundary: implement `Host` to answer calls. Values crossing are `Number`, `Int`, `Bool`, `Unit` and `Str`; a string is copied. |
 | `SceneSink`, `Scene`, `SceneCommand`, `SceneHost`, `check_color` | experimental | Where an interactive program's frames go. |
@@ -65,6 +65,18 @@ Known gaps in the facade, each a reason not to mark more as stable:
   encoded frame per draw that `Host::frame` replays (ADR 0015, second
   addendum), so a vocabulary whose shapes do not stream through those calls
   still needs a `Guest` with its own `Host` that implements `Host::frame`.
+
+## What a module asks of its host
+
+Beside your `foreign` functions, a module imports goat's own calls from the module `goat`: the
+printing calls and `trap`. `goat_wasmtime` and `web/runtime.ts` answer them.
+
+A program that spawns a task also imports `goat.task-new`, `task-start`, `task-wait`, `task-ready`,
+`task-why`, `task-drop` and, with a channel, `stuck`, and exports `goat_task_main` for the host to run
+the task with (ADR 0048, ADR 0050). The host answers them by running the task inside `task-start` and
+keeping what it failed with. A host without them cannot instantiate such a module: instantiation
+fails naming the first one, `goat::task-new`. A module for `Target::Wamr`, `Target::Embedded` or the
+embedded profile imports none, and a failed task stops it.
 
 ## Tutorial: embed goat in a Rust app
 

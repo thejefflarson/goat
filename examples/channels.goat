@@ -24,4 +24,15 @@ print(talk.receive());
 small = bounded_channel(2);
 small.send(1);
 small.send(2);
-print(small.receive() + small.receive())
+print(small.receive() + small.receive());
+
+# A task can fail. `receive()` says so, and the program carries on. A board stops instead.
+oven = program(heat) do
+  if heat > 200 then trap("the oven is too hot") else "a cake" done
+done;
+hot = spawn(program() do oven(300) done);
+match hot.receive() do
+  Ok(food) then print(food)
+  Err(why) then print(why)
+done;
+print("still baking")

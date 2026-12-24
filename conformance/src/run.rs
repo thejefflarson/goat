@@ -88,6 +88,8 @@ pub fn wasm_target(runtime: Runtime, profile: Profile) -> goat::Target {
         && goat_wasmtime::pulley_selected()
     {
         goat::Target::Pulley
+    } else if runtime == Runtime::Wamr && profile == Profile::Desktop {
+        goat::Target::Wamr
     } else {
         goat::Target::Wasm(profile)
     }

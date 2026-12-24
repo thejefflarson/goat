@@ -5,52 +5,28 @@
 use super::machine::{Interp, Pending};
 use super::{InterpError, Value};
 use crate::host::HostValue;
-use goat_abi::tasks::Stop;
+use goat_abi::tasks::{Caught, Stop};
 
 /// The module whose calls the interpreter answers itself.
 pub(super) const MODULE: &str = "goat";
 
-struct Task {
-    failure: Option<String>,
-    heard: bool,
-}
-
-impl Task {
-    fn unheard(&self) -> Option<&str> {
-        self.failure.as_deref().filter(|_| !self.heard)
-    }
-}
-
 /// The tasks of one run, and why the trap now unwinding stops it.
 pub(super) struct Tasks {
-    tasks: Vec<Option<Task>>,
+    pub(super) caught: Caught<String>,
     pub(super) raised: Stop,
-    /// A failed task nobody can hear any more has ended the program: no task contains that.
-    over: bool,
 }
 
 impl Default for Tasks {
     fn default() -> Tasks {
         Tasks {
-            tasks: Vec::new(),
+            caught: Caught::default(),
             raised: Stop::Program,
-            over: false,
         }
     }
 }
 
-impl Tasks {
-    /// What the first failed task that no receive answered for failed with.
-    pub(super) fn unheard(&self) -> Option<&str> {
-        self.tasks.iter().flatten().find_map(Task::unheard)
-    }
-
-    fn task(&mut self, id: i32) -> Result<&mut Task, InterpError> {
-        usize::try_from(id)
-            .ok()
-            .and_then(|at| self.tasks.get_mut(at)?.as_mut())
-            .ok_or(InterpError::Malformed("unknown task"))
-    }
+fn unknown() -> InterpError {
+    InterpError::Malformed("unknown task")
 }
 
 impl Interp<'_> {
@@ -66,12 +42,7 @@ impl Interp<'_> {
         };
         match name {
             "task-new" => {
-                self.tasks.tasks.push(Some(Task {
-                    failure: None,
-                    heard: false,
-                }));
-                let id = i32::try_from(self.tasks.tasks.len() - 1)
-                    .map_err(|_| InterpError::OutOfMemory)?;
+                let id = self.tasks.caught.start().ok_or(InterpError::OutOfMemory)?;
                 return Ok(HostValue::Foreign(id));
             }
             "task-start" => {
@@ -85,29 +56,28 @@ impl Interp<'_> {
                 };
                 self.start(id, address(job)?, address(cell)?, depth)?;
             }
-            "task-wait" => self.tasks.task(id)?.heard = true,
+            "task-wait" => self.tasks.caught.hear(id).ok_or_else(unknown)?,
             "task-ready" => {
-                self.tasks.task(id)?.heard = true;
+                self.tasks.caught.hear(id).ok_or_else(unknown)?;
                 return Ok(HostValue::Bool(true));
             }
             "task-why" => {
-                let failure = self.tasks.task(id)?.failure.clone();
+                let failure = self.tasks.caught.failure(id).cloned();
                 return failure.map(HostValue::Str).ok_or(InterpError::Malformed(
                     "a task that finished has no failure",
                 ));
             }
             "task-drop" => {
-                let unheard = self.tasks.task(id)?.unheard().map(str::to_string);
-                self.tasks.tasks[id as usize] = None;
-                if let Some(message) = unheard {
-                    self.tasks.over = true;
+                if let Some(message) = self.tasks.caught.drop_handle(id).ok_or_else(unknown)? {
                     return Err(InterpError::Trap(message));
                 }
             }
             "stuck" => {
+                let Some(HostValue::Str(message)) = args.first() else {
+                    return Err(InterpError::Malformed("stuck takes its words"));
+                };
                 self.tasks.raised = Stop::Waiting;
-                let message = self.program.profile.waiting_message();
-                return Err(InterpError::Trap(message.to_string()));
+                return Err(InterpError::Trap(message.clone()));
             }
             _ => return Err(InterpError::Malformed("unknown task call")),
         }
@@ -130,10 +100,10 @@ impl Interp<'_> {
         match self.call(pending, depth + 1) {
             Ok(_) => {}
             Err(InterpError::Trap(message))
-                if self.tasks.raised.contained() && !self.tasks.over =>
+                if self.tasks.raised.contained() && self.tasks.caught.containing() =>
             {
                 self.tasks.raised = Stop::Program;
-                self.tasks.task(id)?.failure = Some(message);
+                self.tasks.caught.fail(id, message).ok_or_else(unknown)?;
                 self.release(cell)?;
             }
             Err(error) => return Err(error),

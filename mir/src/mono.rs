@@ -46,7 +46,7 @@ pub fn mono_for(checked: &Checked, profile: Profile) -> Result<Program, Vec<Goat
 /// How `spawn` runs a task (ADR 0048).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Tasks {
-    /// To the end, at the call: the interpreter, wasm, Pulley and the boards.
+    /// To the end, at the call, where a failed task stops the program: the boards.
     #[default]
     AtSpawn,
     /// On a thread of the host's, which the native backend runs through host calls. Only a
@@ -54,13 +54,13 @@ pub enum Tasks {
     /// address, so it is lowered as [`Tasks::AtSpawn`]. A caller whose host has no thread for an
     /// interactive program's tasks (a wasm window host) asks for [`Tasks::AtSpawn`] itself.
     Threads,
-    /// To the end, at the call, on a host that contains a task's failure: the MIR interpreter.
-    /// A task goes through the same host calls as one on a thread; a channel stays in the
-    /// program, and a wait on one says so to the host.
+    /// To the end, at the call, on a host that contains a task's failure: the MIR interpreter,
+    /// and wasm under wasmtime or in a page (ADR 0050). A task goes through the same host
+    /// calls as one on a thread; a channel stays in the program, and a wait on one says so to
+    /// the host.
     Caught,
-    /// To the end, at the call, like [`Tasks::AtSpawn`], on a page that has no thread to give a
-    /// task (one that is not cross-origin isolated): a task that would wait says so in the
-    /// page's words.
+    /// Like [`Tasks::Caught`], on a page that has no thread to give a task (one that is not
+    /// cross-origin isolated): a task that would wait says so in the page's words.
     InPage,
 }
 
@@ -115,7 +115,7 @@ fn lower(
                 Tasks::AtSpawn | Tasks::Threads | Tasks::Caught => profile.waiting_message(),
             },
             threads: tasks == Tasks::Threads && profile == Profile::Desktop,
-            caught: tasks == Tasks::Caught,
+            caught: matches!(tasks, Tasks::Caught | Tasks::InPage) && spawns(&checked.root),
             typed: &checked.typed,
             vocab: &checked.vocab,
             decoders: checked.interactive.as_ref().map_or(&[], |i| &i.decoders),
@@ -369,6 +369,15 @@ impl Imports {
             Boundary::Foreign(name) => self.handle(name),
         }
     }
+}
+
+/// Whether the program can start a task: what needs no task calls imports none.
+fn spawns(root: &hir::Expr) -> bool {
+    let mut found = false;
+    for_each_node(root, &mut |e| {
+        found |= matches!(e.kind, ExprKind::Builtin(Builtin::Spawn));
+    });
+    found
 }
 
 /// The host function each `foreign` binding names.

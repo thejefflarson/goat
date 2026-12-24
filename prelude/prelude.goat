@@ -624,8 +624,10 @@ done
 # of these in a cell and call the functions below.
 queue_new = program(limit) do {limit: limit + 0, items: []} done
 
+queue_is_full = program(queue) do queue.limit >= 0 and length(queue.items) >= queue.limit done
+
 queue_put = program(queue, message) do
-  if queue.limit >= 0 and length(queue.items) >= queue.limit then
+  if queue_is_full(queue) then
     trap("waiting for a message nobody can send")
   else
     {limit: queue.limit, items: add(queue.items, message)}

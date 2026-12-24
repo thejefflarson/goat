@@ -71,6 +71,7 @@ impl Builtin {
                 "queue_new",
                 "queue_put",
                 "queue_is_empty",
+                "queue_is_full",
                 "queue_first",
                 "queue_rest",
                 "queue_peek",

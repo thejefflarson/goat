@@ -477,5 +477,15 @@ classifies a stop where it is raised, never by its words, since `trap` takes com
   go, or at the latest when the program ends. The last covers a handle that a stopped frame still
   holds. A program that runs until it is closed never ends, so there such a handle's failure goes
   unreported.
-- The interpreter runs each task inside `spawn` through the same host calls (`Tasks::Caught`).
+- The interpreter, wasmtime (Cranelift and Pulley), the web page and the Goat app run each task
+  inside `spawn` through the same host calls (`Tasks::Caught`): the task is a nested call of the
+  module's `goat_task_main`, and the host catches what it may keep. Around that call the host saves
+  and restores the line being printed and the call site it would blame. A failed task's job is never
+  run again, so the host releases the job's reference to the task's cell; what else the unfinished
+  calls held stays allocated.
+- A program that spawns imports `goat.task-new`, `task-start`, `task-wait`, `task-ready`, `task-why`,
+  `task-drop` and, with a channel, `stuck`, and exports `goat_task_main`. A board's module, and one
+  for WAMR (`Target::Wamr`), imports none of them: the target picks, so a failed task there stops
+  the program. Embedded-profile wasm is a board's module. A program without `spawn` imports none on
+  any target.
 

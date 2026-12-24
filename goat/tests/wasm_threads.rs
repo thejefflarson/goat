@@ -95,7 +95,16 @@ fn the_plain_module_stays_unshared_and_non_atomic() {
         facts.atomic_adds + facts.atomic_subs + facts.atomic_loads,
         0
     );
-    assert!(!facts.exports.iter().any(|e| e == "goat_task_main"));
+    assert!(!exports_a_threads_part(&facts));
+}
+
+/// What only a module with threads exports. A plain one that spawns exports `goat_task_main` too,
+/// for its host to call inside `spawn`.
+fn exports_a_threads_part(facts: &Facts) -> bool {
+    facts
+        .exports
+        .iter()
+        .any(|e| e == "goat_table" || e == "goat_load_data")
 }
 
 #[test]
@@ -125,7 +134,7 @@ fn an_interactive_program_that_spawns_still_gets_the_plain_module() {
         facts.atomic_adds + facts.atomic_subs + facts.atomic_loads,
         0
     );
-    assert!(!facts.exports.iter().any(|e| e == "goat_task_main"));
+    assert!(!exports_a_threads_part(&facts));
 }
 
 /// Every operator in the module's code whose name says it is atomic, and the memories it declares.

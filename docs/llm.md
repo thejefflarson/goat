@@ -870,10 +870,10 @@ memory, calling yourself too deeply, Stop, and waiting for a message nobody can 
 program. So does a failure nobody listens to: at once when no handle is left, when the last handle
 is dropped, or at the latest when the program ends.
 
-This holds where each task has a thread of its own (`goat run` for a program that runs once,
-`goat build`, a web page that runs tasks on workers) and in the interpreter. Everywhere else, the
-editor's and the web's windows, `goat build --wasm` and the boards among them, a failed task still
-stops the program at its `spawn`.
+This holds everywhere except on a board, where a failed task still stops the program at its
+`spawn`; `--target embedded` builds and runs behave like a board. A window never ends, so a task's
+handle kept in the model is checked for a failure nobody heard when the model lets go of it, or when
+the window closes.
 
 A task is a thread of the computer, so tasks can run at the same time and what they print can come
 out in any order; a program whose channels each have one sender, whose tasks wait only in

@@ -11,7 +11,7 @@
 use goat::{Boundary, Host, HostValue, NoHost};
 use goat_abi as abi;
 use goat_abi::imports::{RuntimeImport, scene_frame};
-use goat_abi::tasks::Stop;
+use goat_abi::tasks::{Caught, Stop};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -20,6 +20,7 @@ use wasmtime::{
     StoreLimits, StoreLimitsBuilder, Trap, UpdateDeadline, Val,
 };
 
+mod at_spawn;
 pub mod canvas;
 pub mod format;
 mod interactive;
@@ -65,6 +66,8 @@ struct State<H> {
     /// Why `stopped` stops the thread.
     raised: Stop,
     heap: HeapLimit,
+    /// The tasks of a module that runs each one inside `spawn` ([`at_spawn`]).
+    tasks: Caught<Stopped>,
     /// The program's tasks and which thread this store runs, when the module is threaded.
     link: Option<threads::Link>,
     /// This task's thread ended because the program was over or stuck, not because it trapped.
@@ -254,11 +257,14 @@ fn link_foreign<H: Host + 'static>(
                         Boundary::Foreign(_) => HostValue::Foreign(next(&mut raw)?.unwrap_i32()),
                     });
                 }
-                let returned = caller
-                    .data_mut()
+                let state = caller.data_mut();
+                let returned = state
                     .host
                     .call(&module_name, &fn_name, &values)
-                    .map_err(wasmtime::Error::msg)?;
+                    .map_err(|why| {
+                        state.raised = Stop::HostCall;
+                        wasmtime::Error::msg(why)
+                    })?;
                 match (&ret, returned) {
                     (&Boundary::Number, HostValue::Number(x)) => results[0] = Val::F64(x.to_bits()),
                     (&Boundary::Int, HostValue::Int(n)) => results[0] = Val::I64(n),
@@ -299,7 +305,10 @@ fn link_frame<H: Host + 'static>(linker: &mut Linker<State<H>>, host: &H) -> Res
                     .checked_add(len)
                     .and_then(|end| data.get(ptr..end))
                     .ok_or_else(|| wasmtime::Error::msg("frame out of bounds"))?;
-                state.host.frame(bytes).map_err(wasmtime::Error::msg)
+                state.host.frame(bytes).map_err(|why| {
+                    state.raised = Stop::HostCall;
+                    wasmtime::Error::msg(why)
+                })
             },
         )
         .map_err(|e| e.to_string())?;
@@ -611,9 +620,8 @@ fn with_count<T, R>(
     object: i32,
     f: impl FnOnce(u32) -> (u32, R),
 ) -> wasmtime::Result<R> {
-    let at = usize::try_from(object)
-        .ok()
-        .and_then(|o| o.checked_add(STR_RC))
+    let at = (object as u32 as usize)
+        .checked_add(STR_RC)
         .ok_or_else(|| wasmtime::Error::msg("reference count out of range"))?;
     let memory = memory(caller)?;
     let _held = RC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -753,6 +761,7 @@ fn instantiate_in<H: Host + 'static>(
     hosted: &mut Option<Hosted>,
 ) -> Result<Instance, String> {
     let mut linker = link(store.engine(), module, &store.data().host)?;
+    at_spawn::define(&mut linker, module)?;
     if imports_memory(module) {
         let shared = match *hosted {
             Some(shared) => shared,
@@ -794,6 +803,7 @@ fn instantiate_loaded<H: Host + 'static>(
             stopped: None,
             raised: Stop::Program,
             heap: HeapLimit::new(heap_limit),
+            tasks: Caught::default(),
             link: None,
             silent: false,
         },
@@ -914,13 +924,16 @@ fn run_in<H: Host + 'static>(
         .get_typed_func::<(), ()>(&mut store, "goat_entry")
         .map_err(|e| format!("missing entry point: {e}"))?;
     let result = match entry.call(&mut store, ()) {
-        Ok(()) => {
-            arm(&mut store, &armed);
-            Ok(instance
-                .get_typed_func::<(), u32>(&mut store, "goat_live_allocs")
-                .and_then(|live| live.call(&mut store, ()))
-                .map_err(|e| format!("goat_live_allocs: {e}"))?)
-        }
+        Ok(()) => match store.data().tasks.unheard() {
+            Some(unheard) => Err(unheard.clone()),
+            None => {
+                arm(&mut store, &armed);
+                Ok(instance
+                    .get_typed_func::<(), u32>(&mut store, "goat_live_allocs")
+                    .and_then(|live| live.call(&mut store, ()))
+                    .map_err(|e| format!("goat_live_allocs: {e}"))?)
+            }
+        },
         Err(error) => Err(stopped_by(&mut store, &instance, &error)),
     };
     let State {
@@ -1073,6 +1086,7 @@ impl<H: Host + 'static> Guest<H> {
             .get_typed_func::<P, R>(&mut self.store, name)
             .map_err(|e| format!("{name}: {e}"))?;
         arm(&mut self.store, &self.armed);
+        self.store.data_mut().tasks.resume();
         func.call(&mut self.store, args)
             .map_err(|error| self.trapped(name, &error))
     }
@@ -1086,6 +1100,7 @@ impl<H: Host + 'static> Guest<H> {
             .ok_or_else(|| format!("{name}: no such export"))?;
         let mut results = [Val::I32(0)];
         arm(&mut self.store, &self.armed);
+        self.store.data_mut().tasks.resume();
         func.call(&mut self.store, args, &mut results)
             .map_err(|error| self.trapped(name, &error))?;
         results[0]
