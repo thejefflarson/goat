@@ -219,6 +219,7 @@ pub(super) fn infer_with_variable_markers(
         warnings,
         groups: Vec::new(),
         cycle_cuts,
+        untyped_use: inf.out.untyped_use,
     };
     (typed, inf.solver.diag.errors)
 }
