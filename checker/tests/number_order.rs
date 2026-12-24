@@ -2,6 +2,7 @@
 //! of its statements changes neither a verdict, a type nor a message (ADR 0012, ADR 0040).
 //! `conformance/tests/numbers.rs` holds what these programs print.
 
+use goat_checker::export::certify;
 use goat_checker::hir::ExprKind;
 use goat_checker::ty;
 use goat_testkit::turtle::check;
@@ -146,4 +147,14 @@ fn how_a_division_learns_its_operands_are_numbers_does_not_change_their_types() 
         .map(|function| type_of_f(&format!("{function}0")))
         .collect();
     assert!(shown.iter().all(|ty| *ty == shown[0]), "{shown:?}");
+}
+
+/// The second checker agrees that `x`, divided and listed with a whole number, is a `Float`.
+#[test]
+fn a_divided_parameter_listed_with_a_whole_number_certifies() {
+    for function in every_order("x, y", &["a = [x, y]", "b = x / y", "c = [x, w]"], "x") {
+        let source = format!("{function}print(0)");
+        let checked = check(&source).unwrap_or_else(|e| panic!("{source}: {e:?}"));
+        certify(&checked).unwrap_or_else(|e| panic!("{source}: {e}"));
+    }
 }
