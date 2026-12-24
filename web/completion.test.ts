@@ -157,3 +157,15 @@ test("the editor receives the compiler's order and kinds, unfiltered", () => {
   assert.equal(result.filter, false);
   assert.deepEqual(result.options, [{ label: "x", detail: "Number", type: "property" }]);
 });
+
+test("fields are offered before a `;`, in a list and in a loop, past wide characters", () => {
+  const record = 'p = {x: 1, y: 2};\nprint("é😀")';
+  for (const site of ["p.|;", "q = [p.|]", "for v in [p] do v.| done"]) {
+    const marked = `${record};\n${site}`;
+    const found = at(marked)!;
+    assert.deepEqual(found.labels, ["x", "y"], site);
+    assert.equal(found.from, marked.indexOf("|"), site);
+  }
+  const forgotten = `${record}\np.|`;
+  assert.equal(at(forgotten)!.from, forgotten.indexOf("|"));
+});
