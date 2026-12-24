@@ -81,7 +81,10 @@ impl Inferer {
             ExprKind::Bool(_) => Ty::Bool,
             ExprKind::Var { symbol, .. } => match self.scope.env.get(symbol).cloned() {
                 Some(scheme) => self.instantiate(&scheme, Some(*symbol)),
-                None => self.solver.u.fresh(),
+                None => {
+                    self.out.untyped_use = Some(expr.span);
+                    self.solver.u.fresh()
+                }
             },
             ExprKind::Foreign { params, ret, .. } => Ty::func(
                 params.iter().cloned().map(crate::ty::ty_of).collect(),

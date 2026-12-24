@@ -123,7 +123,20 @@ fn a_value_shadows_a_later_function_of_its_name(runtime: Runtime) {
     assert_eq!(run(runtime, &nested(source)), "2\n1\n1\n2");
 }
 
+fn plain_lines_call_across_a_list_destructuring(runtime: Runtime) {
+    let source = "x = b()\n\
+                  print(b());\n\
+                  xs = [3, 4]\n\
+                  [m, ...rest] = xs\n\
+                  print(m);\n\
+                  b = program() do 2 done\n\
+                  print(x + 1)";
+    assert_eq!(run(runtime, source), "2\n3\n3");
+    assert_eq!(run(runtime, &nested(source)), "2\n3\n3");
+}
+
 conformance::suite!(Wasmtime Wamr Native;
+    plain_lines_call_across_a_list_destructuring
     lines_above_the_first_function_call_it
     a_value_shadows_a_later_function_of_its_name
     a_function_calls_one_defined_after_a_statement

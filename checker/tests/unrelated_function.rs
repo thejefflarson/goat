@@ -8,7 +8,7 @@ const PRELUDE: &str = "tag List = Empty | Link(_, List)\n\
 
 const UNRELATED: &str = "apart = program() do 9 done";
 
-const LINES: [&str; 11] = [
+const LINES: [&str; 13] = [
     "x = b()",
     "b();",
     "y = x",
@@ -20,6 +20,8 @@ const LINES: [&str; 11] = [
     "x = program() do 3 done",
     "print(x);",
     "{n} = {n: x}",
+    "xs = [x]",
+    "[q] = xs",
 ];
 
 fn programs() -> impl Iterator<Item = Vec<&'static str>> {

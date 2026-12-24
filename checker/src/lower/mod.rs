@@ -350,6 +350,10 @@ struct Names {
     /// The starts of the expressions that continue a block whose functions
     /// are already bound.
     continuations: HashSet<usize>,
+    /// Every binding some use has resolved to.
+    used: HashSet<Symbol>,
+    /// The hidden name each chained list destructuring holds its list in.
+    list_sources: HashSet<Symbol>,
     /// The names the prelude defines, in scope for the user's source.
     prelude_scope: HashMap<String, Symbol>,
     /// The foreign types in scope by the symbol their declaration binds, each
