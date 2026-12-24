@@ -48,6 +48,8 @@ pub struct Reader<'a> {
     pub stuck: Option<&'static str>,
     /// The labels of each record literal with a method, whose receiver's type is recursive.
     pub(super) objects: Vec<Vec<String>>,
+    /// Whether a spread adds a method, for a certificate.
+    pub(super) spreads_methods: bool,
 }
 
 /// The type of a host name in a certificate: a function over the boundary types, or one of the
@@ -151,6 +153,7 @@ impl<'a> Reader<'a> {
             host_sigs: Vec::new(),
             stuck: None,
             objects: Vec::new(),
+            spreads_methods: false,
         }
     }
 }
@@ -300,15 +303,23 @@ impl Reader<'_> {
         let members: Vec<usize> = (0..bindings.len())
             .filter(|&i| matches!(bindings[i].2.kind, ExprKind::Func { .. }))
             .collect();
-        let used: Vec<HashSet<Symbol>> = bindings
+        // With no function there is no group to place. A value that names a later binding
+        // finds it out of scope as it is read.
+        if members.is_empty() {
+            let units: Vec<Unit> = (0..bindings.len()).map(Unit::Value).collect();
+            return self.chain(&bindings, &[], &units, tail);
+        }
+        let used: Vec<Vec<Symbol>> = bindings
             .iter()
             .map(|&(.., value)| {
-                let mut used = HashSet::new();
+                let mut used = Vec::new();
                 for_each_node(value, &mut |e| {
                     if let ExprKind::Var { symbol, .. } = &e.kind {
-                        used.insert(*symbol);
+                        used.push(*symbol);
                     }
                 });
+                used.sort_unstable();
+                used.dedup();
                 used
             })
             .collect();
@@ -333,7 +344,9 @@ impl Reader<'_> {
             .collect();
         let recursive: Vec<Vec<usize>> = every
             .iter()
-            .filter(|group| group.len() > 1 || used[group[0]].contains(&bindings[group[0]].0))
+            .filter(|group| {
+                group.len() > 1 || used[group[0]].binary_search(&bindings[group[0]].0).is_ok()
+            })
             .cloned()
             .collect();
         if let Some(units) = self.place_groups(&bindings, &used, &recursive) {
@@ -352,7 +365,7 @@ impl Reader<'_> {
     fn place_groups(
         &mut self,
         bindings: &[(Symbol, &str, &Expr)],
-        used: &[HashSet<Symbol>],
+        used: &[Vec<Symbol>],
         groups: &[Vec<usize>],
     ) -> Option<Vec<Unit>> {
         let position: HashMap<Symbol, usize> = bindings
@@ -927,11 +940,12 @@ impl Reader<'_> {
                     .iter()
                     .try_fold(self.read(base)?, |base, (label, value)| {
                         let label = self.label(label);
-                        Some(Core::Spread(
-                            Box::new(base),
-                            label,
-                            Box::new(self.read(value)?),
-                        ))
+                        let mut field = self.read(value)?;
+                        if self.certify && is_method(value) {
+                            self.spreads_methods = true;
+                            field = Core::Meth(Box::new(field));
+                        }
+                        Some(Core::Spread(Box::new(base), label, Box::new(field)))
                     })
             }
             ExprKind::Tag {

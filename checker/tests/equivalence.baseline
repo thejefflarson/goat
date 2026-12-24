@@ -181,7 +181,6 @@ let step: ({x: a, y: b, path: List({x: a, y: b}), …}, a, b) -> {x: a, y: b, pa
 let update: ({x: a, y: b, path: List({x: a, y: b}), …}, [KeyDown: Key, …]) -> {x: a, y: b, path: List({x: a, y: b}), …}
 let draw: ({path: a, …}) -> List([Polyline: {points: a, color: String}, …])
 type {init: {x: Number, y: Number, path: List({x: Number, y: Number})}, update: ({x: Number, y: Number, path: List({x: Number, y: Number})}, [KeyDown: Key]) -> {x: Number, y: Number, path: List({x: Number, y: Number})}, draw: ({path: List({x: Number, y: Number}), x: Number, y: Number}) -> List([Polyline: {points: List({x: Number, y: Number}), color: String}]), @key_of: (String) -> Key}
-warning user:682..729 Other: tag `Polyline` is constructed but never matched anywhere
 
 == examples/bench/particles.goat
 error user:987..992 Other: unknown tag `Frame`
@@ -391,8 +390,6 @@ let init: {ticks: Number, x: Number, y: Number}
 let update: ({ticks: a, x: b, y: c, …}, [Tick, KeyDown: Key]) -> {ticks: a, x: b, y: c, …}
 let draw: ({x: a, y: b, …}) -> List([Line: {x1: c, y1: d, x2: a, y2: b, color: String}, Polyline: {points: List({x: a, y: b}), color: String}, …])
 type {init: {ticks: Number, x: Number, y: Number}, update: ({ticks: Number, x: Number, y: Number}, [Tick: Number, KeyDown: Key]) -> {ticks: Number, x: Number, y: Number}, draw: ({x: Number, y: Number, ticks: Number}) -> List([Line: {x1: Number, y1: Number, x2: Number, y2: Number, color: String}, Polyline: {points: List({x: Number, y: Number}), color: String}]), @key_of: (String) -> Key}
-warning user:840..900 Other: tag `Line` is constructed but never matched anywhere
-warning user:906..1019 Other: tag `Polyline` is constructed but never matched anywhere
 
 == examples/letters.goat
 let show_letters: (String, Number) -> a
@@ -524,9 +521,6 @@ let init: {x: Number}
 let update: ({x: a, …}, [Tick]) -> {x: a}
 let draw: ({x: a, …}) -> List([Rect: {x: b, y: c, w: d, h: e, color: String}, Circle: {x: a, y: f, r: g, color: String}, Text: {x: h, y: i, text: String, color: String}, …])
 type {init: {x: Number}, update: ({x: Number}, [Tick: Number]) -> {x: Number}, draw: ({x: Number}) -> List([Rect: {x: Number, y: Number, w: Number, h: Number, color: String}, Circle: {x: Number, y: Number, r: Number, color: String}, Text: {x: Number, y: Number, text: String, color: String}]), @key_of: (String) -> Key}
-warning user:541..591 Other: tag `Rect` is constructed but never matched anywhere
-warning user:597..646 Other: tag `Circle` is constructed but never matched anywhere
-warning user:652..702 Other: tag `Text` is constructed but never matched anywhere
 
 == examples/spiral.goat
 let _: Unit

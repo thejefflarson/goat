@@ -632,3 +632,53 @@ fn matched_tags_do_not_warn_and_each_tag_warns_once() {
     assert_eq!(warnings.len(), 1);
     assert_eq!(warnings[0].span.start, 16);
 }
+
+const WINDOW: &str = "init = {n: 1} \
+     update = program(m, event) do match event do Tick(dt) then m else m done done ";
+
+const CIRCLE: &str = "Circle({x: 0, y: 0, r: 5, color: \"red\"})";
+
+fn warned_tags(source: &str) -> Vec<String> {
+    warnings_of(goat_testkit::turtle::PRELUDE, source)
+        .iter()
+        .map(|w| w.message.split('`').nth(1).unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn a_shape_draw_returns_is_read_by_the_host() {
+    let direct = format!("{WINDOW} draw = program(m) do [{CIRCLE}] done");
+    assert!(warned_tags(&direct).is_empty());
+    let through_a_function =
+        format!("dot = program(n) do {CIRCLE} done {WINDOW} draw = program(m) do [dot(m.n)] done");
+    assert!(warned_tags(&through_a_function).is_empty());
+}
+
+#[test]
+fn a_tag_the_host_does_not_read_warns_in_a_window_program() {
+    let draw = format!("draw = program(m) do [{CIRCLE}] done");
+    for source in [
+        format!("tag Rng x = Rng {WINDOW} {draw}"),
+        format!("tag Rng {WINDOW} {draw} x = Rng"),
+    ] {
+        assert_eq!(warned_tags(&source), ["Rng"], "{source}");
+    }
+}
+
+#[test]
+fn a_tag_of_the_programs_own_named_like_another_hosts_shape_warns() {
+    let source = format!("tag Dot x = Dot {WINDOW} draw = program(m) do [{CIRCLE}] done");
+    assert_eq!(warned_tags(&source), ["Dot"]);
+}
+
+#[test]
+fn a_shape_no_draw_returns_warns() {
+    assert_eq!(warned_tags(&format!("x = {CIRCLE} 0")), ["Circle"]);
+    let line = "Line({x1: 0, y1: 0, x2: 1, y2: 1, color: \"red\"})";
+    for source in [
+        format!("x = {CIRCLE} {WINDOW} draw = program(m) do [{line}] done"),
+        format!("{WINDOW} draw = program(m) do [{line}] done x = {CIRCLE}"),
+    ] {
+        assert_eq!(warned_tags(&source), ["Circle"], "{source}");
+    }
+}

@@ -33,6 +33,11 @@ goat build program.goat -o out   # a standalone native executable
 goat build game.goat -o Game.app # a signed macOS app bundle (interactive programs)
 ```
 
+`check`, `build` and `run` work out from the names a program uses whether it is
+written for the turtle or the canvas; `--turtle` and `--canvas` choose instead.
+All of them print the same warnings on stderr, and a warning changes no exit
+status. A canvas program cannot be built for a board (`--target embedded`).
+
 `goat build` emits LLVM IR and has clang link it with `libgoat_native.a`,
 which the `goat` binary carries (`cargo build -p goat_cli` builds it in; a copy
 beside the executable or at `$GOAT_NATIVE_LIB` takes precedence). `$GOAT_CLANG` picks the clang; otherwise
@@ -760,6 +765,16 @@ through. The host calls `update(model, event)` for each event, which returns the
 new model, and `draw(model)`, which returns a list of shapes. Only the events
 `update` names are sent. See `examples/interactive.goat`, `examples/shapes.goat`
 and `examples/canvas/` for the events and shapes each host knows.
+
+An interactive program has no turtle: `forward`, `color` and the other turtle
+commands are errors in it, even in a function nothing calls. Return shapes from
+`draw` instead.
+
+`goat run` runs an interactive program with no window, to check what it prints and draws: it calls
+`draw`, then sends 60 frame events (`Tick` or `Frame`, 16 milliseconds each) and calls `draw` after
+each, with no key or pointer events. What the program prints goes to stdout, `goat: ran 60 frames`
+goes to stderr, and `-o OUT.svg` saves the last picture. A program whose `update` names no frame
+event is drawn once. `--interpret` does not run interactive programs.
 
 ```goat
 init = {ticks: 0}

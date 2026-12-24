@@ -1,6 +1,7 @@
 //! The `init`/`update`/`draw` contract: finding the three functions and the decoders they need.
 
 use super::*;
+use std::collections::BTreeMap;
 
 const INTERACTIVE_NAMES: [&str; 3] = ["init", "update", "draw"];
 
@@ -39,7 +40,60 @@ pub(super) fn contract_bindings(
     Some([init?, update?, draw?])
 }
 
+/// The functions the chain of `Let`s at `root` imports from a `run_once` module.
+pub(super) fn run_once_functions(root: &Expr, run_once: &[RunOnce]) -> HashMap<Symbol, RunOnce> {
+    let mut found = HashMap::new();
+    let mut next = Some(root);
+    while let Some(Expr {
+        kind:
+            ExprKind::Let {
+                symbol,
+                value,
+                rest,
+                ..
+            },
+        ..
+    }) = next
+    {
+        if let ExprKind::Foreign { module, .. } = &value.kind
+            && let Some(host) = run_once.iter().find(|r| r.module == *module)
+        {
+            found.insert(*symbol, host.clone());
+        }
+        next = rest.as_deref();
+    }
+    found
+}
+
 impl Lower {
+    /// Report each place the program names one of the `run_once` functions, in
+    /// source order, whether or not anything runs it.
+    pub(super) fn refuse_run_once_uses(
+        &mut self,
+        root: &Expr,
+        run_once: &HashMap<Symbol, RunOnce>,
+    ) {
+        let mut uses = BTreeMap::new();
+        for_each_node(root, &mut |e| {
+            if let ExprKind::Var { symbol, name } = &e.kind
+                && !e.span.in_prelude()
+                && let Some(host) = run_once.get(symbol)
+            {
+                uses.insert((e.span.start, e.span.end), (e.span, name, host));
+            }
+        });
+        for (span, name, RunOnce { module, instead }) in uses.into_values() {
+            self.diag.errors.push(GoatError::new(
+                span,
+                format!(
+                    "`{name}` is a {module} command, and a window program (one with `init`, \
+                     `update` and `draw`) has no {module}. Return shapes such as `{instead}` \
+                     from `draw` instead."
+                ),
+            ));
+        }
+    }
+
     /// End the root chain of an interactive program with the record its three
     /// bindings make, keeping any trailing expression as a discarded value.
     pub(super) fn make_interactive(

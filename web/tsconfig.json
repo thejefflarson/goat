@@ -21,6 +21,8 @@
     "reload-says.ts",
     "policy.ts",
     "protocol.ts",
+    "printed.ts",
+    "output-box.ts",
     "supervisor.ts",
     "group.ts",
     "tasks.ts",

@@ -89,14 +89,19 @@ impl<S: SceneSink + 'static> Interactive<S> {
     }
 
     fn start(mut guest: Guest<Scene<S>>) -> Result<Self, String> {
-        let subscriptions = subscriptions(&mut guest);
         let model = guest.call("goat_setup", ())?;
-        Ok(Interactive {
+        Ok(Self::running(guest, model))
+    }
+
+    /// A program whose setup on `guest` gave `model`.
+    pub(crate) fn running(mut guest: Guest<Scene<S>>, model: i32) -> Self {
+        let subscriptions = subscriptions(&mut guest);
+        Interactive {
             guest,
             model: Some(model),
             subscriptions,
             carried: Duration::ZERO,
-        })
+        }
     }
 
     /// Swap in a recompiled program over the same heap (ADR 0035). The old
@@ -209,14 +214,26 @@ impl<S: SceneSink + 'static> Interactive<S> {
     /// Tear the program down and hand back the sink with the heap blocks
     /// still allocated, which is zero for a correct program.
     pub fn finish(mut self) -> Result<(S, u32), String> {
+        let live = self.tear_down()?;
+        Ok((self.guest.into_host().0, live))
+    }
+
+    /// [`Interactive::finish`], keeping the program to be asked why if it fails.
+    pub(crate) fn tear_down(&mut self) -> Result<u32, String> {
         let model = self.model.ok_or(STOPPED)?;
         self.guest.call::<_, ()>("goat_release_model", model)?;
         self.guest.call::<_, ()>("goat_shutdown", ())?;
         let live = self.guest.live_allocs()?;
-        if let Some(unheard) = self.guest.store.data().tasks.unheard() {
-            return Err(unheard.message.clone());
+        if let Some(unheard) = self.guest.store.data().tasks.unheard().cloned() {
+            let message = unheard.message.clone();
+            self.guest.halted = Some(unheard);
+            return Err(message);
         }
-        Ok((self.guest.into_host().0, live))
+        Ok(live)
+    }
+
+    pub(crate) fn guest_mut(&mut self) -> &mut Guest<Scene<S>> {
+        &mut self.guest
     }
 
     /// Heap blocks allocated and not yet freed, the model's among them.

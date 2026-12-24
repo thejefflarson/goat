@@ -12,8 +12,8 @@ use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// One warning per tag that is constructed but never named in a `match`
-/// arm: the usual sign of a misspelled tag.
+/// One warning per tag that is constructed but that neither a `match` arm
+/// nor the host reads: the usual sign of a misspelled tag.
 pub(super) fn unused_tag_warnings(out: &Outputs) -> Vec<GoatError> {
     let mut seen = HashSet::new();
     out.constructed
@@ -459,9 +459,9 @@ impl Solver {
         (group, tag): (&Group, &str),
         span: Span,
     ) -> Ty {
+        self.diag.tag_values.push((span, value.clone()));
         let mut positional = Ty::Record(Row::of([(payload::label(0), value)]));
         self.share_slot(flows, &mut positional, (group, tag, 0), span);
-        self.diag.tag_values.push(span);
         required(
             swap_element(&mut positional, 0, Ty::Unit),
             "the value was put there",

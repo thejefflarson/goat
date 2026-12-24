@@ -66,7 +66,13 @@ $ goat run FILE          # compile to wasm and run
 
 Wasm is for development and machine code is for release: `goat build` writes a native
 executable (LLVM IR linked by clang), and `--wasm` writes a WebAssembly module instead. `goat run`
-executes wasm under wasmtime with the turtle as its host.
+executes wasm under wasmtime with the turtle or the canvas as its host. It runs an interactive program with no
+window: 60 frames and no key or pointer events, printing what the program prints, and `-o OUT.svg`
+saves the last picture.
+
+`check`, `build` and `run` read from the names a program uses whether it is written for the turtle or
+the canvas, `--turtle` and `--canvas` choose instead, and all of them print the same warnings on
+stderr. Boards have no canvas, so a canvas program cannot be built with `--target embedded`.
 
 ## Layout
 

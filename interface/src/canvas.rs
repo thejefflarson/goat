@@ -70,5 +70,6 @@ pub fn vocab() -> Vocab {
         ],
         keys,
         prelude: KEYS.to_string(),
+        run_once: Vec::new(),
     }
 }

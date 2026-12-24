@@ -25,11 +25,13 @@ pub mod canvas;
 pub mod format;
 mod interactive;
 mod threads;
+mod window;
 
 pub use goat_abi::{Finished, Run, Stopped};
 pub use goat_tasks::Schedule;
 
 pub use interactive::{Event, EventValue, Interactive, Leaf, Payload, Reloaded, ResetReason};
+pub use window::{Headless, run_headless};
 
 /// The lines the program has printed, and the one it is still writing: `write_*`
 /// extends `line`, `write_end` (and every `print_*`) finishes it.
@@ -832,6 +834,7 @@ fn instantiate_loaded<H: Host + 'static>(
         instance,
         hosted,
         armed,
+        halted: None,
     })
 }
 
@@ -981,6 +984,8 @@ pub struct Guest<H: Host + 'static> {
     /// share.
     hosted: Option<Hosted>,
     armed: Armed,
+    /// What the last failed call stopped with.
+    halted: Option<Stopped>,
 }
 
 impl<H: Host + 'static> Guest<H> {
@@ -1110,7 +1115,8 @@ impl<H: Host + 'static> Guest<H> {
 
     /// Why a call to `name` failed.
     fn trapped(&mut self, name: &str, error: &wasmtime::Error) -> String {
-        match &self.armed {
+        let stopped = stopped_by(&mut self.store, &self.instance, error);
+        let report = match &self.armed {
             Armed::Budget(deadline) if interrupted(error) => {
                 format!("{name} stopped: {}", deadline.overran())
             }
@@ -1118,11 +1124,10 @@ impl<H: Host + 'static> Guest<H> {
             _ if out_of_stack(error) => {
                 format!("{name} trapped: {}", goat_wasm::STACK_OVERFLOW)
             }
-            _ => match self.store.data_mut().stopped.take() {
-                Some(stopped) => format!("{name} trapped: {}", stopped.message),
-                None => format!("{name} trapped: {error:#}"),
-            },
-        }
+            _ => format!("{name} trapped: {}", stopped.message),
+        };
+        self.halted = Some(stopped);
+        report
     }
 
     pub fn exports(&mut self) -> Vec<String> {

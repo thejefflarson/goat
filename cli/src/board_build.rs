@@ -4,7 +4,7 @@
 //! turns it into machine code; no C compiler or linker is involved, because the
 //! firmware crate links the object.
 
-use goat::{Abi, EmbeddedLimits, HostInterface, HostKind, Target};
+use goat::{Abi, EmbeddedLimits, Target};
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -56,19 +56,17 @@ impl BoardTarget {
         }
     }
 
+    /// What the compiler emits for this board.
+    pub fn target(&self) -> Target {
+        Target::LlvmEmbedded(self.limits, self.abi)
+    }
+
     fn llc_args(&self) -> Vec<String> {
         let mut args = vec![format!("-mtriple={}", self.triple)];
         args.extend(self.cpu_flags.iter().map(|flag| flag.to_string()));
         args.extend(["-O2".to_string(), "-filetype=obj".to_string()]);
         args
     }
-}
-
-/// The program's LLVM IR for `board`, or why the backend has none.
-pub fn emit_ir(source: &str, board: &BoardTarget) -> Result<String, Vec<goat::GoatError>> {
-    let target = Target::LlvmEmbedded(board.limits, board.abi);
-    let compiled = goat::compile(source, target, &HostInterface::of(HostKind::Turtle))?;
-    Ok(compiled.into_text())
 }
 
 /// The object code for `ll`, compiled by `llc`.

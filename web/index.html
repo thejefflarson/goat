@@ -28,6 +28,7 @@
     font: 16px/1.4 system-ui, sans-serif;
   }
   main { max-width: 72rem; margin: 0 auto; display: grid; gap: 16px; }
+  main > * { min-width: 0; }
   @media (min-width: 48rem) {
     main { grid-template-columns: 1fr 1fr; }
     header, #problems, #output { grid-column: 1 / -1; }
@@ -54,10 +55,12 @@
   }
   #problem-bar { margin-top: 8px; white-space: pre-wrap; color: var(--error); }
   #problem-bar:empty { display: none; }
+  #problem-bar, #problems, #status, #editor-status { overflow-wrap: anywhere; }
   .visually-hidden {
     position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
   }
-  #output { white-space: pre-wrap; overflow-wrap: anywhere; }
+  #output { white-space: pre-wrap; overflow-wrap: anywhere; max-height: min(20rem, 50vh); }
+  #output:focus-visible { outline: 2px solid var(--accent); }
   [hidden] { display: none; }
   button {
     font: inherit; padding: 8px 20px; border: 0; border-radius: 6px; margin-top: 8px;
@@ -100,7 +103,7 @@
     <ol id="problem-list"></ol>
     <pre id="problem-text" hidden></pre>
   </section>
-  <pre id="output" aria-label="printed output" hidden></pre>
+  <pre id="output" role="region" aria-label="printed output" tabindex="0" hidden></pre>
 </main>
 <script type="module">
   import { compile, compileLive, loadCompiler } from "./v/__BUILD__/dist/compile.js";
@@ -108,6 +111,8 @@
   import { GoatFormatter } from "./v/__BUILD__/dist/formatter.js";
   import { GoatHighlighter } from "./v/__BUILD__/dist/highlighter.js";
   import { isInteractiveModule } from "./v/__BUILD__/dist/loop.js";
+  import { elementView, OutputBox } from "./v/__BUILD__/dist/output-box.js";
+  import { PrintLog } from "./v/__BUILD__/dist/printed.js";
   import { reloadSays } from "./v/__BUILD__/dist/reload-says.js";
   import { ThemeEngine, themeApplier, themeStore } from "./v/__BUILD__/dist/theme.js";
   import { mountEditor } from "./v/__BUILD__/dist/editor.bundle.js";
@@ -361,6 +366,9 @@ print("done")
     el.hidden = text === "";
   }
 
+  const outputBox = new OutputBox(elementView(output));
+  const printLog = new PrintLog((text, moved) => outputBox.show(text, moved), (draw) => requestAnimationFrame(draw));
+
   // goat runs in a worker the page can terminate; without cross-origin isolation
   // there is no safe way to run it, so the page refuses to start.
   let page;
@@ -561,7 +569,7 @@ print("done")
     clearTimeout(reloadTimer);
     button.disabled = true;
     show(problems, "");
-    show(output, "");
+    printLog.clear();
     show(status, "");
     try {
       let compiled = await compileLive(compiler, editor.text(), host);
@@ -575,9 +583,13 @@ print("done")
         { mode: interactive ? "interactive" : "once", module: compiled.module, compiler },
         {
           onReady: () => page.stage.focus(),
-          onReloaded: (outcome) => show(status, reloadSays(compiler, outcome)),
+          onReloaded: (outcome) => {
+            printLog.reloaded(outcome.outcome);
+            show(status, reloadSays(compiler, outcome));
+          },
           onReloadFailed: (message) => show(status, message),
-          onOutput: (lines) => show(output, lines.join("\n")),
+          onOutput: (lines) => printLog.replace(lines),
+          onPrinted: (lines, dropped) => printLog.append({ lines, dropped }),
           onFinished: () => (stopButton.disabled = true),
           onFailed: (message) => {
             stopButton.disabled = true;

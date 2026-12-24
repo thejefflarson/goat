@@ -1,8 +1,8 @@
 use super::numbers::default_numbers;
 use super::settle::Unsolved;
 use super::{
-    Carried, Diagnostics, Inferer, Outputs, ProgramFacts, RESOLVE_DEPTHS, Scope, Solver, TagType,
-    Typed, expr,
+    Carried, Diagnostics, Inferer, LateTagTypes, Outputs, ProgramFacts, RESOLVE_DEPTHS, Scope,
+    Solver, Typed, expr,
 };
 use crate::error::GoatError;
 use crate::hir::{Expr, ExprKind, Interactive, Span, Symbol};
@@ -101,7 +101,7 @@ pub(super) fn infer_with_variable_markers(
     vocab: &Vocab,
     dots: &mut ProgramFacts,
     stats: &mut Stats,
-) -> (Typed, Vec<GoatError>, Vec<TagType>) {
+) -> (Typed, Vec<GoatError>, LateTagTypes) {
     let mut inf = Inferer {
         out: Outputs {
             matched: dots.pruned_matches.clone(),
@@ -223,8 +223,8 @@ pub(super) fn infer_with_variable_markers(
         untyped_use: inf.out.untyped_use,
     };
     *dots = inf.dots;
-    let diag = inf.solver.diag;
-    (typed, diag.errors, diag.late_tag_types)
+    let late = inf.solver.late_tag_types();
+    (typed, inf.solver.diag.errors, late)
 }
 
 impl Scope {

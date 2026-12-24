@@ -316,3 +316,19 @@ fn a_chain_of_functions_defined_from_its_near_end_scales_linearly() {
         assert_steps_within_budget(&run, LARGE, CHAIN_STEPS_PER_BINDING);
     }
 }
+
+/// Unifier steps one function and one failing function may cost together in
+/// `failures_beside_many_joins_scale_linearly`. Measured at 16.03.
+const EXPLAINING_STEPS_PER_PAIR: u64 = 17;
+
+/// Each failure asks whether its value flows into what it is asked to be, which must not read
+/// the flows of every join before it.
+#[test]
+fn failures_beside_many_joins_scale_linearly() {
+    let joins = repeated(SMALL, |i| {
+        format!("j{i} = program(x) do y = if true then x else 1 done\n 1 == {{k: y}} done")
+    });
+    let run = run(format!("{joins}\n1"));
+    assert_eq!(run.result, Err(SMALL));
+    assert_steps_within_budget(&run, SMALL, EXPLAINING_STEPS_PER_PAIR);
+}

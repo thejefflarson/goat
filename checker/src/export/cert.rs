@@ -19,6 +19,7 @@ use goat_cert::env::{
 };
 use goat_cert::syntax::{self as cx, Atom, Bop, Exp, Field, Label, open_typ};
 use goat_cert::{CertError, check};
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -52,6 +53,11 @@ impl std::fmt::Display for Failure {
     }
 }
 
+mod agrees;
+mod extend;
+use agrees::agrees;
+use extend::replace;
+
 type R<T> = Result<T, Failure>;
 type Out = (Exp, Deriv, CTyp);
 
@@ -61,6 +67,52 @@ fn internal<T>(why: impl Into<String>) -> R<T> {
 
 fn bx<T>(t: T) -> Box<T> {
     Box::new(t)
+}
+
+struct Generalized {
+    scheme: CScheme,
+    /// The type that names what the `let` keeps monomorphic.
+    tm: CTyp,
+    ks: CSort,
+    rks: CRKind,
+}
+
+struct Bound {
+    exp: Exp,
+    deriv: Deriv,
+    ty: CTyp,
+    generalized: Option<Generalized>,
+}
+
+impl Bound {
+    fn scheme(&self) -> CScheme {
+        match &self.generalized {
+            Some(generalized) => generalized.scheme.clone(),
+            None => CScheme::mono(self.ty.clone()),
+        }
+    }
+
+    /// The `let` of this value around `body`.
+    #[inline(never)]
+    fn around(self: Box<Self>, x: Atom, (be, bd, bt): Out) -> Out {
+        let deriv = match self.generalized {
+            Some(Generalized { tm, ks, rks, .. }) => Deriv::Let {
+                t1: self.ty,
+                tm,
+                ks,
+                rks,
+                x,
+                value: bx(self.deriv),
+                body: bx(bd),
+            },
+            None => Deriv::LetMono {
+                x,
+                value: bx(self.deriv),
+                body: bx(bd),
+            },
+        };
+        (Exp::Let(bx(self.exp), bx(be)), deriv, bt)
+    }
 }
 
 struct Entry {
@@ -76,6 +128,8 @@ const FIRST_TAIL_VAR: Atom = 1 << 31;
 
 struct Exporter<'a> {
     typed: &'a Typed,
+    /// The declaration of each group of `groups` that has been written.
+    decls: Vec<Option<cx::Group>>,
     label_ids: HashMap<String, usize>,
     groups: Vec<Arc<Group>>,
     /// Whether `groups[0]` is the group of the host's tags.
@@ -107,6 +161,12 @@ struct Exporter<'a> {
     assumed_lacks: bool,
     fixed: &'a Fixed,
     instances: Instances,
+    /// The method receivers being typed: each `self` type the checker gave, and what it is
+    /// written as instead.
+    rewrites: Vec<(CTyp, CTyp)>,
+    receiver_vars: u32,
+    receiver_sorts: HashMap<Atom, Sort>,
+    receiver_rows: HashMap<Atom, RKind>,
 }
 
 /// How a variable only `/` constrains is written. A numeral beside it needs `Float`; a record
@@ -128,12 +188,16 @@ enum Recursion {
 }
 
 /// What a later attempt changes when no usual way of writing the types verifies: a row's blank
-/// instances yield to its others, and the entries a spread adds to an object get a `mu`. Some
-/// programs verify only this way and some only the usual way.
+/// instances yield to its others, and the entries a spread adds to an object get a `mu`.
+/// `ExtendedTypes` also lets a type variable's blank instances yield. Each of these three verifies
+/// some programs the others do not.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Reach {
     Usual,
     Extended,
+    ExtendedTypes,
+    /// The methods a spread adds take one recursive type over the whole object (`extend`).
+    Receivers,
 }
 
 /// The choices only the verifier can judge.
@@ -210,6 +274,23 @@ fn is_value(core: &Core) -> bool {
         Core::Con(_, _, slots) => slots.iter().all(is_value),
         Core::Spread(base, _, value) => is_value(base) && is_value(value),
         _ => false,
+    }
+}
+
+/// Whether `t` holds no record and no function, which both sides write alike.
+fn is_data(t: &CTyp) -> bool {
+    match t {
+        CTyp::Int | CTyp::Float | CTyp::Bool | CTyp::Unit | CTyp::String => true,
+        CTyp::Grp(_, spine) => unspine(spine).iter().all(is_data),
+        _ => false,
+    }
+}
+
+/// `core` without the origins it was read from, a trap's aside.
+fn unnoded(core: &Core) -> &Core {
+    match core {
+        Core::Node(meta, inner) if !meta.diverge => unnoded(inner),
+        _ => core,
     }
 }
 
@@ -424,6 +505,9 @@ impl<'a> Exporter<'a> {
 
     /// The sort of a type variable; one that stands for a row's unnamed tag has the row's.
     fn var_sort(&self, a: Atom) -> Sort {
+        if let Some(sort) = self.receiver_sorts.get(&a) {
+            return *sort;
+        }
         match self.tail_vars.get(&a) {
             Some(row) => sort_of(self.typed.row_var_kinds.get(row)),
             None => sort_of(self.typed.var_kinds.get(&a)),
@@ -491,7 +575,11 @@ impl<'a> Exporter<'a> {
 
     fn typ(&mut self, ty: &Ty) -> R<CTyp> {
         let translated = self.translate(ty)?;
-        self.spell(self.fixed.apply(translated))
+        let spelled = self.spell(self.fixed.apply(translated))?;
+        Ok(self
+            .rewrites
+            .iter()
+            .fold(spelled, |t, (from, to)| replace(&t, from, to)))
     }
 
     fn spell(&self, t: CTyp) -> R<CTyp> {
@@ -636,10 +724,23 @@ impl<'a> Exporter<'a> {
         tags.iter().all(|(t, _)| has(t)).then_some(0)
     }
 
-    fn gdecl(&self, at: usize) -> R<cx::Group> {
+    fn gdecl(&mut self, at: usize) -> R<cx::Group> {
+        if let Some(Some(w)) = self.decls.get(at) {
+            return Ok(w.clone());
+        }
         let slots = group_slots(&self.groups[at], true)
             .ok_or(Failure::Gap("a tag payload with no slot"))?;
-        Ok(Arc::new(group_decl_of(&(at, slots))))
+        Ok(self.declare((at, slots)))
+    }
+
+    fn declare(&mut self, decl: GroupDecl) -> cx::Group {
+        let at = decl.0;
+        let w = Arc::new(group_decl_of(&decl));
+        if self.decls.len() <= at {
+            self.decls.resize(at + 1, None);
+        }
+        self.decls[at] = Some(w.clone());
+        w
     }
 
     /// A variant of a declared group, as the group applied to the types in its parameter slots.
@@ -668,9 +769,9 @@ impl<'a> Exporter<'a> {
             coded.extend(uncoded_slots(&group, pattern, actual));
         }
         let unit = Ty::Unit;
-        let slots = group_slots(&group, true);
+        let w = self.gdecl(at)?;
         // A parameter that occurs only inside a compound slot is named by no slot code.
-        let unnamed = |j: usize| !slots.iter().flatten().flatten().any(|code| *code == 6 + j);
+        let unnamed = |j: usize| !w.tags.iter().flatten().any(|code| *code as usize == 6 + j);
         let open = tail_var(row).filter(|_| host);
         let params = params
             .into_iter()
@@ -706,7 +807,7 @@ impl<'a> Exporter<'a> {
         if knot.is_some() {
             self.binders.pop();
         }
-        let t = CTyp::grp(&self.gdecl(at)?, cx::spine(&ts?));
+        let t = CTyp::grp(&w, cx::spine(&ts?));
         Ok(if knot.is_some() { CTyp::mu(t) } else { t })
     }
 
@@ -746,18 +847,13 @@ impl<'a> Exporter<'a> {
         }
     }
 
-    /// The variables of `t` free in neither `pin` nor the context.
-    fn quantify(&self, t: &CTyp, pin: Option<&CTyp>) -> (BTreeSet<Atom>, BTreeSet<Atom>) {
+    /// The variables of `t` free in neither the context nor `pinned`.
+    fn quantify(&self, t: &CTyp, pinned: &BTreeSet<Atom>) -> (BTreeSet<Atom>, BTreeSet<Atom>) {
         let (mut vt, mut vr) = (BTreeSet::new(), BTreeSet::new());
         cx::ftv_typ(t, &mut vt);
         cx::frv_typ(t, &mut vr);
-        let (mut pinned_t, mut pinned_r) = (BTreeSet::new(), BTreeSet::new());
-        if let Some(pin) = pin {
-            cx::ftv_typ(pin, &mut pinned_t);
-            cx::frv_typ(pin, &mut pinned_r);
-        }
-        vt.retain(|a| !self.scope_free_t.contains_key(a) && !pinned_t.contains(a));
-        vr.retain(|a| !self.scope_free_r.contains_key(a) && !pinned_r.contains(a));
+        vt.retain(|a| !self.scope_free_t.contains_key(a) && !pinned.contains(a));
+        vr.retain(|a| !self.scope_free_r.contains_key(a) && !pinned.contains(a));
         (vt, vr)
     }
 
@@ -770,19 +866,11 @@ impl<'a> Exporter<'a> {
             .map(|a| (*a, self.var_sort(*a)))
             .filter(|(_, s)| *s != Sort::Any)
             .collect();
-        let typed = self.typed;
         let mut rks = CRKind::new();
         for r in vr {
-            let sort = sort_of(typed.row_var_kinds.get(r));
-            let lacks: Vec<Label> = typed
-                .row_lacks
-                .get(r)
-                .into_iter()
-                .flatten()
-                .map(|l| self.label(l))
-                .collect();
-            if sort != Sort::Any || !lacks.is_empty() {
-                rks.push((*r, RKind { sort, lacks }));
+            let kind = self.row_kind(*r);
+            if kind.sort != Sort::Any || !kind.lacks.is_empty() {
+                rks.push((*r, kind));
             }
         }
         (ks, rks)
@@ -807,7 +895,9 @@ impl<'a> Exporter<'a> {
             cr: RowMap::new(),
             seen: Vec::new(),
         };
-        if let Some(actual) = actual {
+        if let Some(actual) = actual
+            && !(s.tq.is_empty() && s.rq.is_empty())
+        {
             m.typ(pattern, actual);
         }
         let (mut cs, mut cr) = (m.cs, m.cr);
@@ -815,7 +905,13 @@ impl<'a> Exporter<'a> {
             cs.entry(a).or_insert_with(|| self.witness(s, a));
         }
         for &r in &s.rq {
-            cr.entry(r).or_insert(CRow::Empty);
+            let row = cr.entry(r).or_insert(CRow::Empty);
+            // A receiver's tail holds what a later spread added, which no checker's row says.
+            if r >= extend::FIRST_RECEIVER_VAR
+                && matches!(row, CRow::Var(v) if *v < extend::FIRST_RECEIVER_VAR)
+            {
+                *row = CRow::Empty;
+            }
         }
         (cs, cr)
     }
@@ -844,7 +940,8 @@ impl<'a> Exporter<'a> {
             };
             return (Exp::Fold(bx(e)), deriv, want.clone());
         }
-        if self.same_type(&out.2, want) {
+        // A receiver's type converts to nothing the checker wrote, so it is left as it is.
+        if self.writing.reach == Reach::Receivers || self.same_type(&out.2, want) {
             return out;
         }
         Self::converted(out, want)
@@ -883,23 +980,31 @@ impl<'a> Exporter<'a> {
         let Some(at) = self.scope.len().checked_sub(i as usize + 1) else {
             return internal("a variable has no binder");
         };
-        let scheme = self.scope[at].scheme.clone();
+        let scheme = &self.scope[at].scheme;
         let pattern = match field {
-            None => scheme.body.clone(),
+            None => &scheme.body,
             Some(l) => match &scheme.body {
                 CTyp::Record(r) => match entry_type(r, l) {
-                    Some(t) => t.clone(),
+                    Some(t) => t,
                     None => return internal("a group has no such member"),
                 },
                 _ => return internal("a group is not a record"),
             },
         };
-        let (cs, cr) = self.instance(&scheme, &pattern, want);
+        let (cs, cr) = self.instance(scheme, pattern, want);
         let t = ap_typ(&cs, &cr, &scheme.body);
-        if let Some(want) = want {
-            let used = ap_typ(&cs, &cr, &pattern);
+        // A scheme that quantifies nothing has no instance to record.
+        let used = want
+            .filter(|_| !(cs.is_empty() && cr.is_empty()))
+            .map(|want| (ap_typ(&cs, &cr, pattern), want));
+        if let Some((used, want)) = used {
             let fits = self.fit((Exp::Unit, Deriv::Unit, used), Some(want)).2 == *want;
-            self.instances.record(&cs, &cr, fits);
+            let mut said = Cow::Borrowed(&cs);
+            if self.instances.yields_types() {
+                let scheme = &self.scope[at].scheme;
+                said.to_mut().retain(|a, t| *t != self.witness(scheme, *a));
+            }
+            self.instances.record(&said, &cr, fits);
         }
         let dv = Deriv::Var {
             cs: cs.into_iter().collect(),
@@ -909,6 +1014,44 @@ impl<'a> Exporter<'a> {
     }
 
     fn go(&mut self, d: &Denv, core: &Core, want: Option<&CTyp>) -> R<Out> {
+        if let Core::Node(meta, inner) = core
+            && !meta.diverge
+            && meta.symbol.is_some()
+            && let Core::Let(v, b) = &**inner
+        {
+            let out = self.let_(d, meta.symbol, v, b, want)?;
+            return Ok(self.fit(out, want));
+        }
+        self.go_nested(d, core, want)
+    }
+
+    /// Where a receiver's types replace the checker's, a node the checker typed with no record
+    /// or function is still derived at that type.
+    fn same_data(&self, got: &CTyp, node: &CTyp) -> R<()> {
+        if self.writing.reach == Reach::Receivers && is_data(node) && !agrees(got, node) {
+            return internal("a node's type is not the checker's");
+        }
+        Ok(())
+    }
+
+    /// [`Exporter::same_data`] at each node `core` was read from, for a term typed with its
+    /// origins taken off.
+    fn same_data_at(&mut self, core: &Core, got: &CTyp) -> R<()> {
+        let mut at = core;
+        while let Core::Node(meta, inner) = at
+            && !meta.diverge
+        {
+            if let Some(node) = meta.id.map(|id| self.node_typ(id)).transpose()?.flatten() {
+                self.same_data(got, &node)?;
+            }
+            at = inner;
+        }
+        Ok(())
+    }
+
+    /// Every term but a named `let`, out of the frame that a long block repeats.
+    #[inline(never)]
+    fn go_nested(&mut self, d: &Denv, core: &Core, want: Option<&CTyp>) -> R<Out> {
         if let Core::Node(meta, inner) = core {
             if meta.diverge {
                 let message = match &**inner {
@@ -918,16 +1061,15 @@ impl<'a> Exporter<'a> {
                 let out = self.diverge(d, message, want)?;
                 return Ok(self.fit(out, want));
             }
-            if let (Some(_), Core::Let(v, b)) = (meta.symbol, &**inner) {
-                let out = self.let_(d, meta.symbol, v, b, want)?;
-                return Ok(self.fit(out, want));
-            }
             let node = match meta.id {
                 Some(id) => self.node_typ(id)?,
                 None => None,
             };
             let w = node.as_ref().or(want);
             let out = self.go(d, inner, w)?;
+            if let Some(node) = &node {
+                self.same_data(&out.2, node)?;
+            }
             return Ok(self.fit(out, want));
         }
         let out = self.rule(d, core, want)?;
@@ -1028,6 +1170,9 @@ impl<'a> Exporter<'a> {
                     CTyp::Arrow(t1.clone(), t2.clone()),
                 ))
             }
+            Core::App(f, a) if self.writing.reach == Reach::Receivers => {
+                self.call_from_arguments(d, f, a, want)
+            }
             Core::App(f, a) => {
                 let (fe, fd, ft) = Self::unfolded(self.go(d, f, None)?);
                 let CTyp::Arrow(t1, t2) = ft else {
@@ -1068,10 +1213,25 @@ impl<'a> Exporter<'a> {
         }
     }
 
+    /// Whether the variable `i` is bound to a record written with the field `label`.
+    fn holds(&self, i: usize, label: Label) -> bool {
+        let at = self.scope.len().checked_sub(i + 1);
+        at.is_some_and(|at| match &self.scope[at].scheme.body {
+            CTyp::Record(row) => entry_type(row, label).is_some(),
+            _ => false,
+        })
+    }
+
     fn proj(&mut self, d: &Denv, e: &Core, label: Label, want: Option<&CTyp>) -> R<Out> {
+        let base = e;
+        let e = match (self.writing.reach, unnoded(e)) {
+            (Reach::Receivers, var @ Core::Var(i)) if self.holds(*i, label) => var,
+            _ => e,
+        };
         let (ee, ed, et) = match e {
             Core::Var(i) => {
                 let (ee, ed, et) = self.var_use(*i as u32, Some(label), want)?;
+                self.same_data_at(base, &et)?;
                 (ee, ed, et)
             }
             _ => self.go(d, e, None)?,
@@ -1135,7 +1295,21 @@ impl<'a> Exporter<'a> {
     }
 
     fn spread(&mut self, d: &Denv, base: &Core, label: Label, value: &Core) -> R<Out> {
-        let (be, bd, bt) = Self::unfolded(self.go(d, base, None)?);
+        let base = self.go(d, base, None)?;
+        self.spread_onto(d, base, label, value, None)
+    }
+
+    /// `{...base, label: value}` over the derivation of `base`; a value the base's row lacks is
+    /// typed at `want`.
+    fn spread_onto(
+        &mut self,
+        d: &Denv,
+        base: Out,
+        label: Label,
+        value: &Core,
+        want: Option<&CTyp>,
+    ) -> R<Out> {
+        let (be, bd, bt) = Self::unfolded(base);
         let CTyp::Record(row) = &bt else {
             return internal("a spread of a non-record");
         };
@@ -1145,7 +1319,7 @@ impl<'a> Exporter<'a> {
         let open = self.ground.is_none() || lacks;
         if open && split_label(row, label).is_none() {
             self.assumed_lacks |= !lacks;
-            let (ve, vd, vt) = self.go(d, value, None)?;
+            let (ve, vd, vt) = self.go(d, value, want)?;
             let t = CTyp::record(CRow::ext(label, vt, (**row).clone()));
             return Ok((
                 Exp::Spread(bx(be), label, bx(ve)),
@@ -1171,6 +1345,8 @@ impl<'a> Exporter<'a> {
         ))
     }
 
+    /// A long block is a `let` inside a `let` as deep as it is long, so what stays on the
+    /// stack across the body is kept small: the two halves are their own frames.
     fn let_(
         &mut self,
         d: &Denv,
@@ -1180,7 +1356,32 @@ impl<'a> Exporter<'a> {
         want: Option<&CTyp>,
     ) -> R<Out> {
         let x = self.fresh();
+        let called_on = match self.writing.reach {
+            Reach::Receivers if symbol.is_none() => self.called_on(d, b)?,
+            _ => None,
+        };
+        let bound = self.bound(d, symbol, v, called_on)?;
+        self.enter(bound.scheme());
+        let body = self.go(d, b, want);
+        self.leave();
+        Ok(bound.around(x, body?))
+    }
+
+    /// The value of a `let`, generalized when it may be.
+    #[inline(never)]
+    fn bound(
+        &mut self,
+        d: &Denv,
+        symbol: Option<Symbol>,
+        v: &Core,
+        called_on: Option<CTyp>,
+    ) -> R<Box<Bound>> {
+        let extension = match (symbol, self.writing.reach) {
+            (Some(_), Reach::Receivers) if is_value(v) => self.extension(v)?,
+            _ => None,
+        };
         let t1 = match (symbol, is_value(v)) {
+            _ if extension.is_some() => extension.as_ref().map(|e| e.ty.clone()),
             (Some(_), true) => self.own_type(v, None)?,
             _ => None,
         };
@@ -1197,57 +1398,61 @@ impl<'a> Exporter<'a> {
                     .unwrap_or_default();
                 let mut pinned: BTreeSet<Atom> = free
                     .into_iter()
+                    .filter(|a| !extend::is_receiver_var(*a))
                     .filter(|a| !kept.contains(self.tail_vars.get(a).unwrap_or(a)))
                     .collect();
-                let (mut vt, mut vr) = self.quantify(&t1, Some(&pin_type(&t1, &pinned)));
+                let (mut vt, vr) = self.quantify(&t1, &pinned);
                 if !is_open(v) {
-                    let literal: Vec<Atom> = vt
-                        .iter()
-                        .filter(|a| self.var_sort(**a) == Sort::Literal)
-                        .copied()
-                        .collect();
-                    if !literal.is_empty() {
-                        pinned.extend(literal);
-                        (vt, vr) = self.quantify(&t1, Some(&pin_type(&t1, &pinned)));
-                    }
+                    vt.retain(|a| {
+                        let literal = self.var_sort(*a) == Sort::Literal;
+                        if literal {
+                            pinned.insert(*a);
+                        }
+                        !literal
+                    });
                 }
                 let tm = pin_type(&t1, &pinned);
                 let (ks, rks) = self.kinds(&vt, &vr);
                 let inner = gen_env(d, &vt, &vr, &ks, &rks);
-                let (ve, vd, t1) = self.go(&inner, v, Some(&t1))?;
+                let (ve, vd, t1) = match extension {
+                    Some(extension) => {
+                        let out = self.extend(&inner, extension)?;
+                        self.same_data_at(v, &out.2)?;
+                        out
+                    }
+                    None => self.go(&inner, v, Some(&t1))?,
+                };
                 let scheme = generalize(vt, vr, t1.clone(), &ks, &rks);
-                (ve, vd, t1, Some((scheme, tm, ks, rks)))
+                (
+                    ve,
+                    vd,
+                    t1,
+                    Some(Generalized {
+                        scheme,
+                        tm,
+                        ks,
+                        rks,
+                    }),
+                )
             }
             _ => {
-                let (ve, vd, vt) = self.go(d, v, None)?;
+                let (ve, vd, vt) = match called_on {
+                    Some(want) => {
+                        let out = self.go(d, unnoded(v), Some(&want))?;
+                        self.same_data_at(v, &out.2)?;
+                        out
+                    }
+                    None => self.go(d, v, None)?,
+                };
                 (ve, vd, vt, None)
             }
         };
-        let scheme = match &generalized {
-            Some((scheme, ..)) => scheme.clone(),
-            None => CScheme::mono(vt.clone()),
-        };
-        self.enter(scheme);
-        let body = self.go(d, b, want);
-        self.leave();
-        let (be, bd, bt) = body?;
-        let deriv = match generalized {
-            Some((_, tm, ks, rks)) => Deriv::Let {
-                t1: vt,
-                tm,
-                ks,
-                rks,
-                x,
-                value: bx(vd),
-                body: bx(bd),
-            },
-            None => Deriv::LetMono {
-                x,
-                value: bx(vd),
-                body: bx(bd),
-            },
-        };
-        Ok((Exp::Let(bx(ve), bx(be)), deriv, bt))
+        Ok(Box::new(Bound {
+            exp: ve,
+            deriv: vd,
+            ty: vt,
+            generalized,
+        }))
     }
 
     fn letrec(
@@ -1275,7 +1480,7 @@ impl<'a> Exporter<'a> {
                 CRow::ext(*l as Label, t.clone(), rest)
             });
         let group = CTyp::record(row.clone());
-        let (vt, vr) = self.quantify(&group, None);
+        let (vt, vr) = self.quantify(&group, &BTreeSet::new());
         let (ks, rks) = self.kinds(&vt, &vr);
         let inner = gen_env(d, &vt, &vr, &ks, &rks);
         self.enter(CScheme::mono(group.clone()));
@@ -1338,7 +1543,7 @@ impl<'a> Exporter<'a> {
         let label = self.label("@trap");
         let row = CRow::ext(label, CTyp::arrow(arg_t.clone(), t.clone()), CRow::Empty);
         let group = CTyp::record(row.clone());
-        let (vt, vr) = self.quantify(&group, None);
+        let (vt, vr) = self.quantify(&group, &BTreeSet::new());
         self.quantified.extend(&vt);
         self.quantified.extend(&vr);
         let _ = (vt, vr);
@@ -1380,8 +1585,12 @@ impl<'a> Exporter<'a> {
         Ok((exp, deriv, t.clone()))
     }
 
-    fn group_of(&self, decl: &GroupDecl) -> cx::Group {
-        Arc::new(group_decl_of(decl))
+    /// The declaration the reader read a `Con` or a `match` against.
+    fn group_of(&mut self, decl: &GroupDecl) -> cx::Group {
+        match self.decls.get(decl.0) {
+            Some(Some(w)) => w.clone(),
+            _ => self.declare(decl.clone()),
+        }
     }
 
     fn con(
@@ -1550,6 +1759,7 @@ fn run(
     let typed = &checked.typed;
     let mut ex = Exporter {
         typed,
+        decls: Vec::new(),
         label_ids: reader
             .labels
             .iter()
@@ -1575,7 +1785,14 @@ fn run(
         left_open: BTreeSet::new(),
         assumed_lacks: false,
         fixed,
-        instances: Instances::new(writing.reach == Reach::Extended),
+        rewrites: Vec::new(),
+        receiver_vars: 0,
+        receiver_sorts: HashMap::new(),
+        receiver_rows: HashMap::new(),
+        instances: match writing.reach {
+            Reach::ExtendedTypes => Instances::yielding_types(),
+            reach => Instances::new(reach == Reach::Extended),
+        },
     };
     for labels in &reader.objects {
         let labels = labels.iter().map(|l| ex.label(l)).collect();
@@ -1600,9 +1817,14 @@ fn run(
         ex.hosts.push((atom, scheme.clone()));
         host.push((atom, scheme));
     }
-    let built = ex
-        .typ(&typed.root_ty)
-        .and_then(|ty| ex.go(&Denv::default(), core, Some(&ty)));
+    let built = ex.typ(&typed.root_ty).and_then(|root| {
+        let out = ex.go(&Denv::default(), core, Some(&root))?;
+        // A receiver's type replaces the checker's, so the program's own type is compared here.
+        if writing.reach == Reach::Receivers && !agrees(&out.2, &root) {
+            return internal("the program's type is not the checker's");
+        }
+        Ok(out)
+    });
     match built {
         Ok((exp, deriv, ty)) => Ok(Attempt {
             cert: Cert {
@@ -1794,15 +2016,22 @@ impl Certifying<'_> {
         Err(failure.unwrap_or_else(|| Failure::Internal("no way to write the types".into())))
     }
 
-    /// One more attempt, for a recursive type that no usual writing verifies.
+    /// The last attempts, for a recursive type that no usual writing verifies.
     fn certify_extended(&mut self) -> Result<(), Failure> {
         self.usual_spellings = self.spellings.count();
         self.spellings = Spellings::binding_extensions();
-        self.certify_as(Writing {
+        let extended = |reach| Writing {
             quot: Quot::Float,
             recursion: Recursion::OneSpelling,
-            reach: Reach::Extended,
-        })
+            reach,
+        };
+        let outcome = self
+            .certify_as(extended(Reach::Extended))
+            .or_else(|_| self.certify_as(extended(Reach::ExtendedTypes)));
+        if outcome.is_err() && self.reader.spreads_methods {
+            return self.certify_as(extended(Reach::Receivers));
+        }
+        outcome
     }
 }
 
