@@ -455,9 +455,9 @@ impl Solver {
         (group, tag): (&Group, &str),
         span: Span,
     ) -> Ty {
+        self.diag.tag_values.push((span, value.clone()));
         let mut positional = Ty::Record(Row::of([(payload::label(0), value)]));
         self.share_slot(flows, &mut positional, (group, tag, 0), span);
-        self.diag.tag_values.push(span);
         required(
             swap_element(&mut positional, 0, Ty::Unit),
             "the value was put there",

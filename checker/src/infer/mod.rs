@@ -36,12 +36,13 @@ mod shadow;
 mod tasks;
 mod wrapped;
 
-use crate::error::GoatError;
+use crate::error::{ErrorKind, GoatError};
 use crate::hir::{Expr, ExprId, Interactive, Span, Symbol};
 use crate::kinds::Kinds;
 use crate::lower::{DotCall, Known, Take};
 use crate::ty::{self, Group, Scheme, Ty, TypeVar};
 use crate::vocab::Vocab;
+use flowed::Flowed;
 use goat_unify::env::track::EnvTracker;
 use goat_unify::stats::Stats;
 use goat_unify::unifier::{Held, IdMap, Unifier};
@@ -123,7 +124,7 @@ pub struct ProgramFacts {
     /// What the lowered tree's symbols and generated nodes are.
     pub known: Known,
     /// The tag values whose type is known before they are reached.
-    tag_types: Vec<TagType>,
+    tag_types: HashMap<At, TagValue>,
 }
 
 impl ProgramFacts {
@@ -142,7 +143,7 @@ impl ProgramFacts {
             groups: Vec::new(),
             replaced: HashMap::new(),
             known: Known::default(),
-            tag_types: Vec::new(),
+            tag_types: HashMap::new(),
         }
     }
 }
@@ -179,15 +180,33 @@ pub fn infer_partial(
     let groups = dots.groups.clone();
     let (mut typed, mut errors, late) =
         infer_with_variable_markers(root, interactive, vocab, &mut dots, stats);
-    // Only a refused program is inferred twice, for its messages: a tag value's type that was
-    // known too late to explain its other uses is known from the start the second time.
-    if !late.is_empty() {
-        dots.tag_types = late;
+    // Only a refused program is inferred again, for its messages: a tag value's type that was
+    // known too late to explain its other uses is known from the start.
+    let LateTagTypes { sure, guessed } = late;
+    let mut reinfer = |known: &[TagType]| {
+        dots.tag_types.clear();
+        for known in known {
+            let at = place(known.at);
+            dots.tag_types
+                .entry(at)
+                .or_insert_with(|| known.value.clone());
+        }
         let (retyped, reworded, _) =
             infer_with_variable_markers(root, interactive, vocab, &mut dots, stats);
-        if !reworded.is_empty() {
-            (typed, errors) = (retyped, reworded);
-        }
+        (!reworded.is_empty()).then_some((retyped, reworded))
+    };
+    if !sure.is_empty()
+        && let Some(again) = reinfer(&sure)
+    {
+        (typed, errors) = again;
+    }
+    // A guess can make what follows read worse, a record's fields being unknown the next time,
+    // so those words are kept only where they explain more.
+    if !guessed.is_empty()
+        && let Some(again) = reinfer(&[sure, guessed].concat())
+        && explains_more(&again.1, &errors)
+    {
+        (typed, errors) = again;
     }
     typed.groups = groups;
     for error in &mut errors {
@@ -199,6 +218,14 @@ pub fn infer_partial(
         .chain(&mut typed.warnings)
         .for_each(GoatError::unmark_tags);
     (typed, errors)
+}
+
+/// Whether fewer errors of `new` than of `old` are bare mismatches, and `new` gives up on no
+/// more of the program.
+fn explains_more(new: &[GoatError], old: &[GoatError]) -> bool {
+    let count = |errors: &[GoatError], kind| errors.iter().filter(|e| e.kind == kind).count();
+    count(new, ErrorKind::Mismatch) < count(old, ErrorKind::Mismatch)
+        && count(new, ErrorKind::ResourceLimit) <= count(old, ErrorKind::ResourceLimit)
 }
 
 /// A scalar `producer` that a `slot` must accept, `Int` widening to `Float`.
@@ -220,8 +247,33 @@ impl Flow {
 #[derive(Clone)]
 struct TagType {
     at: Span,
-    /// `None` for a number that may be whole or a fraction.
-    ty: Option<Ty>,
+    value: TagValue,
+}
+
+/// A [`Span`] as a map key.
+type At = (usize, usize, bool);
+
+fn place(span: Span) -> At {
+    (span.start, span.end, span.in_prelude())
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum TagValue {
+    /// A number, a text or a truth value.
+    Scalar(Ty),
+    /// A number that may be whole or a fraction.
+    Number,
+    /// The labels of a record. The types of its fields belong to the inference that found it.
+    Record(Vec<String>),
+}
+
+/// What an inference found too late to use.
+#[derive(Default)]
+struct LateTagTypes {
+    /// Of the values whose own flow failed, against a plain type.
+    sure: Vec<TagType>,
+    /// Of records, and of values that only share the type some other flow failed on.
+    guessed: Vec<TagType>,
 }
 
 /// What a scheme brings to each use besides its type.
@@ -310,14 +362,17 @@ struct Diagnostics {
     /// The parameter names of the plain functions written in record literals,
     /// by field label, for the hint a dot call on one gives.
     plain_fns: HashMap<String, Vec<String>>,
-    /// The producer and slot of each flow of an unknown, for a clash that one explains.
-    flowed: Vec<(Ty, Ty)>,
+    /// The flows of unknowns, for a clash that one explains.
+    flowed: Flowed,
     /// From [`ProgramFacts`].
-    tag_types: Vec<TagType>,
-    /// Where the value of each one-value tag stands.
-    tag_values: Vec<Span>,
+    tag_types: HashMap<At, TagValue>,
+    /// Where the value of each one-value tag stands, and its type.
+    tag_values: Vec<(Span, Ty)>,
     /// Those found to be an option or result after their slot had a plain type.
     late_tag_types: Vec<TagType>,
+    /// The types a flow failed to join to an option or result, for the tag values that became
+    /// one of them before that.
+    late_shapes: HashSet<TagValue>,
 }
 
 /// What inference hands to later phases.

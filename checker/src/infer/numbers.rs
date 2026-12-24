@@ -162,7 +162,7 @@ impl Solver {
     /// so the flows on a variable are looked at again when it is bound; this
     /// visits each flow once per variable it waits on, not once per pass.
     pub(super) fn unify_flows_without_numbers(&mut self, flows: &mut Vec<Flow>) {
-        let mut cycles = HashSet::new();
+        let mut said = HashSet::new();
         let mut removed = vec![false; flows.len()];
         let mut waiting: HashMap<TypeVar, Vec<usize>> = HashMap::new();
         let mut queue: Vec<usize> = (0..flows.len()).rev().collect();
@@ -190,7 +190,7 @@ impl Solver {
                 .collect();
             let span = flows[i].span;
             let (producer, slot) = (flows[i].producer.clone(), flows[i].slot.clone());
-            self.unify_flow(&producer, &slot, span, &mut cycles);
+            self.unify_flow(&producer, &slot, span, &mut said);
             for v in vars {
                 queue.extend(waiting.remove(&v).into_iter().flatten());
             }
@@ -212,7 +212,7 @@ impl Solver {
                     {
                         return Some(f);
                     }
-                    self.unify_flow(&f.producer, &f.slot, f.span, &mut cycles);
+                    self.unify_flow(&f.producer, &f.slot, f.span, &mut said);
                     None
                 })
                 .collect();
