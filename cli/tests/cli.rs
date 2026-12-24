@@ -568,6 +568,44 @@ fn check_and_build_warn_on_stderr_and_succeed() {
     }
 }
 
+const TURTLE_WINDOW: &str = "tag Rng
+x = Rng
+init = {n: 1}
+update = program(m, event) do match event do Tick(dt) then m else m done done
+draw = program(m) do [Circle({x: 0, y: 0, r: 5, color: \"red\"})] done
+";
+
+const CANVAS_WINDOW: &str = "tag Rng
+x = Rng
+init = {n: 1}
+update = program(m, event) do match event do Frame(dt) then m else m done done
+draw = program(m) do [Dot({x: 0, y: 0, r: 5, fill: \"red\"})] done
+";
+
+fn assert_warns_of_rng_alone(out: &Output, what: &str) {
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{what}: {stderr}");
+    assert_eq!(stderr.matches("warning in ").count(), 1, "{what}: {stderr}");
+    assert!(stderr.contains("tag `Rng`"), "{what}: {stderr}");
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("warning"));
+}
+
+#[test]
+fn run_warns_on_stderr_for_a_window_program() {
+    for source in [TURTLE_WINDOW, CANVAS_WINDOW] {
+        assert_warns_of_rng_alone(&run_source("p.goat", source), source);
+    }
+}
+
+#[test]
+fn check_does_not_warn_about_the_shapes_a_window_draws() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("p.goat");
+    fs::write(&path, TURTLE_WINDOW).unwrap();
+    let path = path.to_str().unwrap();
+    assert_warns_of_rng_alone(&goat(&["check", path]), "check");
+}
+
 #[test]
 fn clean_program_prints_no_warnings() {
     let out = run_source("p.goat", "print(1)");

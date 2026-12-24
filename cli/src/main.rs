@@ -125,10 +125,10 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 },
             )?;
             let out = parse_out_flag(&args[3..]);
+            print_warnings(file, &source, host, &compiled.warnings);
             if compiled.interactive {
                 run_window(&source, host, &compiled.code, out)
             } else {
-                print_warnings(file, &source, host, &compiled.warnings);
                 run_program(&compiled.code, &source, out)
             }
         }
