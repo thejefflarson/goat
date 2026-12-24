@@ -10,8 +10,13 @@ const DECODER_PREFIX: &str = "@";
 
 /// The value span and symbol of each of `INTERACTIVE_NAMES` the root chain
 /// binds exactly once; `None` when one is missing or rebound (a rebinding
-/// shadows the first, ADR 0003, and the program runs once).
-pub(super) fn contract_bindings(root: &Expr) -> Option<[(Symbol, Span); 3]> {
+/// shadows the first, ADR 0003, and the program runs once). The search ends at
+/// a list destructuring, whose source is one of `list_sources`: what follows
+/// one is not part of the contract.
+pub(super) fn contract_bindings(
+    root: &Expr,
+    list_sources: &HashSet<Symbol>,
+) -> Option<[(Symbol, Span); 3]> {
     let mut found: [Vec<(Symbol, Span)>; 3] = Default::default();
     let mut next = Some(root);
     while let Some(Expr {
@@ -28,7 +33,7 @@ pub(super) fn contract_bindings(root: &Expr) -> Option<[(Symbol, Span); 3]> {
         if let Some(i) = INTERACTIVE_NAMES.iter().position(|n| n == name) {
             found[i].push((*symbol, value.span));
         }
-        next = rest.as_deref();
+        next = rest.as_deref().filter(|_| !list_sources.contains(symbol));
     }
     let [init, update, draw] = found.map(|f| <[_; 1]>::try_from(f).ok().map(|[b]| b));
     Some([init?, update?, draw?])
@@ -42,7 +47,7 @@ impl Lower {
         root: &mut Expr,
         vocab: &Vocab,
     ) -> Option<Interactive> {
-        let [init, update, draw] = contract_bindings(root)?;
+        let [init, update, draw] = contract_bindings(root, &self.names.list_sources)?;
         let end = Span::in_file(root.span.end, root.span.end, FileId::User);
         let mut uses = Vec::new();
         let mut fields = Vec::new();

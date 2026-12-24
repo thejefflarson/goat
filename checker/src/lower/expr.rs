@@ -622,6 +622,7 @@ impl Lower {
             self.diag.errors.push(GoatError::new(span, message));
             self.fresh_symbol()
         });
+        self.names.used.insert(symbol);
         self.node(span, ExprKind::Var { symbol, name })
     }
 
