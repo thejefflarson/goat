@@ -553,23 +553,44 @@ impl<'p> Interp<'p> {
         Ok(Value::Ptr(addr))
     }
 
-    fn hollow(&mut self, x: Local, frame: &Frame) -> Result<Value, InterpError> {
+    /// Moves the taken fields of the record in `x` into their locals. Out of
+    /// line so `eval`, which nested source recurses through, keeps its frame
+    /// small.
+    #[inline(never)]
+    fn take_fields(
+        &mut self,
+        x: Local,
+        taken: &[(usize, Local)],
+        frame: &mut Frame,
+    ) -> Result<(), InterpError> {
         let Value::Ptr(addr) = frame.get(x)? else {
-            return Err(InterpError::Malformed("hollow of non-pointer"));
+            return Err(InterpError::Malformed("take from a non-pointer"));
         };
         let obj = self.obj(addr)?;
-        if obj.rc != 1 {
-            self.release(Value::Ptr(addr))?;
-            return Ok(Value::Unit);
-        }
-        let Body::Record(old) = &obj.body else {
-            return Err(InterpError::Malformed("hollow of non-record"));
+        let Body::Record(fields) = &obj.body else {
+            return Err(InterpError::Malformed("take from a non-record"));
         };
-        let old = old.clone();
-        for field in old {
-            self.release(field)?;
+        let fields = fields.clone();
+        let mut values = Vec::with_capacity(taken.len());
+        for &(i, bind) in taken {
+            let value = fields.get(i).ok_or(InterpError::Malformed("field index"))?;
+            values.push((bind, *value));
         }
-        Ok(Value::Ptr(addr))
+        if obj.rc == 1 {
+            for (i, field) in fields.iter().enumerate() {
+                if taken.iter().all(|&(t, _)| t != i) {
+                    self.release(*field)?;
+                }
+            }
+        } else {
+            for &(_, value) in &values {
+                self.retain(value)?;
+            }
+            self.release(Value::Ptr(addr))?;
+            frame.locals.insert(x, Value::Unit);
+        }
+        frame.locals.extend(values);
+        Ok(())
     }
 
     pub(super) fn call(
@@ -891,7 +912,10 @@ impl<'p> Interp<'p> {
                 }
             }
             Expr::ReuseRecord(x, _, fields) => self.reuse_record(*x, fields, frame, depth)?,
-            Expr::Hollow(x) => self.hollow(*x, frame)?,
+            Expr::TakeFields(x, taken, body) => {
+                self.take_fields(*x, taken, frame)?;
+                return self.eval(body, frame, depth);
+            }
             Expr::RefillRecord(x, _, fields) => {
                 let fields = self.values(fields, frame, depth)?;
                 match frame.get(*x)? {

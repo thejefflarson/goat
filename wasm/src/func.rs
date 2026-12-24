@@ -192,48 +192,92 @@ impl<'p> FuncCx<'_, 'p> {
         Ok(Some(MTy::Ptr(HeapKind::Record(l))))
     }
 
-    /// Releases the fields of a record held once and returns the cell, or
-    /// drops this reference to a shared one and returns 0.
-    pub(crate) fn hollow(&mut self, x: Local, out: &mut Code) -> Result<Ty, EmitError> {
-        let (base, kind) = self.pointer(x)?;
+    /// Binds each `(local, type, offset)` to what the cell holds there, and
+    /// returns the wasm locals that now hold a pointer.
+    fn load_binds(
+        &mut self,
+        cell: u32,
+        slots: impl IntoIterator<Item = (Local, MTy, u32)>,
+        out: &mut Code,
+    ) -> Vec<u32> {
+        let mut pointers = Vec::new();
+        for (bind, ty, offset) in slots {
+            let Some(index) = self.bind(bind, ty) else {
+                continue;
+            };
+            if let Some(load) = load(self.program.profile, ty, offset) {
+                out.extend([
+                    Instruction::LocalGet(cell),
+                    load,
+                    Instruction::LocalSet(index),
+                ]);
+                if ty.is_ptr() {
+                    pointers.push(index);
+                }
+            }
+        }
+        pointers
+    }
+
+    /// Moves the taken fields out of the record `x` holds. A cell held once
+    /// releases the fields not taken and stays in `x` as the reuse token; a
+    /// shared one has each taken pointer retained and this reference dropped,
+    /// and the token is 0.
+    pub(crate) fn take_fields(
+        &mut self,
+        x: Local,
+        taken: &[(usize, Local)],
+        body: &Expr,
+        out: &mut Code,
+    ) -> Result<Ty, EmitError> {
+        let (cell, kind) = self.pointer(x)?;
         let HeapKind::Record(l) = kind else {
-            return Err(EmitError::Malformed("hollow of a non-record"));
+            return Err(EmitError::Malformed("take from a non-record"));
         };
         let Some(Layout::Record(types)) = self.program.layouts.get(l.0 as usize) else {
             return Err(EmitError::Malformed("record layout"));
         };
-        let result = self.scratch(ValType::I32);
+        let mut slots = Vec::with_capacity(taken.len());
+        for &(i, bind) in taken {
+            let ty = *types.get(i).ok_or(EmitError::Malformed("field index"))?;
+            slots.push((bind, ty, layout::slot(layout::HEADER, i)));
+        }
+        let pointers = self.load_binds(cell, slots, out);
         out.extend([
-            Instruction::LocalGet(base),
+            Instruction::LocalGet(cell),
             self.shared.counting.load(),
             Instruction::I32Const(1),
             Instruction::I32Eq,
             Instruction::If(BlockType::Empty),
         ]);
         for (i, &ty) in types.iter().enumerate() {
+            if taken.iter().any(|&(t, _)| t == i) {
+                continue;
+            }
             if let (MTy::Ptr(kind), Some(load)) = (
                 ty,
                 load(self.program.profile, ty, layout::slot(layout::HEADER, i)),
             ) {
                 let old = self.scratch(ValType::I32);
                 out.extend([
-                    Instruction::LocalGet(base),
+                    Instruction::LocalGet(cell),
                     load,
                     Instruction::LocalSet(old),
                 ]);
                 release(self.shared, old, kind, out)?;
             }
         }
-        out.extend([Instruction::LocalGet(base), Instruction::LocalSet(result)]);
         out.push(Instruction::Else);
-        self.drop_shared(base, kind, out)?;
+        for index in pointers {
+            retain(self.shared.counting, index, out);
+        }
+        self.drop_shared(cell, kind, out)?;
         out.extend([
             Instruction::I32Const(0),
-            Instruction::LocalSet(result),
+            Instruction::LocalSet(cell),
             Instruction::End,
-            Instruction::LocalGet(result),
         ]);
-        Ok(Some(MTy::Ptr(HeapKind::Record(l))))
+        self.lower(body, out)
     }
 
     /// Drops one reference to an object whose count was not 1. Another thread can drop its own
@@ -353,22 +397,12 @@ impl<'p> FuncCx<'_, 'p> {
         if types.len() != binds.len() {
             return Err(EmitError::Malformed("unpack arity"));
         }
-        let mut pointers = Vec::new();
-        for (i, (&bind, &ty)) in binds.iter().zip(types).enumerate() {
-            let Some(index) = self.bind(bind, ty) else {
-                continue;
-            };
-            if let Some(load) = load(self.program.profile, ty, layout::slot(layout::PAYLOAD, i)) {
-                out.extend([
-                    Instruction::LocalGet(cell),
-                    load,
-                    Instruction::LocalSet(index),
-                ]);
-                if ty.is_ptr() {
-                    pointers.push(index);
-                }
-            }
-        }
+        let slots = binds
+            .iter()
+            .zip(types)
+            .enumerate()
+            .map(|(i, (&bind, &ty))| (bind, ty, layout::slot(layout::PAYLOAD, i)));
+        let pointers = self.load_binds(cell, slots, out);
         out.extend([
             Instruction::LocalGet(cell),
             self.shared.counting.load(),
@@ -379,12 +413,7 @@ impl<'p> FuncCx<'_, 'p> {
         for index in pointers {
             retain(self.shared.counting, index, out);
         }
-        if self.shared.counting == Counting::Plain {
-            adjust_rc(self.shared.counting, cell, Instruction::I32Sub, true, out);
-            out.push(Instruction::End);
-        } else {
-            release(self.shared, cell, kind, out)?;
-        }
+        self.drop_shared(cell, kind, out)?;
         out.extend([
             Instruction::I32Const(0),
             Instruction::LocalSet(cell),
@@ -656,7 +685,7 @@ impl<'p> FuncCx<'_, 'p> {
                 Ok(result)
             }
             Expr::ReuseRecord(x, l, fields) => self.reuse_record(*x, *l, fields, out),
-            Expr::Hollow(x) => self.hollow(*x, out),
+            Expr::TakeFields(x, taken, body) => self.take_fields(*x, taken, body, out),
             Expr::RefillRecord(x, l, fields) => self.refill_record(*x, *l, fields, out),
             Expr::SetField(x, i, value) => self.set_field(*x, *i, value, out),
             Expr::Field(x, i) => {

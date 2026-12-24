@@ -156,14 +156,15 @@ Loads and destructuring come in two forms, settled by the `map` hard case:
   `ReuseVariant(x, layout, tag, fields)` or `Free(x)` must consume; any other
   use, or leaving it unconsumed, is a verifier error.
 
-Records have a smaller form of the same idea. `Hollow(x)` moves a record local
-and yields a token: with `rc == 1` it releases the fields the cell holds and
-returns the cell, otherwise it drops the reference and returns null.
-`RefillRecord(token, layout, fields)` writes the fields into the token's cell,
-or allocates when the token is null. The token is bound by a `Let` whose value
-is `Hollow`, the verifier requires exactly one `RefillRecord` to consume it,
-and the fields the new record takes are loaded before `Hollow` so they hold
-their own references.
+Records have the same form. `TakeFields(x, taken, body)` requires `x` to be its
+sole owner, moves each listed field into its local and turns `x` into a token
+that exactly one of `RefillRecord(x, layout, fields)` or `Free(x)` must consume.
+With `rc == 1` the listed fields move with no RC traffic, the cell releases the
+ones not listed, and the token is the cell. A shared cell has each listed pointer
+field retained and its reference dropped, and the token is null:
+`RefillRecord` then allocates and `Free` does nothing. `mir/src/refill.rs`
+produces it for a record that is named only by the loads at the top of its
+scope.
 
 `SetField(x, i, value)` is the one node that mutates a heap object (ADR 0048). It borrows the
 record `x`, overwrites field `i` with `value`, releases the value the field held, and yields

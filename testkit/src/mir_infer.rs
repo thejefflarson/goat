@@ -63,7 +63,7 @@ impl Infer<'_> {
                 Const::Bool(_) => MTy::Bool,
                 Const::Unit => MTy::Unit,
             }),
-            Expr::Local(x) | Expr::Hollow(x) => self.local(*x),
+            Expr::Local(x) => self.local(*x),
             Expr::Let(..) => {
                 let mut cursor = e;
                 while let Expr::Let(x, rhs, body) = cursor {
@@ -161,6 +161,18 @@ impl Infer<'_> {
                 if let Some(payload) = self.payload_tys(*x, *tag) {
                     for (bind, ty) in binds.iter().zip(payload) {
                         self.types.insert(*bind, ty);
+                    }
+                }
+                self.ty(body)
+            }
+            Expr::TakeFields(x, taken, body) => {
+                if let Some(MTy::Ptr(HeapKind::Record(l))) = self.local(*x)
+                    && let Some(Layout::Record(fields)) = program.layouts.get(l.0 as usize)
+                {
+                    for &(i, bind) in taken {
+                        if let Some(&ty) = fields.get(i) {
+                            self.types.insert(bind, ty);
+                        }
                     }
                 }
                 self.ty(body)

@@ -248,7 +248,7 @@ impl<'a> FuncLower<'_, 'a> {
                 Ok(Some(Val::Op(MTy::Ptr(kind), object)))
             }
             Expr::ReuseRecord(x, l, fields) => self.reuse_record(*x, *l, fields),
-            Expr::Hollow(x) => self.hollow(*x),
+            Expr::TakeFields(x, taken, body) => self.take_fields(*x, taken, body),
             Expr::RefillRecord(x, l, fields) => self.refill_record(*x, *l, fields),
             Expr::SetField(x, i, value) => self.set_field(*x, *i, value),
             Expr::Field(x, i) => {
@@ -533,25 +533,37 @@ impl<'a> FuncLower<'_, 'a> {
         Ok(Some(Val::Op(MTy::Ptr(kind), result)))
     }
 
-    /// Releases the fields of a record held once and returns the cell, or
-    /// drops this reference to a shared one and returns null.
-    fn hollow(&mut self, x: Local) -> Result<Lowered, EmitError> {
+    /// Moves the taken fields out of the record `x` holds. A cell held once
+    /// releases the fields not taken and is the reuse token; a shared one has
+    /// each taken pointer retained and this reference released, and the token
+    /// is null.
+    fn take_fields(
+        &mut self,
+        x: Local,
+        taken: &[(usize, Local)],
+        body: &Expr,
+    ) -> Result<Lowered, EmitError> {
         let (cell, kind) = self.pointer(x)?;
         let HeapKind::Record(l) = kind else {
-            return Err(EmitError::Malformed("hollow of a non-record"));
+            return Err(EmitError::Malformed("take from a non-record"));
         };
         let (ty, tys) = self.module.record_layout(l)?;
+        if taken.iter().any(|&(i, _)| i >= tys.len()) {
+            return Err(EmitError::Malformed("field index"));
+        }
         let unique = self.is_unique(&cell);
-        let (empty, shared, join) = (
-            self.label("empty"),
-            self.label("shared"),
-            self.label("join"),
-        );
-        self.line(format!("br i1 {unique}, label %{empty}, label %{shared}"));
-        self.start(&empty);
+        let (sole, shared, join) = (self.label("sole"), self.label("shared"), self.label("join"));
+        self.line(format!("br i1 {unique}, label %{sole}, label %{shared}"));
+        self.start(&sole);
+        let moved = taken
+            .iter()
+            .map(|&(i, _)| self.load_slot(&cell, &ty, RECORD_BASE, tys, i, false))
+            .collect::<Result<Vec<_>, _>>()?;
         let mut olds = Vec::new();
         for (i, slot_ty) in tys.iter().enumerate() {
-            if let MTy::Ptr(kind) = slot_ty {
+            if let MTy::Ptr(kind) = slot_ty
+                && taken.iter().all(|&(t, _)| t != i)
+            {
                 let old = self.load_slot(&cell, &ty, RECORD_BASE, tys, i, false)?;
                 olds.push((old.operand()?.to_string(), *kind));
             }
@@ -559,17 +571,26 @@ impl<'a> FuncLower<'_, 'a> {
         for (old, kind) in olds {
             self.release(&old, kind)?;
         }
-        let from_empty = self.block.clone();
+        let from_sole = self.block.clone();
         self.line(format!("br label %{join}"));
         self.start(&shared);
+        let copied = taken
+            .iter()
+            .map(|&(i, _)| self.load_slot(&cell, &ty, RECORD_BASE, tys, i, true))
+            .collect::<Result<Vec<_>, _>>()?;
         self.release(&cell, kind)?;
         let from_shared = self.block.clone();
         self.line(format!("br label %{join}"));
         self.start(&join);
-        let token = self.emit(format!(
-            "phi ptr [ {cell}, %{from_empty} ], [ null, %{from_shared} ]"
-        ));
-        Ok(Some(Val::Op(MTy::Ptr(kind), token)))
+        let slots: Vec<_> = taken.iter().map(|&(i, bind)| (bind, tys[i])).collect();
+        let token = (x, kind, cell);
+        self.destructured(
+            &slots,
+            (&from_sole, &moved),
+            (&from_shared, &copied),
+            token,
+            body,
+        )
     }
 
     /// Overwrites a field of the record `x` holds and releases the value it
@@ -668,22 +689,44 @@ impl<'a> FuncLower<'_, 'a> {
         let from_shared = self.block.clone();
         self.line(format!("br label %{join}"));
         self.start(&join);
+        let slots: Vec<_> = binds.iter().copied().zip(tys.iter().copied()).collect();
+        let token = (x, kind, cell);
+        self.destructured(
+            &slots,
+            (&from_hollow, &moved),
+            (&from_shared, &copied),
+            token,
+            body,
+        )
+    }
+
+    /// Joins the two arms of a destructure and lowers `body` under the fields
+    /// they loaded, with the record's or variant's local holding the reuse
+    /// token: its cell from the sole arm, null from the shared one.
+    fn destructured(
+        &mut self,
+        slots: &[(Local, MTy)],
+        (from_sole, moved): (&str, &[Val]),
+        (from_shared, copied): (&str, &[Val]),
+        (x, kind, cell): (Local, HeapKind, String),
+        body: &Expr,
+    ) -> Result<Lowered, EmitError> {
         let mut bound = Vec::new();
-        for ((bind, slot_ty), (a, b)) in binds.iter().zip(tys).zip(moved.iter().zip(&copied)) {
-            let value = match self.module.llty(*slot_ty)? {
+        for (&(bind, slot_ty), (a, b)) in slots.iter().zip(moved.iter().zip(copied)) {
+            let value = match self.module.llty(slot_ty)? {
                 Some(llty) => {
                     let (a, b) = (a.operand()?, b.operand()?);
                     let phi = self.emit(format!(
-                        "phi {llty} [ {a}, %{from_hollow} ], [ {b}, %{from_shared} ]"
+                        "phi {llty} [ {a}, %{from_sole} ], [ {b}, %{from_shared} ]"
                     ));
-                    Val::Op(*slot_ty, phi)
+                    Val::Op(slot_ty, phi)
                 }
                 None => Val::Unit,
             };
-            bound.push((*bind, value));
+            bound.push((bind, value));
         }
         let token = self.emit(format!(
-            "phi ptr [ {cell}, %{from_hollow} ], [ null, %{from_shared} ]"
+            "phi ptr [ {cell}, %{from_sole} ], [ null, %{from_shared} ]"
         ));
         bound.push((x, Val::Op(MTy::Ptr(kind), token)));
         let shadowed: Vec<_> = bound

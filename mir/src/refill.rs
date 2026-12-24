@@ -1,14 +1,17 @@
-//! A record that dies once its fields are loaded lends its cell to the record
-//! of the same layout built afterwards. The hoisting pass has already moved
-//! the loads of a pointer-holding record up to its binding; here the record is
-//! hollowed right after them, so the fields it held have one reference each by
-//! the time the code that consumes them runs, and the cell is written again
-//! where the new record is built. `Hollow` and `RefillRecord` fall back to
-//! releasing and allocating when the record is shared, so the choice costs a
-//! count check.
+//! A record that dies once its fields are loaded hands them over, and lends its
+//! cell to the record of the same layout built afterwards. The hoisting pass has
+//! already moved the loads of a pointer-holding record up to its binding; here
+//! they become a `TakeFields`, which moves the fields out of a cell held once
+//! and leaves it as a reuse token, and the allocation becomes a `RefillRecord`
+//! on that token. A shared cell has the taken fields retained and the token is
+//! empty, so the allocation is fresh.
 //!
 //! The new record must be built on the straight line below the loads: a
-//! branch that skipped it would leave the token unconsumed.
+//! branch that skipped it would leave the token unconsumed. With no such
+//! record the token is freed at once, so a cell held once costs no retain of
+//! a taken pointer, no release of it when the cell dies, and an acquire load in
+//! place of the cell's own release. A shared cell costs what the loads and the
+//! drop did.
 
 use crate::hoist::{mentioned, record_fields};
 use crate::mir::*;
@@ -17,71 +20,148 @@ use crate::rc::max_local;
 pub(crate) fn refill_dead_records(program: &mut Program) {
     let layouts = &program.layouts;
     for func in &mut program.funcs {
-        let record = |func: &Func, x: Local| -> Option<LayoutId> {
-            let fields = record_fields(layouts, func.local_ty(x))?;
-            match func.local_ty(x)? {
-                MTy::Ptr(HeapKind::Record(l)) if fields.iter().any(|t| t.is_ptr()) => Some(l),
-                _ => None,
-            }
-        };
-        let mut next = max_local(func) + 1;
-        let mut tokens = Vec::new();
-        let params: Vec<Local> = func.params.iter().map(|p| p.0).collect();
+        let next = max_local(func) + 1;
         let mut body = std::mem::replace(&mut func.body, Expr::Const(Const::Unit));
-        for x in params {
-            if let Some(layout) = record(func, x) {
-                lend(x, layout, &mut body, &mut next, &mut tokens);
-            }
+        let mut cx = Cx {
+            next,
+            units: Vec::new(),
+            func,
+            layouts,
+        };
+        for &(x, _) in &func.params {
+            cx.hand_over(x, &mut body);
         }
-        body.for_each_node_mut(&mut |e| {
-            if let Expr::Let(x, _, rest) = e
-                && let Some(layout) = record(func, *x)
-            {
-                lend(*x, layout, rest, &mut next, &mut tokens);
+        body.for_each_node_mut(&mut |e| match e {
+            Expr::Let(x, _, rest) => cx.hand_over(*x, rest),
+            Expr::TakeFields(_, taken, rest) => {
+                for &(_, x) in taken.iter() {
+                    cx.hand_over(x, rest);
+                }
             }
+            _ => {}
         });
+        let units = cx.units;
         func.body = body;
-        for (token, layout) in tokens {
-            func.locals
-                .insert(token, MTy::Ptr(HeapKind::Record(layout)));
-        }
+        func.locals
+            .extend(units.into_iter().map(|x| (x, MTy::Unit)));
     }
 }
 
-/// Hollows `x` below its loads in `body` when a record of its layout is built
-/// further down and `x` is not named after the loads.
-fn lend(
-    x: Local,
-    layout: LayoutId,
-    body: &mut Expr,
-    next: &mut u32,
-    tokens: &mut Vec<(Local, LayoutId)>,
-) {
-    let mut rest = body;
-    while matches!(rest, Expr::Let(_, value, _) if matches!(**value, Expr::Field(r, _) if r == x)) {
-        let Expr::Let(_, _, below) = rest else {
-            unreachable!("checked above")
+struct Cx<'a> {
+    func: &'a Func,
+    layouts: &'a [Layout],
+    next: u32,
+    units: Vec<Local>,
+}
+
+impl Cx<'_> {
+    /// Takes the fields of `x`, bound just above `body`, when `body` names `x`
+    /// only to load them in its leading loads, and either a record of its
+    /// layout is built further down or one of those fields is a pointer.
+    fn hand_over(&mut self, x: Local, body: &mut Expr) {
+        let ty = self.func.local_ty(x);
+        let Some(MTy::Ptr(HeapKind::Record(layout))) = ty else {
+            return;
         };
-        rest = below;
-    }
-    let mut named = false;
-    rest.for_each_node(&mut |e| mentioned(e, &mut |y| named |= y == x));
-    let token = Local(*next);
-    let refill = &mut |e: &mut Expr| match e {
-        Expr::AllocRecord(l, fields) if *l == layout => {
-            let fields = std::mem::take(fields);
-            *e = Expr::RefillRecord(token, layout, fields);
-            true
+        let Some(fields) = record_fields(self.layouts, ty) else {
+            return;
+        };
+        if !fields.iter().any(|t| t.is_ptr()) {
+            return;
         }
-        _ => false,
-    };
-    if named || !rewrite_first(rest, refill) {
-        return;
+        let taken = leading_loads(body, x);
+        let mut mentions = 0;
+        body.for_each_node(&mut |e| mentioned(e, &mut |y| mentions += usize::from(y == x)));
+        if mentions != taken.len() {
+            return;
+        }
+        let refill = &mut |e: &mut Expr| match e {
+            Expr::AllocRecord(l, fields) if *l == layout => {
+                let fields = std::mem::take(fields);
+                *e = Expr::RefillRecord(x, layout, fields);
+                true
+            }
+            _ => false,
+        };
+        let refilled = rewrite_first(below_loads(body), refill);
+        if !refilled && !taken.iter().any(|&(i, _)| fields[i].is_ptr()) {
+            return;
+        }
+        remove_loads(body, x);
+        if !refilled {
+            let unit = Local(self.next);
+            self.next += 1;
+            self.units.push(unit);
+            free_first(x, unit, below_loads(body));
+        }
+        let inner = std::mem::replace(body, Expr::Const(Const::Unit));
+        *body = Expr::TakeFields(x, taken, Box::new(inner));
     }
-    *next += 1;
-    tokens.push((token, layout));
-    let inner = std::mem::replace(rest, Expr::Const(Const::Unit));
-    *rest = Expr::Let(token, Box::new(Expr::Hollow(x)), Box::new(inner));
+}
+
+/// Puts a `Free` of the reuse token ahead of `e`, bound to `unit`.
+pub(crate) fn free_first(token: Local, unit: Local, e: &mut Expr) {
+    let rest = std::mem::replace(e, Expr::Const(Const::Unit));
+    *e = Expr::Let(unit, Box::new(Expr::Free(token)), Box::new(rest));
+}
+
+/// Whether `e` is a link of a chain of loads: a `Let` of a field, or a record
+/// already taken apart.
+fn is_load_link(e: &Expr) -> bool {
+    match e {
+        Expr::Let(_, value, _) => matches!(**value, Expr::Field(..)),
+        Expr::TakeFields(..) => true,
+        _ => false,
+    }
+}
+
+/// The fields of `x` that the chain of loads at the head of `e` reads, each
+/// with the local it is loaded into. A second load of one field is not among
+/// them.
+fn leading_loads(mut e: &Expr, x: Local) -> Vec<(usize, Local)> {
+    let mut taken: Vec<(usize, Local)> = Vec::new();
+    while is_load_link(e) {
+        if let Expr::Let(bound, value, _) = e
+            && let Expr::Field(from, i) = **value
+            && from == x
+            && taken.iter().all(|&(j, _)| j != i)
+        {
+            taken.push((i, *bound));
+        }
+        let (Expr::Let(_, _, below) | Expr::TakeFields(_, _, below)) = e else {
+            unreachable!("a load link")
+        };
+        e = below;
+    }
+    taken
+}
+
+fn next_link(e: &mut Expr) -> &mut Expr {
+    let (Expr::Let(_, _, below) | Expr::TakeFields(_, _, below)) = e else {
+        unreachable!("a load link")
+    };
+    below
+}
+
+/// The expression under the chain of loads at the head of `e`.
+fn below_loads(mut e: &mut Expr) -> &mut Expr {
+    while is_load_link(e) {
+        e = next_link(e);
+    }
+    e
+}
+
+/// Removes the loads of `x` from the chain of loads at the head of `e`.
+fn remove_loads(mut e: &mut Expr, x: Local) {
+    while is_load_link(e) {
+        if matches!(e, Expr::Let(_, value, _) if matches!(**value, Expr::Field(from, _) if from == x))
+        {
+            let below = std::mem::replace(next_link(e), Expr::Const(Const::Unit));
+            *e = below;
+        } else {
+            e = next_link(e);
+        }
+    }
 }
 
 /// Rewrites the first node `rewrite` accepts among those that always run: a
@@ -95,6 +175,7 @@ pub(crate) fn rewrite_first(e: &mut Expr, rewrite: &mut impl FnMut(&mut Expr) ->
             return true;
         }
         match e {
+            Expr::TakeFields(_, _, body) => e = body,
             Expr::Let(_, value, body) => {
                 if rewrite_first(value, rewrite) {
                     return true;

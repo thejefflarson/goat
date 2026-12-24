@@ -1,6 +1,6 @@
-//! A list cell that dies once its payload is loaded hands its fields over instead of retaining
-//! each pointer field and releasing the cell (`unpack.rs`). These check where that fires and
-//! that no field is lost, doubled or leaked wherever it goes afterwards.
+//! A list cell or a record that dies once its fields are loaded hands them over instead of
+//! retaining each pointer field and releasing the cell (`unpack.rs`, `refill.rs`). These check
+//! where that fires and that no field is lost, doubled or leaked wherever it goes afterwards.
 
 use goat_mir::*;
 
@@ -269,4 +269,177 @@ xs = build(4, [])
 walk(xs, 0) * 100 + walk(xs, 0) + walk(build(3, []), 0)";
     assert_eq!(frees(&lower(src)), 1);
     assert_eq!(outcome(src).value, Value::Int(1016));
+}
+
+fn takes(p: &Program) -> usize {
+    count(p, |e| matches!(e, Expr::TakeFields(..)))
+}
+
+fn refills(p: &Program) -> usize {
+    count(p, |e| matches!(e, Expr::RefillRecord(..)))
+}
+
+/// Functions that read a record of pointer fields, over `v`, a list of two numbers.
+const RECORDS: &str = "walk = program(xs, sum) do
+  match xs do
+    [x, ...later] then walk(later, sum + x)
+    [] then sum
+  done
+done
+";
+
+#[test]
+fn a_record_that_dies_after_its_loads_gives_up_its_fields_and_is_freed() {
+    let src = format!(
+        "{RECORDS}total = program(r) do walk(r.a, 0) + walk(r.b, 0) done
+total({{a: link(1, []), b: link(2, [])}})"
+    );
+    let p = lower(&src);
+    assert_eq!((takes(&p), refills(&p)), (1, 0), "{p:#?}");
+    assert_eq!(dups(&p), 0, "{p:#?}");
+    assert_eq!(outcome(&src).value, Value::Int(3));
+}
+
+#[test]
+fn a_record_rebuilt_from_its_fields_is_refilled() {
+    let src = format!(
+        "{RECORDS}step = program(r) do {{a: link(1, r.a), b: r.b}} done
+r = step({{a: [], b: link(2, [])}})
+walk(r.a, 0) * 10 + walk(r.b, 0)"
+    );
+    let p = lower(&src);
+    assert!(refills(&p) == 1 && takes(&p) >= 1, "{p:#?}");
+    assert_eq!(outcome(&src).value, Value::Int(12));
+}
+
+#[test]
+fn a_record_held_elsewhere_keeps_its_fields() {
+    let src = format!(
+        "{RECORDS}total = program(r) do walk(r.a, 0) + walk(r.b, 0) done
+swap = program(r) do {{a: r.b, b: r.a}} done
+r = {{a: link(1, []), b: link(20, [])}}
+s = swap(r)
+total(r) * 10000 + total(r) * 100 + walk(s.a, 0) + walk(r.a, 0)"
+    );
+    assert_eq!(outcome(&src).value, Value::Int(212_100 + 20 + 1));
+}
+
+#[test]
+fn an_unread_pointer_field_is_released_with_the_record() {
+    let src = format!(
+        "{RECORDS}first = program(r) do walk(r.a, 0) done
+first({{a: link(1, []), b: link(2, []), c: link(3, [])}})"
+    );
+    assert_eq!(takes(&lower(&src)), 1);
+    assert_eq!(outcome(&src).value, Value::Int(1));
+}
+
+#[test]
+fn a_field_read_twice_is_not_lost() {
+    let src = format!(
+        "{RECORDS}twice = program(r) do
+  x = r.a
+  y = r.a
+  walk(x, 0) * 10 + walk(y, 0)
+done
+r = {{a: link(4, [])}}
+twice(r) + twice({{a: link(1, [])}})"
+    );
+    assert_eq!(outcome(&src).value, Value::Int(55));
+}
+
+/// Takes from a record whose one field is a list, which only the function under test reads.
+fn takes_of_one_list_records(p: &Program) -> usize {
+    let mut n = 0;
+    for func in &p.funcs {
+        func.body.for_each_node(&mut |e| {
+            if let Expr::TakeFields(x, ..) = e
+                && let Some(MTy::Ptr(HeapKind::Record(l))) = func.local_ty(*x)
+            {
+                n += usize::from(matches!(
+                    &p.layouts[l.0 as usize],
+                    Layout::Record(fields)
+                        if matches!(fields[..], [MTy::Ptr(HeapKind::List(_))])
+                ));
+            }
+        });
+    }
+    n
+}
+
+#[test]
+fn a_record_that_escapes_below_the_loads_is_not_taken_apart() {
+    let read = "n = walk(r.a, 0)";
+    for (escape, body, result) in [
+        ("returned", "r", "f(make()).a"),
+        ("stored in a record", "{all: r, n: n}", "f(make()).all.a"),
+        (
+            "stored in a list",
+            "link(r, [])",
+            "expect(item(f(make()), 0), \"one\").a",
+        ),
+        (
+            "captured by a closure",
+            "program() do r done",
+            "f(make())().a",
+        ),
+        (
+            "sent on a channel",
+            "talk.send(r);\n  talk.receive()",
+            "f(make()).a",
+        ),
+        (
+            "passed to spawn",
+            "unwrap(spawn(program() do r done).receive())",
+            "f(make()).a",
+        ),
+        ("passed to an unknown function", "g(r)", "f(make(), same).a"),
+    ] {
+        let params = if escape == "passed to an unknown function" {
+            "r, g"
+        } else {
+            "r"
+        };
+        let src = format!(
+            "{RECORDS}talk = channel()
+same = program(x) do x done
+make = program() do {{a: link(7, [])}} done
+f = program({params}) do
+  {read}
+  {body}
+done
+walk({result}, 0)"
+        );
+        let p = lower(&src);
+        assert_eq!(takes_of_one_list_records(&p), 0, "{escape}: {p:#?}");
+        outcome(&src);
+    }
+}
+
+#[test]
+fn a_program_that_stops_between_the_loads_and_the_refill_releases_nothing_twice() {
+    let src = format!(
+        "{RECORDS}step = program(r, d) do {{a: r.a, n: r.n // d}} done
+r = step({{a: link(1, []), n: 1}}, 0)
+r.n"
+    );
+    let p = lower(&src);
+    assert_eq!(refills(&p), 1, "{p:#?}");
+    assert_eq!(
+        run(&p),
+        Err(InterpError::Trap("division by zero".to_string()))
+    );
+}
+
+#[test]
+fn every_record_loaded_at_the_top_of_a_function_gives_up_its_fields() {
+    let src = format!(
+        "{RECORDS}both = program(r, s) do walk(r.a, 0) * 10 + walk(s.a, 0) done
+nested = program(r) do walk(r.inner.a, 0) done
+both({{a: link(1, [])}}, {{a: link(2, [])}}) * 10 + nested({{inner: {{a: link(3, [])}}}})"
+    );
+    let p = lower(&src);
+    assert_eq!(takes(&p), 4, "{p:#?}");
+    assert_eq!(dups(&p), 0, "{p:#?}");
+    assert_eq!(outcome(&src).value, Value::Int(123));
 }

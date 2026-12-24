@@ -1,4 +1,4 @@
-//! `ReuseRecord` and `Hollow` drop a shared record. On a counted module another thread can drop
+//! `ReuseRecord` and `TakeFields` drop a shared record. On a counted module another thread can drop
 //! its own reference after the uniqueness test, so that drop must free the record when it is the
 //! last one.
 
@@ -8,7 +8,7 @@ use goat_wasm::{emit, emit_locked, emit_threaded};
 const REUSE: &str = "step = program(p) do {...p, n: p.n + 1} done
 step({n: 1, xs: link(1, [])}).n";
 
-const HOLLOW: &str = "bump = program(p) do {n: p.n + 1, xs: p.xs} done
+const TAKE: &str = "bump = program(p) do {n: p.n + 1, xs: p.xs} done
 bump({n: 1, xs: link(1, [])}).n";
 
 fn lowered(src: &str, is_path: fn(&Expr) -> bool) -> Program {
@@ -74,7 +74,7 @@ fn assert_plain_module_only_decrements(program: &Program) {
         .any(|at| {
             lines[at..]
                 .windows(only_stores.len())
-                .take(20)
+                .take(40)
                 .any(|window| window == only_stores)
         });
     assert!(after_else, "{text}");
@@ -85,8 +85,8 @@ fn reuses(e: &Expr) -> bool {
     matches!(e, Expr::ReuseRecord(..))
 }
 
-fn hollows(e: &Expr) -> bool {
-    matches!(e, Expr::Hollow(_))
+fn takes(e: &Expr) -> bool {
+    matches!(e, Expr::TakeFields(..))
 }
 
 #[test]
@@ -95,12 +95,12 @@ fn a_counted_reuse_of_a_shared_record_releases_it_in_full() {
 }
 
 #[test]
-fn a_counted_hollow_of_a_shared_record_releases_it_in_full() {
-    assert_counted_modules_release_in_full(&lowered(HOLLOW, hollows));
+fn a_counted_take_from_a_shared_record_releases_it_in_full() {
+    assert_counted_modules_release_in_full(&lowered(TAKE, takes));
 }
 
 #[test]
-fn a_plain_reuse_or_hollow_of_a_shared_record_only_decrements() {
+fn a_plain_reuse_of_or_take_from_a_shared_record_only_decrements() {
     assert_plain_module_only_decrements(&lowered(REUSE, reuses));
-    assert_plain_module_only_decrements(&lowered(HOLLOW, hollows));
+    assert_plain_module_only_decrements(&lowered(TAKE, takes));
 }

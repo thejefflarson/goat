@@ -489,3 +489,23 @@ classifies a stop where it is raised, never by its words, since `trap` takes com
   the program. Embedded-profile wasm is a board's module. A program without `spawn` imports none on
   any target.
 
+**Amendment (2026-12-24, #1326, M9b): a record that dies once its fields are loaded hands them over.**
+
+Each step of `particles` retained `q.p` and `q.v` as it loaded them from `q`, and released both again
+when `q` gave up its cell for the next record. Those four operations were half of the program's 12
+million.
+
+1. **The rule.** A record with a pointer field, named only by the loads at the top of its scope, is
+   taken apart by `TakeFields` when a record of its layout is built on the straight line below, or one
+   of the loaded fields is a pointer. It replaces `Hollow`. A cell held once moves the loaded fields out
+   with no count touched; it releases the pointer fields that were not loaded, and `RefillRecord` writes
+   the cell again or `Free` returns it. Testing a cell held once is an acquire load, and point 2 of M9a
+   holds here too: a shared cell retains its loaded pointer fields and releases in full.
+2. **Ownership.** The verifier requires the local to hold its only reference, the field indices to be
+   distinct and in the layout, and the token to be consumed once by `RefillRecord` or `Free`. A program
+   that stops between the two leaves an unreachable cell allocated, as it did with `Hollow`, and releases
+   nothing twice.
+3. **Not elided.** A closure's captured environment is retained at each call of a closure the caller
+   keeps (a quarter of `particles`' counts, and nearly all of `mandelbrot`'s), and no parameter is
+   borrowed across a call (another quarter of `particles`'). Both change the calling convention
+   (ADR 0004).

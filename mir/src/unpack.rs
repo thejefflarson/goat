@@ -22,7 +22,7 @@ use std::collections::BTreeMap;
 use crate::hoist::mentioned;
 use crate::mir::*;
 use crate::rc::max_local;
-use crate::refill::rewrite_first;
+use crate::refill::{free_first, rewrite_first};
 
 pub(crate) fn unpack_dead_variants(program: &mut Program) {
     let layouts = &program.layouts;
@@ -54,7 +54,9 @@ impl<'a> Cx<'a> {
         let mut e = e;
         loop {
             match e {
-                Expr::Let(_, _, body) | Expr::Unpack(.., body) => e = body,
+                Expr::Let(_, _, body) | Expr::Unpack(.., body) | Expr::TakeFields(.., body) => {
+                    e = body
+                }
                 Expr::If(_, then, otherwise) => {
                     self.tails(then);
                     self.tails(otherwise);
@@ -151,7 +153,7 @@ impl<'a> Cx<'a> {
             })
             .collect();
         if !reused {
-            inner = Expr::Let(Local(self.next), Box::new(Expr::Free(x)), Box::new(inner));
+            free_first(x, Local(self.next), &mut inner);
             self.fresh.push((Local(self.next), MTy::Unit));
             self.next += 1;
         }
