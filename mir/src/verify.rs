@@ -818,6 +818,12 @@ impl<'a> Checker<'a> {
                 Ty::Val(MTy::Unit)
             }
             Expr::Trap(_) => Ty::Never,
+            Expr::TrapText(s) => {
+                if self.borrow_str(*s).is_none() {
+                    return Ty::Bad;
+                }
+                Ty::Never
+            }
             Expr::Site(..) => Ty::Val(MTy::Unit),
         }
     }

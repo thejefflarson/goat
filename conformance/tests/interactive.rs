@@ -860,4 +860,35 @@ fn a_picture_under_the_limit_that_outgrows_the_buffer_draws_whole(runtime: Runti
     assert_eq!(driver.into_host().frames, interpreted);
 }
 
-conformance::suite!(Wasmtime Native; the_model_and_the_scene_agree_on_both_backends_and_nothing_leaks arrow_keys_reach_the_branch_that_matches_them a_polyline_grows_with_the_pointer_path_on_both_backends circle_rect_and_text_stream_the_same_scene_on_both_backends text_carries_any_string_across_the_boundary setup_hands_the_host_a_model_with_count_one goat_sets_no_cap_on_the_points_in_a_picture a_color_outside_the_allowlist_traps arrow_draw_accumulates_a_trail_on_both_backends_and_nothing_leaks ordinary_updates_run_many_times_with_no_bound update_reuses_the_models_cell_on_both_backends_and_nothing_leaks each_draw_hands_the_host_one_frame_and_both_backends_encode_the_same_bytes a_picture_past_the_frame_size_limit_traps_on_both_backends a_picture_under_the_limit_that_outgrows_the_buffer_draws_whole);
+const STOPS_IN_UPDATE: &str = r#"
+init = {n: 0, who: join_text("up", "date")}
+update = program(model, event) do
+  match event do Tick(dt) then trap(join_text("no ", model.who)) done
+done
+draw = program(model) do [] done
+"#;
+
+const STOPS_IN_DRAW: &str = r#"
+init = {who: join_text("dr", "aw")}
+update = program(model, event) do
+  match event do Tick(dt) then model done
+done
+draw = program(model) do
+  if byte_length(model.who) > 0 then trap(join_text("no ", model.who)) else [] done
+done
+"#;
+
+fn a_computed_trap_in_update_or_draw_reports_that_text(runtime: Runtime) {
+    let mut driver = Driver::new(runtime, &program(STOPS_IN_UPDATE), SceneHost::default());
+    let model = driver.setup().unwrap();
+    let tick = driver.event(&Event::Tick(16.0)).unwrap();
+    let error = driver.update(model, tick).unwrap_err();
+    assert!(error.contains("no update"), "{error}");
+
+    let mut driver = Driver::new(runtime, &program(STOPS_IN_DRAW), SceneHost::default());
+    let model = driver.setup().unwrap();
+    let error = driver.draw(model).unwrap_err();
+    assert!(error.contains("no draw"), "{error}");
+}
+
+conformance::suite!(Wasmtime Native; the_model_and_the_scene_agree_on_both_backends_and_nothing_leaks arrow_keys_reach_the_branch_that_matches_them a_polyline_grows_with_the_pointer_path_on_both_backends circle_rect_and_text_stream_the_same_scene_on_both_backends text_carries_any_string_across_the_boundary setup_hands_the_host_a_model_with_count_one goat_sets_no_cap_on_the_points_in_a_picture a_color_outside_the_allowlist_traps arrow_draw_accumulates_a_trail_on_both_backends_and_nothing_leaks ordinary_updates_run_many_times_with_no_bound update_reuses_the_models_cell_on_both_backends_and_nothing_leaks each_draw_hands_the_host_one_frame_and_both_backends_encode_the_same_bytes a_picture_past_the_frame_size_limit_traps_on_both_backends a_picture_under_the_limit_that_outgrows_the_buffer_draws_whole a_computed_trap_in_update_or_draw_reports_that_text);

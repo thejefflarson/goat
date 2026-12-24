@@ -17,6 +17,7 @@ pub use interp::{
 };
 pub use run::{
     compiled, compiled_on, compiled_with_prelude, execute, execute_with_host, trap_text,
+    wasm_target,
 };
 
 /// Where a case runs. The interpreter is the oracle; the others are compared against it.

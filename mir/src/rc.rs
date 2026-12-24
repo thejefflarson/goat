@@ -215,6 +215,7 @@ impl<'p> Cx<'p> {
             | Expr::Retain(x, _)
             | Expr::KeepStr(x)
             | Expr::MethodKey(x)
+            | Expr::TrapText(x)
             | Expr::Write(Write::Str(x)) => self.borrow(e.clone(), *x, after),
             Expr::StrEq(a, b)
             | Expr::HandleEq(a, b)

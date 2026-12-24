@@ -254,8 +254,8 @@ lists must iterate, not recurse.
   two numbers. The `<type>-drop` imports come first in `Program::foreign`, one
   for each foreign type a declaration names.
 - **`Trap(message)`** is the single runtime-error node — `first([])`, a failed
-  bounds check, a stack-overflow guard. A trap aborts with the message; it is
-  not catchable in v1. User-facing *static* errors still come only from the
+  bounds check, a stack-overflow guard. A `trap` of a computed message is
+  `TrapText(local)`. A trap aborts with the message; it is not catchable in v1. User-facing *static* errors still come only from the
   checker; a reachable `Trap` is a legitimate runtime failure, not a compiler
   bug.
 
@@ -291,6 +291,7 @@ enum Expr {
     CallForeign(import, locals),               // host function; effectful; borrows pointers
     Dup(Local), Drop(Local),                   // Phase 6, inserted by the RC pass
     Trap(message),
+    TrapText(s),                               // trap with a string the program built; borrows it
 }
 ```
 

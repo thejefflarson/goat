@@ -427,3 +427,26 @@ fn a_plain_module_still_runs_each_task_at_spawn() {
     let finished = goat_wasmtime::run_to_end(&plain, NoHost).unwrap();
     assert_eq!(finished.printed, ["working", "spawned", "42"]);
 }
+
+#[test]
+fn a_trap_with_a_computed_message_in_a_task_reports_that_text() {
+    let src = "why = program(who) do join_text(\"no 日本 \", who) done
+job = spawn(program() do trap(why(\"here\")) done);
+job.receive()";
+    for _ in 0..RUNS {
+        assert_eq!(halts(src), "no 日本 here");
+    }
+}
+
+#[test]
+fn a_computed_message_of_the_root_thread_names_its_call() {
+    let src = "name = \"goat\"
+trap(join_text(\"bad \", name))";
+    let stopped = threaded(src).result.expect_err("the program traps");
+    assert_eq!(
+        goat::render_trap(src, &stopped.message, stopped.site)
+            .lines()
+            .next(),
+        Some("trap: 2:1: bad goat")
+    );
+}

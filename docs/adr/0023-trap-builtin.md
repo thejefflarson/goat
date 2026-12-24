@@ -76,3 +76,23 @@ user can trigger.
   out-of-range index). Accepted for now: goat has no run-time string construction
   (strings are immortal literals), so a computed message is not expressible anyway.
   Revisit when string construction lands.
+
+## Amendment (2026-12-22): the message is any text
+
+This replaces the literal-only rule of the Decision and the last bullet of Consequences. goat now
+builds strings at run time, and ADR 0050's `expect` and `unwrap` stop with text the program
+supplies.
+
+- `trap(message)` takes one argument of type `String`. A message that is not text, and any number
+  of arguments but one, are spanned checker errors. A bare `trap` is still an error, and a user
+  binding named `trap` still wins.
+- A literal message lowers as before, to `ExprKind::Trap(String)` and MIR `Expr::Trap`, which the
+  compiler's own traps also use. Any other message lowers to `ExprKind::TrapText` and MIR
+  `Expr::TrapText(local)`, which borrows the string. The wasm backend hands the object to the same
+  `goat.trap` import, the LLVM backend hands its bytes to the host's `trap`, and the site is set
+  after the message is computed.
+- The certificate writes a computed trap as the diverging function at `String -> T` applied to the
+  message, so the message is checked. No calculus rule changes
+  (`proofs/Examples/HostCalls.v`, `computed_trap_in_a_branch`).
+- A host may cut a long message short: a browser task's trap at 1,008 bytes
+  (`web/threaded.ts`) and a board's at 95 (`board/src/natives.rs`).

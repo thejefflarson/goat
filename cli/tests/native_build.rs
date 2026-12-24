@@ -120,14 +120,21 @@ fn a_binary_prints_a_final_value_of_any_type_like_print() {
 fn a_trap_prints_goat_runs_message_and_exits_non_zero() {
     needs_clang!();
     let dir = tempfile::tempdir().unwrap();
-    let source = "print(1);\nprint(5 // 0)";
-    let exe = build_native(dir.path(), "trap", source).unwrap_or_else(|e| panic!("{e}"));
-    let native = Command::new(exe).output().unwrap();
-    let reference = goat(&["run", dir.path().join("trap.goat").to_str().unwrap()]);
-    assert!(!native.status.success());
-    assert_eq!(native.stdout, reference.stdout);
-    assert_eq!(native.stderr, reference.stderr);
-    assert!(String::from_utf8_lossy(&native.stderr).contains("trap: 2:7: division by zero"));
+    for (source, message) in [
+        ("print(1);\nprint(5 // 0)", "trap: 2:7: division by zero"),
+        (
+            "print(1);\ntrap(join_text(\"né \", \"goat\"))",
+            "trap: 2:1: né goat",
+        ),
+    ] {
+        let exe = build_native(dir.path(), "trap", source).unwrap_or_else(|e| panic!("{e}"));
+        let native = Command::new(exe).output().unwrap();
+        let reference = goat(&["run", dir.path().join("trap.goat").to_str().unwrap()]);
+        assert!(!native.status.success());
+        assert_eq!(native.stdout, reference.stdout);
+        assert_eq!(native.stderr, reference.stderr);
+        assert!(String::from_utf8_lossy(&native.stderr).contains(message));
+    }
 }
 
 #[cfg(not(target_os = "macos"))]

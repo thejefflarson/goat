@@ -428,6 +428,17 @@ impl<'p> FuncCx<'_, 'p> {
     }
 
     #[inline(never)]
+    pub(crate) fn trap_text(&mut self, text: Local, out: &mut Code) -> Result<Ty, EmitError> {
+        let text = self.string(text)?;
+        out.extend([
+            Instruction::LocalGet(text),
+            Instruction::Call(self.shared.trap_import),
+            Instruction::Unreachable,
+        ]);
+        Ok(None)
+    }
+
+    #[inline(never)]
     pub(crate) fn site(
         &mut self,
         start: usize,
