@@ -120,41 +120,6 @@ impl<T: Clone + PartialEq> Assumed<T> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn knots_run_out_after_the_limit() {
-        let mut knots = Knots::default();
-        for _ in 0..MAX_KNOTS_PER_UNIFY {
-            assert!(knots.spend().is_some());
-        }
-        assert!(knots.spend().is_none());
-        knots.reset();
-        assert!(knots.spend().is_some());
-    }
-
-    #[test]
-    fn assumed_finds_a_pair_by_equality_not_by_hash() {
-        let mut assumed = Assumed::default();
-        assert!(assumed.insert(7, &1, &2));
-        assert!(!assumed.insert(7, &1, &2));
-        assert!(assumed.insert(7, &2, &1), "same hash, different pair");
-        assert!(assumed.insert(3, &1, &2), "same pair, different hash");
-        assert_eq!(assumed.len(), 3);
-        assumed.clear();
-        assert!(assumed.is_empty());
-        assert!(assumed.insert(7, &1, &2));
-    }
-
-    #[test]
-    fn the_unfolding_budget_is_wider_than_the_type_budget() {
-        let (ty, unfolding) = (Budget::for_type(), Budget::for_unfolding());
-        assert!(ty.terms < unfolding.terms && ty.levels < unfolding.levels);
-    }
-}
-
 /// Measures a type with its variables followed through the substitution, as
 /// the terms it has and the levels it nests, giving up past a [`Budget`]. A
 /// large type a variable stands for is measured once however often it is
@@ -301,5 +266,40 @@ impl<'a> Extent<'a> {
             Row::Empty => {}
         }
         self.within(size, depth)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn knots_run_out_after_the_limit() {
+        let mut knots = Knots::default();
+        for _ in 0..MAX_KNOTS_PER_UNIFY {
+            assert!(knots.spend().is_some());
+        }
+        assert!(knots.spend().is_none());
+        knots.reset();
+        assert!(knots.spend().is_some());
+    }
+
+    #[test]
+    fn assumed_finds_a_pair_by_equality_not_by_hash() {
+        let mut assumed = Assumed::default();
+        assert!(assumed.insert(7, &1, &2));
+        assert!(!assumed.insert(7, &1, &2));
+        assert!(assumed.insert(7, &2, &1), "same hash, different pair");
+        assert!(assumed.insert(3, &1, &2), "same pair, different hash");
+        assert_eq!(assumed.len(), 3);
+        assumed.clear();
+        assert!(assumed.is_empty());
+        assert!(assumed.insert(7, &1, &2));
+    }
+
+    #[test]
+    fn the_unfolding_budget_is_wider_than_the_type_budget() {
+        let (ty, unfolding) = (Budget::for_type(), Budget::for_unfolding());
+        assert!(ty.terms < unfolding.terms && ty.levels < unfolding.levels);
     }
 }
