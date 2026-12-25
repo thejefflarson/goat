@@ -694,19 +694,20 @@ Qed.
 Lemma rtail_ap : forall st sr R, rtail (ap_row st sr R) = rtail (ap_row st sr (rtail R)).
 Proof. intros st sr R. induction R; try reflexivity; assumption. Qed.
 
-Lemma erel_map : forall (R R' : typ -> typ -> Prop) st sr, lc_sub st sr ->
-  (forall P Q, R P Q -> R' (ap_typ st sr P) (ap_typ st sr Q)) ->
-  forall c es es', erel R c es es' -> erel R' c (map (ap_ent st sr) es) (map (ap_ent st sr) es').
+Lemma hnf_ap_bool : forall st sr, lc_sub st sr -> forall P, hnf P typ_Bool -> hnf (ap_typ st sr P) typ_Bool.
+Proof. intros st sr Hl P H. apply (hnf_ap _ _ Hl _ _ H). apply hnf_here. exact I. Qed.
+
+Lemma erel_map : forall (R R' : typ -> typ -> Prop) st st' sr, lc_sub st sr -> lc_sub st' sr ->
+  (forall P Q, R P Q -> R' (ap_typ st sr P) (ap_typ st' sr Q)) ->
+  forall c es es', erel R c es es' -> erel R' c (map (ap_ent st sr) es) (map (ap_ent st' sr) es').
 Proof.
-  intros R R' st sr Hl Hr c es es' He.
-  assert (Hb : forall P, hnf P typ_Bool -> hnf (ap_typ st sr P) typ_Bool).
-  { intros P H. apply (hnf_ap _ _ Hl _ _ H). apply hnf_here. exact I. }
-  assert (Ha : forall l, Forall absent l -> Forall absent (map (ap_ent st sr) l)).
-  { intros l H. induction H; constructor; [ apply Hb; assumption | assumption ]. }
+  intros R R' st st' sr Hl Hl' Hr c es es' He.
+  assert (Ha : forall s, lc_sub s sr -> forall l, Forall absent l -> Forall absent (map (ap_ent s sr) l)).
+  { intros s Hs l H. induction H; constructor; [ apply (hnf_ap_bool s sr Hs); assumption | assumption ]. }
   induction He as [ es es' H1 H2 Ho | P T P' T' es es' HP HT _ IH ].
   - apply er_end; auto. intros Hf. destruct (Ho Hf) as [-> ->]. auto.
   - apply er_cons; [ apply Hr; exact HP | | exact IH ].
-    destruct HT as [[? ?] | HT]; [ left; split; apply Hb; assumption | right; apply Hr; exact HT ].
+    destruct HT as [[? ?] | HT]; [ left; split; apply hnf_ap_bool; assumption | right; apply Hr; exact HT ].
 Qed.
 
 (* The entries an instance of the tail brings follow both lists. *)
@@ -730,7 +731,7 @@ Proof.
   intros D D' R R' st sr Hk Hl Hrefl Hr R1 R2 [Ht He]. apply rr_intro.
   - rewrite (rtail_ap st sr R1), (rtail_ap st sr R2), Ht. reflexivity.
   - intros l. rewrite (raw_ap st sr l R1), (raw_ap st sr l R2), (rtail_ap st sr R1), <- Ht.
-    eapply erel_app; [ | apply erel_refl; exact Hrefl | eapply erel_map; [ exact Hl | exact Hr | apply He ] ].
+    eapply erel_app; [ | apply erel_refl; exact Hrefl | eapply erel_map; [ exact Hl | exact Hl | exact Hr | apply He ] ].
     intros Hc. apply rlacksD_raw. exact (rlacksD_ap D D' st sr l (rtail R1) Hk Hc).
 Qed.
 
@@ -886,16 +887,7 @@ Section MuCongruence.
                        /\ raw l (rtail Rw) = []).
           { clear. induction Rw; try (repeat split; reflexivity); assumption. }
           destruct Htail as (-> & -> & ->). rewrite !app_nil_r.
-          assert (Hb : forall s, lc_sub s idr -> forall P, hnf P typ_Bool -> hnf (ap_typ s idr P) typ_Bool).
-          { intros s Hs P HP. apply (hnf_ap _ _ Hs _ _ HP). apply hnf_here. exact I. }
-          specialize (He l). clear Hn Ht.
-          induction He as [ es es' H1 H2 Ho | P T P' T' es es' HP HT _ IH ].
-          * apply er_end.
-            -- clear Ho H2. induction H1; constructor; [ apply Hb; assumption | assumption ].
-            -- clear Ho H1. induction H2; constructor; [ apply Hb; assumption | assumption ].
-            -- intros Hf. destruct (Ho Hf) as [-> ->]. auto.
-          * apply er_cons; [ apply Smu_ap; exact HP | | exact IH ].
-            destruct HT as [[? ?] | HT]; [ left; split; apply Hb; assumption | right; apply Smu_ap; exact HT ]. }
+          eapply erel_map; [ exact Hl | exact Hl' | exact Smu_ap | apply He ]. }
     split; [ exact (proj2 (hrel_nmu _ _ _ _ J)) | exact J ].
   Qed.
 
