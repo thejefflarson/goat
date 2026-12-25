@@ -106,7 +106,7 @@
   <pre id="output" role="region" aria-label="printed output" tabindex="0" hidden></pre>
 </main>
 <script type="module">
-  import { compile, compileLive, loadCompiler } from "./v/__BUILD__/dist/compile.js";
+  import { TOO_LARGE, compile, compileLive, loadCompiler } from "./v/__BUILD__/dist/compile.js";
   import { canSupervise, superviseCanvas, superviseHighlighter } from "./v/__BUILD__/dist/browser.js";
   import { GoatFormatter } from "./v/__BUILD__/dist/formatter.js";
   import { GoatHighlighter } from "./v/__BUILD__/dist/highlighter.js";
@@ -534,7 +534,9 @@ print("done")
       if (edit !== edits) return;
       if (!compiled.ok) {
         show(problems, compiled.diagnostics);
-        return show(status, "There is a mistake, so the last good version keeps running");
+        return show(status, compiled.diagnostics === TOO_LARGE
+          ? "The last good version keeps running"
+          : "There is a mistake, so the last good version keeps running");
       }
       show(problems, "");
       if (page.supervisor.reload(compiled.module)) show(status, "Updating...");

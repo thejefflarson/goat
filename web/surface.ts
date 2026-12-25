@@ -26,7 +26,7 @@ import {
   tokenClass,
 } from "./popup.ts";
 import type { Popup } from "./popup.ts";
-import { cleared, diagnosticAt, groupProblems, place, stepProblem, summary } from "./problems.ts";
+import { cleared, diagnosticAt, groupProblems, stepProblem, summary, whereIs } from "./problems.ts";
 import type { ProblemsUi } from "./problems.ts";
 import { type Edit, editBetween } from "./offsets.ts";
 
@@ -138,7 +138,7 @@ export function mapTokens(tokens: Token[], edit: Edit): Token[] {
 }
 
 export function mapDiagnostics(found: LintDiagnostic[], edit: Edit): LintDiagnostic[] {
-  return found.flatMap((diagnostic) => mapRange(diagnostic, edit) ?? []);
+  return found.flatMap((diagnostic) => (diagnostic.wholeProgram ? diagnostic : (mapRange(diagnostic, edit) ?? [])));
 }
 
 // The text cut into runs by colour and underline. The runs always join back into
@@ -178,7 +178,7 @@ export interface GutterLine {
 export function gutterLines(text: string, found: LintDiagnostic[]): GutterLine[] {
   const starts = lineStarts(text);
   const lineOf = (position: number) => starts.filter((start) => start <= position).length - 1;
-  const marked = new Set(found.filter((d) => d.severity === "error").map((d) => lineOf(d.from)));
+  const marked = new Set(found.filter((d) => d.severity === "error" && !d.wholeProgram).map((d) => lineOf(d.from)));
   return starts.map((_, index) => ({ number: index + 1, problem: marked.has(index) }));
 }
 
@@ -273,6 +273,7 @@ export function mountSurface(
   let gutterKey = "";
   let checkTimer: ReturnType<typeof setTimeout> | undefined;
   let shownCount = 0;
+  let shownSummary = "";
   let popup: Popup = closed;
   let probe: HTMLElement | undefined;
   let nextGroup: ChangeGroup | undefined;
@@ -440,25 +441,28 @@ export function mountSurface(
     input.setSelectionRange(end, end);
   }
 
-  function entry({ from, message }: LintDiagnostic): HTMLLIElement {
+  function entry(diagnostic: LintDiagnostic): HTMLLIElement {
+    const { from, message, wholeProgram } = diagnostic;
     const item = document.createElement("li");
-    const button = document.createElement("button");
-    button.type = "button";
-    button.textContent = place(text, from);
-    button.addEventListener("click", () => goTo(from));
+    const where = document.createElement(wholeProgram ? "span" : "button");
+    where.textContent = whereIs(text, diagnostic);
+    if (!wholeProgram) {
+      where.setAttribute("type", "button");
+      where.addEventListener("click", () => goTo(from));
+    }
     const words = document.createElement("span");
-    words.textContent = ` ${message}`;
-    item.append(button, words);
+    words.textContent = `${wholeProgram ? ":" : ""} ${message}`;
+    item.append(where, words);
     return item;
   }
 
   function renderBar() {
     if (!problems) return;
     const at = diagnosticAt(groupProblems(found), head() ?? 0);
-    problems.bar.textContent = at ? `${place(text, at.from)}: ${at.message}` : "";
+    problems.bar.textContent = at ? `${whereIs(text, at)}: ${at.message}` : "";
   }
 
-  // The summary changes only when the count does, so the live region stays quiet
+  // The summary is written only when it changes, so the live region stays quiet
   // while a kid types and the checker keeps finding the same thing.
   function renderProblems() {
     if (!problems) return;
@@ -474,11 +478,13 @@ export function mountSurface(
         return item;
       }),
     );
-    if (grouped.length !== shownCount) {
-      problems.summary.textContent = summary(grouped.length);
+    const said = summary(grouped);
+    if (said !== shownSummary) {
+      problems.summary.textContent = said;
       const message = cleared(shownCount, grouped.length);
       if (message) announce(message);
     }
+    shownSummary = said;
     shownCount = grouped.length;
   }
 

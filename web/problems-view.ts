@@ -5,7 +5,7 @@
 import { type Extension, RangeSet, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, EditorView, GutterMarker, ViewPlugin, type ViewUpdate, keymap, lineNumberMarkers } from "@codemirror/view";
 import type { LintDiagnostic } from "./lint.ts";
-import { type Problem, type ProblemsUi, cleared, diagnosticAt, groupProblems, place, stepProblem, summary } from "./problems.ts";
+import { type Problem, type ProblemsUi, cleared, diagnosticAt, groupProblems, stepProblem, summary, whereIs } from "./problems.ts";
 
 const CHECK_DELAY_MS = 200;
 const ANNOUNCE_GAP_MS = 50;
@@ -38,7 +38,11 @@ const diagnosticsField = StateField.define<LintDiagnostic[]>({
     ),
     lineNumberMarkers.compute([field], (state) => {
       const lines = new Set(
-        state.field(field).flatMap(({ from, severity }) => (severity === "error" ? [state.doc.lineAt(from).from] : [])),
+        state
+          .field(field)
+          .flatMap(({ from, severity, wholeProgram }) =>
+            severity === "error" && !wholeProgram ? [state.doc.lineAt(from).from] : [],
+          ),
       );
       return RangeSet.of([...lines].map((line) => problemLine.range(line)), true);
     }),
@@ -59,15 +63,18 @@ function goTo(view: EditorView, position: number) {
   view.focus();
 }
 
-function entry(view: EditorView, { from, message }: LintDiagnostic): HTMLLIElement {
+function entry(view: EditorView, diagnostic: LintDiagnostic): HTMLLIElement {
+  const { from, message, wholeProgram } = diagnostic;
   const item = document.createElement("li");
-  const button = document.createElement("button");
-  button.type = "button";
-  button.textContent = place(view.state.doc.toString(), from);
-  button.addEventListener("click", () => goTo(view, from));
+  const where = document.createElement(wholeProgram ? "span" : "button");
+  where.textContent = whereIs(view.state.doc.toString(), diagnostic);
+  if (!wholeProgram) {
+    where.setAttribute("type", "button");
+    where.addEventListener("click", () => goTo(view, from));
+  }
   const text = document.createElement("span");
-  text.textContent = ` ${message}`;
-  item.append(button, text);
+  text.textContent = `${wholeProgram ? ":" : ""} ${message}`;
+  item.append(where, text);
   return item;
 }
 
@@ -87,7 +94,7 @@ function renderList(view: EditorView, list: HTMLElement) {
 
 function renderBar(view: EditorView, bar: HTMLElement) {
   const found = diagnosticAt(problemsOf(view), view.state.selection.main.head);
-  bar.textContent = found ? `${place(view.state.doc.toString(), found.from)}: ${found.message}` : "";
+  bar.textContent = found ? `${whereIs(view.state.doc.toString(), found)}: ${found.message}` : "";
 }
 
 // Runs `check` on the text 200 ms after it stops changing and shows what it finds.
@@ -108,6 +115,7 @@ export function diagnosing(check: (text: string) => Promise<LintDiagnostic[]>, u
     class {
       #timer: ReturnType<typeof setTimeout> | undefined;
       #count = 0;
+      #said = "";
       view: EditorView;
       constructor(view: EditorView) {
         this.view = view;
@@ -131,17 +139,19 @@ export function diagnosing(check: (text: string) => Promise<LintDiagnostic[]>, u
           if (this.view.state.doc.toString() === text) this.view.dispatch({ effects: setDiagnostics.of(found) });
         }, delay);
       }
-      // The summary changes only when the count does, so the live region stays
+      // The summary is written only when it changes, so the live region stays
       // quiet while a kid types and the checker keeps finding the same thing.
       #renderProblems({ list, summary: region }: ProblemsUi) {
         renderList(this.view, list);
-        const count = problemsOf(this.view).length;
-        if (count !== this.#count) {
-          region.textContent = summary(count);
-          const message = cleared(this.#count, count);
+        const problems = problemsOf(this.view);
+        const said = summary(problems);
+        if (said !== this.#said) {
+          region.textContent = said;
+          const message = cleared(this.#count, problems.length);
           if (message) announce(message);
         }
-        this.#count = count;
+        this.#said = said;
+        this.#count = problems.length;
       }
     },
   );
