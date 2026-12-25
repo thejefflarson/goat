@@ -114,9 +114,10 @@ The headline theorems are the list in `assumptions.expected`. By subject:
   `list_forms_fail` that on a length the pattern does not take neither ever returns (the calculus
   has no trap message); `chain_links_in_order` says the links are that chain when nothing is
   called across them. A `match` on list patterns denotes `lmatch`: a tree of matches on `Empty`
-  and `Link`, with each arm written once. Where the tree would run an arm from two leaves, it
-  answers the arm's number from that depth down and the arm runs after it, reading again the cells
-  below that depth (`lchoice`, `lchosen`,
+  and `Link`, with each arm written once. Where the tree would run an arm from two leaves, it is
+  walked from that depth down to choose: that arm runs after it, reading again the cells below that
+  depth which it names, or the tree is walked again with every other arm at its leaf (`lchoice`,
+  `lchosen`,
   [ADR 0016](../docs/adr/0016-tags-declared-not-capitalized.md)). No theorem says `lmatch` runs
   the first arm that fits; `parse_denotes_lc` covers it and `make differential` compares it with
   lowering. `print_parse_roundtrip` (T3): printing a term and parsing

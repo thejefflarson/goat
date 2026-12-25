@@ -377,6 +377,12 @@ impl Inferer {
             self.solver.unify(&scrut_ty, &whole, scrutinee.span);
         }
 
+        // A second read of a list says nothing of it: the first one has. What
+        // its arms say stands.
+        if reread {
+            self.solver.diag.errors.truncate(before);
+        }
+
         let mut result: Option<(Ty, Span)> = None;
         let mut handled: Vec<&str> = Vec::new();
         let mut first_branch = None;
@@ -384,6 +390,7 @@ impl Inferer {
             let pattern = &arm.pattern;
             self.out.matched.insert(pattern.tag.clone());
             let payload_ty = self.bind_payload(&pattern.payload);
+            let said = self.solver.diag.errors.len();
             if constrain {
                 self.solver.constrain_arm(
                     &scrut_ty,
@@ -394,7 +401,7 @@ impl Inferer {
                 );
             }
             if reread {
-                self.solver.diag.errors.truncate(before);
+                self.solver.diag.errors.truncate(said);
             }
             let body_ty = self.infer(&arm.body);
             for binder in pattern.payload.binders() {
@@ -407,7 +414,13 @@ impl Inferer {
                 let else_ty = self.infer(else_expr);
                 self.join_branch(&mut result, &mut first_branch, else_ty, else_expr);
             }
-            None if constrain => self.solver.close_match(&scrut_ty, &handled, scrutinee.span),
+            None if constrain => {
+                let said = self.solver.diag.errors.len();
+                self.solver.close_match(&scrut_ty, &handled, scrutinee.span);
+                if reread {
+                    self.solver.diag.errors.truncate(said);
+                }
+            }
             None => {}
         }
         result.map_or_else(|| self.solver.u.fresh(), |(ty, _)| ty)

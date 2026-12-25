@@ -147,3 +147,39 @@ fn a_question_mark_in_a_shared_arm_types_as_one_written_once() {
                   [a, b, c] then 7 [...r] then o? done done done; Some(v) done f([1], Some(2))";
     check_with_prelude(PRELUDE, source).expect("every arm answers a number");
 }
+
+/// An arm for every length from 1 below `longest`, each naming every item and
+/// using the first, between `first` and `last`.
+fn every_length(first: &str, longest: usize, last: &str) -> String {
+    let arms: String = (1..longest)
+        .map(|length| format!("{} then a0 ", pattern(length, "")))
+        .collect();
+    format!("f = program(xs) do match xs do {first} {arms}{last} done done")
+}
+
+fn pattern(length: usize, rest: &str) -> String {
+    let names: Vec<String> = (0..length).map(|i| format!("a{i}")).collect();
+    format!("[{}{rest}]", names.join(", "))
+}
+
+/// A match no arm of which two lengths run, and one whose `else` takes both the
+/// empty list and every list too long.
+#[test]
+fn a_shared_arm_adds_little_to_the_arms_around_it() {
+    for longest in [20, 60] {
+        let catch_all = format!("{} then 7", pattern(longest, ", ...r"));
+        let without = nodes(&every_length("[] then 7", longest, &catch_all));
+        let with = nodes(&every_length("", longest, "else 7"));
+        assert!(with * 2 < without * 3, "{longest}: {without} then {with}");
+    }
+}
+
+#[test]
+fn arms_of_every_length_and_an_else_grow_with_the_source() {
+    let per_byte = |longest: usize| {
+        let source = every_length("", longest, "else 7");
+        nodes(&source) as f64 / source.len() as f64
+    };
+    let (small, large) = (per_byte(20), per_byte(80));
+    assert!(large < small * 1.1, "{small} then {large}");
+}

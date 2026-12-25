@@ -144,3 +144,30 @@ fn an_arm_for_every_length(longest: usize) -> String {
 }
 
 conformance::suite!(Wasmtime Native; the_arm_that_fits_runs a_shared_else_runs_and_prints_once overlapping_arms_take_the_first_that_fits a_scrutinee_that_is_not_a_name_is_evaluated_once an_arm_using_a_question_mark_under_nested_catch_alls_runs a_shared_arm_holds_its_own_matches_and_functions a_question_mark_in_a_shared_arm_answers_the_program a_trap_in_a_shared_arm_stops_the_program a_long_loop_over_shared_arms_frees_every_list the_deepest_nesting_accepted_runs);
+
+fn wasm_bytes(source: &str) -> usize {
+    let checked = goat_testkit::turtle::check(source).expect("checks");
+    let program = goat_mir::mono_with(&checked, goat::Profile::Desktop, goat_mir::Tasks::Caught)
+        .expect("monomorphizes");
+    goat_wasm::emit(&program).expect("emits").len()
+}
+
+#[test]
+fn a_shared_arm_adds_little_to_the_module() {
+    let names = |length: usize| {
+        let names: Vec<String> = (0..length).map(|i| format!("a{i}")).collect();
+        names.join(", ")
+    };
+    let program = |first: &str, longest: usize, last: &str| {
+        let arms: String = (1..longest)
+            .map(|length| format!("[{}] then a0 ", names(length)))
+            .collect();
+        format!("f = program(xs) do match xs do {first} {arms}{last} done done;\nprint(f([1]))")
+    };
+    for longest in [15, 30] {
+        let catch_all = format!("[{}, ...r] then 7", names(longest));
+        let without = wasm_bytes(&program("[] then 7", longest, &catch_all));
+        let with = wasm_bytes(&program("", longest, "else 7"));
+        assert!(with < without * 2, "{longest}: {without} then {with}");
+    }
+}

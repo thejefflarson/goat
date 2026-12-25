@@ -861,28 +861,52 @@ Section ListTree.
     | d :: ds => Some (fold_right Nat.min d ds)
     end.
 
-  (* Each leaf once, where it comes last. *)
-  Fixpoint last_of (leaves : list (option nat)) : list (option nat) :=
-    match leaves with
-    | [] => []
-    | x :: rest => if existsb (same_leaf x) rest then last_of rest else x :: last_of rest
+  (* What can run after a tree that has chosen: [Some] leaf, one the tree
+     reaches more than once, or [None], the tree again with every other leaf in
+     place. *)
+  Definition litem : Type := option (option nat).
+
+  Definition same_item (a b : litem) : bool :=
+    match a, b with
+    | Some x, Some y => same_leaf x y
+    | None, None => true
+    | _, _ => false
     end.
 
-  Fixpoint leaf_number (x : option nat) (order : list (option nat)) : nat :=
+  (* Each item once, where it comes last. *)
+  Fixpoint last_of (items : list litem) : list litem :=
+    match items with
+    | [] => []
+    | x :: rest => if existsb (same_item x) rest then last_of rest else x :: last_of rest
+    end.
+
+  Fixpoint item_number (x : litem) (order : list litem) : nat :=
     match order with
     | [] => 0
-    | y :: rest => if same_leaf x y then 0 else S (leaf_number x rest)
+    | y :: rest => if same_item x y then 0 else S (item_number x rest)
     end.
 
-  (* Where the tree stops running leaves, and the leaves below, numbered. *)
+  (* Where the tree stops running leaves to choose, which leaves run apart, and
+     the items numbered. *)
+  Record lchosen_at :=
+    { ch_depth : nat; ch_shared : option nat -> bool; ch_order : list litem }.
+
+  Definition item_of (shared : option nat -> bool) (x : option nat) : litem :=
+    if shared x then Some x else None.
+
   Definition lchoice (other : option exp) (fs : list termvar) (rows : list lrow) (src : termvar)
-    : option (nat * list (option nat)) :=
+    : option lchosen_at :=
     let (arms, elses) :=
       lplaces (match other with Some _ => true | None => false end) fs 0 (lstart rows src) in
     let places := (arms ++ elses)%list in
+    let shared x := Nat.ltb 1 (times x places) in
     match choice_depth places with
     | Some depth =>
-        Some (depth, last_of (List.map fst (filter (fun p => Nat.leb depth (snd p)) places)))
+        Some {| ch_depth := depth;
+                ch_shared := shared;
+                ch_order :=
+                  last_of (List.map (fun p => item_of shared (fst p))
+                             (filter (fun p => Nat.leb depth (snd p)) places)) |}
     | None => None
     end.
 
@@ -893,19 +917,42 @@ Section ListTree.
     | _ => []
     end.
 
+  (* How many of [names], in order, [body] has to have bound to read every one
+     it mentions. *)
+  Fixpoint names_read (body : exp) (names : list string) : nat :=
+    match names with
+    | [] => 0
+    | name :: rest =>
+        match names_read body rest with
+        | 0 => if AtomSetImpl.mem (var_of name) (fv_exp body) then 1 else 0
+        | S n => S (S n)
+        end
+    end.
+
   (* The body of the arm [r] run after the tree: the first [depth] cells are
-     still bound above, and the rest are taken apart again from where they
-     end. *)
+     still bound above, and those its names read further down are taken apart
+     again from where they end. *)
   Definition reread (w : gdecl) (tgl : nat) (cells : list (termvar * termvar * termvar))
     (depth : nat) (src : termvar) (i : nat) (r : lrow) : exp :=
-    let taken := firstn (length (lr_items r)) cells in
+    let takes := length (lr_items r) in
+    let names :=
+      (lr_items r ++ match lr_rest r with Some name => [name] | None => [] end)%list in
+    let read :=
+      if Nat.ltb (Nat.min takes depth) takes
+      then Nat.max (Nat.min takes depth) (names_read (lr_body r) names)
+      else takes in
+    let taken := firstn (Nat.min read takes) cells in
     let tails := List.map snd taken in
+    let kept :=
+      {| lr_items := firstn read (lr_items r);
+         lr_rest := if Nat.leb takes read then lr_rest r else None;
+         lr_body := lr_body r |} in
     fold_right
       (fun from_cell body =>
          let '(from, (sp, h, t)) := from_cell in
          e_match w (e_fvar_f from)
            (arms_cons tgl (link_bind sp h t body) (arms_else diverge)))
-      (lp_leaf {| lp_index := i; lp_row := r;
+      (lp_leaf {| lp_index := i; lp_row := kept;
                   lp_bound := List.map (fun c => snd (fst c)) taken;
                   lp_from := List.last tails src |})
       (skipn depth (List.combine (src :: tails) taken)).
@@ -932,29 +979,51 @@ Section ListTree.
         end
     end.
 
-  (* The leaf numbered [subject]. An [else] is numbered last and is joined with
-     all the arms together, as the tree joins it. *)
-  Definition dispatch (subject : exp) (order : list (option nat)) (bodies : list exp) : exp :=
-    match List.last order (Some 0), List.removelast bodies with
-    | None, arm :: arms =>
-        e_ite (e_bin subject bop_lt (e_num (z_of_nat (length (arm :: arms)))))
-          (number_chain subject 0 (arm :: arms)) (List.last bodies e_unit)
+  (* The body numbered [subject]. An [else] that runs apart is numbered last
+     and is joined with all the others together, as the tree joins it. *)
+  Definition dispatch (subject : exp) (order : list litem) (bodies : list exp) : exp :=
+    match List.last order None, List.removelast bodies with
+    | Some None, body :: rest =>
+        e_ite (e_bin subject bop_lt (e_num (z_of_nat (length (body :: rest)))))
+          (number_chain subject 0 (body :: rest)) (List.last bodies e_unit)
     | _, _ => number_chain subject 0 bodies
     end.
 
-  (* From [depth] down the tree answers each leaf's number, and the leaf of
-     that number runs after it, bound to [g]. *)
+  (* A leaf of the tree walked again: the arm where the tree reaches it once,
+     and a trap where it runs apart. *)
+  Definition direct_leaf (shared : option nat -> bool) (p : lprog) : exp :=
+    if shared (Some (lp_index p)) then diverge else lp_leaf p.
+
+  Definition direct_else (shared : option nat -> bool) (other : option exp) : option exp :=
+    match other with
+    | Some o => Some (if shared None then diverge else o)
+    | None => None
+    end.
+
+  (* From [ch_depth] down the tree answers the number of what to run, which
+     runs after it, bound to [g]. *)
   Definition lchosen (w : gdecl) (tge tgl : nat) (other : option exp) (rows : list lrow)
-    (cells : list (termvar * termvar * termvar)) (src g : termvar) (depth : nat)
-    (order : list (option nat)) (fs : list termvar) (scr : exp) (live : list lprog) : option exp :=
-    let number x := e_num (z_of_nat (leaf_number x order)) in
+    (cells : list (termvar * termvar * termvar)) (src g : termvar) (at_ : lchosen_at)
+    (fs : list termvar) (scr : exp) (live : list lprog) : option exp :=
+    let shared := ch_shared at_ in
+    let order := ch_order at_ in
+    let number x := e_num (z_of_nat (item_number (item_of shared x) order)) in
+    let direct :=
+      match gtree (direct_leaf shared) nowhere w tge tgl (direct_else shared other)
+              fs None scr live with
+      | Some e => e
+      | None => e_unit
+      end in
+    let body item :=
+      match item with
+      | Some x => leaf_term w tgl cells (ch_depth at_) src rows other x
+      | None => direct
+      end in
     match gtree (fun p => number (Some (lp_index p))) nowhere w tge tgl
             (match other with Some _ => Some (number None) | None => None end)
             fs None scr live with
     | Some tree =>
-        Some (e_let tree (close_exp g
-          (dispatch (e_fvar_f g) order
-             (List.map (leaf_term w tgl cells depth src rows other) order))))
+        Some (e_let tree (close_exp g (dispatch (e_fvar_f g) order (List.map body order))))
     | None => None
     end.
 
@@ -962,10 +1031,10 @@ Section ListTree.
     (rows : list lrow) (scr : exp) (src g : termvar) : exp :=
     match lchoice other fs rows src with
     | None => ltree_or_unit w tge tgl other fs scr rows src
-    | Some (depth, order) =>
+    | Some at_ =>
         match gtree lp_leaf
-                (lchosen w tge tgl other rows (level_names fs) src g depth order)
-                w tge tgl other fs (Some depth) scr (lstart rows src) with
+                (lchosen w tge tgl other rows (level_names fs) src g at_)
+                w tge tgl other fs (Some (ch_depth at_)) scr (lstart rows src) with
         | Some e => e
         | None => e_unit
         end
@@ -980,7 +1049,7 @@ Section ListTree.
   Definition chooses_first (other : option exp) (fs : list termvar) (rows : list lrow)
     (src : termvar) : bool :=
     match lchoice other fs rows src with
-    | Some (0, _) => true
+    | Some {| ch_depth := 0 |} => true
     | _ => false
     end.
 
@@ -1186,11 +1255,13 @@ Section ListTree.
   Lemma lc_reread : forall w tgl cells depth src i r,
     lc (lr_body r) -> lc (reread w tgl cells depth src i r).
   Proof.
-    intros w tgl cells depth src i r Hr. unfold reread.
-    generalize (skipn depth
-                  (List.combine (src :: List.map snd (firstn (length (lr_items r)) cells))
-                     (firstn (length (lr_items r)) cells))) as l.
-    intros l. induction l as [| [from [[sp h] t]] l IH]; simpl; [ apply lc_lp_leaf; exact Hr | ].
+    intros w tgl cells depth src i r Hr. unfold reread. cbv zeta.
+    match goal with
+    | |- lc (fold_right _ (lp_leaf ?p) ?l) =>
+        assert (Hleaf : lc (lp_leaf p)) by (apply lc_lp_leaf; exact Hr);
+        generalize dependent (lp_leaf p); intros leaf Hleaf; generalize l
+    end.
+    intros l. induction l as [| [from [[sp h] t]] l IH]; simpl; [ exact Hleaf | ].
     exact (conj I (conj (lc_link_bind sp h t _ IH) lc_diverge)).
   Qed.
 
@@ -1220,33 +1291,64 @@ Section ListTree.
   Proof.
     intros subject order bodies Hs Hbodies. unfold dispatch.
     pose proof (lc_number_chain subject bodies 0 Hs Hbodies) as Hall.
-    destruct (List.last order (Some 0)); [ exact Hall | ].
-    destruct (List.removelast bodies) as [| arm arms] eqn:Harms; [ exact Hall | ].
-    assert (H : Forall lc (arm :: arms)) by (rewrite <- Harms; apply Forall_removelast; exact Hbodies).
+    destruct (List.last order None) as [[i |] |]; try exact Hall.
+    destruct (List.removelast bodies) as [| body rest] eqn:Hrest; [ exact Hall | ].
+    assert (H : Forall lc (body :: rest)) by (rewrite <- Hrest; apply Forall_removelast; exact Hbodies).
     exact (conj (conj Hs I) (conj (lc_number_chain subject _ 0 Hs H) (lc_last _ Hbodies))).
   Qed.
 
-  Lemma lc_lchosen : forall w tge tgl other rows cells src g depth order fs scr live e,
+  Lemma lc_direct_leaf : forall shared p, lc_prog p -> lc (direct_leaf shared p).
+  Proof.
+    intros shared p Hp. unfold direct_leaf.
+    destruct (shared (Some (lp_index p))); [ exact lc_diverge | exact (lc_lp_leaf p Hp) ].
+  Qed.
+
+  Lemma lc_direct_else : forall shared other,
+    (forall o, other = Some o -> lc o) ->
+    forall o, direct_else shared other = Some o -> lc o.
+  Proof.
+    intros shared other Hother o Ho. destruct other as [o' |]; [ | discriminate Ho ].
+    injection Ho as <-. destruct (shared None); [ exact lc_diverge | exact (Hother o' eq_refl) ].
+  Qed.
+
+  Lemma lc_lchosen : forall w tge tgl other rows cells src g at_ fs scr live e,
     Forall (fun r => lc (lr_body r)) rows -> (forall o, other = Some o -> lc o) ->
     lc scr -> Forall lc_prog live ->
-    lchosen w tge tgl other rows cells src g depth order fs scr live = Some e -> lc e.
+    lchosen w tge tgl other rows cells src g at_ fs scr live = Some e -> lc e.
   Proof.
-    intros w tge tgl other rows cells src g depth order fs scr live e Hrows Hother Hscr Hlive H.
+    intros w tge tgl other rows cells src g at_ fs scr live e Hrows Hother Hscr Hlive H.
     unfold lchosen in H.
     match type of H with
-    | context [gtree ?leaf ?here w tge tgl ?els fs None scr live] =>
-        destruct (gtree leaf here w tge tgl els fs None scr live) as [tree | ] eqn:Htree;
-          [ | discriminate H ];
-        assert (Hlc : lc tree)
-          by (refine (lc_gtree leaf here w tge tgl els _ lc_nowhere _
-                        (length fs) fs None scr live tree (le_n _) Hscr Hlive Htree);
-              [ intros p _; exact I
-              | intros o Ho; destruct other; [ injection Ho as <-; exact I | discriminate Ho ] ])
+    | context [gtree (direct_leaf ?shared) nowhere w tge tgl ?els fs None scr live] =>
+        assert (Hdirect : lc match gtree (direct_leaf shared) nowhere w tge tgl els
+                                     fs None scr live with
+                             | Some e => e
+                             | None => e_unit
+                             end)
+          by (destruct (gtree (direct_leaf shared) nowhere w tge tgl els fs None scr live)
+                as [direct |] eqn:Hd; [ | exact I ];
+              exact (lc_gtree (direct_leaf shared) nowhere w tge tgl els
+                       (lc_direct_leaf shared) lc_nowhere (lc_direct_else shared other Hother)
+                       (length fs) fs None scr live direct (le_n _) Hscr Hlive Hd))
+    end.
+    match type of H with
+    | context [gtree ?leaf nowhere w tge tgl ?els fs None scr live] =>
+        match leaf with
+        | direct_leaf _ => fail 1
+        | _ =>
+            destruct (gtree leaf nowhere w tge tgl els fs None scr live) as [tree | ] eqn:Htree;
+              [ | discriminate H ];
+            assert (Hlc : lc tree)
+              by (refine (lc_gtree leaf nowhere w tge tgl els _ lc_nowhere _
+                            (length fs) fs None scr live tree (le_n _) Hscr Hlive Htree);
+                  [ intros p _; exact I
+                  | intros o Ho; destruct other; [ injection Ho as <-; exact I | discriminate Ho ] ])
+        end
     end.
     injection H as <-. split; [ exact Hlc | ].
     apply (proj1 lc_close_mut). apply lc_dispatch; [ exact I | ].
-    rewrite Forall_forall. intros b Hb. apply in_map_iff in Hb as (x & <- & _).
-    destruct x as [i |]; simpl.
+    rewrite Forall_forall. intros b Hb. apply in_map_iff in Hb as (item & <- & _).
+    destruct item as [[i |] |]; [ | | exact Hdirect ]; simpl.
     - destruct (nth_error rows i) as [r |] eqn:Hnth; [ | exact I ].
       apply lc_reread. rewrite Forall_forall in Hrows. exact (Hrows r (nth_error_In _ _ Hnth)).
     - destruct other as [o |]; [ exact (Hother o eq_refl) | exact I ].
@@ -1258,7 +1360,7 @@ Section ListTree.
     lc (lbody w tge tgl other fs rows scr src g).
   Proof.
     intros w tge tgl other fs rows scr src g Hscr Hrows Hother. unfold lbody.
-    destruct (lchoice other fs rows src) as [[depth order] |];
+    destruct (lchoice other fs rows src) as [at_ |];
       [ | apply lc_ltree_or_unit; assumption ].
     match goal with
     | |- lc (match gtree ?leaf ?here w tge tgl other fs ?stop scr ?live with _ => _ end) =>
@@ -1268,7 +1370,7 @@ Section ListTree.
                   (length fs) fs stop scr live e (le_n _) Hscr (lc_lstart rows src Hrows) H)
     end.
     intros fs' scr' live' e' Hscr' Hlive' H'.
-    exact (lc_lchosen _ _ _ _ _ _ _ _ _ _ _ _ _ _ Hrows Hother Hscr' Hlive' H').
+    exact (lc_lchosen _ _ _ _ _ _ _ _ _ _ _ _ _ Hrows Hother Hscr' Hlive' H').
   Qed.
 
   Lemma lc_lmatch : forall w tge tgl other fs rows scr s g,

@@ -71,6 +71,8 @@ fn matches() -> Vec<Vec<Pattern>> {
 enum Answer {
     /// The arm's last leading item, or its number.
     Item,
+    /// The arm's first item, so that one run apart reads no further.
+    First,
     /// The arm's rest, or its number in a list.
     List,
 }
@@ -80,11 +82,12 @@ impl Answer {
     fn body(self, pattern: Pattern, number: usize) -> (String, isize) {
         let at = match self {
             Answer::Item => pattern.items.checked_sub(1),
+            Answer::First => (pattern.items > 0).then_some(0),
             Answer::List => pattern.rest.then_some(pattern.items),
         };
         match (at, self) {
             (Some(at), _) => (pattern.names()[at].to_string(), at as isize),
-            (None, Answer::Item) => (number.to_string(), -1),
+            (None, Answer::Item | Answer::First) => (number.to_string(), -1),
             (None, Answer::List) => (format!("[{number}]"), -1),
         }
     }
@@ -137,7 +140,7 @@ fn line(
 pub fn write() {
     let group = list_group();
     for rows in matches() {
-        for answer in [Answer::Item, Answer::List] {
+        for answer in [Answer::Item, Answer::First, Answer::List] {
             for otherwise in [false, true] {
                 for named in [false, true] {
                     if let Some(line) = line(&group, &rows, answer, otherwise, named) {

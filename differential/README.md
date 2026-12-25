@@ -100,5 +100,5 @@ denotation reads it as `lmatch`. `corpus --trees` writes every `match` of up to 
 up to three items each, on a list literal and on a name, with and without an `else`, whose arms
 agree on a type, with the term lowering made. `tree_driver.ml` builds `lmatch` for the same arms
 and requires that term, again allowing the label inside a trap. This covers the form where an arm
-several lengths reach runs after the tree.
+several lengths reach runs after the tree, reading only what it names, and the others stay in it.
 

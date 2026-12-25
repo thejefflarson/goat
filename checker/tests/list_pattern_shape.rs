@@ -117,7 +117,7 @@ fn arms_that_share_a_prefix_share_the_matches_that_read_it() {
         ),
         "(let (fn 1 (match #0 (Empty 0 0) (Link 2 (let (match #0 (Empty 0 1) \
          (Link 2 (match #0 (Empty 0 0) (Link 2 1)))) (if (Eq #0 0) \
-         (match #1 (Link 2 (let #4 (let #2 #1))) else trap) (let #2 (let #2 #1))))))) ())"
+         (match #1 (Empty 0 trap) (Link 2 (match #0 (Empty 0 (let #4 (let #2 #1))) (Link 2 trap)))) (let #2 (let #2 #1))))))) ())"
     );
 }
 
@@ -135,7 +135,7 @@ fn an_else_stands_in_for_each_missing_arm_of_a_one_arm_match() {
     assert_eq!(
         lowered("f = program(xs) do match xs do [a] then a else 0 done done"),
         "(let (fn 1 (let (match #0 (Link 2 (match #0 (Empty 0 0) else 1)) else 1) \
-         (if (Lt #0 1) (match #1 (Link 2 (let #1 #0)) else trap) 0))) ())"
+         (if (Lt #0 1) (match #1 (Link 2 (match #0 (Empty 0 (let #1 #0)) else trap)) else trap) 0))) ())"
     );
 }
 

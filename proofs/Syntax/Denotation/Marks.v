@@ -275,11 +275,13 @@ Section ListTree.
   Lemma bare_reread : forall w tgl cells depth src i r,
     bare (lr_body r) = false -> bare (reread var_of w tgl cells depth src i r) = false.
   Proof.
-    intros w tgl cells depth src i r Hr. unfold reread.
-    generalize (skipn depth
-                  (List.combine (src :: List.map snd (firstn (length (lr_items r)) cells))
-                     (firstn (length (lr_items r)) cells))) as l.
-    intros l. induction l as [| [from [[sp h] t]] l IH]; [ apply bare_lp_leaf; exact Hr | ].
+    intros w tgl cells depth src i r Hr. unfold reread. cbv zeta.
+    match goal with
+    | |- bare (fold_right _ (lp_leaf var_of ?p) ?l) = _ =>
+        assert (Hleaf : bare (lp_leaf var_of p) = false) by (apply bare_lp_leaf; exact Hr);
+        generalize dependent (lp_leaf var_of p); intros leaf Hleaf; generalize l
+    end.
+    intros l. induction l as [| [from [[sp h] t]] l IH]; [ exact Hleaf | ].
     cbn [fold_right bare bare_arms]. rewrite bare_link_bind, IH. reflexivity.
   Qed.
 
@@ -302,40 +304,72 @@ Section ListTree.
   Proof.
     intros subject order bodies Hs Hbodies. unfold dispatch.
     pose proof (bare_number_chain subject bodies 0 Hs Hbodies) as Hall.
-    destruct (List.last order (Some 0)); [ exact Hall | ].
-    destruct (List.removelast bodies) as [| arm arms] eqn:Harms; [ exact Hall | ].
-    assert (H : Forall (fun b => bare b = false) (arm :: arms)).
-    { rewrite <- Harms. clear -Hbodies. induction Hbodies as [| x l Hx Hl IH]; [ constructor | ].
+    destruct (List.last order None) as [[i |] |]; try exact Hall.
+    destruct (List.removelast bodies) as [| body rest] eqn:Hrest; [ exact Hall | ].
+    assert (H : Forall (fun b => bare b = false) (body :: rest)).
+    { rewrite <- Hrest. clear -Hbodies. induction Hbodies as [| x l Hx Hl IH]; [ constructor | ].
       destruct l as [| y l]; [ constructor | exact (Forall_cons x Hx IH) ]. }
     assert (Hlast : bare (List.last bodies e_unit) = false).
     { clear -Hbodies. induction Hbodies as [| x l Hx Hl IH]; [ reflexivity | ].
       destruct l as [| y l]; [ exact Hx | exact IH ]. }
-    change (bare (e_bin subject bop_lt (e_num (z_of_nat (length (arm :: arms))))) ||
-            bare (number_chain subject 0 (arm :: arms)) || bare (List.last bodies e_unit) = false)%bool.
+    change (bare (e_bin subject bop_lt (e_num (z_of_nat (length (body :: rest))))) ||
+            bare (number_chain subject 0 (body :: rest)) || bare (List.last bodies e_unit) = false)%bool.
     cbn [bare]. rewrite Hs, (bare_number_chain subject _ 0 Hs H), Hlast. reflexivity.
   Qed.
 
-  Lemma bare_lchosen : forall w tge tgl other rows cells src g depth order fs scr live e,
+  Lemma bare_direct_leaf : forall shared p,
+    clean_prog p -> bare (direct_leaf var_of shared p) = false.
+  Proof.
+    intros shared p Hp. unfold direct_leaf.
+    destruct (shared (Some (lp_index p))); [ reflexivity | exact (bare_lp_leaf p Hp) ].
+  Qed.
+
+  Lemma bare_direct_else : forall shared other,
+    (forall o, other = Some o -> bare o = false) ->
+    forall o, direct_else shared other = Some o -> bare o = false.
+  Proof.
+    intros shared other Hother o Ho. destruct other as [o' |]; [ | discriminate Ho ].
+    injection Ho as <-. destruct (shared None); [ reflexivity | exact (Hother o' eq_refl) ].
+  Qed.
+
+  Lemma bare_lchosen : forall w tge tgl other rows cells src g at_ fs scr live e,
     Forall (fun r => bare (lr_body r) = false) rows -> (forall o, other = Some o -> bare o = false) ->
     bare scr = false -> Forall clean_prog live ->
-    lchosen var_of w tge tgl other rows cells src g depth order fs scr live = Some e ->
+    lchosen var_of w tge tgl other rows cells src g at_ fs scr live = Some e ->
     bare e = false.
   Proof.
-    intros w tge tgl other rows cells src g depth order fs scr live e Hrows Hother Hscr Hlive H.
+    intros w tge tgl other rows cells src g at_ fs scr live e Hrows Hother Hscr Hlive H.
     unfold lchosen in H.
     match type of H with
-    | context [gtree ?leaf ?here w tge tgl ?els fs None scr live] =>
-        destruct (gtree leaf here w tge tgl els fs None scr live) as [tree |] eqn:Htree;
-          [ | discriminate H ];
-        assert (Hbare : bare tree = false)
-          by (refine (bare_gtree leaf here w tge tgl els _ bare_nowhere _
-                        (length fs) fs None scr live tree (le_n _) Hscr Hlive Htree);
-              [ intros p _; reflexivity
-              | intros o Ho; destruct other; [ injection Ho as <-; reflexivity | discriminate Ho ] ])
+    | context [gtree (direct_leaf var_of ?shared) nowhere w tge tgl ?els fs None scr live] =>
+        assert (Hdirect : bare match gtree (direct_leaf var_of shared) nowhere w tge tgl els
+                                       fs None scr live with
+                               | Some e => e
+                               | None => e_unit
+                               end = false)
+          by (destruct (gtree (direct_leaf var_of shared) nowhere w tge tgl els fs None scr live)
+                as [direct |] eqn:Hd; [ | reflexivity ];
+              exact (bare_gtree (direct_leaf var_of shared) nowhere w tge tgl els
+                       (bare_direct_leaf shared) bare_nowhere (bare_direct_else shared other Hother)
+                       (length fs) fs None scr live direct (le_n _) Hscr Hlive Hd))
+    end.
+    match type of H with
+    | context [gtree ?leaf nowhere w tge tgl ?els fs None scr live] =>
+        match leaf with
+        | direct_leaf _ _ => fail 1
+        | _ =>
+            destruct (gtree leaf nowhere w tge tgl els fs None scr live) as [tree |] eqn:Htree;
+              [ | discriminate H ];
+            assert (Hbare : bare tree = false)
+              by (refine (bare_gtree leaf nowhere w tge tgl els _ bare_nowhere _
+                            (length fs) fs None scr live tree (le_n _) Hscr Hlive Htree);
+                  [ intros p _; reflexivity
+                  | intros o Ho; destruct other; [ injection Ho as <-; reflexivity | discriminate Ho ] ])
+        end
     end.
     injection H as <-. cbn [bare]. rewrite Hbare, bare_close. apply bare_dispatch; [ reflexivity | ].
-    rewrite Forall_forall. intros b Hb. apply in_map_iff in Hb as (x & <- & _).
-    destruct x as [i |]; cbn [leaf_term].
+    rewrite Forall_forall. intros b Hb. apply in_map_iff in Hb as (item & <- & _).
+    destruct item as [[i |] |]; [ | | exact Hdirect ]; cbn [leaf_term].
     - destruct (nth_error rows i) as [r |] eqn:Hnth; [ | reflexivity ].
       apply bare_reread. rewrite Forall_forall in Hrows. exact (Hrows r (nth_error_In _ _ Hnth)).
     - destruct other as [o |]; [ exact (Hother o eq_refl) | reflexivity ].
@@ -347,7 +381,7 @@ Section ListTree.
     bare (lbody var_of w tge tgl other fs rows scr src g) = false.
   Proof.
     intros w tge tgl other fs rows scr src g Hscr Hrows Hother. unfold lbody.
-    destruct (lchoice other fs rows src) as [[depth order] |];
+    destruct (lchoice other fs rows src) as [at_ |];
       [ | apply bare_ltree_or_unit; assumption ].
     match goal with
     | |- bare (match gtree ?leaf ?here w tge tgl other fs ?stop scr ?live with _ => _ end) = _ =>
@@ -357,7 +391,7 @@ Section ListTree.
                   (length fs) fs stop scr live e (le_n _) Hscr (bare_lstart rows src Hrows) H)
     end.
     intros fs' scr' live' e' Hscr' Hlive' H'.
-    exact (bare_lchosen _ _ _ _ _ _ _ _ _ _ _ _ _ _ Hrows Hother Hscr' Hlive' H').
+    exact (bare_lchosen _ _ _ _ _ _ _ _ _ _ _ _ _ Hrows Hother Hscr' Hlive' H').
   Qed.
 
   Lemma bare_lmatch : forall w tge tgl other fs rows scr s g,

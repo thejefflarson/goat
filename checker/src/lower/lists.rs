@@ -152,11 +152,36 @@ struct Level {
     empty: Option<usize>,
 }
 
+/// How many of the leading names, in order, `body` has to have bound to read
+/// every one it mentions.
+fn names_read(body: &Expr, names: impl Iterator<Item = Symbol>) -> usize {
+    let mut read = HashSet::new();
+    for_each_node(body, &mut |e| {
+        if let ExprKind::Var { symbol, .. } = e.kind {
+            read.insert(symbol);
+        }
+    });
+    names
+        .enumerate()
+        .filter(|(_, symbol)| read.contains(symbol))
+        .map(|(at, _)| at + 1)
+        .last()
+        .unwrap_or(0)
+}
+
 /// What a leaf of the tree runs.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Leaf {
     Arm(usize),
     Else,
+}
+
+/// What can run after a tree that has chosen: a leaf the tree reaches more than
+/// once, or the tree again with every other leaf in place.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Item {
+    Shared(Leaf),
+    Direct,
 }
 
 impl Spine {
@@ -220,74 +245,91 @@ struct Place {
     span: Span,
 }
 
-/// How a tree that reaches some leaf from more than one place runs it once: from
-/// `depth` down the tree only answers each leaf's number, and the leaf runs
-/// after it. Above `depth` every leaf is reached once and stays in the tree.
+/// How a tree that reaches some leaf from more than one place runs it once. At
+/// `depth` one walk down the tree answers the number of what to run: a repeated
+/// leaf, or the tree walked again, where each other leaf runs at its place.
 struct Choice {
     depth: usize,
-    /// Each leaf at `depth` or below once, in the order of the last place the
-    /// tree reaches it, so that inference meets them in the order it joins the
-    /// tree's leaves.
-    order: Vec<Place>,
-    /// The same leaves in the order the tree first reaches them, which is the
-    /// order they are lowered in.
-    first_reached: Vec<Leaf>,
+    shared: HashSet<Leaf>,
+    /// Each item once, with the last place the tree reaches it, in that order,
+    /// so that inference meets them in the order it joins the tree's leaves.
+    order: Vec<(Item, Place)>,
 }
 
 impl Choice {
     fn of(places: &[Place]) -> Option<Choice> {
         let mut seen = HashSet::new();
-        let repeated: HashSet<Leaf> = places
+        let shared: HashSet<Leaf> = places
             .iter()
             .filter(|place| !seen.insert(place.leaf))
             .map(|place| place.leaf)
             .collect();
         let depth = places
             .iter()
-            .filter(|place| repeated.contains(&place.leaf))
+            .filter(|place| shared.contains(&place.leaf))
             .map(|place| place.depth)
             .min()?;
-        let below = places.iter().filter(|place| place.depth >= depth);
 
-        seen.clear();
-        let mut order: Vec<Place> = below
-            .clone()
+        let mut listed = HashSet::new();
+        let mut order: Vec<(Item, Place)> = places
+            .iter()
+            .filter(|place| place.depth >= depth)
             .rev()
-            .filter(|place| seen.insert(place.leaf))
-            .copied()
+            .map(|place| match shared.contains(&place.leaf) {
+                true => (Item::Shared(place.leaf), *place),
+                false => (Item::Direct, *place),
+            })
+            .filter(|&(item, _)| listed.insert(item))
             .collect();
         order.reverse();
-
-        seen.clear();
-        let first_reached = below
-            .filter(|place| seen.insert(place.leaf))
-            .map(|place| place.leaf)
-            .collect();
         Some(Choice {
             depth,
+            shared,
             order,
-            first_reached,
         })
     }
 
     fn number(&self, leaf: Leaf) -> usize {
+        let item = match self.shared.contains(&leaf) {
+            true => Item::Shared(leaf),
+            false => Item::Direct,
+        };
         required(
-            self.order.iter().position(|place| place.leaf == leaf),
-            "every leaf under the choice is in it",
+            self.order.iter().position(|&(listed, _)| listed == item),
+            "every leaf under the choice has a number",
         )
+    }
+
+    fn has_direct(&self) -> bool {
+        self.order.iter().any(|&(item, _)| item == Item::Direct)
     }
 }
 
-/// One walk down a [`Spine`].
+/// What a walk down the tree puts at its leaves.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pass {
+    /// Above the choice, or a tree that has none: the leaf itself.
+    Tree,
+    /// The number of what to run.
+    Choose,
+    /// The leaf itself where the tree reaches it once, and nothing where it
+    /// runs apart.
+    Direct,
+}
+
+/// The walks down a [`Spine`].
 struct Walk<'s> {
     spine: &'s Spine,
     choice: Option<&'s Choice>,
-    /// Whether the walk is under the choice, where leaves answer numbers.
-    choosing: bool,
+    pass: Pass,
     /// The symbol the scrutinee reads, for a `...rest` that names the whole list.
     source: Symbol,
     /// The item and the rest each `Link` above has bound.
     path: Vec<(Symbol, Symbol)>,
+    /// The bodies that run apart, by their number, as the tree reaches them.
+    apart: Vec<Option<Expr>>,
+    /// Where the arm past the last level is, in the tree walked again.
+    last_in_place: Option<Span>,
 }
 
 impl Lower {
@@ -443,9 +485,15 @@ impl Lower {
         let mut walk = Walk {
             spine: &spine,
             choice: choice.as_ref(),
-            choosing: false,
+            pass: Pass::Tree,
             source,
             path: Vec::new(),
+            last_in_place: None,
+            apart: choice
+                .iter()
+                .flat_map(|choice| &choice.order)
+                .map(|_| None)
+                .collect(),
         };
         let tree = self.build_list_tree(&mut m, &mut walk, scrutinee);
         self.lower_unreached_arms(&mut m);
@@ -488,21 +536,25 @@ impl Lower {
         let depth = walk.path.len();
         let spine = walk.spine;
         if let Some(choice) = walk.choice
-            && !walk.choosing
+            && walk.pass == Pass::Tree
             && depth == choice.depth
         {
-            walk.choosing = true;
-            let tree = self.build_list_tree(m, walk, scrutinee)?;
-            walk.choosing = false;
-            return Some(self.run_chosen(m, walk, choice, tree));
+            return self.run_chosen(m, walk, choice, scrutinee);
         }
         let Some(level) = spine.levels.get(depth) else {
-            return spine.last.map(|row| self.list_leaf(m, walk, row));
+            return spine.last.map(|row| {
+                let span = m.rows[row].0.span;
+                let leaf = self.list_leaf(m, walk, Leaf::Arm(row), span);
+                if walk.pass == Pass::Direct {
+                    walk.last_in_place = Some(leaf.span);
+                }
+                leaf
+            });
         };
         let span = level.span;
         let mut arms = Vec::new();
         if let Some(row) = level.empty {
-            let body = self.list_leaf(m, walk, row);
+            let body = self.list_leaf(m, walk, Leaf::Arm(row), m.rows[row].0.span);
             let pattern = Pattern {
                 tag: "Empty".into(),
                 group: self.tags.list_group("Empty"),
@@ -524,13 +576,9 @@ impl Lower {
         }
 
         let else_branch = match (m.otherwise, m.leftover) {
-            (Some(body), _) if arms.len() < 2 => Some(Box::new(match walk.choice {
-                Some(choice) if walk.choosing => self.leaf_number(span, choice, Leaf::Else),
-                _ => {
-                    m.otherwise_lowered = true;
-                    self.lower_expr(body)
-                }
-            })),
+            (Some(_), _) if arms.len() < 2 => {
+                Some(Box::new(self.list_leaf(m, walk, Leaf::Else, span)))
+            }
             (None, Some(leftover)) if arms.len() < 2 => {
                 let message = match arms[0].pattern.tag.as_str() {
                     "Empty" => leftover.too_long(),
@@ -540,6 +588,9 @@ impl Lower {
             }
             _ => None,
         };
+        if walk.pass == Pass::Direct {
+            self.known.rereads.insert(scrutinee.id);
+        }
         Some(self.node(
             span,
             ExprKind::Match {
@@ -567,34 +618,70 @@ impl Lower {
         }
     }
 
-    fn list_leaf(&mut self, m: &mut ListMatch<'_>, walk: &Walk<'_>, row: usize) -> Expr {
-        match walk.choice {
-            Some(choice) if walk.choosing => {
-                let span = m.rows[row].0.span;
-                self.leaf_number(span, choice, Leaf::Arm(row))
+    fn list_leaf(
+        &mut self,
+        m: &mut ListMatch<'_>,
+        walk: &mut Walk<'_>,
+        leaf: Leaf,
+        span: Span,
+    ) -> Expr {
+        if let Some(choice) = walk.choice {
+            let number = choice.number(leaf);
+            match walk.pass {
+                Pass::Choose => return self.node(span, ExprKind::Int(number as i64)),
+                Pass::Direct if choice.shared.contains(&leaf) => {
+                    self.lower_apart(m, walk, leaf, number);
+                    return self.node(span, ExprKind::Trap(String::new()));
+                }
+                Pass::Direct | Pass::Tree => {}
             }
-            _ => {
-                let cells = &walk.path[..m.takes(row)];
-                self.arm_body(m, row, cells, walk.source)
+        }
+        match leaf {
+            Leaf::Arm(row) => {
+                let cells = walk.path[..m.takes(row)].to_vec();
+                self.arm_body(m, row, cells, m.takes(row), walk.source).0
             }
+            Leaf::Else => self.lower_otherwise(m),
         }
     }
 
-    fn leaf_number(&mut self, span: Span, choice: &Choice, leaf: Leaf) -> Expr {
-        let number = choice.number(leaf) as i64;
-        self.node(span, ExprKind::Int(number))
+    fn lower_otherwise(&mut self, m: &mut ListMatch<'_>) -> Expr {
+        m.otherwise_lowered = true;
+        let body = required(m.otherwise, "an `else` leaf has an `else`");
+        self.lower_expr(body)
+    }
+
+    /// Lower the repeated leaf numbered `number`, if the tree has not before.
+    fn lower_apart(
+        &mut self,
+        m: &mut ListMatch<'_>,
+        walk: &mut Walk<'_>,
+        leaf: Leaf,
+        number: usize,
+    ) {
+        if walk.apart[number].is_some() {
+            return;
+        }
+        let body = match leaf {
+            Leaf::Arm(row) => self.reread_arm(m, walk, row),
+            Leaf::Else => self.lower_otherwise(m),
+        };
+        walk.apart[number] = Some(body);
     }
 
     /// An arm's body, with the names its pattern bound read off the list
-    /// nodes taken apart to reach it: `cells` hold the item and the rest of
-    /// each, and `source` is the whole list.
+    /// nodes: `cells` hold the item and the rest of each, and `source` is the
+    /// whole list. The first `held` cells are bound around the body already. Of
+    /// the others, only those up to the last one the body names are bound, and
+    /// their count with the `held` ones is answered.
     fn arm_body(
         &mut self,
         m: &mut ListMatch<'_>,
         row: usize,
-        cells: &[(Symbol, Symbol)],
+        cells: Vec<(Symbol, Symbol)>,
+        held: usize,
         source: Symbol,
-    ) -> Expr {
+    ) -> (Expr, usize) {
         let (pattern, then, lowered) = &mut m.rows[row];
         let span = pattern.span;
         *lowered = true;
@@ -603,7 +690,7 @@ impl Lower {
         let names: Vec<(String, Span, Symbol)> = pattern
             .items
             .iter()
-            .zip(cells)
+            .zip(&cells)
             .map(|((name, span), &(head, _))| (name.clone(), *span, head))
             .chain(
                 pattern
@@ -621,10 +708,19 @@ impl Lower {
         let body = self.lower_then(then, span);
         self.names.scopes.pop();
 
-        bindings
+        let takes = cells.len();
+        let read = match held < takes {
+            true => held.max(names_read(&body, bindings.iter().map(|b| b.0))),
+            false => takes,
+        };
+        let bound = bindings
             .into_iter()
-            .rev()
-            .fold(body, |rest, (symbol, name, span, from)| {
+            .enumerate()
+            .filter(|&(at, _)| at < read || read == takes)
+            .map(|(_, binding)| binding);
+        let body = bound.collect::<Vec<_>>().into_iter().rev().fold(
+            body,
+            |rest, (symbol, name, span, from)| {
                 let value = self.list_var(span, from);
                 self.node(
                     span,
@@ -635,67 +731,84 @@ impl Lower {
                         rest: Some(Box::new(rest)),
                     },
                 )
-            })
+            },
+        );
+        (body, read)
     }
 
-    /// `number = tree`, then the one leaf `number` names.
+    /// `number = tree`, then what `number` names.
     fn run_chosen(
         &mut self,
         m: &mut ListMatch<'_>,
-        walk: &Walk<'_>,
+        walk: &mut Walk<'_>,
         choice: &Choice,
-        tree: Expr,
-    ) -> Expr {
-        let mut bodies: Vec<Option<Expr>> = choice.order.iter().map(|_| None).collect();
-        for &leaf in &choice.first_reached {
-            bodies[choice.number(leaf)] = Some(match leaf {
-                Leaf::Arm(row) => self.reread_arm(m, walk, row),
-                Leaf::Else => {
-                    m.otherwise_lowered = true;
-                    let body = required(m.otherwise, "an `else` leaf has an `else`");
-                    self.lower_expr(body)
-                }
-            });
+        scrutinee: Expr,
+    ) -> Option<Expr> {
+        let second = choice
+            .has_direct()
+            .then(|| (scrutinee.kind.clone(), scrutinee.span));
+        walk.pass = Pass::Choose;
+        let tree = self.build_list_tree(m, walk, scrutinee)?;
+        let mut direct = second.and_then(|(kind, span)| {
+            let again = self.node(span, kind);
+            walk.pass = Pass::Direct;
+            self.build_list_tree(m, walk, again)
+        });
+        walk.pass = Pass::Tree;
+        for (number, &(item, _)) in choice.order.iter().enumerate() {
+            match item {
+                Item::Shared(leaf) => self.lower_apart(m, walk, leaf, number),
+                Item::Direct => walk.apart[number] = direct.take(),
+            }
         }
 
         let span = tree.span;
         let number = self.fresh_symbol();
-        let mut numbered = bodies.into_iter().zip(&choice.order).collect::<Vec<_>>();
-        // The `else` comes last in `order`, and is joined with all the arms
+        let mut numbered = walk
+            .apart
+            .iter_mut()
+            .map(Option::take)
+            .zip(&choice.order)
+            .collect::<Vec<_>>();
+        // The `else` comes last in `order`, and is joined with all the others
         // together, as the tree joins it.
         let otherwise = numbered
-            .pop_if(|(_, place)| place.leaf == Leaf::Else && choice.order.len() > 1)
-            .map(|(body, place)| (body, place, numbered.len()));
+            .pop_if(|(_, (item, _))| *item == Item::Shared(Leaf::Else) && choice.order.len() > 1)
+            .map(|(body, (_, place))| (body, place, numbered.len()));
         let mut numbered = numbered.into_iter().enumerate().rev();
         // A branch is reported where the tree has it: at the match its place
         // hangs from, or at the arm itself past the last level.
         let levels = walk.spine.levels.len();
-        let joined = |body: &Expr, place: &Place| match place.depth < levels {
+        let last_in_place = walk.last_in_place;
+        let joined = |body: &Expr, (item, place): (Item, &Place)| match place.depth < levels {
             true => place.span,
-            false => body.span,
+            false => match item {
+                Item::Direct => last_in_place.unwrap_or(body.span),
+                Item::Shared(_) => body.span,
+            },
         };
-        let (mut chain, place) = required(
+        let (mut chain, (item, place)) = required(
             numbered
                 .next()
-                .and_then(|(_, (body, place))| Some((body?, place))),
+                .and_then(|(_, (body, listed))| Some((body?, listed))),
             "a choice has leaves",
         );
         // The span of an arm that binds nothing is the user's own expression.
-        if matches!(place.leaf, Leaf::Arm(row) if m.takes(row) > 0 || m.has_rest(row)) {
-            chain.span = joined(&chain, place);
+        if !matches!(*item, Item::Shared(Leaf::Arm(row)) if m.takes(row) == 0 && !m.has_rest(row)) {
+            chain.span = joined(&chain, (*item, place));
         }
-        for (at, (body, place)) in numbered {
-            let body = required(body, "every leaf of a choice is lowered");
-            let at_span = joined(&body, place);
+        for (at, (body, (item, place))) in numbered {
+            let body = required(body, "every item of a choice is lowered");
+            let at_span = joined(&body, (*item, place));
             let test = self.number_test(number, BinOp::Eq, at, place.span);
             chain = self.branch(at_span, test, body, chain);
         }
         if let Some((body, place, at)) = otherwise {
-            let body = required(body, "every leaf of a choice is lowered");
+            let body = required(body, "every item of a choice is lowered");
             let test = self.number_test(number, BinOp::Lt, at, place.span);
             chain = self.branch(place.span, test, chain, body);
         }
-        self.node(
+        Some(self.node(
             span,
             ExprKind::Let {
                 symbol: number,
@@ -703,7 +816,7 @@ impl Lower {
                 value: Box::new(tree),
                 rest: Some(Box::new(chain)),
             },
-        )
+        ))
     }
 
     fn number_test(&mut self, number: Symbol, op: BinOp, against: usize, span: Span) -> Expr {
@@ -726,34 +839,32 @@ impl Lower {
     }
 
     /// The body of `row` run after the tree, which has found that the list
-    /// fits it: the cells matched above the choice are still bound, and the
-    /// rest are taken apart again.
+    /// fits it: the cells matched above the choice are still bound, and those
+    /// its names read further down are taken apart again.
     fn reread_arm(&mut self, m: &mut ListMatch<'_>, walk: &Walk<'_>, row: usize) -> Expr {
         let span = m.rows[row].0.span;
         let takes = m.takes(row);
-        let mut cells = walk.path[..takes.min(walk.path.len())].to_vec();
+        let held = walk.choice.map_or(0, |choice| choice.depth);
+        let mut cells = walk.path[..takes.min(held)].to_vec();
         let above = cells.len();
         cells.extend((above..takes).map(|_| (self.fresh_symbol(), self.fresh_symbol())));
-        let body = self.arm_body(m, row, &cells, walk.source);
+        let (body, read) = self.arm_body(m, row, cells.clone(), above, walk.source);
         // A branch is reported where the arm it runs is, not at its pattern.
         let ran = body.span;
-        let mut read =
-            cells
-                .iter()
-                .enumerate()
-                .skip(above)
-                .rev()
-                .fold(body, |body, (at, &(head, tail))| {
-                    let from = at.checked_sub(1).map_or(walk.source, |up| cells[up].1);
-                    let list = self.list_var(span, from);
-                    if from == walk.source {
-                        self.known.rereads.insert(list.id);
-                    }
-                    let payload = self.link_pattern(span, head, tail).payload;
-                    self.sole_arm(span, list, ("Link", payload, body), String::new())
-                });
-        read.span = ran;
-        read
+        let mut taken = cells.iter().enumerate().take(read).skip(above).rev().fold(
+            body,
+            |body, (at, &(head, tail))| {
+                let from = at.checked_sub(1).map_or(walk.source, |up| cells[up].1);
+                let list = self.list_var(span, from);
+                if from == walk.source {
+                    self.known.rereads.insert(list.id);
+                }
+                let payload = self.link_pattern(span, head, tail).payload;
+                self.sole_arm(span, list, ("Link", payload, body), String::new())
+            },
+        );
+        taken.span = ran;
+        taken
     }
 
     pub(super) fn lower_then(&mut self, then: Then<'_>, span: Span) -> Expr {
@@ -780,7 +891,7 @@ impl Lower {
                 .map(|_| (self.fresh_symbol(), self.fresh_symbol()))
                 .collect();
             let source = self.fresh_symbol();
-            self.arm_body(m, row, &cells, source);
+            self.arm_body(m, row, cells, m.takes(row), source);
         }
         if let Some(body) = m.otherwise
             && !m.otherwise_lowered
