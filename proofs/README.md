@@ -105,7 +105,15 @@ The headline theorems are the list in `assumptions.expected`. By subject:
   to each `?`, which types decide and a parse does not. `try_at_head`, `take_success` and
   `take_failure` (`Denotation/TryStep.v`) say how the rewritten term reduces: on a success it goes
   on with the payload, on a failure its value is that failure. They do not cover reaching a `?`
-  nested in a larger expression or after a branch. `print_parse_roundtrip` (T3): printing a term and parsing
+  nested in a larger expression or after a branch. A list destructuring in a block has two
+  readings, as the checker lowers it two ways: a `match` with the rest of the block inside its
+  arm, or a chain that checks and reads one cell at a time and binds each name as a link of the
+  block (`DK_chain_list`), so a line above may call a function below. The relation admits both
+  and does not say which the checker picks. Around the same rest of the block and the same list,
+  `list_forms_fit` (`Denotation/ListChain.v`) says both reach that rest with the same values, and
+  `list_forms_fail` that on a length the pattern does not take neither ever returns (the calculus
+  has no trap message); `chain_links_in_order` says the links are that chain when nothing is
+  called across them. `print_parse_roundtrip` (T3): printing a term and parsing
   the result gives it back. A block's names are resolved and its functions grouped by
   `Denotation/Blocks.v` (ADR 0003); `assemble_in_order` says that a block which names nothing
   ahead except a function of the same run reads top to bottom, which is what the printer emits. The lexer's results (`lex_concat`, `step_longest`, `word_boundary`,

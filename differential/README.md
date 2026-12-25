@@ -1,4 +1,4 @@
-# Differential tests: the proofs' lexer, parser and `?` rewrite against the Rust ones
+# Differential tests: the proofs' models against the Rust ones
 
 ADR 0037 (decision 6) ties the lexer and parser proved in `proofs/` to `parser/` by running both
 on the same programs. (The extracted inference algorithm and its row fuzzer were retired with
@@ -9,8 +9,10 @@ Rocq W; ADR 0037, 2026-12-19 amendment.)
 - `lex_driver.ml` and `parse_driver.ml` run them on those programs and exit non-zero on any
   disagreement with the Rust lexer and parser.
 
-- `proofs/Extract/Tries.v` extracts `untry`, the model of the `?` rewrite, and
-  `tries_driver.ml` compares it with `checker/src/tries.rs` ([below](#the--rewrite)).
+- `proofs/Extract/Terms.v` extracts the two models that run on calculus terms, which
+  `terms.ml` reads from the corpus: `untry`, the `?` rewrite, which `tries_driver.ml` compares
+  with `checker/src/tries.rs` ([below](#the--rewrite)), and `chain_form`, which
+  `chain_driver.ml` compares with `chain_list_pattern` ([below](#the-list-chain)).
 
 Run it with `make -C proofs differential` (it is part of `make -C proofs ci` and of the `coq`
 workflow).
@@ -80,3 +82,13 @@ after the first argument of a call or the first field of a spread (the model's c
 take one value at a time, so it names the call so far), and a block where the rewrite moves a
 function above a value (the model leaves it in place). `conformance/tests/question_mark.rs` runs
 those three shapes on every backend, with operands that print.
+
+## The list chain
+
+A list destructuring that is called across is lowered to one check and read per cell, and the
+denotation reads it as `chain_links` (`proofs/Syntax/Denotation/Denotation.v`). `corpus --chain`
+writes a program for each pattern of up to three names, with and without a rest, ending in each of
+the names, with the term lowering made. `chain_driver.ml` builds `chain_form` for the same pattern
+and requires that term. The one difference it allows is the label inside the trap, which the
+calculus leaves free. `checker/tests/list_pattern_shape.rs` pins the lowered shape, and
+`conformance/tests/list_destructure.rs` runs both lowerings of one program on the backends.

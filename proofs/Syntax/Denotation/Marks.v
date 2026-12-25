@@ -419,6 +419,26 @@ Proof.
   injection H as <-. inversion Hxs'; subst. assumption.
 Qed.
 
+Lemma bare_chain_binds : forall w tge tgl ro d xs cs scr,
+  bare scr = false ->
+  Forall (fun p => bare (snd p) = false) (chain_binds w tge tgl xs ro cs d scr).
+Proof.
+  intros w tge tgl ro d xs.
+  induction xs as [| x xs IH]; intros cs scr H; [ | destruct cs as [| c cs] ];
+    cbn [chain_binds];
+    try (destruct ro as [r | ];
+         (constructor; [ cbn [snd end_term bare bare_arms]; rewrite H; reflexivity | constructor ])).
+  constructor; [ cbn; rewrite H; reflexivity | ].
+  constructor; [ reflexivity | apply IH; reflexivity ].
+Qed.
+
+Lemma clean_chain_links : forall var_of w tge tgl s cs d xs ro v,
+  bare v = false -> Forall clean_link (chain_links var_of w tge tgl s cs d xs ro v).
+Proof.
+  intros var_of w tge tgl s cs d xs ro v H. unfold chain_links.
+  apply Forall_map. constructor; [ exact H | ]. apply bare_chain_binds. reflexivity.
+Qed.
+
 Notation tried cs := (existsb bare_try cs).
 
 (* Read "no [?] outside a function of the tree" out of a hypothesis. *)
@@ -593,6 +613,14 @@ Proof.
     try specialize (IHrest eq_refl); destruct IHrest as [Hls Ht].
     split; [ constructor; [ | exact Hls ] | exact Ht ].
     unfold clean_link, link_of. destruct (is_host_decl d), (is_fn_decl d); exact IHd.
+  - (* block, a list destructuring as links *)
+    intros fin ps xs ro vs semi cb v ls t w tge tgl s d cs _ _ _ IHv _ IHrest _ _ _ _ _ H _.
+    untried. feed. try specialize (IHrest eq_refl); destruct IHrest as [Hls Ht].
+    split; [ | exact Ht ].
+    apply Forall_app. split; [ apply clean_chain_links; exact IHv | exact Hls ].
+  - (* block, a list destructuring as links, nothing after it *)
+    intros fin ps xs ro vs semi v w tge tgl s d cs _ _ _ IHv _ _ _ _ _ H _.
+    untried. feed. split; [ apply clean_chain_links; exact IHv | reflexivity ].
   - (* math *)
     intros cs is e _ IH Hres H. exact (clean_resolve is e (IH H) Hres).
   - (* operand, chain *)

@@ -3,6 +3,9 @@ Goat.Syntax.Parse.parse_denotes_lc
 Goat.Syntax.Denotation.TryStep.try_at_head
 Goat.Syntax.Denotation.TryStep.take_success
 Goat.Syntax.Denotation.TryStep.take_failure
+Goat.Syntax.Denotation.ListChain.list_forms_fit
+Goat.Syntax.Denotation.ListChain.list_forms_fail
+Goat.Syntax.Denotation.ListChain.chain_links_in_order
 Goat.Syntax.Roundtrip.Roundtrip.print_parse_roundtrip
 Goat.Syntax.Roundtrip.Host.print_parse_roundtrip_host
 Goat.Soundness.Progress.progress

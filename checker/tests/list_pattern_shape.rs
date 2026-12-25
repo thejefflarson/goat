@@ -4,7 +4,8 @@
 //! pattern takes, a `let` for each name read off the list node the tree took
 //! apart, and the trap (which the proof writes as a term that never returns)
 //! where a destructuring can miss. A variable prints as its distance to its
-//! binder, so a test pins what each name is bound to and not the names.
+//! binder, so a test pins what each name is bound to and not the names; a function
+//! the block declares further down prints as its name.
 
 use goat_checker::hir::{Expr, ExprKind, Symbol};
 use goat_testkit::lowered_root;
@@ -17,12 +18,8 @@ fn sexp(e: &Expr, scope: &mut Vec<Symbol>) -> String {
         ExprKind::Int(n) => n.to_string(),
         ExprKind::Trap(_) => "trap".into(),
         ExprKind::Var { symbol, name } => {
-            let depth = scope
-                .iter()
-                .rev()
-                .position(|s| s == symbol)
-                .unwrap_or_else(|| panic!("{name} is unbound"));
-            format!("#{depth}")
+            let depth = scope.iter().rev().position(|s| s == symbol);
+            depth.map_or_else(|| name.clone(), |depth| format!("#{depth}"))
         }
         ExprKind::Tag { name, payload, .. } => match payload.as_deref() {
             None => name.clone(),
@@ -72,6 +69,14 @@ fn sexp(e: &Expr, scope: &mut Vec<Symbol>) -> String {
             out.push(')');
             out
         }
+        ExprKind::Field { record, label } => format!("{}.{label}", sexp(record, scope)),
+        ExprKind::Record { fields } => {
+            let items: Vec<_> = fields.iter().map(|(_, v)| sexp(v, scope)).collect();
+            format!("{{{}}}", items.join(" "))
+        }
+        ExprKind::App { callee, args } if args.is_empty() => {
+            format!("({})", sexp(callee, scope))
+        }
         other => panic!("a list pattern lowers to no {other:?}"),
     }
 }
@@ -113,6 +118,19 @@ fn a_destructuring_nests_a_match_for_each_item_and_traps_where_it_can_miss() {
         lowered("f = program(xs) do [a, b] = xs a done"),
         "(let (fn 1 (let #0 (match #0 (Link 2 (match #0 (Link 2 (match #0 \
          (Empty 0 (let #3 (let #2 #1))) else trap)) else trap)) else trap))) ())"
+    );
+}
+
+/// `chain_binds` in `proofs/Syntax/Denotation/Denotation.v`: what lowering
+/// builds when a function above the destructuring calls one below it.
+#[test]
+fn a_destructuring_that_is_called_across_takes_one_cell_at_a_time() {
+    assert_eq!(
+        lowered(
+            "f = program(xs) do g = program() do h() done [a] = xs h = program() do a done g() done"
+        ),
+        "(let (fn 1 (let (fn 0 (h)) (let #1 (let (match #0 (Link 2 {#1 #0}) else trap) (let #0.0 \
+         (let (match #1.1 (Empty 0 ()) else trap) (let (fn 0 #1) (#5)))))))) ())"
     );
 }
 

@@ -67,11 +67,15 @@
 //! With `--tries` it writes the programs that hold a `?` instead, for the differential of the
 //! proofs' model of the rewrite (`differential/README.md`).
 //!
+//! With `--chain` it writes list destructurings lowered as a chain, for the differential of the
+//! proofs' `chain_links` (`differential/README.md`).
+//!
 //! With `--sources` it writes every source it collected, whether or not it is
 //! in the fragment, one per line as decimal code points: the programs the
 //! lexer's differential test reads (`parser/examples/lex_dump.rs`).
 
 mod certify;
+mod chain;
 mod coverage;
 mod emit;
 mod generate;
@@ -91,6 +95,8 @@ fn main() {
     } else if flag("--certify") {
         sources.extend(goat_testkit::corpus::other_test_programs());
         certify::report(&sources, flag("--samples"));
+    } else if flag("--chain") {
+        chain::write();
     } else if flag("--tries") {
         tries::write(&sources);
     } else if flag("--sources") {
