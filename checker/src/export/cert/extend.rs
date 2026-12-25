@@ -16,6 +16,10 @@ const LARGEST_OBJECT: usize = 20_000;
 /// [`LARGEST_OBJECT`] takes tens of seconds.
 const LARGEST_REPLACED_OBJECT: usize = 4_000;
 
+/// [`LARGEST_REPLACED_OBJECT`] for the last writing of all, which only a program nothing else
+/// certifies reaches, and whose certificate is weighed before it is verified.
+const LARGEST_LAST_OBJECT: usize = 40_000;
+
 /// Stands for the receiver's type while it is being built.
 const KNOT: Atom = FIRST_TAIL_VAR - 1;
 
@@ -179,7 +183,7 @@ fn nodes_left(t: &CTyp, budget: usize) -> Option<usize> {
 }
 
 /// `t` with the variable `a` bound `depth` binders out.
-fn close(t: &CTyp, a: Atom, depth: u32) -> CTyp {
+pub(super) fn close(t: &CTyp, a: Atom, depth: u32) -> CTyp {
     match t {
         CTyp::Var(v) if *v == a => CTyp::Bvar(depth),
         CTyp::Arrow(p, r) => CTyp::arrow(close(p, a, depth), close(r, a, depth)),
@@ -207,10 +211,15 @@ impl Exporter<'_> {
     /// Whether `t` is small enough to be written.
     fn writes_object(&self, t: &CTyp) -> bool {
         let largest = match self.writing.reach {
+            Reach::Replaced if self.writing.large => LARGEST_LAST_OBJECT,
             Reach::Replaced => LARGEST_REPLACED_OBJECT,
             _ => LARGEST_OBJECT,
         };
-        nodes_left(t, largest).is_some()
+        let fits = nodes_left(t, largest).is_some();
+        if !fits {
+            self.too_large.set(true);
+        }
+        fits
     }
 
     fn receiver_var(&mut self) -> Atom {
@@ -223,6 +232,9 @@ impl Exporter<'_> {
             return kind.clone();
         }
         let typed = self.typed;
+        let added: Vec<Label> = (self.added.get(&r).into_iter().flatten())
+            .map(|(l, _)| *l)
+            .collect();
         RKind {
             sort: sort_of(typed.row_var_kinds.get(&r)),
             lacks: typed
@@ -231,6 +243,7 @@ impl Exporter<'_> {
                 .into_iter()
                 .flatten()
                 .map(|l| self.label(l))
+                .chain(added)
                 .collect(),
         }
     }
@@ -249,11 +262,11 @@ impl Exporter<'_> {
     }
 
     /// The variables of `t` that a `let` here could generalize, each with a copy of it.
-    fn copies(&mut self, t: &CTyp) -> (TypeMap, RowMap) {
+    pub(super) fn copies(&mut self, t: &CTyp) -> (TypeMap, RowMap) {
         let (mut vt, mut vr) = (BTreeSet::new(), BTreeSet::new());
         cx::ftv_typ(t, &mut vt);
         cx::frv_typ(t, &mut vr);
-        vt.retain(|a| *a != KNOT && !self.scope_free_t.contains_key(a));
+        vt.retain(|a| *a != KNOT && *a != widen::SELF && !self.scope_free_t.contains_key(a));
         vr.retain(|r| !self.scope_free_r.contains_key(r));
         let cs = vt
             .into_iter()

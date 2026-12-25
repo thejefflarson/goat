@@ -15,6 +15,46 @@ pub(super) struct Knot {
 
 pub(super) type Ties = HashMap<TypeVar, Knot>;
 
+/// Calls `found` with each receiver `mu binder. row` the checker typed a node with, in the
+/// order of the nodes.
+pub(super) fn each_receiver<'t>(
+    typed: &'t Typed,
+    found: &mut impl FnMut(&'t Ty, TypeVar, &'t Row),
+) {
+    let mut nodes: Vec<_> = typed.node_types.iter().collect();
+    nodes.sort_by_key(|(id, _)| **id);
+    for (_, t) in nodes {
+        in_type(t, found);
+    }
+}
+
+fn in_type<'t>(t: &'t Ty, found: &mut impl FnMut(&'t Ty, TypeVar, &'t Row)) {
+    match t {
+        Ty::Func(params, ret) => {
+            params.iter().for_each(|p| in_type(p, found));
+            in_type(ret, found);
+        }
+        Ty::Record(row) | Ty::Variant(row) => in_row(row, found),
+        Ty::Rec(binder, body) => {
+            if let Ty::Record(row) = &**body {
+                found(t, *binder, row);
+            }
+            in_type(body, found);
+        }
+        _ => {}
+    }
+}
+
+fn in_row<'t>(row: &'t Row, found: &mut impl FnMut(&'t Ty, TypeVar, &'t Row)) {
+    match row {
+        Row::Extend { field, rest, .. } | Row::Maybe { field, rest, .. } => {
+            in_type(field, found);
+            in_row(rest, found);
+        }
+        Row::Empty | Row::Var(_) => {}
+    }
+}
+
 #[derive(Default)]
 struct Methods<'t> {
     /// The labels of the methods that return their receiver.
@@ -24,33 +64,6 @@ struct Methods<'t> {
 }
 
 impl<'t> Methods<'t> {
-    fn of_type(&mut self, t: &'t Ty) {
-        match t {
-            Ty::Func(params, ret) => {
-                params.iter().for_each(|p| self.of_type(p));
-                self.of_type(ret);
-            }
-            Ty::Record(row) | Ty::Variant(row) => self.of_row(row),
-            Ty::Rec(binder, body) => {
-                if let Ty::Record(row) = &**body {
-                    self.of_receiver(t, *binder, row);
-                }
-                self.of_type(body);
-            }
-            _ => {}
-        }
-    }
-
-    fn of_row(&mut self, row: &'t Row) {
-        match row {
-            Row::Extend { field, rest, .. } | Row::Maybe { field, rest, .. } => {
-                self.of_type(field);
-                self.of_row(rest);
-            }
-            Row::Empty | Row::Var(_) => {}
-        }
-    }
-
     /// The methods of `receiver`, `mu binder. row`.
     fn of_receiver(&mut self, receiver: &'t Ty, binder: TypeVar, mut row: &'t Row) {
         while let Row::Extend {
@@ -76,12 +89,10 @@ impl<'t> Methods<'t> {
 /// Each result variable of a method, on a receiver that is a parameter, whose label some object
 /// of the program returns itself from.
 pub(super) fn ties(typed: &Typed) -> Ties {
-    let mut nodes: Vec<_> = typed.node_types.iter().collect();
-    nodes.sort_by_key(|(id, _)| **id);
     let mut methods = Methods::default();
-    for (_, t) in nodes {
-        methods.of_type(t);
-    }
+    each_receiver(typed, &mut |receiver, binder, row| {
+        methods.of_receiver(receiver, binder, row)
+    });
     let mut ties = Ties::new();
     for (label, result, binder, receiver) in methods.open {
         if methods.returning_self.contains(label) {

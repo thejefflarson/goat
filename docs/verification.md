@@ -147,7 +147,7 @@ a bug, is not on. The inventory of which HIR node maps to which rule is
 [`docs/design/certified-acceptance-inventory.md`](design/certified-acceptance-inventory.md).
 
 A certificate attests that the program's term is well typed. It attests less about the checker's
-own types in two cases, both in attempts that run only after every other writing has failed
+own types in three cases, all in attempts that run only after every other writing has failed
 (`checker/src/export/cert.rs`).
 
 - **One receiver over an object built by spreading** (`Reach::Receivers` and `Reach::Replaced`).
@@ -163,8 +163,23 @@ own types in two cases, both in attempts that run only after every other writing
   not attest that the function is generic in that result. Every node is compared with the checker's type after that
   one substitution, except under a receiver over the whole object, which compares what the first
   case does.
+- **A parameter given its arguments' methods** (`checker/src/export/cert/widen.rs`). The checker
+  types the parameter of `program(o) do o.peek() done` as the one method it calls and a row
+  variable. An argument's other methods take the argument, so the certificate names them in the
+  parameter, taking the parameter: an instance of the row variable. The methods come from the
+  certificate's types of the objects in scope. The certificate therefore does not attest that the
+  function accepts an object without them. Nodes are compared with the checker's types after that
+  substitution, and under a receiver over the whole object as in the first case.
 
 The other attempts convert each node to the checker's type, and the verifier refuses a wrong one.
+
+One more attempt writes objects up to a larger size (`LARGEST_LAST_OBJECT`) and gives up on a
+certificate too large to verify quickly (`LARGEST_LAST_CERTIFICATE`). It attests what the first
+case does.
+
+Some accepted programs have no certificate. In each diagnosed one, either two types of the
+certificate have equal unrollings and differ under a method's arrow, where `V_Conv` does not
+reach, or the types are too large to write or to verify.
 
 What it does not cover: a program the checker rejects but `typing` accepts. Completeness of the
 checker is not scheduled; the differential tests, the fuzzers and the Verus unifier proof are the

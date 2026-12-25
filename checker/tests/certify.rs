@@ -728,6 +728,56 @@ fn a_function_over_an_object_takes_one_a_spread_added_a_method_to() {
     assert_wrong_numbers_do_not_certify(source);
 }
 
+/// `f`'s parameter has the one method `f` calls, and its arguments have others that take the
+/// object, which the parameter is given too.
+#[test]
+fn a_function_over_an_object_takes_one_with_other_methods() {
+    for source in [
+        "a = {x: 1, peek: program(self) do self.x done, \
+         moved: program(self) do {...self, x: self.x + 1} done}\n\
+         b = {...a, n: 3}\n\
+         f = program(o) do o.peek() done\ng = f(a)\nh = f(b)\na.moved().peek()",
+        "a = {x: 1, me: program(self) do self done, \
+         both: program(self, o) do {...self, x: o.x} done}\n\
+         b = {...a, n: 3}\n\
+         f = program(o) do o.me() done\ng = f(b)\nh = f(a)\nb.x + b.me().both(b).x",
+        "a = {x: 1, n: 3}\n\
+         b = {...a, pair: program(self) do [self, {...self, x: 2}] done}\n\
+         c = {...b, peek: program(self) do self.x done}\n\
+         f = program(o) do o.peek() done\ng = f(c)\nh = f(c)\nc.peek() + a.x + b.x",
+    ] {
+        assert_certifies(&[source]);
+        assert_wrong_numbers_do_not_certify(source);
+    }
+}
+
+/// The receiver is too large for the writings tried first, and small enough for the last.
+#[test]
+fn an_object_too_large_for_the_earlier_writings_certifies() {
+    let source = format!(
+        "a = {{x: 1, me: program(self) do self done}}\n\
+         b = {{...a, me: program(self) do self done, \
+         twice: program(self, k) do self.x * k done}}\n\
+         c = {{...b, {PAIR}}}\n\
+         c.me().x + b.x + b.me().twice(2)"
+    );
+    assert_certifies(&[&source]);
+    assert_wrong_numbers_do_not_certify(&source);
+}
+
+/// The last writing has a certificate for this, too large to verify in the time it is allowed.
+#[test]
+fn a_certificate_too_large_to_verify_is_given_up_on() {
+    let failure = certified(&format!(
+        "a = {{x: 1, both: program(self, o) do {{...self, x: o.x}} done}}\n\
+         b = {{...a, peek: program(self) do self.x done, \
+         both: program(self, o) do {{...self, x: o.x}} done, x: 7}}\n\
+         c = {{...b, {PAIR}, peek: program(self) do self.x done, x: 7}}\n\
+         a.both(c).x + c.both(c).both(c).peek()"
+    ));
+    assert!(matches!(failure, Err(Failure::Recursive(_))), "{failure:?}");
+}
+
 /// The program's value and each node the checker typed `Int`, typed `String` instead. A `let`
 /// expression's own type is not read.
 fn assert_wrong_numbers_do_not_certify(source: &str) {
@@ -787,6 +837,7 @@ type Tamper = fn(&mut Ty);
 
 const ONE: &str = "a = {x: 1}";
 const BOTH: &str = "b = {...a, both: program(self, o) do {...self, x: o.x} done}";
+const PAIR: &str = "pair: program(self) do [self, {...self, x: 2}] done";
 const PEEKS: &str = "b = {...a, peek: program(self) do self.x done}";
 const MOVES: &str = "b = {...a, moved: program(self) do {...self, x: self.x + 1} done}";
 
