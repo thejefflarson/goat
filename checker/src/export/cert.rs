@@ -51,10 +51,12 @@ impl std::fmt::Display for Failure {
 mod agrees;
 mod convertible;
 mod extend;
+mod family;
 mod tie;
 mod widen;
 use agrees::agrees;
 use convertible::convertible;
+use family::Family;
 use tie::Ties;
 use widen::Widenings;
 
@@ -191,6 +193,19 @@ struct Exporter<'a> {
     ties: Option<&'a Ties>,
     /// The parameters that are given their arguments' methods (`widen`).
     widenings: Option<&'a Widenings>,
+    /// One type for every object, when the export writes that.
+    family: Option<&'a Family>,
+    /// Inside a signature of the family's type: the type of the `self` it is of.
+    itself: Option<Option<Ty>>,
+    /// The variable that says whether an entry is there, by the row and label it stands for.
+    presences: HashMap<(TypeVar, Label), Atom>,
+    /// The family's entries, by label, and whether one is being written.
+    table: HashMap<Label, Id>,
+    writing_table: bool,
+    /// The records whose fields are being checked.
+    checking: Vec<*const Ty>,
+    /// The objects of the family written so far.
+    objects_written: u32,
     /// The methods given to each so far.
     added: HashMap<TypeVar, Vec<(Label, Id)>>,
 }
@@ -246,6 +261,8 @@ struct Writing {
     tied: bool,
     /// Whether a function's parameter names its arguments' methods (`widen`).
     widened: bool,
+    /// Every object takes one recursive type (`family`).
+    family: bool,
 }
 
 fn sort_of(kinds: Option<&Kinds>) -> Sort {
@@ -634,6 +651,9 @@ impl<'a> Exporter<'a> {
 
     /// `ty` in the calculus's types, each `mu` where the checker's binder is.
     fn translate(&mut self, ty: &Ty) -> R<Id> {
+        if self.itself.is_some() && self.is_itself(ty)? {
+            return Ok(self.types.bvar(0));
+        }
         Ok(match ty {
             Ty::Int => INT,
             Ty::Float => FLOAT,
@@ -646,12 +666,12 @@ impl<'a> Exporter<'a> {
                 None => self.var_typ(*v),
             },
             Ty::Func(params, ret) => {
-                let mut t = self.translate(ret)?;
+                let mut t = self.operand(ret)?;
                 if params.is_empty() {
                     t = self.types.arrow(UNIT, t);
                 }
                 for p in params.iter().rev() {
-                    let p = self.translate(p)?;
+                    let p = self.operand(p)?;
                     t = self.types.arrow(p, t);
                 }
                 t
@@ -661,6 +681,7 @@ impl<'a> Exporter<'a> {
                 self.types.record(row)
             }
             Ty::Variant(row) => self.variant(row, None)?,
+            Ty::Rec(..) if self.writing.family && self.is_object(ty) => self.family_type(ty)?,
             Ty::Rec(binder, body) => match &**body {
                 Ty::Variant(row) => self.variant(row, Some(*binder))?,
                 _ => {
@@ -945,7 +966,9 @@ impl<'a> Exporter<'a> {
         }
         let (mut cs, mut cr) = (m.cs, m.cr);
         for &a in &s.tq {
-            cs.entry(a).or_insert_with(|| witness(s, a));
+            let absent = (family::FIRST_PRESENCE_VAR..extend::FIRST_RECEIVER_VAR).contains(&a);
+            cs.entry(a)
+                .or_insert_with(|| if absent { BOOL } else { witness(s, a) });
         }
         for &r in &s.rq {
             let row = cr.entry(r).or_insert(EMPTY);
@@ -1111,6 +1134,18 @@ impl<'a> Exporter<'a> {
                 let out = self.diverge(d, message, want)?;
                 return Ok(self.fit(out, want));
             }
+            let object = match meta.id {
+                Some(id) if self.family.is_some() => {
+                    let typed = self.typed;
+                    typed.node_types.get(&id).filter(|t| self.is_object(t))
+                }
+                _ => None,
+            };
+            if let Some(object) = object {
+                let out = self.go(d, inner, want)?;
+                self.check_object(out.2, object)?;
+                return Ok(self.fit(out, want));
+            }
             let node = match meta.id {
                 Some(id) => self.node_typ(id)?,
                 None => None,
@@ -1119,6 +1154,10 @@ impl<'a> Exporter<'a> {
             if let Some(node) = node {
                 self.same_data(out.2, node)?;
             }
+            return Ok(self.fit(out, want));
+        }
+        if let Some(object) = self.object(core, false)? {
+            let out = self.write_object(d, object)?;
             return Ok(self.fit(out, want));
         }
         let out = self.rule(d, core, want)?;
@@ -1429,7 +1468,12 @@ impl<'a> Exporter<'a> {
             (Some(_), reach) if reach.receivers() && is_value(v) => self.extension(v)?,
             _ => None,
         };
+        let object = match (symbol, is_value(v)) {
+            (Some(_), true) => self.object(v, true)?,
+            _ => None,
+        };
         let t1 = match (symbol, is_value(v)) {
+            _ if object.is_some() => object.as_ref().map(|o| o.ty),
             _ if extension.is_some() => extension.as_ref().map(|e| e.ty),
             (Some(_), true) => self.own_type(v, None)?,
             _ => None,
@@ -1448,7 +1492,7 @@ impl<'a> Exporter<'a> {
                     .unwrap_or_default();
                 let mut pinned: BTreeSet<Atom> = free
                     .into_iter()
-                    .filter(|a| !extend::is_receiver_var(*a))
+                    .filter(|a| !extend::is_receiver_var(*a) && !self.is_object_presence(*a))
                     .filter(|a| !kept.contains(self.tail_vars.get(a).unwrap_or(a)))
                     .collect();
                 let (mut vt, vr) = self.quantify(t1, &pinned);
@@ -1465,6 +1509,10 @@ impl<'a> Exporter<'a> {
                 let (ks, rks) = self.kinds(&vt, &vr);
                 let inner = gen_env(d, &vt, &vr, &ks, &rks);
                 let (ve, vd, t1) = match extension {
+                    _ if object.is_some() => {
+                        let object = object.unwrap_or_else(|| unreachable!());
+                        self.write_object(&inner, object)?
+                    }
                     Some(extension) => {
                         let out = self.extend(&inner, extension)?;
                         self.same_data_at(v, out.2)?;
@@ -1877,6 +1925,13 @@ fn run(
         receiver_sorts: HashMap::new(),
         receiver_rows: HashMap::new(),
         ties: program.ties.as_ref().filter(|_| writing.tied),
+        family: program.family.as_ref().filter(|_| writing.family),
+        itself: None,
+        presences: HashMap::new(),
+        table: HashMap::new(),
+        writing_table: false,
+        checking: Vec::new(),
+        objects_written: 0,
         widenings: program.widenings.as_ref().filter(|_| writing.widened),
         added: HashMap::new(),
         instances: match writing.reach {
@@ -1915,6 +1970,11 @@ fn run(
         };
         ex.hosts.push((atom, Rc::new(scheme)));
         host.push((atom, written));
+    }
+    let family_ties;
+    if writing.family {
+        family_ties = ex.family_ties();
+        ex.ties = Some(&family_ties);
     }
     let built = ex.typ(&typed.root_ty).and_then(|root| {
         let out = ex.go(&Denv::default(), core, Some(root))?;
@@ -1959,6 +2019,8 @@ struct Certifying<'a> {
     ties: Option<Ties>,
     /// Found once the writings that widen are reached.
     widenings: Option<Widenings>,
+    /// Found once every other writing has failed.
+    family: Option<Family>,
     /// How many types the usual attempts spelled, once `spellings` is replaced.
     usual_spellings: usize,
     exports: usize,
@@ -2129,6 +2191,7 @@ fn certify_here(checked: &Checked, work: &mut Work) -> Result<(), Failure> {
         spellings: Spellings::default(),
         ties: None,
         widenings: None,
+        family: None,
         usual_spellings: 0,
         exports: 0,
     };
@@ -2155,6 +2218,7 @@ impl Certifying<'_> {
                     reach: Reach::Usual,
                     tied: false,
                     widened: false,
+                    family: false,
                 };
                 let Err(why) = self.certify_as(writing) else {
                     return Ok(());
@@ -2180,6 +2244,7 @@ impl Certifying<'_> {
             reach,
             tied: false,
             widened: false,
+            family: false,
         };
         let spreads = self.reader.spreads_methods;
         let mut outcome = self.certify_extensions(extended);
@@ -2191,6 +2256,28 @@ impl Certifying<'_> {
         outcome
             .or_else(|failure| self.certify_tied(extended, spreads, failure))
             .or_else(|failure| self.certify_widened(extended, spreads, failure))
+            .or_else(|failure| self.certify_family(extended, failure))
+    }
+
+    /// The writing that gives every object one type (`family`).
+    fn certify_family(
+        &mut self,
+        writing: impl Fn(Reach) -> Writing,
+        failure: Failure,
+    ) -> Result<(), Failure> {
+        self.family = Family::of(&self.checked.typed, self.core);
+        if self.family.is_none() {
+            return Err(failure);
+        }
+        let writing = Writing {
+            recursion: Recursion::AsInferred,
+            family: true,
+            ..writing(Reach::Usual)
+        };
+        if let Ok(None) = self.certify_first(writing) {
+            return Ok(());
+        }
+        Err(failure)
     }
 
     /// The writings that name arguments' methods in a parameter (`widen`), or `failure` when no

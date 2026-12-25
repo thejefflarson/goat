@@ -42,7 +42,7 @@ pub(super) struct Extension<'c> {
 }
 
 /// The variable `value` spreads onto, and the fields it adds, first to last.
-fn spread_chain(value: &Core) -> Option<(u32, Vec<(Label, &Core)>)> {
+pub(super) fn spread_chain(value: &Core) -> Option<(u32, Vec<(Label, &Core)>)> {
     match value {
         Core::Node(_, inner) => spread_chain(inner),
         Core::Spread(base, label, field) => {

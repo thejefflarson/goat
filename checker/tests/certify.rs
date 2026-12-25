@@ -868,3 +868,105 @@ fn uncertified_test_programs() -> Vec<String> {
     assert!(accepted > 1_000, "only {accepted} programs were read");
     failures
 }
+
+/// Each certifies only by writing every object as one recursive type.
+const ONE_TYPE_FOR_EVERY_OBJECT: [&str; 2] = [
+    "a = {peek: program(self) do self.x done, x: 7}\nb = {x: 1, moved: program(self) do {...self, x: self.x + 1} done, peek: program(self) do self.x done}\nd = {...a}\nf = program(o) do o.peek() done\ng = f(b)\nh = f(d)",
+    "a = {twice: program(self, k) do self.x * k done}\nb = {...a, peek: program(self) do self.x done, x: 7}\nc = {...b, me: program(self) do self done}\nc.me().peek()",
+];
+
+#[test]
+fn objects_of_different_shapes_certify_as_one_type() {
+    assert_certifies(&ONE_TYPE_FOR_EVERY_OBJECT);
+}
+
+#[test]
+fn a_wrong_number_does_not_certify_as_one_type() {
+    for source in ONE_TYPE_FOR_EVERY_OBJECT {
+        assert_wrong_numbers_do_not_certify(source);
+    }
+}
+
+/// How many nodes `tamper` changes, each of which must stop the program certifying alone.
+fn refused_object_tampers(source: &str, tamper: impl Fn(&mut Row) -> bool) -> usize {
+    let checked = check(source).expect("the program is accepted");
+    let mut ids = Vec::new();
+    for_each_node(&checked.root, &mut |e| ids.push(e.id));
+    let mut tampered_nodes = 0;
+    for id in ids {
+        let Some(mut ty) = checked.typed.node_types.get(&id).cloned() else {
+            continue;
+        };
+        let mut inner = &mut ty;
+        while let Ty::Rec(_, body) = inner {
+            inner = Arc::make_mut(body);
+        }
+        let Ty::Record(row) = inner else { continue };
+        if !tamper(row) {
+            continue;
+        }
+        let mut tampered = check(source).expect("the program is accepted");
+        tampered.typed.node_types.insert(id, ty);
+        assert!(certify(&tampered).is_err(), "node {id:?} of {source:?}");
+        tampered_nodes += 1;
+    }
+    tampered_nodes
+}
+
+fn retype(row: &mut Row, name: &str, edit: fn(&mut Ty)) -> bool {
+    match row {
+        Row::Extend {
+            label, field, rest, ..
+        } => {
+            if label == name {
+                edit(Arc::make_mut(field));
+                true
+            } else {
+                retype(Arc::make_mut(rest), name, edit)
+            }
+        }
+        _ => false,
+    }
+}
+
+fn result_is_a_string(method: &mut Ty) {
+    if let Ty::Func(_, result) = method {
+        *Arc::make_mut(result) = Ty::Str;
+    }
+}
+
+#[test]
+fn a_node_of_another_type_does_not_certify_as_one_type() {
+    for source in ONE_TYPE_FOR_EVERY_OBJECT {
+        let checked = check(source).expect("the program is accepted");
+        let mut ids = Vec::new();
+        for_each_node(&checked.root, &mut |e| {
+            if !matches!(e.kind, ExprKind::Let { .. }) {
+                ids.push(e.id);
+            }
+        });
+        for id in ids {
+            let mut tampered = check(source).expect("the program is accepted");
+            let Some(t) = tampered.typed.node_types.get_mut(&id) else {
+                continue;
+            };
+            *t = if *t == Ty::Str { Ty::Int } else { Ty::Str };
+            assert!(certify(&tampered).is_err(), "node {id:?} of {source:?}");
+        }
+    }
+}
+
+#[test]
+fn a_wrong_field_of_an_object_does_not_certify_as_one_type() {
+    let edits: [(&str, Tamper); 3] = [
+        ("x", |t| *t = Ty::Str),
+        ("peek", result_is_a_string),
+        ("peek", |t| *t = Ty::Int),
+    ];
+    for source in ONE_TYPE_FOR_EVERY_OBJECT {
+        for (name, edit) in edits {
+            let nodes = refused_object_tampers(source, |row| retype(row, name, edit));
+            assert!(nodes > 0, "no object of {source:?} has {name}");
+        }
+    }
+}

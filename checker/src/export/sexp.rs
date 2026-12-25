@@ -90,6 +90,45 @@ fn fields_sexp(fields: &[(usize, Core)], out: &mut String) {
 }
 
 impl Core {
+    /// Calls `each` with every term this one is made of.
+    pub(super) fn each_child<'c>(&'c self, each: &mut dyn FnMut(&'c Core)) {
+        match self {
+            Core::Var(_)
+            | Core::Host(_)
+            | Core::Num(_)
+            | Core::Float
+            | Core::Str(_)
+            | Core::Unit
+            | Core::Bool(_) => {}
+            Core::If(a, b, c) => [a, b, c].into_iter().for_each(|e| each(e)),
+            Core::Bin(_, a, b) | Core::App(a, b) | Core::Let(a, b) | Core::Spread(a, _, b) => {
+                each(a);
+                each(b);
+            }
+            Core::ToFloat(e)
+            | Core::Abs(e)
+            | Core::Meth(e)
+            | Core::Try(_, e)
+            | Core::Proj(e, _)
+            | Core::Restrict(e, _)
+            | Core::Slot(e, _)
+            | Core::Node(_, e) => each(e),
+            Core::Rec(fields) => fields.iter().for_each(|(_, e)| each(e)),
+            Core::Letrec(fields, body) => {
+                fields.iter().for_each(|(_, e)| each(e));
+                each(body);
+            }
+            Core::Con(_, _, slots) => slots.iter().for_each(each),
+            Core::Match(_, scrutinee, arms, otherwise) => {
+                each(scrutinee);
+                arms.iter().for_each(|(_, e)| each(e));
+                if let Some(e) = otherwise {
+                    each(e);
+                }
+            }
+        }
+    }
+
     /// Renames every label by `rank`, which maps a label's first-use number to
     /// its number in sorted-name order.
     pub fn relabel(&mut self, rank: &[usize]) {
