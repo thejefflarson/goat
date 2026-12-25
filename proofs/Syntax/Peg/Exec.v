@@ -94,14 +94,14 @@ Definition parse_fuel (fuel : nat) (s : list tok) : option result :=
 (* T1 for the executable parser: a stream [parse_fuel] accepts is the one the
    relation does, so its tree denotes a locally closed term or is one lowering
    rejects. *)
-Corollary parse_fuel_denotes_lc : forall fuel var_of ptbl s ts s',
+Corollary parse_fuel_denotes_lc : forall fuel var_of ptbl kinds s ts s',
   parse_fuel fuel s = Some (Ok ts s') ->
   Forall core_tree ts ->
   Forall Complete ts ->
   Forall (goat_known ptbl) ts ->
   exists t, ts = [t]
-    /\ (Reject t \/ exists e, Den_goat var_of ptbl t e /\ lc_exp e /\ lc e).
+    /\ (Reject t \/ exists e, Den_goat var_of ptbl kinds t e /\ lc_exp e /\ lc e).
 Proof.
-  intros fuel var_of ptbl s ts s' H.
-  exact (parse_denotes_lc var_of ptbl s ts s' (pf_sound _ _ _ _ H)).
+  intros fuel var_of ptbl kinds s ts s' H.
+  exact (parse_denotes_lc var_of ptbl kinds s ts s' (pf_sound _ _ _ _ H)).
 Qed.

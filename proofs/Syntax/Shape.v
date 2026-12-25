@@ -20,7 +20,7 @@ Open Scope list_scope.
 Definition core_rule (r : rule) : bool :=
   match r with
   | R_goat | R_expr | R_value | R_declaration | R_local | R_function | R_params
-  | R_call | R_arguments | R_access | R_take | R_name | R_number | R_boolean | R_true_lit
+  | R_call | R_arguments | R_access | R_take | R_try_op | R_name | R_number | R_boolean | R_true_lit
   | R_false_lit | R_record | R_field | R_spread | R_string | R_conditional
   | R_destructure | R_record_pattern | R_list_pattern | R_rest_binding
   | R_plus | R_minus | R_multiply | R_floor_divide | R_divide | R_remainder
@@ -210,6 +210,9 @@ Proof.
   destruct (gen_ident _ H2) as (l & ->).
   exists l. reflexivity.
 Qed.
+
+Lemma shape_try : forall cs, gen_shape (body R_try_op) cs -> cs = [sym "?"].
+Proof. intros cs H. simpl in H. text_leaf H. reflexivity. Qed.
 
 Definition has (r : rule) (cs : list tree) : Prop :=
   exists c, In (Node r c) cs.
@@ -1257,13 +1260,44 @@ with UseKids : rule -> list string -> list tree -> Prop :=
   | UK_in : forall r ts c rest, ValueUse ts c -> UseKids r ts (c :: rest)
   | UK_next : forall r ts c rest, UseKids r (after c ts) rest -> UseKids r ts (c :: rest).
 
+(* ---- a [?] no function answers for ---- *)
+
+(* A [?] that is not inside a function of the tree's own. *)
+Fixpoint bare_try (t : tree) : bool :=
+  match t with
+  | Leaf _ => false
+  | Node R_try_op _ => true
+  | Node R_function _ => false
+  | Node _ cs => existsb bare_try cs
+  end.
+
+Definition loop_rule (r : rule) : bool :=
+  match r with R_repeat_loop | R_count_loop | R_each_loop => true | _ => false end.
+
+(* A loop's body is what follows its [do]. *)
+Fixpoint after_do (cs : list tree) : list tree :=
+  match cs with
+  | [] => []
+  | Leaf (TSym w) :: rest => if String.eqb w "do" then rest else after_do rest
+  | _ :: rest => after_do rest
+  end.
+
+Definition loop_try (r : rule) (cs : list tree) : bool :=
+  loop_rule r && existsb bare_try (after_do cs).
+
+Definition top_try (r : rule) (cs : list tree) : bool :=
+  match r with R_goat => bare_try (Node r cs) | _ => false end.
+
 (* The shapes of a parse tree that lowering reports as a diagnostic, so that
    no term is denoted: a record whose spread is not first, or has a second, a
    match whose arms mix tag, literal and list patterns, a match on literals that
    needs an `else`, a match with no arm, a tag payload that names no type, and
    a foreign declaration whose module or name is not a string or whose signature
    is not over type names, a foreign type that takes the name of a boundary
-   type, and a foreign type's name used as a value. *)
+   type, a foreign type's name used as a value, and a [?] at the top level or
+   in a loop's body. A [?] in `update` or `draw`, and one whose operand is
+   neither an option nor a result, are refusals about what the host or the
+   types ask; the tree denotes a term all the same. *)
 Inductive Reject : tree -> Prop :=
   | Rj_spread : forall cs, ~ spread_first cs -> Reject (Node R_record cs)
   | Rj_match : forall cs, ~ arms_agree cs -> Reject (Node R_match_expr cs)
@@ -1273,10 +1307,16 @@ Inductive Reject : tree -> Prop :=
   | Rj_foreign : forall cs, foreign_ok cs = false -> Reject (Node R_foreign_decl cs)
   | Rj_type_name : forall cs, decl_type_ok cs = false -> Reject (Node R_declaration cs)
   | Rj_value_use : forall t, ValueUse [] t -> Reject t
+  | Rj_top_try : forall r cs, top_try r cs = true -> Reject (Node r cs)
+  | Rj_loop_try : forall r cs, loop_try r cs = true -> Reject (Node r cs)
   | Rj_child : forall r cs c, In c cs -> Reject c -> Reject (Node r cs).
+
+Definition tries_placed (r : rule) (cs : list tree) : Prop :=
+  if top_try r cs || loop_try r cs then False else True.
 
 Definition accepted_node (r : rule) (cs : list tree) : Prop :=
   match r with
+  | R_goat | R_repeat_loop | R_count_loop | R_each_loop => tries_placed r cs
   | R_record => spread_first cs
   | R_match_expr => arms_agree cs /\ lit_open cs = false /\ has R_arm cs
   | R_tag_decl => Forall (case_ok (decl_group cs)) cs
@@ -1596,6 +1636,7 @@ Section Totality.
         | R_field => exists l e, Den_field var_of tbl t l e
         | R_access => exists l, cs = [sym "."; ident l]
         | R_take => exists l, cs = [sym "::"; ident l]
+        | R_try_op => cs = [sym "?"]
         | R_call =>
             cs = [sym "("; sym ")"]
             \/ exists args es,
@@ -1695,8 +1736,13 @@ Section Totality.
                 destruct (IH ([Node R_take c3] ++ ts4) ltac:(simpl; simpl in Hlen; lia) Hrest Hk
                             (e_proj acc (lab tbl l))) as (e' & Hposts).
                 exists e'. apply DP_access; [ intros [] | exact Hposts ].
-             ++ destruct (gen_alt_inv Hcall_try3) as [Hcall3 | Htry3];
-                  [ | destruct (gen_outside Htry3 eq_refl eq_refl) ].
+             ++ destruct (gen_alt_inv Hcall_try3) as [Hcall3 | Htry3].
+                2: { destruct (gen_node_of Htry3 eq_refl) as (c3 & -> & _).
+                     assert (Hk : Forall TotKind ([Node R_try_op c3] ++ ts4))
+                       by (apply Forall_app; split; assumption).
+                     destruct (IH ([Node R_try_op c3] ++ ts4) ltac:(simpl; simpl in Hlen; lia)
+                                 Hrest Hk (e_proj acc (lab tbl l))) as (e' & Hposts).
+                     exists e'. apply DP_access; [ intros [] | exact Hposts ]. }
                 (* a call straight after the access: a dot call *)
                 destruct (gen_node_of Hcall3 eq_refl) as (c3 & -> & _).
                 inversion Hkids3 as [| ? ? Hkid3 _]; subst. simpl in Hkid3.
@@ -1713,8 +1759,12 @@ Section Totality.
           destruct (IH ts2 ltac:(simpl in Hlen; lia) Hrest Hkids2 (e_proj acc (lab tbl l)))
             as (e' & Hposts).
           exists e'. apply DP_take. exact Hposts.
-        * destruct (gen_alt_inv Hcall_try) as [Hcall | Htry];
-            [ | destruct (gen_outside Htry eq_refl eq_refl) ].
+        * destruct (gen_alt_inv Hcall_try) as [Hcall | Htry].
+          2: { destruct (gen_node_of Htry eq_refl) as (c & -> & _).
+               inversion Hkids1 as [| ? ? Hkid _]; subst. simpl in Hkid. subst c.
+               destruct (IH ts2 ltac:(simpl in Hlen; lia) Hrest Hkids2 (try_mark acc))
+                 as (e' & Hposts).
+               exists e'. apply DP_try. exact Hposts. }
           (* (arguments) *)
           destruct (gen_node_of Hcall eq_refl) as (c & -> & _).
           inversion Hkids1 as [| ? ? Hkid _]; subst. simpl in Hkid.
@@ -1761,8 +1811,12 @@ Section Totality.
             as (e & Hden).
           exists e. apply (DC_tag var_of tbl x w tg posts e Hlook); [ | exact Hden ].
           subst posts ts1. intros [].
-        * destruct (gen_alt_inv Hcall_try) as [Hcall | Htry];
-            [ | destruct (gen_outside Htry eq_refl eq_refl) ].
+        * destruct (gen_alt_inv Hcall_try) as [Hcall | Htry].
+          2: { destruct (gen_node_of Htry eq_refl) as (c & Hts1 & _).
+               destruct (posts_den (length posts) posts (le_n _) H Hkids (e_con w tg e_unit))
+                 as (e & Hden).
+               exists e. apply (DC_tag var_of tbl x w tg posts e Hlook); [ | exact Hden ].
+               subst posts ts1. intros []. }
           destruct (gen_node_of Hcall eq_refl) as (c & Hts1 & _).
           subst posts ts1.
           apply Forall_app in Hkids as [Hk1 Hk2].
@@ -2242,7 +2296,10 @@ Proof.
           * right. apply Forall_cons; assumption. }
     destruct Hkids as [(c & Hin & Hr) | Hall].
     + left. exact (Rj_child r cs c Hin Hr).
-    + destruct r; try (right; apply Ac_node; [ exact I | exact Hall ]).
+    + destruct (top_try r cs) eqn:Htop; [ left; apply Rj_top_try; exact Htop | ].
+      destruct (loop_try r cs) eqn:Hloop; [ left; apply Rj_loop_try; exact Hloop | ].
+      assert (Hplaced : tries_placed r cs) by (unfold tries_placed; rewrite Htop, Hloop; exact I).
+      destruct r; try (right; apply Ac_node; [ first [ exact I | exact Hplaced ] | exact Hall ]).
       all: first
         [ (destruct (spread_first_dec cs) as [Hs | Hns];
            [ right; apply Ac_node; [ exact Hs | exact Hall ]
@@ -2810,6 +2867,9 @@ Section Steps.
     simpl. exists l. reflexivity.
   Qed.
 
+  Lemma step_try_op : StepO R_try_op.
+  Proof. intros cs H _ _. simpl. exact (shape_try cs H). Qed.
+
   Lemma step_call : StepO R_call.
   Proof.
     intros cs H _ Hkids.
@@ -3227,7 +3287,7 @@ Section Steps.
         | exact (lift _ step_string) | exact (lift _ step_conditional) | exact (lift _ step_negation)
         | exact step_record | exact (lift _ step_local) | exact step_declaration
         | exact (lift _ step_spread) | exact (lift _ step_destructure)
-        | exact (lift _ step_field) | exact (lift _ step_access) | exact (lift _ step_take) | exact (lift _ step_call)
+        | exact (lift _ step_field) | exact (lift _ step_access) | exact (lift _ step_take) | exact (lift _ step_try_op) | exact (lift _ step_call)
         | exact (lift _ step_arguments) | exact (lift _ step_params) | exact (lift _ step_record_pattern)
         | exact (lift _ step_pattern) | exact (lift _ step_labels)
         | exact (lift _ step_literal_pattern)

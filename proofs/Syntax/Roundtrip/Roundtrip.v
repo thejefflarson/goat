@@ -32,7 +32,7 @@
    The result: the printed text parses, the tree denotes [e] over the table its
    declarations build, and the groups the declarations declare are [D]. *)
 
-From Stdlib Require Import String List.
+From Stdlib Require Import String List Lia.
 Import ListNotations.
 Require Import Metalib.Metatheory.
 Require Import Goat.Goat_ott.
@@ -99,6 +99,63 @@ Proof.
     injection Heq as H1 _. discriminate H1.
 Qed.
 
+(* The printer writes no [?]: a term it prints holds no mark, so its program
+   term is the term itself, whatever the kinds. *)
+Lemma scoped_unmarked_bounded : forall `{HS : HostSig} m,
+  (forall e, Denotation.size e <= m -> forall G n, scoped G n e -> has_try e = false) /\
+  (forall fs, Denotation.size_fields fs <= m ->
+     (forall G n, scoped_fields G n fs -> has_try_fields fs = false) /\
+     (forall G n i, scoped_group G n i fs -> has_try_fields fs = false) /\
+     (forall G n i, scoped_slots G n i fs -> has_try_fields fs = false)) /\
+  (forall ars, Denotation.size_arms ars <= m -> forall G n w, scoped_arms G n w ars -> has_try_arms ars = false).
+Proof.
+  intros HS m. induction m as [| m (IHe & IHf & IHa)].
+  { split; [ | split ]; intros t Hsize; destruct t; cbn in Hsize; try lia;
+      repeat split; intros; cbn in *; try reflexivity; contradiction. }
+  assert (Hex : forall G n e, scoped G n e -> Denotation.size e <= m -> has_try e = false).
+  { intros G n e H Hsize. exact (IHe e Hsize G n H). }
+  split; [ | split ].
+  - intros e Hsize G n H. destruct e; cbn [Denotation.size] in Hsize; cbn [scoped has_try] in H |- *;
+      try reflexivity; try contradiction.
+    + destruct H as [-> | H]; [ reflexivity | exact (Hex _ _ _ H ltac:(lia)) ].
+    + destruct H as [Hf Ha]. rewrite (Hex _ _ _ Hf ltac:(lia)).
+      destruct Ha as [-> | Ha]; [ reflexivity | exact (Hex _ _ _ Ha ltac:(lia)) ].
+    + destruct H as (Hv & Hb & _). rewrite (Hex _ _ _ Hb ltac:(lia)), orb_false_r.
+      destruct e1; try reflexivity; exact (Hex _ _ _ Hv ltac:(lia)).
+    + destruct H as (_ & Hf & Hb & _). rewrite (Hex _ _ _ Hb ltac:(lia)), orb_false_r.
+      exact (proj1 (proj2 (IHf fs ltac:(lia))) _ _ _ Hf).
+    + exact (proj1 (IHf fs ltac:(lia)) _ _ H).
+    + destruct e; try (exact (Hex _ _ _ H ltac:(lia))). reflexivity.
+    + destruct H as (Ha & Hb & Hc). rewrite (Hex _ _ _ Ha ltac:(lia)), (Hex _ _ _ Hb ltac:(lia)).
+      destruct Hc as [-> | Hc]; [ reflexivity | exact (Hex _ _ _ Hc ltac:(lia)) ].
+    + destruct H as [Ha Hb]. rewrite (Hex _ _ _ Ha ltac:(lia)). exact (Hex _ _ _ Hb ltac:(lia)).
+    + destruct H as [_ H]. destruct e; try contradiction; try reflexivity.
+      destruct fs as [| l x rest | l x rest]; try contradiction.
+      destruct H as (_ & Hx & Hrest). cbn [Denotation.size Denotation.size_fields] in Hsize.
+      cbn [has_try has_try_fields]. rewrite (Hex _ _ _ Hx ltac:(lia)).
+      exact (proj2 (proj2 (IHf rest ltac:(lia))) _ _ _ Hrest).
+    + destruct H as [Ha Hars]. rewrite (Hex _ _ _ Ha ltac:(lia)).
+      destruct ars as [| x | tg x rest]; try contradiction.
+      refine (IHa _ _ _ _ _ Hars); lia.
+    + destruct H as [Ha Hb]. rewrite (Hex _ _ _ Ha ltac:(lia)). exact (Hex _ _ _ Hb ltac:(lia)).
+  - intros fs Hsize. destruct fs as [| l e fs | l e fs]; cbn [Denotation.size_fields] in Hsize;
+      repeat split; intros; cbn [has_try_fields]; try reflexivity;
+      cbn [scoped_fields scoped_group scoped_slots] in H; try contradiction.
+    + destruct H as [He Hfs]. rewrite (Hex _ _ _ He ltac:(lia)).
+      exact (proj1 (IHf fs ltac:(lia)) _ _ Hfs).
+    + destruct H as (_ & _ & He & Hfs). rewrite (Hex _ _ _ He ltac:(lia)).
+      exact (proj1 (proj2 (IHf fs ltac:(lia))) _ _ _ Hfs).
+    + destruct H as (_ & He & Hfs). rewrite (Hex _ _ _ He ltac:(lia)).
+      exact (proj2 (proj2 (IHf fs ltac:(lia))) _ _ _ Hfs).
+  - intros ars Hsize G n w H. destruct ars as [| e | tg e ars]; cbn [Denotation.size_arms] in Hsize;
+      cbn [has_try_arms]; cbn [scoped_arms] in H; [ reflexivity | exact (Hex _ _ _ H ltac:(lia)) | ].
+    destruct H as (_ & He & _ & _ & Hars). rewrite (Hex _ _ _ He ltac:(lia)).
+    refine (IHa ars _ _ _ _ Hars); lia.
+Qed.
+
+Lemma scoped_unmarked : forall `{HS : HostSig} G n e, scoped G n e -> has_try e = false.
+Proof. intros HS G n e. exact (proj1 (scoped_unmarked_bounded (Denotation.size e)) e (le_n _) G n). Qed.
+
 (* T3 *)
 Theorem print_parse_roundtrip : forall `{HS : HostSig} var_of D e,
   names_distinct var_of ->
@@ -109,7 +166,7 @@ Theorem print_parse_roundtrip : forall `{HS : HostSig} var_of D e,
   Interned e ->
   exists t,
     peg (E_rule R_goat) (print D e) (Ok [t] []) /\
-    Den_goat_with var_of [] host_ft t e /\
+    (forall kinds, Den_goat_with var_of [] host_ft kinds t e) /\
     declared_groups t = D.
 Proof.
   intros HS var_of D e Hdistinct Hwft Htags Hstart Hscoped Hinterned.
@@ -137,9 +194,10 @@ Proof.
     by exact (proj1 (inst_closed var_of) e [] 0 Hscoped).
   assert (Hexpr : @Den (mk_tables (tab D) host_ft) var_of (labels t) (Node R_expr (block [] 0 e)) e)
     by (rewrite <- Hinst at 2; exact Hexpr0).
-  assert (Hden : Den_goat_with var_of [] host_ft t e).
-  { exists (print_decls D), [Node R_expr (block [] 0 e)].
-    split; [ reflexivity | split ].
+  assert (Hden : forall kinds, Den_goat_with var_of [] host_ft kinds t e).
+  { intros kinds. exists (print_decls D), [Node R_expr (block [] 0 e)], e.
+    split; [ reflexivity | split; [ | split;
+      [ | symmetry; exact (program_term_unmarked [] kinds e (scoped_unmarked _ _ _ Hscoped)) ] ] ].
     - unfold print_decls. apply Forall_forall. intros d Hd. apply List.in_map_iff in Hd.
       destruct Hd as (w & <- & _). exists (match tag_decl_tree w with Node _ c => c | _ => [] end).
       reflexivity.

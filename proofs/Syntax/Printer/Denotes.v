@@ -92,6 +92,10 @@ Proof.
     simpl. apply DP_take.
     apply IHDen_posts; [ exact Hp | ].
     intros Hstarts Hend. exact (Hcall Hstarts (ends_cons _ _ Hend)).
+  - (* try *)
+    simpl. apply DP_try.
+    apply IHDen_posts; [ exact Hp | ].
+    intros Hstarts Hend. exact (Hcall Hstarts (ends_cons _ _ Hend)).
   - (* dot call on a path *)
     simpl. eapply DP_dot_path; [ eassumption | eassumption | ].
     apply IHDen_posts; [ exact Hp | ].
