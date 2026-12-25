@@ -686,6 +686,8 @@ impl Inferer {
         if !arms.iter().any(|arm| is_list_tag(&arm.pattern.tag)) {
             return false;
         }
+        let behind = self.dots.known.behind.get(&scrutinee.id).cloned();
+        let scrutinee = behind.as_ref().unwrap_or(scrutinee);
         let Some(wrapped) = self.wrapped(scrutinee, scrutinee_ty) else {
             return false;
         };

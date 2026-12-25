@@ -212,3 +212,34 @@ program loses.
 The typing calculus identifies a tag by its group and position, so no typing rule
 changes. The proved parser semantics resolves a written tag with the program's
 declarations first, and list syntax with the prelude's first.
+
+## Amendment (2026-12-24): an arm of a list `match` is lowered once
+
+A `match` on list patterns is a tree of matches on `Empty` and `Link`, one level for each item a
+pattern reads. An arm that fits lists of several lengths sits at several leaves of that tree.
+Copying its body into each leaf multiplies the program's size at every level of nesting, which
+took a program-wide limit on leaves to bound. Each body is instead lowered once:
+
+1. **An arm the tree reaches once stays at its leaf** and uses the cells read on the way there. A
+   `match` where that is every arm lowers as a plain tree.
+2. **Otherwise the tree first chooses.** From the first level that reaches a repeated arm downward,
+   the tree is walked to answer a number: each repeated arm's own, or one for "none of them".
+   `@arm = tree` is followed by the repeated arm of that number, or by the same tree walked again,
+   in which every other arm is at its leaf and the leaves of the repeated ones are traps that never
+   run. Above that level the tree is unchanged.
+3. **A repeated arm reads again only what it names.** It takes apart the cells below that level up
+   to the last one its body mentions. The tree has already shown that the list fits, so the other
+   branch of each of those reads never runs.
+
+The calculus needs nothing new: the result is `let`, `if`, `==`, `<`, numbers and `match`, and the
+denotation (`lmatch`) builds the same term. There is no tag, closure or allocation. The cost is in
+a `match` that has a repeated arm, below the choice: the tree is written twice, and a list that an
+unrepeated arm takes is walked twice. There is no limit on list patterns; only the nesting limit
+counts them.
+
+Running every arm after the tree was rejected: each arm then reads its cells again from the start,
+so a `match` whose only repeated arm is its `else` grows with the sum of the pattern lengths several
+times over, and a few hundred lines of source took gigabytes to compile. A generated local function
+for each shared arm changes what a `?` in the arm returns from and how the arm's names generalize.
+A join point would remove the second walk, and needs a new construct in every stage and in the
+calculus.

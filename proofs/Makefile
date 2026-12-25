@@ -9,7 +9,7 @@
 # `make check-assumptions` fail unless every theorem in assumptions.expected is closed (T1 over text rests on the two Unicode parameters alone).
 # `make check-names` fail when a top-level name is defined in two files (names.allow lists the intentional ones).
 # `make check-axioms` fail on any axiom, parameter or admit outside the lexer's two Unicode parameters.
-# `make differential` extract the lexer, the parser, the `?` rewrite and the chain form of a list
+# `make differential` extract the lexer, the parser, the `?` rewrite and the forms of a list
 #                     destructuring, and compare them with the Rust ones.
 # `make check-gates` self-check check-names, check-axioms and check-assumptions on injected cheats.
 # `make check-cache` self-check cache.sh on a two-file project.
@@ -105,7 +105,7 @@ check-admits:
 check-names: coq
 	@python3 -I check-names.py
 
-# The proven lexer and parser, and the models of the `?` rewrite and of the list chain, are tied to
+# The proven lexer and parser, and the models of the `?` rewrite and of the list forms, are tied to
 # the Rust ones by
 # running both on the same programs (ADR 0037, decision 6; differential/README.md).
 differential: coq
@@ -127,15 +127,19 @@ differential: coq
 	$(DIFF_DIR)/parse_driver $(DIFF_DIR)/parse.tsv
 	@$(call phase,differential: extract the term models)
 	cd $(DIFF_DIR) && rocq compile -R .. Goat -o Terms.vo ../Extract/Terms.v
-	cp ../differential/terms.ml ../differential/tries_driver.ml ../differential/chain_driver.ml $(DIFF_DIR)/
+	cp ../differential/terms.ml ../differential/tries_driver.ml ../differential/chain_driver.ml ../differential/tree_driver.ml $(DIFF_DIR)/
 	cd $(DIFF_DIR) && ocamlfind ocamlopt -w -a goat_terms.mli goat_terms.ml terms.ml tries_driver.ml -o tries_driver
 	cd $(DIFF_DIR) && ocamlfind ocamlopt -w -a goat_terms.mli goat_terms.ml terms.ml chain_driver.ml -o chain_driver
+	cd $(DIFF_DIR) && ocamlfind ocamlopt -w -a goat_terms.mli goat_terms.ml terms.ml tree_driver.ml -o tree_driver
 	@$(call phase,differential: run the ? rewrite)
 	$(CORPUS) -- --tries > $(DIFF_DIR)/tries.tsv
 	$(DIFF_DIR)/tries_driver $(DIFF_DIR)/tries.tsv
 	@$(call phase,differential: run the list chain)
 	$(CORPUS) -- --chain > $(DIFF_DIR)/chain.tsv
 	$(DIFF_DIR)/chain_driver $(DIFF_DIR)/chain.tsv
+	@$(call phase,differential: run the list matches)
+	$(CORPUS) -- --trees > $(DIFF_DIR)/trees.tsv
+	$(DIFF_DIR)/tree_driver $(DIFF_DIR)/trees.tsv
 	@$(call phase,done)
 
 # A wall-clock marker, so a log shows how long each phase took.

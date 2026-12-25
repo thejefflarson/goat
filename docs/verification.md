@@ -47,7 +47,10 @@ What is proved, by theorem (the list is `proofs/assumptions.expected`):
   `list_forms_fit` and `list_forms_fail` (the two terms a list destructuring can be, a `match` and
   a chain of one read per cell, reach the same rest of the block with the same values, and neither
   returns on a wrong length; the denotation admits both and does not say which the checker picks,
-  [ADR 0003](adr/0003-binding-semantics.md)),
+  [ADR 0003](adr/0003-binding-semantics.md)). A `match` on list patterns denotes one term,
+  `lmatch`, which writes each arm once
+  ([ADR 0016](adr/0016-tags-declared-not-capitalized.md)); no theorem says it runs the first arm
+  that fits.
   `print_parse_roundtrip`, and the lexer results
   (`lex_concat`, `step_longest`, `word_boundary`, `edits_preserve_parse`).
 - **Certificates.** `vtyping_sound`: a `vtyping` derivation gives a `typing` derivation.

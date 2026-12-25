@@ -48,6 +48,12 @@ pub struct Known {
     pub prelude: HashMap<Symbol, PreludeFn>,
     /// Generated nodes, by id, with where the value each stands for is written.
     pub stands_for: HashMap<ExprId, Span>,
+    /// The call a list `match` is on, by the id of the name it was bound to so
+    /// that an arm could read it again. What is wrong with it is said of the call.
+    pub behind: HashMap<ExprId, Expr>,
+    /// The first read of a list by an arm that runs after its `match` has
+    /// picked it. The `match` has already said what is wrong with the list.
+    pub rereads: HashSet<ExprId>,
     /// The start and end of each counted loop.
     pub loop_bounds: HashSet<ExprId>,
     /// The values the source drops: statements and loop bodies.
