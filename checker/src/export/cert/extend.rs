@@ -12,13 +12,8 @@ pub(super) const FIRST_RECEIVER_VAR: Atom = 1 << 30;
 const LARGEST_OBJECT: usize = 20_000;
 
 /// The bound for [`Reach::Replaced`], on an object's type and on each argument a call says the
-/// receiver takes. It is smaller because verifying some programs with types near
-/// [`LARGEST_OBJECT`] takes tens of seconds.
-const LARGEST_REPLACED_OBJECT: usize = 4_000;
-
-/// [`LARGEST_REPLACED_OBJECT`] for the last writing of all, which only a program nothing else
-/// certifies reaches, and whose certificate is weighed before it is verified.
-const LARGEST_LAST_OBJECT: usize = 40_000;
+/// receiver takes. The exporter's cost follows these sizes where types are spelled.
+const LARGEST_REPLACED_OBJECT: usize = 100_000;
 
 /// Stands for the receiver's type while it is being built.
 const KNOT: Atom = FIRST_TAIL_VAR - 1;
@@ -211,15 +206,10 @@ impl Exporter<'_> {
     /// Whether `t` is small enough to be written.
     fn writes_object(&self, t: &CTyp) -> bool {
         let largest = match self.writing.reach {
-            Reach::Replaced if self.writing.large => LARGEST_LAST_OBJECT,
             Reach::Replaced => LARGEST_REPLACED_OBJECT,
             _ => LARGEST_OBJECT,
         };
-        let fits = nodes_left(t, largest).is_some();
-        if !fits {
-            self.too_large.set(true);
-        }
-        fits
+        nodes_left(t, largest).is_some()
     }
 
     fn receiver_var(&mut self) -> Atom {

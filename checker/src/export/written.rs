@@ -1,14 +1,13 @@
 //! Keys over the types this compiler wrote, under a hash cheaper than the default's.
 
 use goat_cert::syntax as cx;
-use std::collections::HashMap;
-use std::hash::{BuildHasherDefault, Hash, Hasher};
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 type CTyp = cx::Typ;
 type CRow = cx::Row;
 
-pub(super) type MixMap<K, V> = HashMap<K, V, BuildHasherDefault<Mix>>;
+use goat_cert::{Mix, MixMap};
 
 /// A type as it is written: two spellings of one type are two keys.
 #[derive(PartialEq, Eq)]
@@ -103,41 +102,5 @@ impl Hashes {
             CRow::Empty => {}
         }
         state.finish()
-    }
-}
-
-/// Multiply and rotate, a word at a time: the keys are types this compiler wrote, so nothing
-/// chooses them to collide.
-#[derive(Default)]
-pub(super) struct Mix(u64);
-
-impl Hasher for Mix {
-    /// The table picks a bucket by the low bits, which multiplying leaves the weakest.
-    fn finish(&self) -> u64 {
-        self.0.rotate_left(26)
-    }
-
-    fn write(&mut self, bytes: &[u8]) {
-        for chunk in bytes.chunks(8) {
-            let mut word = [0; 8];
-            word[..chunk.len()].copy_from_slice(chunk);
-            self.write_u64(u64::from_le_bytes(word));
-        }
-    }
-
-    fn write_u32(&mut self, word: u32) {
-        self.write_u64(u64::from(word));
-    }
-
-    fn write_usize(&mut self, word: usize) {
-        self.write_u64(word as u64);
-    }
-
-    fn write_isize(&mut self, word: isize) {
-        self.write_u64(word as u64);
-    }
-
-    fn write_u64(&mut self, word: u64) {
-        self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(0x517c_c1b7_2722_0a95);
     }
 }

@@ -618,20 +618,19 @@ fn chains_of_two_and_three_spreads_certify() {
     ]);
 }
 
-/// The receiver's type grows with each spread that adds to it, so past a size it is not built.
+/// The receiver's type grows with each spread that adds to it, to many times what its parts take.
 #[test]
-fn a_chain_of_spreads_whose_receiver_grows_too_large_is_given_up_on() {
-    let failure = certified(
-        "a = {x: 7, both: program(self, o) do {...self, x: o.x} done, \
+fn a_chain_of_spreads_with_a_large_receiver_certifies() {
+    let source = "a = {x: 7, both: program(self, o) do {...self, x: o.x} done, \
          me: program(self) do self done}\n\
          b = {...a, twice: program(self, k) do self.x * k done}\n\
          c = {...b, peek: program(self) do self.x done, \
          moved: program(self) do {...self, x: self.x + 1} done, n: 3}\n\
          d = {...c, me: program(self) do self done, \
          moved: program(self) do {...self, x: self.x + 1} done, n: 3}\n\
-         a.both(b).x + c.both(c).me().peek() + c.moved().moved().x",
-    );
-    assert!(matches!(failure, Err(Failure::Recursive(_))), "{failure:?}");
+         a.both(b).x + c.both(c).me().peek() + c.moved().moved().x";
+    assert_certifies(&[source]);
+    assert_wrong_numbers_do_not_certify(source);
 }
 
 /// The type of an object a spread built, which certifies only with a receiver over the whole
@@ -751,9 +750,9 @@ fn a_function_over_an_object_takes_one_with_other_methods() {
     }
 }
 
-/// The receiver is too large for the writings tried first, and small enough for the last.
+/// Only a receiver over the whole object certifies this, at a size the other writings do not reach.
 #[test]
-fn an_object_too_large_for_the_earlier_writings_certifies() {
+fn an_object_larger_than_most_writings_build_certifies() {
     let source = format!(
         "a = {{x: 1, me: program(self) do self done}}\n\
          b = {{...a, me: program(self) do self done, \
@@ -765,17 +764,18 @@ fn an_object_too_large_for_the_earlier_writings_certifies() {
     assert_wrong_numbers_do_not_certify(&source);
 }
 
-/// The last writing has a certificate for this, too large to verify in the time it is allowed.
+/// Written out, the certificate's types come to tens of millions of parts, each listed once.
 #[test]
-fn a_certificate_too_large_to_verify_is_given_up_on() {
-    let failure = certified(&format!(
+fn a_certificate_with_very_large_types_certifies() {
+    let source = format!(
         "a = {{x: 1, both: program(self, o) do {{...self, x: o.x}} done}}\n\
          b = {{...a, peek: program(self) do self.x done, \
          both: program(self, o) do {{...self, x: o.x}} done, x: 7}}\n\
          c = {{...b, {PAIR}, peek: program(self) do self.x done, x: 7}}\n\
          a.both(c).x + c.both(c).both(c).peek()"
-    ));
-    assert!(matches!(failure, Err(Failure::Recursive(_))), "{failure:?}");
+    );
+    assert_certifies(&[&source]);
+    assert_wrong_numbers_do_not_certify(&source);
 }
 
 /// The program's value and each node the checker typed `Int`, typed `String` instead. A `let`

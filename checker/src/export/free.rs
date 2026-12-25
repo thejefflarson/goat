@@ -1,7 +1,7 @@
 //! The free variables of the exporter's types. A type shares its parts, so each is walked once:
 //! the cost follows the memory a type takes and not its size written out.
 
-use super::written::Mix;
+use goat_cert::Mix;
 use goat_cert::syntax::{self as cx, Atom};
 use std::collections::{BTreeSet, HashSet};
 use std::hash::BuildHasherDefault;

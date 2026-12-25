@@ -3,7 +3,8 @@
 //! and a spelling unrolls to exactly its head over the spellings of its parts. A fold or an unfold
 //! at the root of a type is then the only conversion between two readings of it.
 
-use super::written::{MixMap, Written};
+use super::written::Written;
+use goat_cert::MixMap;
 use goat_cert::syntax::{self as cx, Atom, Label};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};

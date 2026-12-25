@@ -35,4 +35,4 @@ mod view;
 pub use cert::{ArmDeriv, Cert, CertError, Deriv, Rule};
 pub use check::check;
 #[cfg(not(verus_keep_ghost))]
-pub use tree::{TreeArm, TreeCert, TreeDeriv};
+pub use tree::{Mix, MixMap, TreeArm, TreeCert, TreeDeriv};

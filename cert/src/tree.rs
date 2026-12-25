@@ -37,8 +37,14 @@ impl TreeCert {
         })
     }
 
+    /// Tabulates and verifies. The term and the host's schemes move to the table's certificate.
+    pub fn verify(self) -> Result<(), CertError> {
+        crate::check(&self.tabulate()?)
+    }
+
+    /// [`TreeCert::verify`] on a copy, for a caller that goes on using this one.
     pub fn check(&self) -> Result<(), CertError> {
-        crate::check(&self.clone().tabulate()?)
+        self.clone().verify()
     }
 }
 
@@ -48,26 +54,29 @@ impl TreeCert {
 #[derive(Default)]
 struct Lister {
     nodes: Vec<Node>,
-    listed: FastMap<Node, Id>,
-    typs: FastMap<*const Typ, Id>,
-    rows: FastMap<*const Row, Id>,
+    listed: MixMap<Node, Id>,
+    typs: MixMap<*const Typ, Id>,
+    rows: MixMap<*const Row, Id>,
 }
 
-type FastMap<K, V> = HashMap<K, V, BuildHasherDefault<Mix>>;
+pub type MixMap<K, V> = HashMap<K, V, BuildHasherDefault<Mix>>;
 
 /// Multiply and rotate, a word at a time: the keys are types this compiler wrote, so nothing
 /// chooses them to collide.
 #[derive(Default)]
-struct Mix(u64);
+pub struct Mix(u64);
 
 impl Hasher for Mix {
+    /// The table picks a bucket by the low bits, which multiplying leaves the weakest.
     fn finish(&self) -> u64 {
         self.0.rotate_left(26)
     }
 
     fn write(&mut self, bytes: &[u8]) {
-        for &byte in bytes {
-            self.write_u64(u64::from(byte));
+        for chunk in bytes.chunks(8) {
+            let mut word = [0; 8];
+            word[..chunk.len()].copy_from_slice(chunk);
+            self.write_u64(u64::from_le_bytes(word));
         }
     }
 
@@ -76,6 +85,10 @@ impl Hasher for Mix {
     }
 
     fn write_usize(&mut self, word: usize) {
+        self.write_u64(word as u64);
+    }
+
+    fn write_isize(&mut self, word: isize) {
         self.write_u64(word as u64);
     }
 

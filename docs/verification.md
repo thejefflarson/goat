@@ -174,13 +174,9 @@ own types in three cases, all in attempts that run only after every other writin
 
 The other attempts convert each node to the checker's type, and the verifier refuses a wrong one.
 
-One more attempt writes objects up to a larger size (`LARGEST_LAST_OBJECT`) and gives up on a
-certificate too large to verify quickly (`LARGEST_LAST_CERTIFICATE`). It attests what the first
-case does.
-
 Some accepted programs have no certificate. In each diagnosed one, either two types of the
 certificate have equal unrollings and differ under a method's arrow, where `V_Conv` does not
-reach, or the types are too large to write or to verify.
+reach, or the types are too large to write.
 
 What it does not cover: a program the checker rejects but `typing` accepts. Completeness of the
 checker is not scheduled; the differential tests, the fuzzers and the Verus unifier proof are the

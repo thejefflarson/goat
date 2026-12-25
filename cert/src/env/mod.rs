@@ -2,7 +2,7 @@
 //! (`proofs/Calculus/Defs.v`): `sat`, `rlacksD`, `rkok`, `bin_sig`, `rm`, conversion, tag payloads.
 //!
 //! The types sit inside `verus!` so the verified checker can name them; `view.rs` gives each its
-//! twin in `spec/`. The decision procedures are plain Rust until their rules are verified.
+//! twin in `spec/`.
 
 use crate::syntax::*;
 use crate::table::Table;
@@ -570,39 +570,6 @@ pub fn gen_env(
     out
 }
 
-impl Scheme {
-    pub fn ftv(&self, out: &mut BTreeSet<Atom>)
-        ensures
-            nat_set(final(out)@) == nat_set(old(out)@).union(spec::ftv_sch(self@)),
-    {
-        let mut vars = set_new();
-        ftv_typ(&self.body, &mut vars);
-        set_add_minus(out, &vars, &self.tq);
-        proof {
-            lemma_nat_set_empty();
-            lemma_nat_set_union(old(out)@, vars@.difference(self.tq@));
-            lemma_nat_set_difference(vars@, self.tq@);
-            assert(nat_set(vars@) =~= spec::ftv_typ(self.body@));
-            assert(nat_set(final(out)@) =~= nat_set(old(out)@).union(spec::ftv_sch(self@)));
-        }
-    }
-
-    pub fn frv(&self, out: &mut BTreeSet<Atom>)
-        ensures
-            nat_set(final(out)@) == nat_set(old(out)@).union(spec::frv_sch(self@)),
-    {
-        let mut vars = set_new();
-        frv_typ(&self.body, &mut vars);
-        set_add_minus(out, &vars, &self.rq);
-        proof {
-            lemma_nat_set_empty();
-            lemma_nat_set_union(old(out)@, vars@.difference(self.rq@));
-            lemma_nat_set_difference(vars@, self.rq@);
-            assert(nat_set(vars@) =~= spec::frv_typ(self.body@));
-            assert(nat_set(final(out)@) =~= nat_set(old(out)@).union(spec::frv_sch(self@)));
-        }
-    }
-}
 } // verus!
 
 impl Denv {

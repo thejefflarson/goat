@@ -1,6 +1,7 @@
 //! The receiver of an object literal's methods, read back off a method's type.
 
-use super::written::MixMap;
+use super::subst::kept;
+use goat_cert::MixMap;
 use goat_cert::syntax::{self as cx, Label};
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -111,10 +112,6 @@ impl<'u> Opening<'u> {
             }
         }
     }
-}
-
-fn kept<T>(opened: Option<Arc<T>>, was: &Arc<T>) -> Arc<T> {
-    opened.unwrap_or_else(|| Arc::clone(was))
 }
 
 /// The entries of a method's receiver past the labels of its literal, `fields`: the row that
