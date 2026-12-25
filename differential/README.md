@@ -69,8 +69,14 @@ checker's types, and as rewritten. `tries_driver.ml` runs `untry` on the first a
 second exactly.
 
 The programs are one for each place a `?` can stand, which must all be compared, and those the
-repository holds that need no more of the prelude than `Option` and `Result`; the rest are
-counted on stderr. A program is also left out where the two build terms that differ and behave
-the same: a `?` after the first argument of a call or the first field of a spread (the model's
-calls and spreads take one value at a time, so it names the call so far), and a block where the
-rewrite moves a function above a value (the model leaves it in place).
+repository holds that need no more of the prelude than `Option` and `Result`. The rest are
+counted on stderr: programs the checker rejects, and programs that call a builtin or a prelude
+function. The calculus export has no term for a builtin such as `print`, nor for the trap some
+prelude functions end in, so carrying the prelude's declarations would not be enough to read
+them.
+
+A program is also left out where the two build terms that differ and behave the same: a `?`
+after the first argument of a call or the first field of a spread (the model's calls and spreads
+take one value at a time, so it names the call so far), and a block where the rewrite moves a
+function above a value (the model leaves it in place). `conformance/tests/question_mark.rs` runs
+those three shapes on every backend, with operands that print.

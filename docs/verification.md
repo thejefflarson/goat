@@ -41,7 +41,10 @@ What is proved, by theorem (the list is `proofs/assumptions.expected`):
   ([design](design/equi-recursive-conversion.md)).
 - **The syntax.** `peg_deterministic` (a token stream has at most one parse), `parse_denotes_lc`
   (a parse tree lowering accepts denotes a locally closed term; `?` denotes the `match` it is
-  rewritten to, [ADR 0051](adr/0051-question-mark-is-rewritten-to-match.md)), `print_parse_roundtrip`, and the lexer results
+  rewritten to, and no mark of one is left in the term,
+  [ADR 0051](adr/0051-question-mark-is-rewritten-to-match.md)), `try_at_head` with `take_success`
+  and `take_failure` (that `match` goes on with a success's payload and hands a failure back),
+  `print_parse_roundtrip`, and the lexer results
   (`lex_concat`, `step_longest`, `word_boundary`, `edits_preserve_parse`).
 - **Certificates.** `vtyping_sound`: a `vtyping` derivation gives a `typing` derivation.
 - **No completeness theorem and no model of inference.** The minimum proof structure is the

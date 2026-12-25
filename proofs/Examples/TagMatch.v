@@ -153,7 +153,7 @@ Proof. acc_all. Qed.
 
 (* T1 applies to it, with the table the declaration builds. *)
 Example shapes_denotes_lc : forall var_of,
-  exists t e, shapes_ts = [t] /\ Den_goat var_of [] (fun _ => false) t e /\ lc_exp e /\ lc e.
+  exists t e, shapes_ts = [t] /\ Den_goat var_of [] (fun _ => false) t e /\ lc_exp e /\ lc e /\ has_try e = false.
 Proof.
   intros var_of.
   exact (parse_denotes_accepted var_of [] (fun _ => false) shapes shapes_ts [] shapes_parse

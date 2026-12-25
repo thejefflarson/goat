@@ -55,6 +55,8 @@ Syntax/Denotation/Blocks.v
 Syntax/Denotation/Denotation.v
 Syntax/Denotation/Tries.v
 Syntax/Shape.v
+Syntax/Denotation/Marks.v
+Syntax/Denotation/TryStep.v
 Syntax/Parse.v
 Syntax/Peg/Exec.v
 Examples/ParseHypotheses.v

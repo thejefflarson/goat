@@ -1,5 +1,8 @@
 Goat.Syntax.Peg.Peg.peg_deterministic
 Goat.Syntax.Parse.parse_denotes_lc
+Goat.Syntax.Denotation.TryStep.try_at_head
+Goat.Syntax.Denotation.TryStep.take_success
+Goat.Syntax.Denotation.TryStep.take_failure
 Goat.Syntax.Roundtrip.Roundtrip.print_parse_roundtrip
 Goat.Syntax.Roundtrip.Host.print_parse_roundtrip_host
 Goat.Soundness.Progress.progress

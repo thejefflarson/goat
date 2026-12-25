@@ -162,7 +162,7 @@ Proof. acc_all. Qed.
 (* T1 applies to a concrete program: f = program(y) do y done  f(1). *)
 Example application_denotes_lc : forall var_of,
   exists t e,
-    [application_tree] = [t] /\ Den_goat var_of [] (fun _ => false) t e /\ lc_exp e /\ lc e.
+    [application_tree] = [t] /\ Den_goat var_of [] (fun _ => false) t e /\ lc_exp e /\ lc e /\ has_try e = false.
 Proof.
   intros var_of.
   exact (parse_denotes_accepted var_of [] (fun _ => false) application [application_tree] []
@@ -284,7 +284,7 @@ Proof. acc_all. Qed.
 (* T1 applies to the conditional program. *)
 Example conditional_denotes_lc : forall var_of,
   exists t e,
-    [conditional_tree] = [t] /\ Den_goat var_of [] (fun _ => false) t e /\ lc_exp e /\ lc e.
+    [conditional_tree] = [t] /\ Den_goat var_of [] (fun _ => false) t e /\ lc_exp e /\ lc e /\ has_try e = false.
 Proof.
   intros var_of.
   exact (parse_denotes_accepted var_of [] (fun _ => false) conditional_program [conditional_tree] []
@@ -378,7 +378,7 @@ Proof. acc_all. Qed.
 
 Example countdown_denotes_lc : forall var_of,
   exists t e,
-    [countdown_tree] = [t] /\ Den_goat var_of [] (fun _ => false) t e /\ lc_exp e /\ lc e.
+    [countdown_tree] = [t] /\ Den_goat var_of [] (fun _ => false) t e /\ lc_exp e /\ lc e /\ has_try e = false.
 Proof.
   intros var_of.
   exact (parse_denotes_accepted var_of [] (fun _ => false) countdown_program [countdown_tree] []
@@ -581,7 +581,7 @@ Proof. acc_all. Qed.
 
 Example run_denotes_lc : forall var_of,
   exists t e,
-    [run_tree] = [t] /\ Den_goat var_of [] (fun _ => false) t e /\ lc_exp e /\ lc e.
+    [run_tree] = [t] /\ Den_goat var_of [] (fun _ => false) t e /\ lc_exp e /\ lc e /\ has_try e = false.
 Proof.
   intros var_of.
   exact (parse_denotes_accepted var_of [] (fun _ => false) run_program [run_tree] []

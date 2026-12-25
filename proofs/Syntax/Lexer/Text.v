@@ -141,7 +141,7 @@ Theorem parse_text_denotes : forall hs hc var_of ptbl kinds s ts,
   Forall Complete ts ->
   Forall (goat_known ptbl) ts ->
   exists t, ts = [t]
-    /\ (Reject t \/ exists e, Den_goat var_of ptbl kinds t e /\ lc_exp e /\ lc e).
+    /\ (Reject t \/ exists e, Den_goat var_of ptbl kinds t e /\ lc_exp e /\ lc e /\ has_try e = false).
 Proof.
   intros hs hc var_of ptbl kinds s ts (ks & rest & _ & Hparse) Hcore Hcomplete Hknown.
   exact (parse_denotes_lc var_of ptbl kinds ks ts rest Hparse Hcore Hcomplete Hknown).
@@ -166,7 +166,7 @@ Theorem parse_text_denotes_xid : forall var_of ptbl kinds s ts,
   Forall Complete ts ->
   Forall (goat_known ptbl) ts ->
   exists t, ts = [t]
-    /\ (Reject t \/ exists e, Den_goat var_of ptbl kinds t e /\ lc_exp e /\ lc e).
+    /\ (Reject t \/ exists e, Den_goat var_of ptbl kinds t e /\ lc_exp e /\ lc e /\ has_try e = false).
 Proof.
   intros var_of ptbl kinds s ts.
   exact (parse_text_denotes xid_start_hi xid_cont_hi var_of ptbl kinds s ts).

@@ -15,6 +15,7 @@ Require Import Goat.Syntax.Peg.Peg.
 Require Import Goat.Syntax.Denotation.Denotation.
 Require Export Goat.Syntax.Denotation.Tries.
 Require Import Goat.Syntax.Shape.
+Require Import Goat.Syntax.Denotation.Marks.
 Open Scope string_scope.
 Open Scope list_scope.
 
@@ -141,6 +142,15 @@ Proof.
   rewrite (proj1 (paint_unmarked kinds) e [] H). apply untry_unmarked, H.
 Qed.
 
+Lemma program_term_answered : forall ptbl kinds m,
+  bare m = false -> has_try (program_term ptbl kinds m) = false.
+Proof.
+  intros ptbl kinds m H. unfold program_term.
+  destruct (has_try (paint kinds [] m)) eqn:Hmarked.
+  - rewrite has_try_untry by exact Hmarked. rewrite (proj1 (bare_paint_mut kinds)). exact H.
+  - rewrite untry_unmarked; exact Hmarked.
+Qed.
+
 (* The names the program resolves are in that table. *)
 Definition goat_known (ptbl : tagtab) (t : tree) : Prop :=
   match t with
@@ -148,14 +158,14 @@ Definition goat_known (ptbl : tagtab) (t : tree) : Prop :=
   | _ => True
   end.
 
-(* T1, for a tree lowering accepts. *)
+(* T1, for a tree lowering accepts: no [?] of it is left in the term. *)
 Theorem parse_denotes_accepted : forall var_of ptbl kinds s ts s',
   peg (E_rule R_goat) s (Ok ts s') ->
   Forall core_tree ts ->
   Forall Complete ts ->
   Forall (goat_known ptbl) ts ->
   Forall Accepted ts ->
-  exists t e, ts = [t] /\ Den_goat var_of ptbl kinds t e /\ lc_exp e /\ lc e.
+  exists t e, ts = [t] /\ Den_goat var_of ptbl kinds t e /\ lc_exp e /\ lc e /\ has_try e = false.
 Proof.
   intros var_of ptbl kinds s ts s' Hparse Hcore Hcomplete Hknown Haccepted.
   assert (Hgen : gen_shape (E_rule R_goat) ts)
@@ -174,8 +184,13 @@ Proof.
   assert (Hknown_goat : goat_known ptbl t) by (inversion Hknown; assumption).
   unfold goat_known, t in Hknown_goat.
   assert (Haccepted_goat : Accepted t) by (inversion Haccepted; assumption).
-  inversion Haccepted_goat as [| ? ? _ Haccepted_kids]; subst.
+  inversion Haccepted_goat as [| ? ? Haccepted_root Haccepted_kids]; subst.
   apply Forall_app in Haccepted_kids as [_ Haccepted_bs].
+  assert (Htried : existsb bare_try bs = false).
+  { unfold accepted_node, tries_placed, top_try, loop_try in Haccepted_root.
+    cbn [loop_rule andb bare_try] in Haccepted_root. rewrite orb_false_r, existsb_app in Haccepted_root.
+    destruct (existsb bare_try bs); [ | reflexivity ].
+    rewrite orb_true_r in Haccepted_root. destruct Haccepted_root. }
   assert (Htt : ptbl ++ flat_map decl_entries (decls ++ bs) = tt).
   { unfold tt. rewrite flat_map_app.
     destruct Hbs as [-> | (cb & ->)]; simpl; rewrite ?app_nil_r; reflexivity. }
@@ -195,21 +210,27 @@ Proof.
       exists e. split; [ apply DBo_some; exact Hd | ].
       exact (proj1 (@den_lc TT var_of (labels t)) _ _ Hd). }
   destruct Hden as (m & Hbody_den & Hlcm).
+  assert (Hbare : bare m = false).
+  { destruct (@den_bare TT var_of (labels t))
+      as (_ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & _ & Hunmarked & _).
+    exact (Hunmarked bs m Hbody_den Htried). }
   set (e := program_term ptbl kinds m).
+  assert (Htry : has_try e = false) by exact (program_term_answered ptbl kinds m Hbare).
   assert (Hlc : lc e) by exact (lc_program_term ptbl kinds m Hlcm).
   assert (Hlc_exp : lc_exp e) by exact (lc_lc_exp e Hlc).
   exists t, e. repeat split; try assumption.
   unfold Den_goat, Den_goat_canon. exists decls, bs, m. repeat split; assumption.
 Qed.
 
-(* T1: a parse tree is one lowering reports, or denotes a locally closed term. *)
+(* T1: a parse tree is one lowering reports, or denotes a locally closed term
+   with no [?] left in it. *)
 Theorem parse_denotes_lc : forall var_of ptbl kinds s ts s',
   peg (E_rule R_goat) s (Ok ts s') ->
   Forall core_tree ts ->
   Forall Complete ts ->
   Forall (goat_known ptbl) ts ->
   exists t, ts = [t]
-    /\ (Reject t \/ exists e, Den_goat var_of ptbl kinds t e /\ lc_exp e /\ lc e).
+    /\ (Reject t \/ exists e, Den_goat var_of ptbl kinds t e /\ lc_exp e /\ lc e /\ has_try e = false).
 Proof.
   intros var_of ptbl kinds s ts s' Hparse Hcore Hcomplete Hknown.
   assert (Hgen : gen_shape (E_rule R_goat) ts)
@@ -218,6 +239,6 @@ Proof.
   exists (Node R_goat cs). split; [ reflexivity | ].
   destruct (reject_or_accepted (Node R_goat cs)) as [Hrej | Hacc]; [ left; exact Hrej | right ].
   destruct (parse_denotes_accepted var_of ptbl kinds s _ s' Hparse Hcore Hcomplete Hknown
-              (Forall_cons _ Hacc (Forall_nil _))) as (t & e & Heq & Hden & Hlc).
-  injection Heq as <-. exists e. split; [ exact Hden | exact Hlc ].
+              (Forall_cons _ Hacc (Forall_nil _))) as (t & e & Heq & Hden & Hrest).
+  injection Heq as <-. exists e. split; [ exact Hden | exact Hrest ].
 Qed.

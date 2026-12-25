@@ -137,7 +137,7 @@ Proof.
 Qed.
 
 Example forward_denotes_lc : forall var_of,
-  exists t e, [forward_tree] = [t] /\ Den_goat var_of [] (fun _ => false) t e /\ lc_exp e /\ lc e.
+  exists t e, [forward_tree] = [t] /\ Den_goat var_of [] (fun _ => false) t e /\ lc_exp e /\ lc e /\ has_try e = false.
 Proof.
   intros var_of.
   exact (parse_denotes_accepted var_of [] (fun _ => false) forward_toks [forward_tree] []
@@ -261,7 +261,7 @@ Proof.
 Qed.
 
 Example image_denotes_lc : forall var_of,
-  exists t e, [image_tree] = [t] /\ Den_goat var_of [] (fun _ => false) t e /\ lc_exp e /\ lc e.
+  exists t e, [image_tree] = [t] /\ Den_goat var_of [] (fun _ => false) t e /\ lc_exp e /\ lc e /\ has_try e = false.
 Proof.
   intros var_of.
   exact (parse_denotes_accepted var_of [] (fun _ => false) image_toks [image_tree] []

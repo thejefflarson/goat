@@ -100,7 +100,7 @@ Corollary parse_fuel_denotes_lc : forall fuel var_of ptbl kinds s ts s',
   Forall Complete ts ->
   Forall (goat_known ptbl) ts ->
   exists t, ts = [t]
-    /\ (Reject t \/ exists e, Den_goat var_of ptbl kinds t e /\ lc_exp e /\ lc e).
+    /\ (Reject t \/ exists e, Den_goat var_of ptbl kinds t e /\ lc_exp e /\ lc e /\ has_try e = false).
 Proof.
   intros fuel var_of ptbl kinds s ts s' H.
   exact (parse_denotes_lc var_of ptbl kinds s ts s' (pf_sound _ _ _ _ H)).

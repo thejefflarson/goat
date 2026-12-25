@@ -57,7 +57,7 @@ Proof. acc_all. Qed.
 Lemma try_known : Forall (goat_known []) try_ts. Proof. known_all. Qed.
 
 Example try_denotes_lc : forall var_of kinds,
-  exists t e, try_ts = [t] /\ Den_goat var_of [] kinds t e /\ lc_exp e /\ lc e.
+  exists t e, try_ts = [t] /\ Den_goat var_of [] kinds t e /\ lc_exp e /\ lc e /\ has_try e = false.
 Proof.
   intros var_of kinds.
   exact (parse_denotes_accepted var_of [] kinds try_program try_ts []

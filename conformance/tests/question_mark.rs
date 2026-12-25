@@ -155,4 +155,53 @@ fn the_order_of_definitions_and_statements_changes_nothing(runtime: Runtime) {
     }
 }
 
-conformance::suite!(Interp Wasmtime Wamr Native; a_result_gives_its_value_or_hands_its_reason_back an_option_gives_its_value_or_hands_none_back what_runs_before_a_question_mark_still_runs_and_what_follows_does_not a_question_mark_in_a_branch_goes_on_to_the_rest a_question_mark_after_and_or_or_runs_only_when_that_side_does question_marks_nest a_question_mark_answers_for_the_nearest_program_only a_method_a_pattern_and_functions_on_either_side_work a_tasks_program_takes_apart_what_it_receives the_order_of_definitions_and_statements_changes_nothing);
+// The three below are the shapes where the proofs' model of the rewrite builds another term
+// than the checker does (differential/README.md), so what runs, and in what order, is pinned
+// here.
+
+fn an_argument_after_a_question_mark_waits_for_it(runtime: Runtime) {
+    prints(
+        runtime,
+        "three = program(x, y, z) do [x, y, z] done\n\
+         f = program(a, b) do Some(three(say([0]), maybe(a)?, say(maybe(b)?))) done",
+        &[
+            ("f(1, 2)", "[0]\n[2]\nSome([[0], [1], [2]])"),
+            ("f(0, 2)", "[0]\nNone"),
+            ("f(1, 0)", "[0]\nNone"),
+        ],
+    );
+}
+
+fn a_spread_field_after_a_question_mark_waits_for_it(runtime: Runtime) {
+    prints(
+        runtime,
+        "f = program(a, b) do\n\
+           r = {...say({w: [0]}), x: say(maybe(a)?), y: say(maybe(b)?)};\n\
+           Some([r.w, r.x, r.y])\n\
+         done",
+        &[
+            ("f(1, 2)", "{w: [0]}\n[1]\n[2]\nSome([[0], [1], [2]])"),
+            ("f(0, 2)", "{w: [0]}\nNone"),
+            ("f(1, 0)", "{w: [0]}\n[1]\nNone"),
+        ],
+    );
+}
+
+fn a_function_after_a_value_leaves_the_order_of_effects(runtime: Runtime) {
+    prints(
+        runtime,
+        "f = program(a) do\n\
+           first = say([1]);\n\
+           x = maybe(a)?;\n\
+           wrap = program(l) do [say(l), first] done;\n\
+           last = say([2]);\n\
+           Some([wrap(x), [last]])\n\
+         done",
+        &[
+            ("f(3)", "[1]\n[2]\n[3]\nSome([[[3], [1]], [[2]]])"),
+            ("f(0)", "[1]\nNone"),
+        ],
+    );
+}
+
+conformance::suite!(Interp Wasmtime Wamr Native; a_result_gives_its_value_or_hands_its_reason_back an_option_gives_its_value_or_hands_none_back what_runs_before_a_question_mark_still_runs_and_what_follows_does_not a_question_mark_in_a_branch_goes_on_to_the_rest a_question_mark_after_and_or_or_runs_only_when_that_side_does question_marks_nest a_question_mark_answers_for_the_nearest_program_only a_method_a_pattern_and_functions_on_either_side_work a_tasks_program_takes_apart_what_it_receives the_order_of_definitions_and_statements_changes_nothing an_argument_after_a_question_mark_waits_for_it a_spread_field_after_a_question_mark_waits_for_it a_function_after_a_value_leaves_the_order_of_effects);

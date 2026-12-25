@@ -118,7 +118,12 @@ fn compare(source: &str) -> Result<Option<(String, String)>, &'static str> {
     };
     let Some(lowered) = lowers(PRELUDE) else {
         return match lowers(turtle::PRELUDE) {
-            Some(whole) if holds(&whole.root) => Err("uses more of the prelude than its two tags"),
+            Some(whole) if holds(&whole.root) => {
+                Err(match check_with_prelude(turtle::PRELUDE, source) {
+                    Ok(_) => "uses more of the prelude than its two tags",
+                    Err(_) => "the checker rejects it",
+                })
+            }
             _ => Ok(None),
         };
     };
