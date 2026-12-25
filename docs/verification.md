@@ -44,6 +44,10 @@ What is proved, by theorem (the list is `proofs/assumptions.expected`):
   rewritten to, and no mark of one is left in the term,
   [ADR 0051](adr/0051-question-mark-is-rewritten-to-match.md)), `try_at_head` with `take_success`
   and `take_failure` (that `match` goes on with a success's payload and hands a failure back),
+  `list_forms_fit` and `list_forms_fail` (the two terms a list destructuring can be, a `match` and
+  a chain of one read per cell, reach the same rest of the block with the same values, and neither
+  returns on a wrong length; the denotation admits both and does not say which the checker picks,
+  [ADR 0003](adr/0003-binding-semantics.md)),
   `print_parse_roundtrip`, and the lexer results
   (`lex_concat`, `step_longest`, `word_boundary`, `edits_preserve_parse`).
 - **Certificates.** `vtyping_sound`: a `vtyping` derivation gives a `typing` derivation.

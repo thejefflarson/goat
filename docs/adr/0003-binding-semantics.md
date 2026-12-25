@@ -122,9 +122,9 @@ The Rocq denotation follows the same rules (`proofs/Syntax/Denotation/Blocks.v`)
 It reads a block as a list of bindings and statements, decides which definition
 each name is, and opens each function's group above the values it can be, as
 `proofs/Examples/FunctionGroups.v` works through on the programs above. One
-difference remains: the checker also binds the functions written after a
+difference remains: the checker also binds the functions written after a record
 destructuring (`{n} = r`), and the denotation does not, so it leaves a call from
-above the destructuring to a function below it unbound.
+above that destructuring to a function below it unbound.
 
 Typing of accepted programs rests on the certificate (ADR 0045), not on the
 denotation.
@@ -160,11 +160,22 @@ on the rule being short.
 
 The Rocq denotation follows the rule (`definition_at` in
 `proofs/Syntax/Denotation/Blocks.v`). A host's declaration is a link of its own
-there, which no name of the block reaches into. The denotation still reads what
-follows a destructuring as a block of its own. So it leaves a call from above the
-destructuring to a function below it unbound, and where a value above the
-destructuring shares its name with a function below it, the lines between them
-get the function, while the checker gives them the value.
+there, which no name of the block reaches into.
+
+A list destructuring has two readings there, as it has two lowerings in the
+checker. In one, what follows is a block of its own, inside the arm of a `match`.
+In the other (`DK_chain_list`), each cell is checked and read in turn and each
+name is a link of the block, so a line above may call a function below. The
+relation admits both and does not say which the checker picks, which turns on how
+names resolve and on the host's entry points. So a program that calls across a
+destructuring has a reading that leaves the call unbound beside the one that
+matches the checker. `proofs/Syntax/Denotation/ListChain.v` proves the two agree
+where they read the same rest of the block.
+
+A record destructuring (`{n} = r`) has only the first reading. The denotation
+leaves a call from above it to a function below it unbound, and where a value
+above it shares its name with a function below it, the lines between them get the
+function, while the checker gives them the value.
 
 The editor offers every function of the surrounding blocks at any cursor
 (`checker/src/query.rs`).

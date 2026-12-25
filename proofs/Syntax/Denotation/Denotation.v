@@ -1047,6 +1047,85 @@ Section ListTree.
 
 End ListTree.
 
+(* ---- a list destructuring as links of its block ---- *)
+
+(* The other term lowering builds for [[a, b] = xs] (ADR 0003): no [match] holds
+   what follows. Each cell is checked and read in turn by a binding of the
+   block's own, so the bindings and functions below are the block's too. The
+   names an arm binds are never free, so they are written as indices. *)
+
+(* The head and tail of [list] as the record [{0, 1}], or the trap. *)
+Definition cell_term (w : gdecl) (tgl : nat) (scr : exp) : exp :=
+  e_match w scr
+    (arms_cons tgl
+       (e_let (e_proj (e_fvar_b 0) 0)
+          (e_let (e_proj (e_fvar_b 1) 1)
+             (e_rec (fs_cons 0 (e_fvar_b 1) (fs_cons 1 (e_fvar_b 0) fs_nil)))))
+       (arms_else diverge)).
+
+(* The unit value where [list] is empty, or the trap. *)
+Definition end_term (w : gdecl) (tge : nat) (scr : exp) : exp :=
+  e_match w scr (arms_cons tge e_unit (arms_else diverge)).
+
+(* What the pattern binds, in order: for each name a cell and its head, then the
+   rest name, or else a value nothing reads that checks the list has ended. [cs]
+   holds a fresh name for each cell and [d] one for that last check. *)
+Fixpoint chain_binds (w : gdecl) (tge tgl : nat) (xs : list termvar) (ro : option termvar)
+  (cs : list termvar) (d : termvar) (scr : exp) {struct xs} : list (termvar * exp) :=
+  match xs, cs with
+  | x :: xs', c :: cs' =>
+      (c, cell_term w tgl scr) :: (x, e_proj (e_fvar_f c) 0)
+        :: chain_binds w tge tgl xs' ro cs' d (e_proj (e_fvar_f c) 1)
+  | _, _ =>
+      match ro with
+      | Some r => [(r, scr)]
+      | None => [(d, end_term w tge scr)]
+      end
+  end.
+
+Definition val_link (p : termvar * exp) : blk_link := L_val (fst p) (snd p).
+
+(* The whole destructuring of [v]: the value bound once to [s], then the above. *)
+Definition chain_links (var_of : string -> termvar) (w : gdecl) (tge tgl : nat) (s : termvar)
+  (cs : list termvar) (d : termvar) (xs : list string) (ro : option string) (v : exp)
+  : list blk_link :=
+  List.map val_link
+    ((s, v) :: chain_binds w tge tgl (List.map var_of xs) (option_map var_of ro) cs d
+                 (e_fvar_f s)).
+
+Definition links_fv (ls : list blk_link) : atoms :=
+  fold_right (fun l acc => fv_exp (term l) `union` acc) empty ls.
+
+Lemma lc_cell_term : forall w tgl list, lc list -> lc (cell_term w tgl list).
+Proof.
+  intros w tgl list H. unfold lc, cell_term in *. simpl. repeat split; try exact H; lia.
+Qed.
+
+Lemma lc_end_term : forall w tge list, lc list -> lc (end_term w tge list).
+Proof.
+  intros w tge list H. unfold lc, end_term in *. simpl. repeat split; try exact H; lia.
+Qed.
+
+Lemma lc_chain_binds : forall w tge tgl ro d xs cs list,
+  lc list -> Forall (fun p => lc (snd p)) (chain_binds w tge tgl xs ro cs d list).
+Proof.
+  intros w tge tgl ro d xs. induction xs as [| x xs IH]; intros cs list H;
+    [ | destruct cs as [| c cs] ];
+    cbn [chain_binds];
+    try (destruct ro as [r | ];
+         [ constructor; [ exact H | constructor ]
+         | constructor; [ apply lc_end_term; exact H | constructor ] ]).
+  constructor; [ apply lc_cell_term; exact H | ].
+  constructor; [ exact I | apply IH; exact I ].
+Qed.
+
+Lemma lc_chain_links : forall var_of w tge tgl s cs d xs ro v,
+  lc v -> Forall (fun l => lc (term l)) (chain_links var_of w tge tgl s cs d xs ro v).
+Proof.
+  intros var_of w tge tgl s cs d xs ro v H. unfold chain_links.
+  apply Forall_map. constructor; [ exact H | ]. apply lc_chain_binds. exact I.
+Qed.
+
 (* The sources of a function's list-pattern parameters, and every name its
    parameters and patterns spell. *)
 Definition lp_sources (prms : list lp) : list termvar :=
@@ -1676,7 +1755,11 @@ Section Denotation.
         Den_blk e_unit cs ls t ->
         Den_block cs (assemble ls t)
   (* [Den_blk fin cs ls t]: [cs] has the links [ls] and the result [t], where
-     [fin] is the result if [cs] ends without an expression. *)
+     [fin] is the result if [cs] ends without an expression. A list
+     destructuring that ends [cs] has two readings: an expression, which
+     [DK_chain] takes to the [match] of [D_destr_list] or the bindings of
+     [D_destr_lit], and links of this block, which [DK_chain_list] takes
+     (ListChain.v). *)
   with Den_blk : exp -> list tree -> list blk_link -> exp -> Prop :=
     | DK_chain : forall fin cs e,
         Den_math cs e ->
@@ -1694,6 +1777,37 @@ Section Denotation.
         Den_decl d x v ->
         Den_blk (e_fvar_f (var_of x)) rest ls t ->
         Den_blk fin (d :: rest) (link_of d (var_of x) v :: ls) t
+    | DK_chain_list : forall fin ps xs ro vs semi cb v ls t w tge tgl s d cs,
+        Den_lpat ps xs ro ->
+        (semi = [] \/ semi = [sym ";"]) ->
+        Den (Node R_value vs) v ->
+        Den_blk e_unit cb ls t ->
+        tag_lookup ltags "Empty" = Some (w, tge) ->
+        tag_lookup ltags "Link" = Some (w, tgl) ->
+        (forall es, lit_items w tge tgl v = Some es ->
+                    fits_b (List.length es) (List.length xs) (has_rest ro) = false) ->
+        fresh_apart (fv_exp v `union` links_fv ls `union` fv_exp t `union` atoms_of (names ls)
+                       `union` atoms_of (List.map var_of (xs ++ match ro with Some r => [r] | None => [] end)))
+                    (s :: d :: cs) ->
+        length cs = length xs ->
+        Den_blk fin
+          [Node R_destructure
+             ([Node R_list_pattern ps; sym "="; Node R_value vs] ++ semi ++ [Node R_expr cb])]
+          (chain_links var_of w tge tgl s cs d xs ro v ++ ls) t
+    | DK_chain_list_end : forall fin ps xs ro vs semi v w tge tgl s d cs,
+        Den_lpat ps xs ro ->
+        (semi = [] \/ semi = [sym ";"]) ->
+        Den (Node R_value vs) v ->
+        tag_lookup ltags "Empty" = Some (w, tge) ->
+        tag_lookup ltags "Link" = Some (w, tgl) ->
+        (forall es, lit_items w tge tgl v = Some es ->
+                    fits_b (List.length es) (List.length xs) (has_rest ro) = false) ->
+        fresh_apart (fv_exp v `union` atoms_of (List.map var_of (xs ++ match ro with Some r => [r] | None => [] end)))
+                    (s :: d :: cs) ->
+        length cs = length xs ->
+        Den_blk fin
+          [Node R_destructure ([Node R_list_pattern ps; sym "="; Node R_value vs] ++ semi)]
+          (chain_links var_of w tge tgl s cs d xs ro v) e_unit
   with Den_math : list tree -> exp -> Prop :=
     | DM_run : forall cs is e,
         Den_run cs is ->
@@ -2108,6 +2222,14 @@ Proof.
     intros fin d rest x v ls t Hd IHd Hrest IHrest Hfin.
     destruct (IHrest I) as [IHls IHt]. split; [ | exact IHt ].
     constructor; [ unfold link_of; destruct (is_host_decl d), (is_fn_decl d); exact IHd | exact IHls ].
+  - (* block, a list destructuring as links *)
+    intros fin ps xs ro vs semi cb v ls t w tge tgl s d cs Hpat Hsemi Hv IHv Hrest IHrest
+      Hl1 Hl2 Hlit Hfresh Hlen Hfin.
+    destruct (IHrest I) as [IHls IHt]. split; [ | exact IHt ].
+    apply Forall_app. split; [ apply lc_chain_links; exact IHv | exact IHls ].
+  - (* block, a list destructuring as links, nothing after it *)
+    intros fin ps xs ro vs semi v w tge tgl s d cs Hpat Hsemi Hv IHv Hl1 Hl2 Hlit Hfresh Hlen Hfin.
+    split; [ apply lc_chain_links; exact IHv | exact I ].
   - (* math: the run_precedence resolved *)
     intros cs is e Hrun IH Hres. exact (resolve_lc is e IH Hres).
   - (* operand, a chain *)

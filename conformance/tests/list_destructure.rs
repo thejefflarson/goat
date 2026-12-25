@@ -171,4 +171,86 @@ fn a_list_that_does_not_fit_stops_a_program_that_calls_across_it(runtime: Runtim
     );
 }
 
-conformance::suite!(Wasmtime Native; a_list_of_the_right_length_is_taken_apart a_list_parameter_pattern_is_taken_apart a_list_that_is_too_long_stops_the_program a_list_that_is_too_short_stops_the_program an_empty_list_stops_the_program a_list_parameter_pattern_stops_the_program_on_a_wrong_length a_function_is_called_across_a_destructuring a_list_that_does_not_fit_stops_a_program_that_calls_across_it);
+/// One program twice: with the function that `early` calls written above the
+/// destructuring, so the pattern lowers to one `match` around the rest of the
+/// block, and written below it, so the list is taken apart cell by cell.
+/// `make` prints, so a list expression evaluated twice shows.
+fn both_forms(list: &str, pattern: &str, shown: &str) -> [String; 2] {
+    const LATE: &str = "late = program() do print(\"late\"); 0 done\n";
+    let early = "early = program() do late() done\n";
+    let taken = format!("make = program() do print(\"made\"); {list} done\n{pattern} = make()\n");
+    let after = format!("{shown}\nprint(early())");
+    [
+        format!("{LATE}{early}{taken}{after}"),
+        format!("{early}{taken}{LATE}{after}"),
+    ]
+}
+
+const EMPTY: &str = "keep([1], program(n) do n > 5 done)";
+
+fn both_forms_of_a_destructuring_give_the_same_values(runtime: Runtime) {
+    for (list, pattern, shown, printed) in [
+        (EMPTY, "[]", "print(0);", "0"),
+        ("[1]", "[a]", "print(a);", "1"),
+        ("[1, 2]", "[a, b]", "print([b, a]);", "[2, 1]"),
+        ("[1, 2, 3]", "[a, b, c]", "print([c, b, a]);", "[3, 2, 1]"),
+        (EMPTY, "[...r]", "print(r);", "[]"),
+        ("[1]", "[a, ...r]", "print(a);\nprint(r);", "1\n[]"),
+        (
+            "[1, 2, 3, 4]",
+            "[a, b, ...r]",
+            "print([a, b]);\nprint(r);",
+            "[1, 2]\n[3, 4]",
+        ),
+    ] {
+        for source in both_forms(list, pattern, shown) {
+            assert_eq!(
+                run(runtime, &source),
+                format!("made\n{printed}\nlate\n0"),
+                "{source}"
+            );
+        }
+    }
+}
+
+fn both_forms_of_a_destructuring_stop_alike_on_a_wrong_length(runtime: Runtime) {
+    for (list, pattern, message) in [
+        (
+            "[1]",
+            "[]",
+            "this list has more than 0 items but the pattern takes 0",
+        ),
+        (EMPTY, "[a]", "this list is empty but the pattern takes 1"),
+        (
+            "[1]",
+            "[a, b]",
+            "this list has 1 item but the pattern takes 2",
+        ),
+        (
+            "[1, 2]",
+            "[a, b, c]",
+            "this list has 2 items but the pattern takes 3",
+        ),
+        (
+            "[1, 2, 3]",
+            "[a, b]",
+            "this list has more than 2 items but the pattern takes 2",
+        ),
+        (
+            EMPTY,
+            "[a, ...r]",
+            "this list is empty but the pattern takes at least 1",
+        ),
+        (
+            "[1]",
+            "[a, b, ...r]",
+            "this list has 1 item but the pattern takes at least 2",
+        ),
+    ] {
+        for source in both_forms(list, pattern, "print(0);") {
+            assert_traps(runtime, &source, message);
+        }
+    }
+}
+
+conformance::suite!(Wasmtime Native; a_list_of_the_right_length_is_taken_apart a_list_parameter_pattern_is_taken_apart a_list_that_is_too_long_stops_the_program a_list_that_is_too_short_stops_the_program an_empty_list_stops_the_program a_list_parameter_pattern_stops_the_program_on_a_wrong_length a_function_is_called_across_a_destructuring a_list_that_does_not_fit_stops_a_program_that_calls_across_it both_forms_of_a_destructuring_give_the_same_values both_forms_of_a_destructuring_stop_alike_on_a_wrong_length);
