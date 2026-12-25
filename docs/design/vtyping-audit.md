@@ -7,8 +7,8 @@
 
 ## How to read the transcription
 
-- **One variant per constructor, under the Coq name.** `Deriv` is `vtyping` (26 constructors),
-  `FDeriv` is `vfield_typing` (3), `ADeriv` is `varms` (3). The audit has 32 rows.
+- **One variant per constructor, under the Coq name.** `Deriv` is `vtyping` (24 constructors),
+  `FDeriv` is `vfield_typing` (3), `ADeriv` is `varms` (3). The audit has 30 rows.
 - **The judgement is passed down.** `valid(dv, D, G, e, T)` says that `dv` derives
   `vtyping D G e T`. A variant carries only the constructor variables its conclusion does not
   fix; the rest are read off `e` and `T` by pattern. This is what Coq's
@@ -47,7 +47,7 @@
 | `V_Record` | `vfield_typing D G fs R`; `no_meth fs = true`; `NoDup (fs_labels fs)` | `V_Record { pf }` | `e = Rec fs`, `T = Record R`; the same three | `NoDup` is `Seq::no_duplicates`. |
 | `V_Obj` | `vfield_typing D G fs R`; `meths_shared (row_tail_with R Rt) fs R`; `NoDup (fs_labels fs)` | `V_Obj { rt, pf }` | the same | `meths_shared` reads a decision procedure for `unroll_eq`; see "Side conditions". |
 | `V_Proj` | `e : Record (row_Ext l T R)` | `V_Proj { r, p1 }` | `e = Proj(e1, l)`; `valid(p1, .., e1, Record(Ext(l, T, r)))` | `R` is the field `r`. |
-| `V_Conv` | `e : T`; `teqD D T T'` | `V_Conv { t0, p1 }` | `valid(p1, .., e, t0)`; `teq_d(D, t0, T)` | `T` is `t0`, `T'` is the conclusion. `teq_d` is a decision procedure; see "Side conditions". |
+| `V_Conv` | `e : T`; `checked D V`; `agree D V T T'` | `V_Conv { t0, v, p1 }` | `valid(p1, .., e, t0)`; `checked(D, v)`; `agree(D, v, t0, T)` | `T` is `t0`, `T'` is the conclusion, `V` is the field `v`. |
 | `V_Unit` | `uniq G` | `V_Unit` | `e = Unit`; `uniq(G)`; `T = Unit` | |
 | `V_Str` | `uniq G` | `V_Str` | `e = Str _`; `uniq(G)`; `T = String` | |
 | `V_If` | `e1 : Bool`; `e2 : T`; `e3 : T` | `V_If { p1, p2, p3 }` | the same | |
@@ -56,8 +56,6 @@
 | `V_Spread` | `e1 : Record (row_Maybe l P T R)`; `e2 : T` | `V_Spread { pp, p1, p2 }` | `e = Spread(e1, l, e2)`, `T = Record(Ext(l, T', R))`; `valid(p1, .., e1, Record(Maybe(l, pp, T', R)))`; `valid(p2, .., e2, T')` | `P` is the field `pp`. |
 | `V_SpreadL` | `e1 : Record R`; `rlacksD D l R = true`; `e2 : T` | `V_SpreadL { p1, p2 }` | `e = Spread(e1, l, e2)`, `T = Record(Ext(l, T', R))`; the same three | |
 | `V_Restrict` | `e : Record R0`; `rm l R0 T R` | `V_Restrict { r0, t, p1 }` | `e = Restrict(e1, l)`, `T = Record R`; `valid(p1, .., e1, Record r0)`; `rm(l, r0, t, R)` | `rm` is `rmf l R0 = Some (T, R)`. |
-| `V_Fold` | `lct 0 (typ_Mu B)`; `guarded B`; `e : open_typ 0 (typ_Mu B) B` | `V_Fold { p1 }` | `e = Fold e1`, `T = Mu B`; the same three | `B` read off `T`. |
-| `V_Unfold` | `lct 0 (typ_Mu B)`; `guarded B`; `e : typ_Mu B` | `V_Unfold { b, p1 }` | `e = Unfold e1`; the same three; `T = open_typ 0 (Mu b) b` | `B` is the field `b`: the conclusion does not determine it. |
 | `V_Con` | `tg < length (gtags w)`; `e : tag_payload w Ts tg` | `V_Con { ts, p1 }` | `e = Con(w, tg, e1)`; the same; `T = Grp(w, spine ts)` | |
 | `V_Match` | `e : typ_Grp w (spine Ts)`; `arms_wf w ars`; `varms D G w Ts T ars` | `V_Match { ts, p1, pa }` | `e = Match(w, e1, ars)`; the same | |
 | `VF_nil` | `uniq G` | `VF_nil` | `uniq(G)`; `fs = Nil`; `R = Empty` | |
@@ -89,7 +87,9 @@
 | `gen_env`, `ext`, `extr`, `sortfn_of`, `rkfn_of` | `gen_env`, `sortfn_of`, `rkfn_of` | `gen_env` builds the two total maps in one step; `rk_lacks` reads a `Seq` where Coq's is `existsb`. |
 | `gen`, `pin_ctx`, `ftv_ctx`, `frv_ctx`, `dom`, `uniq`, `binds` | `gen_sch`, `pin_ctx`, `ftv_ctx`, `frv_ctx`, `dom`, `uniq`, `binds` | `ftv_ctx`, `frv_ctx`, `dom` are the same recursions over the list. |
 | `ap_typ (tsub_of cs) (rsub_of cr)` | `ap_typ cs cr` | The lookups are inlined at `Var` and at the row variable. |
-| `open_typ`, `lct`, `gd`, `guarded` | the same | |
+| `open_typ`, `lct` | the same | |
+| `hnf` (inductive) | `hnf` | `exists n, hnf_in(n, t, h)`: at most `n` unrollings of a leading `mu`. |
+| `hmatch`, `row_pw`, `agree`, `checked`, `canon_head` | the same | `V` is a sequence; `checked` ranges over its indices. |
 | `open_exp_wrt_exp`, `fv_exp` | `open_exp`, `fv_exp` | Only the opening at a free atom is needed. |
 
 ## Sanity proofs
@@ -131,12 +131,12 @@ atom is fresh for the opened body because the term is closed over the host names
 | `V_Abs`, `V_App`, `V_If`, `V_LetMono` | proved | `Checker::infer` |
 | `V_Let` (generalization) | proved | `Checker::infer`, with `Ctx::ftv`/`frv`, `quantified`, `lit_pinned`, `gen_env`, `lemma_let_gen` |
 | `V_ToFloat`, `V_Bin` | proved | `Checker::infer`, `bin_sig` |
-| `V_Conv` (`teq_d`) | proved | `Checker::infer`, with `Table::teq_d`, `nf`, `canon`, `lemma_conv` |
+| `V_Conv` | proved | `Checker::infer`, with `Table::converts`, `equal_under`, `teq_d`, `nf`, `canon`, `unroll`, `lemma_conv` |
 | `V_Letrec`, `V_Record`, `V_Proj`, `V_Spread`, `V_SpreadL`, `V_Restrict` | proved | `Checker::infer_records`, with `infer_fields_from`, `Table::rm`, `rlacks_d`, `fn_group_from`, `lemma_letrec` |
 | `VF_nil`, `VF_cons`, `VF_meth` (`vfield_typing`) | proved | `Checker::infer_fields_from`, `derivable_fields`, `lemma_fields_nil`, `lemma_fields_cons`, `lemma_fields_meth`; `V_Obj` reuses the walk |
 | `V_Con`, `V_Match` | proved | `Checker::infer_tags`, with `Table::tag_payload`, `slot_ty`, `slots_from`, `spine`, `arms_wf_from`, `lemma_con`, `lemma_match` |
 | `VA_nil`, `VA_else`, `VA_cons` (`varms`) | proved | `Checker::infer_arms_from`, `derivable_arms`, `lemma_arms_nil`, `lemma_arms_else`, `lemma_arms_cons`, `lemma_op_arms_shape` |
-| `V_Obj`, `V_Fold`, `V_Unfold` | proved | `Checker::infer_objects`, with `meths_from`, `Table::meth_receiver`, `receives`, `row_tail_with`, `unroll`, `guarded`, `lemma_obj`, `lemma_fold`, `lemma_unfold`, `lemma_meths_op` |
+| `V_Obj` | proved | `Checker::infer_objects`, with `meths_from`, `Table::meth_receiver`, `receives`, `row_tail_with`, `unroll`, `lemma_obj`, `lemma_meths_op` |
 
 ### The type table
 
@@ -149,14 +149,14 @@ have always been stated over, so `valid` and the bridge lemmas are unchanged.
 invariant is that every node names earlier nodes of the right sort, and that every answer it keeps
 is right for the decoded types; appending changes the meaning of no number (`lemma_extends`), so a
 kept answer stays right. Canonical forms and unrollings are kept for the whole run; normal forms,
-openings and substitutions, sorts, guardedness and free variables for one call, each once for each
+openings and substitutions, sorts and free variables for one call, each once for each
 node. Two numbers that are equal decode to equal types, which `same` uses as a proved shortcut.
 Numbers that differ are compared part by part, so nothing relies on the table listing a type once.
 
 The exec `Deriv` has no `V_Diverge`/`V_Trap` constructors, and neither does `vtyping`; there is
 nothing to prove for them.
 
-### The chain from `check` to `typing`
+### The chain from `check` to `typing_eq`
 
 1. `check(cert)` returning `Ok` implies
    `derivable(d_any, host_ctx(cert.host), cert.exp, dec_typ(cert.nodes, cert.ty))`: some
@@ -167,7 +167,9 @@ nothing to prove for them.
    - `unroll_eq` on a method receiver: `unroll_receiver n T Rs` implies
      `unroll_eq (n + 1) T (Arrow (Record Rs) Rr)` for some `Rr` (`unroll_receiver_unroll_eq`,
      `proofs/Certificate/ReceiverUnroll.v`), which gives `meths_shared`.
-3. `vtyping` implies `typing` (`proofs/Certificate/VTyping.v`).
+3. `vtyping` implies `typing_eq` (`vtyping_sound`, `proofs/Certificate/VTyping.v`), which is sound
+   (`proofs/Soundness/TypingEqSound.v`). The `checked` set in a `V_Conv` holds only equal types
+   (`checked_sound`).
 
 Each link is proved. The Verus links rest only on the trusted base below.
 

@@ -132,5 +132,6 @@ Soundness/TypingEqMeta.v
 Calculus/TypingEqSpread.v
 Calculus/TypingEqSubst.v
 Soundness/TypingEqSound.v
+Calculus/TypingEqRename.v
 Certificate/VTyping.v
 Examples/Certificates.v

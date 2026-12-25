@@ -39,7 +39,7 @@ What is proved, by theorem (the list is `proofs/assumptions.expected`):
 - **Equi-recursive soundness.** `typing_typing_eq`, `soundness_q`, `soundness_fold_free`: the
   fold-free calculus `typing_eq`, in which a recursive type equals its unrolling anywhere in a
   type, is also sound, and `checked_sound` proves a finite check for that equality sound. Certificates
-  do not use it yet ([design](design/equi-recursive-conversion.md)).
+  are checked against it ([design](design/equi-recursive-conversion.md)).
 - **The syntax.** `peg_deterministic` (a token stream has at most one parse), `parse_denotes_lc`
   (a parse tree lowering accepts denotes a locally closed term; `?` denotes the `match` it is
   rewritten to, and no mark of one is left in the term,
@@ -54,7 +54,7 @@ What is proved, by theorem (the list is `proofs/assumptions.expected`):
   that fits.
   `print_parse_roundtrip`, and the lexer results
   (`lex_concat`, `step_longest`, `word_boundary`, `edits_preserve_parse`).
-- **Certificates.** `vtyping_sound`: a `vtyping` derivation gives a `typing` derivation.
+- **Certificates.** `vtyping_sound`: a `vtyping` derivation gives a `typing_eq` derivation.
 - **No completeness theorem and no model of inference.** The minimum proof structure is the
   calculus with its soundness (the specification), `vtyping_sound`, and the enforced Verus
   certificate checker ([ADR 0037](adr/0037-the-proofs-cover-the-whole-language.md), 2026-12-19
@@ -138,8 +138,8 @@ gets that claim program by program.
    certificate (`checker/src/export.rs`): the type of every node, the instantiation at every use of
    a polymorphic name, and the sorts and row kinds chosen at every generalizing `let`.
 2. `goat_cert::check` (layer 2) re-checks the certificate rule for rule against `vtyping`.
-3. A Rocq theorem (`vtyping_sound`, layer 1) turns a `vtyping` derivation into a `typing`
-   derivation, and `typing` is sound.
+3. A Rocq theorem (`vtyping_sound`, layer 1) turns a `vtyping` derivation into a `typing_eq`
+   derivation, and `typing_eq` is sound.
 
 **Status: shadow mode.** With `GOAT_CERT_SHADOW` set, `goat_checker::check` certifies every accepted
 program, counts the outcome (`export::shadow_counts`), and changes nothing a user sees. Nothing in
@@ -178,9 +178,8 @@ own types in three cases, all in attempts that run only after every other writin
 
 The other attempts convert each node to the checker's type, and the verifier refuses a wrong one.
 
-Some accepted programs have no certificate. In each diagnosed one, either two types of the
-certificate have equal unrollings and differ under a method's arrow, where `V_Conv` does not
-reach, or the types are too large to write.
+Some accepted programs have no certificate. In each diagnosed one, either no writing gives two
+types that are equal, or the types are too large to write.
 
 What it does not cover: a program the checker rejects but `typing` accepts. Completeness of the
 checker is not scheduled; the differential tests, the fuzzers and the Verus unifier proof are the

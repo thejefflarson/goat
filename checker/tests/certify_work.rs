@@ -1,6 +1,7 @@
 //! What certifying repeats, counted (`certify_counting`), so no bound depends on the clock.
 
 use goat_checker::export::{Work, certify_counting};
+use goat_checker::ty::Ty;
 use goat_testkit::turtle::check;
 
 fn work_of(source: &str) -> Work {
@@ -57,5 +58,9 @@ fn an_attempt_that_would_write_the_same_certificate_again_is_not_exported() {
                   b = {...a, peek: program(self) do self.x done}\n\
                   c = {...b, me: program(self) do self done}\n\
                   c.both(c).peek() + a.both(c).x";
-    assert_eq!(work_of(source).exports, 17);
+    let mut checked = check(source).expect("the program is accepted");
+    checked.typed.root_ty = Ty::Str;
+    let mut work = Work::default();
+    certify_counting(&checked, &mut work).expect_err("the program has no such type");
+    assert_eq!(work.exports, 11);
 }

@@ -444,7 +444,7 @@ impl Checker {
                 let target = *target;
                 self.listed_typ(Rule::Conv, target)?;
                 let ghost mid = *self;
-                let same = self.tab.teq_d(d, t, target);
+                let same = self.tab.converts(d, t, target);
                 proof {
                     self.lemma_table_grew(&mid);
                 }
@@ -777,9 +777,7 @@ impl Checker {
             (Exp::Con(..), Deriv::Con { .. }) | (Exp::Match(..), Deriv::Match { .. }) => {
                 self.infer_tags(d, e, dv)
             },
-            (Exp::Rec(_), Deriv::Obj { .. })
-            | (Exp::Fold(_), Deriv::Fold { .. })
-            | (Exp::Unfold(_), Deriv::Unfold { .. }) => self.infer_objects(d, e, dv),
+            (Exp::Rec(_), Deriv::Obj { .. }) => self.infer_objects(d, e, dv),
             _ => fail(Rule::Vtyping, "the derivation does not fit the term"),
         }
     }

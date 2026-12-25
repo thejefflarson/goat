@@ -170,8 +170,8 @@ programs, a difference not investigated). The 8,639 were the prelude's `Value` g
 parameter, so a slot whose type has no code of its own (`[Value]`, a record) is declared as a
 further implicit parameter of the group, after the declared ones, and each use applies the group
 to the slot's type there. `Value`'s parameters then mention `Value`, which the certificate writes
-as a `mu`; a `Con` at a `mu` type is a `fold` of the `Con` and a `match` on one is on an `unfold`
-of the scrutinee (`V_Fold`, `V_Unfold`). `describe` is `fun _ -> trap`, a term of type `a -> Value`
+as a `mu`; a `Con` at a `mu` type is converted to it and a `match` on one converts the scrutinee to
+its unrolling (`V_Conv`). `describe` is `fun _ -> trap`, a term of type `a -> Value`
 for every `a`, as a trap is certified as `diverge` (#1089). No rule changed.
 
 A group's own recursion is written by the group type, so a list is not a `mu` and list programs

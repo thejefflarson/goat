@@ -1,4 +1,4 @@
-//! Records, objects and recursive groups: `V_Letrec`, `V_Record`, `V_Proj`, `V_Spread`, `V_SpreadL`, `V_Restrict`, `V_Obj`, `V_Fold`, `V_Unfold`, with the field and method walks they decide.
+//! Records, objects and recursive groups: `V_Letrec`, `V_Record`, `V_Proj`, `V_Spread`, `V_SpreadL`, `V_Restrict`, `V_Obj`, with the field and method walks they decide.
 
 use super::*;
 
@@ -323,7 +323,7 @@ impl Checker {
         Ok(row)
     }
 
-    /// `V_Obj`, `V_Fold`, `V_Unfold`.
+    /// `V_Obj`.
     pub(super) fn infer_objects(&mut self, d: &Denv, e: &Exp, dv: &Deriv) -> (r: Res<Id>)
         requires
             old(self).inv(),
@@ -381,64 +381,6 @@ impl Checker {
                     lemma_obj(d@, self.g(), op_fields(fsv, 0, sc), rowv, rtv);
                 }
                 Ok(out)
-            },
-            (Exp::Fold(e1), Deriv::Fold { mu_body: body, inner }) => {
-                let body = *body;
-                self.listed_typ(Rule::Fold, body)?;
-                let ghost bv = self.typ(body);
-                let mu = self.make(Node::Mu(body))?;
-                ensure(
-                    self.tab.meta(mu).bound == 0 && self.tab.guarded(body),
-                    Rule::Fold,
-                    "the recursive type is not guarded",
-                )?;
-                let ghost muv = self.typ(mu);
-                let ghost start = self.tab.nodes@;
-                let t = self.infer(d, e1, inner)?;
-                proof {
-                    assert(self.tab.nodes@[mu as int] == start[mu as int]);
-                }
-                let ghost mid = *self;
-                let unrolled = self.tab.unroll(mu);
-                proof {
-                    self.lemma_table_grew(&mid);
-                    assert(self.tab.nodes@[t as int] == mid.tab.nodes@[t as int]);
-                    assert(self.tab.nodes@[mu as int] == mid.tab.nodes@[mu as int]);
-                }
-                let unrolled = unrolled?;
-                ensure(self.tab.same(t, unrolled), Rule::Fold, "the operand is not the unrolling")?;
-                proof {
-                    lemma_fold(d@, self.g(), op(exp_view(**e1), 0, self.sc()), bv);
-                }
-                Ok(mu)
-            },
-            (Exp::Unfold(e1), Deriv::Unfold { mu_body: body, inner }) => {
-                let body = *body;
-                self.listed_typ(Rule::Unfold, body)?;
-                let ghost bv = self.typ(body);
-                let mu = self.make(Node::Mu(body))?;
-                ensure(
-                    self.tab.meta(mu).bound == 0 && self.tab.guarded(body),
-                    Rule::Unfold,
-                    "the recursive type is not guarded",
-                )?;
-                let ghost muv = self.typ(mu);
-                let ghost start = self.tab.nodes@;
-                let t = self.infer(d, e1, inner)?;
-                proof {
-                    assert(self.tab.nodes@[mu as int] == start[mu as int]);
-                }
-                ensure(self.tab.same(t, mu), Rule::Unfold, "the operand is not the recursive type")?;
-                let ghost mid = *self;
-                let unrolled = self.tab.unroll(mu);
-                proof {
-                    self.lemma_table_grew(&mid);
-                }
-                let unrolled = unrolled?;
-                proof {
-                    lemma_unfold(d@, self.g(), op(exp_view(**e1), 0, self.sc()), bv);
-                }
-                Ok(unrolled)
             },
             _ => fail(Rule::Vtyping, "the derivation does not fit the term"),
         }
