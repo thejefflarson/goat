@@ -49,11 +49,6 @@ use prune::{defined_names, graft};
 // walk. No real program nests this deep; pathological input gets a clean error.
 const MAX_DEPTH: usize = 256;
 
-/// Most arm bodies a program's list patterns may expand to. A pattern like
-/// `[a, ...rest]` after `[a, b, c, d]` re-lowers its body at each place the
-/// decision tree reaches it, so nested patterns multiply.
-const MAX_LIST_LEAVES: usize = 4096;
-
 /// Most `_` slots one tag group declares; each is a parameter of the group.
 const MAX_GROUP_SLOTS: usize = 256;
 
@@ -66,6 +61,10 @@ const _: () = assert!(Group::param(MAX_GROUP_SLOTS) > LIST_SLOT_BINDER);
 
 /// The name generated bindings for the pieces of a list carry.
 const LIST_NAME: &str = "list";
+
+/// The name the number of a `match`'s chosen arm is bound to, which no source
+/// can mention.
+const ARM_NAME: &str = "@arm";
 
 /// The name a `;`-sequenced value is bound to, which no source can mention.
 const DISCARD_NAME: &str = "_";
@@ -466,11 +465,10 @@ struct Rewrites {
     unclaimed_methods: HashMap<ExprId, Span>,
 }
 
-/// How much of the nesting and expansion limits the program has used.
+/// How much of the nesting limit the program has used.
 #[derive(Clone, Default)]
 struct Budget {
     depth: usize,
-    list_leaves: usize,
 }
 
 #[derive(Clone, Default)]

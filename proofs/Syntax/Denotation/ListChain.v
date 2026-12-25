@@ -280,30 +280,31 @@ Section Forms.
         end
     end.
 
-  Lemma leaf_lets : forall xs ro body bnd from,
+  Lemma leaf_lets : forall i xs ro body bnd from,
     List.length bnd = List.length xs ->
-    lp_leaf var_of {| lp_row := {| lr_items := xs; lr_rest := ro; lr_body := body |};
+    lp_leaf var_of {| lp_index := i;
+                      lp_row := {| lr_items := xs; lr_rest := ro; lr_body := body |};
                       lp_bound := bnd; lp_from := from |}
     = lets (List.combine (List.map var_of (xs ++ match ro with Some r => [r] | None => [] end))
               (List.map e_fvar_f bnd
                  ++ match ro with Some _ => [e_fvar_f from] | None => [] end)) body.
   Proof.
-    intros xs ro body bnd from. unfold lp_leaf. cbn [lp_row lp_bound lp_from lr_items lr_rest lr_body].
+    intros i xs ro body bnd from. unfold lp_leaf. cbn [lp_row lp_bound lp_from lr_items lr_rest lr_body].
     revert bnd. induction xs as [| x xs IH]; intros [| b bnd] H; try discriminate H.
     - destruct ro; reflexivity.
     - cbn [List.combine app List.map fold_right fst snd lets].
       rewrite IH by (cbn in H; congruence). reflexivity.
   Qed.
 
-  Lemma ltree_mtree : forall xs ro body n fs f bnd,
+  Lemma ltree_mtree : forall i xs ro body n fs f bnd,
     List.length bnd + n = List.length xs -> 3 * n <= List.length fs ->
     ltree var_of w tge tgl (Some diverge) fs (e_fvar_f f)
-      [{| lp_row := {| lr_items := xs; lr_rest := ro; lr_body := body |};
+      [{| lp_index := i; lp_row := {| lr_items := xs; lr_rest := ro; lr_body := body |};
           lp_bound := bnd; lp_from := f |}]
     = Some (mtree ro (List.map var_of (xs ++ match ro with Some r => [r] | None => [] end))
               body n fs (e_fvar_f f) (List.map e_fvar_f bnd)).
   Proof.
-    intros xs ro body n. induction n as [| n IH]; intros fs f bnd Hlen Hfs.
+    intros i xs ro body n. induction n as [| n IH]; intros fs f bnd Hlen Hfs.
     - rewrite ltree_eq. unfold lp_catch_all, lp_done.
       cbn [lp_row lp_bound lr_items lr_rest find].
       replace (Nat.eqb (List.length bnd) (List.length xs)) with true by (symmetry; apply Nat.eqb_eq; lia).
@@ -891,8 +892,8 @@ Section Forms.
       destruct (list_of_closed w tge tgl vals Hvals) as (Hl & Hllc & Hlfv).
       destruct (unnamed_fresh s _ Hfs (or_introl eq_refl)) as [Hsn Hsb].
       assert (Hsfs : ~ List.In s fs) by (destruct Hfs as [Hn _]; inversion Hn; assumption).
-      unfold match_form, ltree_or_unit. cbn [List.map].
-      rewrite (ltree_mtree xs ro body (List.length xs) fs s []) by (cbn; lia).
+      unfold match_form, ltree_or_unit, lstart. cbn [Datatypes.length List.seq List.combine List.map fst snd].
+      rewrite (ltree_mtree 0 xs ro body (List.length xs) fs s []) by (cbn; lia).
       fold (pattern_vars xs ro). cbn [List.map].
       set (tree := mtree ro (pattern_vars xs ro) body (List.length xs) fs (e_fvar_f s) []).
       assert (Htree : lc tree) by (apply lc_mtree; [ exact Hbody | exact I | constructor ]).
