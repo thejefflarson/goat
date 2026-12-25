@@ -670,8 +670,69 @@ fn a_wrong_program_type_does_not_certify_beside_a_receiver() {
 #[test]
 fn a_wrong_type_of_a_number_does_not_certify_beside_a_receiver() {
     let source = format!("{ONE}\n{MOVES}\nb.moved().moved().x + b.moved().x");
+    assert_wrong_numbers_do_not_certify(&source);
+}
+
+/// A method call's result that the program calls on again takes its receiver from that call.
+#[test]
+fn a_method_result_is_called_with_an_object_of_more_fields() {
+    let source = format!("{ONE}\n{BOTH}\nb.both(a).both(b).x");
+    assert_certifies(&[&source]);
+    assert_wrong_numbers_do_not_certify(&source);
+}
+
+#[test]
+fn a_method_a_spread_replaces_certifies() {
+    let source = format!(
+        "{ONE}\n{BOTH}\n\
+         c = {{...b, both: program(self, o) do {{...self, x: o.x}} done}}\n\
+         b.both(a).both(a).x"
+    );
+    assert_certifies(&[&source]);
+    assert_wrong_numbers_do_not_certify(&source);
+}
+
+#[test]
+fn a_function_over_an_object_takes_two_whose_method_returns_itself() {
+    let source = "a = {x: 1, me: program(self) do self done}\n\
+                  b = {me: program(self) do self done}\n\
+                  f = program(o) do o.me() done\n\
+                  g = f(b)\nh = f(a)\nh.x";
+    assert_certifies(&[source]);
+    let checked = check(source).expect("the program is accepted");
     let mut ids = Vec::new();
-    let checked = check(&source).expect("the program is accepted");
+    for_each_node(&checked.root, &mut |e| {
+        if !matches!(e.kind, ExprKind::Let { .. }) {
+            ids.push(e.id);
+        }
+    });
+    for id in ids {
+        let mut tampered = check(source).expect("the program is accepted");
+        let Some(t) = tampered.typed.node_types.get_mut(&id) else {
+            continue;
+        };
+        *t = if *t == Ty::Str { Ty::Int } else { Ty::Str };
+        assert!(certify(&tampered).is_err(), "node {id:?}");
+    }
+}
+
+/// The same function beside a spread that adds a method, which needs a receiver over the whole
+/// object as well.
+#[test]
+fn a_function_over_an_object_takes_one_a_spread_added_a_method_to() {
+    let source = "a = {x: 1, me: program(self) do self done}\n\
+                  b = {...a, peek: program(self) do self.x done}\n\
+                  f = program(o) do o.me() done\n\
+                  h = f(b)\nb.me().peek()";
+    assert_certifies(&[source]);
+    assert_wrong_numbers_do_not_certify(source);
+}
+
+/// The program's value and each node the checker typed `Int`, typed `String` instead. A `let`
+/// expression's own type is not read.
+fn assert_wrong_numbers_do_not_certify(source: &str) {
+    let checked = check(source).expect("the program is accepted");
+    let mut ids = Vec::new();
     for_each_node(&checked.root, &mut |e| {
         let block = matches!(e.kind, ExprKind::Let { .. });
         if !block && checked.typed.node_types.get(&e.id) == Some(&Ty::Int) {
@@ -680,10 +741,13 @@ fn a_wrong_type_of_a_number_does_not_certify_beside_a_receiver() {
     });
     assert!(!ids.is_empty());
     for id in ids {
-        let mut tampered = check(&source).expect("the program is accepted");
+        let mut tampered = check(source).expect("the program is accepted");
         tampered.typed.node_types.insert(id, Ty::Str);
         assert!(certify(&tampered).is_err(), "node {id:?} as a String");
     }
+    let mut tampered = check(source).expect("the program is accepted");
+    tampered.typed.root_ty = Ty::Str;
+    assert!(certify(&tampered).is_err(), "the program as a String");
 }
 
 fn edit_row(t: &mut Ty, edit: &mut dyn FnMut(&mut Row)) {
