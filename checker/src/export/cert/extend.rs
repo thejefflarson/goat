@@ -264,8 +264,7 @@ impl Exporter<'_> {
     /// The variables of `t` that a `let` here could generalize, each with a copy of it.
     pub(super) fn copies(&mut self, t: &CTyp) -> (TypeMap, RowMap) {
         let (mut vt, mut vr) = (BTreeSet::new(), BTreeSet::new());
-        cx::ftv_typ(t, &mut vt);
-        cx::frv_typ(t, &mut vr);
+        free::of_type(t, &mut vt, &mut vr);
         vt.retain(|a| *a != KNOT && *a != widen::SELF && !self.scope_free_t.contains_key(a));
         vr.retain(|r| !self.scope_free_r.contains_key(r));
         let cs = vt
@@ -283,8 +282,9 @@ impl Exporter<'_> {
     /// `receiver` and gives `rest`: a `self` it reads, or makes a record of, has their types.
     fn said_by(&mut self, receiver: &CTyp, rest: &CTyp, held: &[(Label, CTyp)]) -> TypeMap {
         let mut free = BTreeSet::new();
-        cx::ftv_typ(receiver, &mut free);
-        cx::ftv_typ(rest, &mut free);
+        let mut rows = BTreeSet::new();
+        free::of_type(receiver, &mut free, &mut rows);
+        free::of_type(rest, &mut free, &mut rows);
         free.retain(|a| !self.scope_free_t.contains_key(a));
         let object = CTyp::record(row_of(held.to_vec(), CRow::Empty));
         let mut m = Matcher {
@@ -302,8 +302,7 @@ impl Exporter<'_> {
         }
         m.cs.retain(|a, t| *t != CTyp::Var(*a));
         self.quantified.extend(free.iter().copied());
-        cx::frv_typ(receiver, &mut self.quantified);
-        cx::frv_typ(rest, &mut self.quantified);
+        self.quantified.extend(rows);
         m.cs
     }
 
@@ -333,8 +332,7 @@ impl Exporter<'_> {
         let (mut received_t, mut received_r) = (BTreeSet::new(), BTreeSet::new());
         if let Some(record) = receiver {
             let record = CTyp::record(record.clone());
-            cx::ftv_typ(&record, &mut received_t);
-            cx::frv_typ(&record, &mut received_r);
+            free::of_type(&record, &mut received_t, &mut received_r);
         }
         for &a in &scheme.tq {
             cs.entry(a).or_insert_with(|| {

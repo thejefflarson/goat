@@ -76,7 +76,7 @@ Everything below sits inside `verus!` in `unify/src/` unless a path says otherwi
 | `widen.rs` | Numeric widening: the least assignment of `Int` and `Float` to the variables of a binding, and the narrowing flows it reports. |
 | `cut.rs` | Reachability for the held-equation cycle cut. |
 | `types/ty.rs`, `types/kinds.rs`, `span.rs` | The type definitions the proofs name. |
-| `cert/src/` | `check` implements the specification `vtyping` in `cert/src/spec/`, rule for rule. The audit is [`docs/design/vtyping-audit.md`](../../docs/design/vtyping-audit.md). |
+| `cert/src/` | `check` implements the specification `vtyping` in `cert/src/spec/`, rule for rule, over the certificate's table of types (`table/`, `spec/table.rs`). The audit is [`docs/design/vtyping-audit.md`](../../docs/design/vtyping-audit.md). |
 
 The rest of `unify/src/unifier/` (everything outside the plain fragment), the unit tests and the
 checker's use of the unifier sit outside `verus!`. Verus reads them as external code. They have

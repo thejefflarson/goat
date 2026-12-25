@@ -112,9 +112,10 @@
 
 ## S4: the executable checker against this specification
 
-`cert/src/check/`, `env/`, `syntax.rs` and `cert.rs` keep the checker's types and its core inside
+`cert/src/check/`, `table/`, `env/`, `syntax.rs` and `cert.rs` keep the checker and its core inside
 `verus!`, and `proofs/verus/run.sh cert` verifies them. The theorem is `check`'s postcondition: when
-`check(cert)` is `Ok`, `derivable(d_any, host_ctx(cert.host), cert.exp, cert.ty)`, that is, some
+`check(cert)` is `Ok`,
+`derivable(d_any, host_ctx(cert.host), cert.exp, dec_typ(cert.nodes, cert.ty))`, that is, some
 `spec::Deriv` satisfies `valid` for the term and type in the context of the host names. `infer` states
 the same for each subterm: when it returns a type, `valid` has a derivation for `op(e, 0, scope)` in
 the context, where `op` (in `bridge/opening.rs`) reads an index through the stack of atoms the enclosing
@@ -130,19 +131,35 @@ atom is fresh for the opened body because the term is closed over the host names
 | `V_Abs`, `V_App`, `V_If`, `V_LetMono` | proved | `Checker::infer` |
 | `V_Let` (generalization) | proved | `Checker::infer`, with `Ctx::ftv`/`frv`, `quantified`, `lit_pinned`, `gen_env`, `lemma_let_gen` |
 | `V_ToFloat`, `V_Bin` | proved | `Checker::infer`, `bin_sig` |
-| `V_Conv` (`teq_d`) | proved | `Checker::infer`, with `env::teq_d`, `nf_typ`, `canon_typ`, `lemma_conv` |
-| `V_Letrec`, `V_Record`, `V_Proj`, `V_Spread`, `V_SpreadL`, `V_Restrict` | proved | `Checker::infer_records`, with `infer_fields_from`, `rm`, `rlacks_d`, `fn_group_from`, `lemma_letrec` |
+| `V_Conv` (`teq_d`) | proved | `Checker::infer`, with `Table::teq_d`, `nf`, `canon`, `lemma_conv` |
+| `V_Letrec`, `V_Record`, `V_Proj`, `V_Spread`, `V_SpreadL`, `V_Restrict` | proved | `Checker::infer_records`, with `infer_fields_from`, `Table::rm`, `rlacks_d`, `fn_group_from`, `lemma_letrec` |
 | `VF_nil`, `VF_cons`, `VF_meth` (`vfield_typing`) | proved | `Checker::infer_fields_from`, `derivable_fields`, `lemma_fields_nil`, `lemma_fields_cons`, `lemma_fields_meth`; `V_Obj` reuses the walk |
-| `V_Con`, `V_Match` | proved | `Checker::infer_tags`, with `tag_payload`, `slot_ty`, `slots_from`, `spine`, `arms_wf_from`, `lemma_con`, `lemma_match` |
+| `V_Con`, `V_Match` | proved | `Checker::infer_tags`, with `Table::tag_payload`, `slot_ty`, `slots_from`, `spine`, `arms_wf_from`, `lemma_con`, `lemma_match` |
 | `VA_nil`, `VA_else`, `VA_cons` (`varms`) | proved | `Checker::infer_arms_from`, `derivable_arms`, `lemma_arms_nil`, `lemma_arms_else`, `lemma_arms_cons`, `lemma_op_arms_shape` |
-| `V_Obj`, `V_Fold`, `V_Unfold` | proved | `Checker::infer_objects`, with `meths_from`, `meth_receiver`, `receives`, `row_tail_with`, `open_typ`, `guarded`, `lemma_obj`, `lemma_fold`, `lemma_unfold`, `lemma_meths_op` |
+| `V_Obj`, `V_Fold`, `V_Unfold` | proved | `Checker::infer_objects`, with `meths_from`, `Table::meth_receiver`, `receives`, `row_tail_with`, `unroll`, `guarded`, `lemma_obj`, `lemma_fold`, `lemma_unfold`, `lemma_meths_op` |
+
+### The type table
+
+A certificate lists its types and rows once, as numbered nodes that name only earlier ones
+(`table::Node`), and its derivation writes a number where it means a type. `spec/table.rs` defines
+what a number stands for (`dec_typ`, `dec_row`), in the same `spec::STyp` and `spec::SRow` the rules
+have always been stated over, so `valid` and the bridge lemmas are unchanged.
+
+`Table` (`table/mod.rs`) is the verifier's copy, to which the rules append the types they make. Its
+invariant is that every node names earlier nodes of the right sort, and that every answer it keeps
+is right for the decoded types; appending changes the meaning of no number (`lemma_extends`), so a
+kept answer stays right. Canonical forms and unrollings are kept for the whole run; normal forms,
+openings and substitutions, sorts, guardedness and free variables for one call, each once for each
+node. Two numbers that are equal decode to equal types, which `same` uses as a proved shortcut.
+Numbers that differ are compared part by part, so nothing relies on the table listing a type once.
 
 The exec `Deriv` has no `V_Diverge`/`V_Trap` constructors, and neither does `vtyping`; there is
 nothing to prove for them.
 
 ### The chain from `check` to `typing`
 
-1. `check(cert)` returning `Ok` implies `derivable(d_any, host_ctx(cert.host), cert.exp, cert.ty)`: some
+1. `check(cert)` returning `Ok` implies
+   `derivable(d_any, host_ctx(cert.host), cert.exp, dec_typ(cert.nodes, cert.ty))`: some
    `spec::Deriv` satisfies `valid` (Verus, `check`'s postcondition, from `infer` rule by rule).
 2. `valid` is `vtyping` of `proofs/Certificate/VTyping.v`, transcribed constructor for constructor (the tables
    above), with two side conditions decided where Rocq states relations:
@@ -178,19 +195,21 @@ are not in `proofs/Assumptions.v`; `Print Assumptions` on each reports "Closed u
   maps returned.
 - The typing context scans for a name where it kept a `HashMap` index; contexts are as deep as the
   program's binders.
-- `Typ` and `Row` implement `Clone` by hand (an `Arc` clone per child, as the derive did) and `Typ::same`
-  replaces `==` in the checker: Verus has no specification for the derived `Clone` or `PartialEq` of a
-  recursive type.
-- `nf_typ`, `canon_typ` and `teq_d` moved inside `verus!`. `canon_row` inserts each entry into the canonical rest (`ins`, a stable insertion sort) where it called `sort_by_key`; the result is the same row. `rlacks_d` now ensures equality with the specification, not only the forward implication, since `nf_row` branches on it.
-- `rm` moved inside `verus!` with a postcondition equal to `rmf`; its `?` became a `match`. Field
-  walks (`infer_fields_from`) recurse over the field index in place of `Iterator::zip`, and `Letrec`
-  binds `p` and `q` with `enter`/`leave` in place of the `binder` closure. The shape checks
-  (`fn_group_from`, `no_methods_from`, `labels_distinct_from`) are recursions over the field list that
-  each ensure the specification's predicate. `infer` hands the six record rules to `infer_records`, so
-  neither function carries every rule's proof. No program is accepted or rejected differently.
+- `Typ` and `Row` implement `Clone` by hand (an `Arc` clone per child, as the derive did); Verus has
+  no specification for the derived `Clone` or `PartialEq` of a recursive type. Only the host schemes
+  reach the verifier as trees.
+- `rm` in `env/` builds certificates and is not verified; the verifier uses `Table::rm`, whose
+  postcondition equals `rmf`. `rlacks_d` ensures equality with the specification, since normal
+  forms branch on it.
+- Field walks (`infer_fields_from`) recurse over the field index in place of `Iterator::zip`, and
+  `Letrec` binds `p` and `q` with `enter`/`leave` in place of the `binder` closure. The shape checks
+  (`fn_group_from`, `no_methods_from`, `labels_distinct_from`) are recursions over the field list
+  that each ensure the specification's predicate. `infer` hands the six record rules to
+  `infer_records`, so neither function carries every rule's proof. No program is accepted or
+  rejected differently.
 - `Exp::closed_over` takes the list of host names instead of a closure.
 - A depth counter that would pass `u32::MAX` rejects instead of wrapping.
-- `spine`, `slot_ty` and `tag_payload` moved inside `verus!`, each ensuring the specification's
+- `spine`, `slot_ty` and `tag_payload` are inside `verus!`, each ensuring the specification's
   function. `tag_payload` labels slots by position in a `u32`, so it requires the tag to have at most
   `u32::MAX` slots (`tag_fits`); `V_Con` and each arm reject a tag with more (`tag_fits_chk`), which
   no program reaches. `arms_wf` became `arms_wf_from`, which ensures the specification's `arms_wf` and

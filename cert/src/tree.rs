@@ -1,11 +1,13 @@
 //! A certificate with its types and rows written out. The exporter and the tests build this form,
 //! and `tabulate` lists each type once. Nothing here is trusted: `check` judges the result.
 
+use crate::Rule;
 use crate::cert::{ArmDeriv, Cert, CertError, Deriv};
 use crate::env::Scheme;
 use crate::syntax::*;
-use crate::table::{Id, Node, Res, Table};
+use crate::table::{Id, Node, Res};
 use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::Arc;
 
 pub type TreeDeriv = Deriv<Typ, Row>;
@@ -21,36 +23,87 @@ pub struct TreeCert {
 }
 
 impl TreeCert {
-    pub fn tabulate(&self) -> Res<Cert> {
+    /// The certificate to verify: this one with each type listed once.
+    pub fn tabulate(self) -> Res<Cert> {
         let mut lister = Lister::default();
         let ty = lister.typ(&self.ty)?;
         let deriv = lister.deriv(&self.deriv)?;
         Ok(Cert {
-            host: self.host.clone(),
-            nodes: lister.table.nodes,
-            exp: self.exp.clone(),
+            host: self.host,
+            nodes: lister.nodes,
+            exp: self.exp,
             ty,
             deriv,
         })
     }
 
     pub fn check(&self) -> Result<(), CertError> {
-        crate::check(&self.tabulate()?)
+        crate::check(&self.clone().tabulate()?)
     }
 }
 
-/// The numbers of the shared types and rows already listed, by address, so that listing costs as
-/// much as the memory the certificate takes and not as much as the types written out. The
-/// addresses stay good while the certificate being listed is borrowed.
+/// The table being listed. A shared type or row is listed once, found by its address, so that
+/// listing costs as much as the memory the certificate takes and not as much as the types written
+/// out. The addresses stay good while the certificate being listed is borrowed.
 #[derive(Default)]
 struct Lister {
-    table: Table,
-    typs: HashMap<*const Typ, Id>,
-    rows: HashMap<*const Row, Id>,
+    nodes: Vec<Node>,
+    listed: FastMap<Node, Id>,
+    typs: FastMap<*const Typ, Id>,
+    rows: FastMap<*const Row, Id>,
+}
+
+type FastMap<K, V> = HashMap<K, V, BuildHasherDefault<Mix>>;
+
+/// Multiply and rotate, a word at a time: the keys are types this compiler wrote, so nothing
+/// chooses them to collide.
+#[derive(Default)]
+struct Mix(u64);
+
+impl Hasher for Mix {
+    fn finish(&self) -> u64 {
+        self.0.rotate_left(26)
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.write_u64(u64::from(byte));
+        }
+    }
+
+    fn write_u32(&mut self, word: u32) {
+        self.write_u64(u64::from(word));
+    }
+
+    fn write_usize(&mut self, word: usize) {
+        self.write_u64(word as u64);
+    }
+
+    fn write_u64(&mut self, word: u64) {
+        self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
 }
 
 impl Lister {
+    fn intern(&mut self, node: Node) -> Res<Id> {
+        if let Some(&id) = self.listed.get(&node) {
+            return Ok(id);
+        }
+        let Ok(id) = Id::try_from(self.nodes.len()) else {
+            return Err(CertError {
+                rule: Rule::Vtyping,
+                why: "the type table is full",
+            });
+        };
+        self.nodes.push(node.clone());
+        self.listed.insert(node, id);
+        Ok(id)
+    }
+
     fn shared_typ(&mut self, t: &Arc<Typ>) -> Res<Id> {
+        if Arc::strong_count(t) == 1 {
+            return self.typ(t);
+        }
         if let Some(&id) = self.typs.get(&Arc::as_ptr(t)) {
             return Ok(id);
         }
@@ -60,6 +113,9 @@ impl Lister {
     }
 
     fn shared_row(&mut self, r: &Arc<Row>) -> Res<Id> {
+        if Arc::strong_count(r) == 1 {
+            return self.row(r);
+        }
         if let Some(&id) = self.rows.get(&Arc::as_ptr(r)) {
             return Ok(id);
         }
@@ -82,7 +138,7 @@ impl Lister {
             Typ::Mu(b) => Node::Mu(self.shared_typ(b)?),
             Typ::Grp(w, a) => Node::Grp(Arc::clone(w), self.shared_typ(a)?),
         };
-        self.table.intern(node)
+        self.intern(node)
     }
 
     fn row(&mut self, r: &Row) -> Res<Id> {
@@ -97,7 +153,7 @@ impl Lister {
                 self.shared_row(rest)?,
             ),
         };
-        self.table.intern(node)
+        self.intern(node)
     }
 
     fn typs(&mut self, ts: &[Typ]) -> Res<Vec<Id>> {

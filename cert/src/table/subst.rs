@@ -417,10 +417,12 @@ impl Table {
             assert(self.nodes@[i as int] == before[i as int]);
             assert(self.nodes@[mu as int] == old(self).nodes@[mu as int]);
         }
-        let ghost prior = *memo;
-        memo.put(i, k, r);
-        proof {
-            lemma_kept(prior, *memo, self.nodes@, i, k, r, open_ft(u), open_fr(u));
+        if !self.is_leaf(i) {
+            let ghost prior = *memo;
+            memo.put(i, k, r);
+            proof {
+                lemma_kept(prior, *memo, self.nodes@, i, k, r, open_ft(u), open_fr(u));
+            }
         }
         Ok(r)
     }
@@ -491,10 +493,12 @@ impl Table {
             assert(self.nodes@[i as int] == before[i as int]);
             assert(self.nodes@[mu as int] == old(self).nodes@[mu as int]);
         }
-        let ghost prior = *memo;
-        memo.put(i, k, r);
-        proof {
-            lemma_kept(prior, *memo, self.nodes@, i, k, r, open_ft(u), open_fr(u));
+        if !self.is_leaf(i) {
+            let ghost prior = *memo;
+            memo.put(i, k, r);
+            proof {
+                lemma_kept(prior, *memo, self.nodes@, i, k, r, open_ft(u), open_fr(u));
+            }
         }
         Ok(r)
     }
@@ -606,10 +610,12 @@ impl Table {
             assert(self.nodes@[i as int] == before[i as int]);
             lemma_insts_extends(old(self).nodes@, self.nodes@, cs@, cr@);
         }
-        let ghost prior = *memo;
-        memo.put(i, 0, r);
-        proof {
-            lemma_kept(prior, *memo, self.nodes@, i, 0, r, ap_ft(sc, sr), ap_fr(sc, sr));
+        if !self.is_leaf(i) {
+            let ghost prior = *memo;
+            memo.put(i, 0, r);
+            proof {
+                lemma_kept(prior, *memo, self.nodes@, i, 0, r, ap_ft(sc, sr), ap_fr(sc, sr));
+            }
         }
         Ok(r)
     }
@@ -689,10 +695,12 @@ impl Table {
             assert(self.nodes@[i as int] == before[i as int]);
             lemma_insts_extends(old(self).nodes@, self.nodes@, cs@, cr@);
         }
-        let ghost prior = *memo;
-        memo.put(i, 0, r);
-        proof {
-            lemma_kept(prior, *memo, self.nodes@, i, 0, r, ap_ft(sc, sr), ap_fr(sc, sr));
+        if !self.is_leaf(i) {
+            let ghost prior = *memo;
+            memo.put(i, 0, r);
+            proof {
+                lemma_kept(prior, *memo, self.nodes@, i, 0, r, ap_ft(sc, sr), ap_fr(sc, sr));
+            }
         }
         Ok(r)
     }
@@ -774,17 +782,19 @@ impl Table {
             _ => {},
         }
         assert(nat_set(out@) =~= start.union(want));
-        let ghost prior = *seen;
-        seen.put(i, 0, 0);
-        proof {
-            let n = self.nodes@;
-            let have = nat_set(out@);
-            assert forall|a: u32, b: u32, v: u32| #[trigger] seen.has(a, b, v) implies a < n.len()
-                && (typ_ok(n, a) ==> vars(rows, spec::dec_typ(n, a as nat)).subset_of(have)) && (
-            row_ok(n, a) ==> row_vars(rows, spec::dec_row(n, a as nat)).subset_of(have)) by {
-                if prior.has(a, b, v) {
-                } else {
-                    assert(a == i);
+        if !self.is_leaf(i) {
+            let ghost prior = *seen;
+            seen.put(i, 0, 0);
+            proof {
+                let n = self.nodes@;
+                let have = nat_set(out@);
+                assert forall|a: u32, b: u32, v: u32| #[trigger] seen.has(a, b, v) implies a < n.len()
+                    && (typ_ok(n, a) ==> vars(rows, spec::dec_typ(n, a as nat)).subset_of(have)) && (
+                row_ok(n, a) ==> row_vars(rows, spec::dec_row(n, a as nat)).subset_of(have)) by {
+                    if prior.has(a, b, v) {
+                    } else {
+                        assert(a == i);
+                    }
                 }
             }
         }
@@ -858,24 +868,26 @@ impl Table {
         }
         assert(self.is_typ(i) ==> spec::gd(r, f, k as nat, self.typ(i)));
         assert(self.is_row(i) ==> spec::gdr(r, f, k as nat, self.row(i)));
-        let ghost prior = *seen;
-        seen.put(i, key, 0);
-        proof {
-            let n = self.nodes@;
-            assert forall|a: u32, b: u32, v: u32| #[trigger] seen.has(a, b, v) implies a < n.len()
-                && forall|r2: bool, f2: bool, k2: u32|
-                #![trigger guard_key(r2, f2, k2)]
-                guard_key(r2, f2, k2) == b ==> (typ_ok(n, a) ==> spec::gd(
-                    r2,
-                    f2,
-                    k2 as nat,
-                    spec::dec_typ(n, a as nat),
-                )) && (row_ok(n, a) ==> spec::gdr(r2, f2, k2 as nat, spec::dec_row(n, a as nat))) by {
-                if !prior.has(a, b, v) {
-                    assert(a == i && b == key);
-                    assert forall|r2: bool, f2: bool, k2: u32|
-                        #![trigger guard_key(r2, f2, k2)]
-                        guard_key(r2, f2, k2) == b implies r2 == r && f2 == f && k2 == k by {}
+        if !self.is_leaf(i) {
+            let ghost prior = *seen;
+            seen.put(i, key, 0);
+            proof {
+                let n = self.nodes@;
+                assert forall|a: u32, b: u32, v: u32| #[trigger] seen.has(a, b, v) implies a < n.len()
+                    && forall|r2: bool, f2: bool, k2: u32|
+                    #![trigger guard_key(r2, f2, k2)]
+                    guard_key(r2, f2, k2) == b ==> (typ_ok(n, a) ==> spec::gd(
+                        r2,
+                        f2,
+                        k2 as nat,
+                        spec::dec_typ(n, a as nat),
+                    )) && (row_ok(n, a) ==> spec::gdr(r2, f2, k2 as nat, spec::dec_row(n, a as nat))) by {
+                    if !prior.has(a, b, v) {
+                        assert(a == i && b == key);
+                        assert forall|r2: bool, f2: bool, k2: u32|
+                            #![trigger guard_key(r2, f2, k2)]
+                            guard_key(r2, f2, k2) == b implies r2 == r && f2 == f && k2 == k by {}
+                    }
                 }
             }
         }

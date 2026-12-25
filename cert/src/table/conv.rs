@@ -356,10 +356,12 @@ impl Table {
         proof {
             assert(self.nodes@[i as int] == before[i as int]);
         }
-        let ghost prior = *memo;
-        memo.put(i, 0, r);
-        proof {
-            lemma_kept(prior, *memo, self.nodes@, i, 0, r, nf_ft(d@), nf_fr(d@));
+        if !self.is_leaf(i) {
+            let ghost prior = *memo;
+            memo.put(i, 0, r);
+            proof {
+                lemma_kept(prior, *memo, self.nodes@, i, 0, r, nf_ft(d@), nf_fr(d@));
+            }
         }
         Ok(r)
     }
@@ -422,10 +424,12 @@ impl Table {
         proof {
             assert(self.nodes@[i as int] == before[i as int]);
         }
-        let ghost prior = *memo;
-        memo.put(i, 0, r);
-        proof {
-            lemma_kept(prior, *memo, self.nodes@, i, 0, r, nf_ft(d@), nf_fr(d@));
+        if !self.is_leaf(i) {
+            let ghost prior = *memo;
+            memo.put(i, 0, r);
+            proof {
+                lemma_kept(prior, *memo, self.nodes@, i, 0, r, nf_ft(d@), nf_fr(d@));
+            }
         }
         Ok(r)
     }

@@ -573,6 +573,15 @@ impl Table {
         &self.nodes[i as usize]
     }
 
+    /// Whether `i` has no parts, so that no answer about it is worth keeping.
+    pub fn is_leaf(&self, i: Id) -> (r: bool) {
+        (i as usize) >= self.nodes.len() || matches!(
+            self.nodes[i as usize],
+            Node::Int | Node::Float | Node::Bool | Node::Unit | Node::String | Node::Var(_)
+                | Node::Bvar(_) | Node::Empty | Node::RowVar(_)
+        )
+    }
+
     pub fn meta(&self, i: Id) -> (m: Meta)
         requires
             self.wf(),

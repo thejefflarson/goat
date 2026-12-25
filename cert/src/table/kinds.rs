@@ -198,10 +198,12 @@ impl Table {
             return false;
         }
         let key = key_of(k);
-        let ghost prior = *seen;
-        seen.put(i, key, 0);
-        proof {
-            lemma_sorted(prior, *seen, self.nodes@, d@, k, i, key);
+        if !self.is_leaf(i) {
+            let ghost prior = *seen;
+            seen.put(i, key, 0);
+            proof {
+                lemma_sorted(prior, *seen, self.nodes@, d@, k, i, key);
+            }
         }
         true
     }
@@ -242,10 +244,12 @@ impl Table {
             return false;
         }
         let key = key_of(k);
-        let ghost prior = *seen;
-        seen.put(i, key, 0);
-        proof {
-            lemma_sorted(prior, *seen, self.nodes@, d@, k, i, key);
+        if !self.is_leaf(i) {
+            let ghost prior = *seen;
+            seen.put(i, key, 0);
+            proof {
+                lemma_sorted(prior, *seen, self.nodes@, d@, k, i, key);
+            }
         }
         true
     }

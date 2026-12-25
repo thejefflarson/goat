@@ -80,7 +80,7 @@ impl Spellings {
     /// Such a record gets a `mu` before any other type does: every method's parameter is that
     /// record, so one `mu` there keeps the spelling small, and `V_Obj` unfolds it.
     pub(super) fn of(&self, t: &CTyp, objects: &[Vec<Label>]) -> Option<CTyp> {
-        let key = Written(t.clone());
+        let key = Written::new(t);
         if let Some(known) = self.written.borrow().get(&key) {
             return known.clone();
         }

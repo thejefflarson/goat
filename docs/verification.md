@@ -96,7 +96,8 @@ specifications mean, and the registry of trusted items.
 - **`cert/`** ([ADR 0045](adr/0045-certified-acceptance.md)). The certificate checker `check`
   implements the Verus specification `vtyping` in `cert/src/spec/`, rule for rule. The audit table
   that maps each Rocq constructor to its Verus variant is
-  [`docs/design/vtyping-audit.md`](design/vtyping-audit.md).
+  [`docs/design/vtyping-audit.md`](design/vtyping-audit.md). A certificate lists each type once, so
+  verifying it costs what the table holds and not what its types come to written out.
 
 Run them with `proofs/verus/install.sh` once, then `proofs/verus/run.sh unify` or
 `proofs/verus/run.sh cert`. A change to `unify/**` or `cert/**` needs the `verus` check green; the

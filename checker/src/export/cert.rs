@@ -1,8 +1,9 @@
 //! The certificate of ADR 0045: the core term typed in the calculus and checked by `goat_cert`.
 
+use super::free;
 use super::instances::{Fixed, Instances};
 use super::read::{HostSig, Reader, label_number};
-use super::receiver::{field_of, receiver_tail, unrolled};
+use super::receiver::{field_of, forget_unrollings, receiver_tail, unrolled};
 use super::sexp::{Core, GroupDecl};
 use super::slots::{group_slots, read_params, tags_before_tail, uncoded_slots};
 use super::spelling::Spellings;
@@ -865,8 +866,9 @@ impl<'a> Exporter<'a> {
 
     fn count_free(&mut self, scheme: &CScheme, entering: bool) {
         let (mut vt, mut vr) = (BTreeSet::new(), BTreeSet::new());
-        scheme.ftv(&mut vt);
-        scheme.frv(&mut vr);
+        free::of_type(&scheme.body, &mut vt, &mut vr);
+        vt.retain(|a| !scheme.tq.contains(a));
+        vr.retain(|a| !scheme.rq.contains(a));
         for (vars, counts) in [(vt, &mut self.scope_free_t), (vr, &mut self.scope_free_r)] {
             for a in vars {
                 if entering {
@@ -884,8 +886,7 @@ impl<'a> Exporter<'a> {
     /// The variables of `t` free in neither the context nor `pinned`.
     fn quantify(&self, t: &CTyp, pinned: &BTreeSet<Atom>) -> (BTreeSet<Atom>, BTreeSet<Atom>) {
         let (mut vt, mut vr) = (BTreeSet::new(), BTreeSet::new());
-        cx::ftv_typ(t, &mut vt);
-        cx::frv_typ(t, &mut vr);
+        free::of_type(t, &mut vt, &mut vr);
         vt.retain(|a| !self.scope_free_t.contains_key(a) && !pinned.contains(a));
         vr.retain(|a| !self.scope_free_r.contains_key(a) && !pinned.contains(a));
         (vt, vr)
@@ -1432,8 +1433,9 @@ impl<'a> Exporter<'a> {
         let (ve, vd, vt, generalized) = match (symbol, t1) {
             (Some(symbol), Some(t1)) => {
                 let mut free = BTreeSet::new();
-                cx::ftv_typ(&t1, &mut free);
-                cx::frv_typ(&t1, &mut free);
+                let mut rows = BTreeSet::new();
+                free::of_type(&t1, &mut free, &mut rows);
+                free.extend(rows);
                 let kept: BTreeSet<Atom> = self
                     .typed
                     .schemes
@@ -1750,8 +1752,7 @@ impl<'a> Exporter<'a> {
 /// open on it.
 fn pin_type(t: &CTyp, pinned: &BTreeSet<Atom>) -> CTyp {
     let (mut tvs, mut rvs) = (BTreeSet::new(), BTreeSet::new());
-    cx::ftv_typ(t, &mut tvs);
-    cx::frv_typ(t, &mut rvs);
+    free::of_type(t, &mut tvs, &mut rvs);
     let mut fields: Vec<CTyp> = Vec::new();
     for a in tvs.iter().filter(|a| pinned.contains(a)) {
         fields.push(CTyp::Var(*a));
@@ -1779,7 +1780,8 @@ fn group_decl_of((name, slots): &GroupDecl) -> cx::Gdecl {
 
 /// One export of a program, and what it says about a better one.
 struct Attempt {
-    cert: Cert,
+    /// Taken when it is verified.
+    cert: Option<Cert>,
     quantified: BTreeSet<Atom>,
     has_mu: bool,
     instances: Instances,
@@ -1877,12 +1879,12 @@ fn run(
     });
     match built {
         Ok((exp, deriv, ty)) => Ok(Attempt {
-            cert: Cert {
+            cert: Some(Cert {
                 host,
                 exp,
                 ty,
                 deriv,
-            },
+            }),
             regrounds: ex.assumed_lacks || !ex.left_open.is_subset(&ex.quantified),
             quantified: ex.quantified,
             has_mu: ex.saw_mu,
@@ -1900,6 +1902,10 @@ const LARGEST_LAST_CERTIFICATE: u64 = 10_000_000;
 
 fn too_large_to_verify(writing: Writing, cert: &Cert) -> bool {
     writing.large && weigh(&cert.deriv) > LARGEST_LAST_CERTIFICATE
+}
+
+fn verify(cert: Cert) -> Result<(), CertError> {
+    goat_cert::check(&cert.tabulate()?)
 }
 
 /// How many times a program is exported again with more variables fixed at their one instance.
@@ -1958,7 +1964,7 @@ impl Certifying<'_> {
 
     /// The first export of `writing`: `None` when it verifies, else it and why it does not.
     fn certify_first(&mut self, writing: Writing) -> Result<Option<(Attempt, Failure)>, Failure> {
-        let attempt = self
+        let mut attempt = self
             .export(writing, &Fixed::default())
             .map_err(|e| match e {
                 Failure::Internal(_) if self.reader.has_method() => {
@@ -1966,10 +1972,13 @@ impl Certifying<'_> {
                 }
                 e => e,
             })?;
-        if too_large_to_verify(writing, &attempt.cert) {
+        let Some(cert) = attempt
+            .cert
+            .take_if(|cert| !too_large_to_verify(writing, cert))
+        else {
             return Err(Failure::Gap("a certificate too large to verify"));
-        }
-        let Err(refused) = attempt.cert.check() else {
+        };
+        let Err(refused) = verify(cert) else {
             return Ok(None);
         };
         let failure = if attempt.has_mu {
@@ -1995,10 +2004,13 @@ impl Certifying<'_> {
             let Ok(refined) = self.export(writing, &fixed) else {
                 break;
             };
-            if too_large_to_verify(writing, &refined.cert) {
+            let Some(cert) = refined
+                .cert
+                .filter(|cert| !too_large_to_verify(writing, cert))
+            else {
                 break;
-            }
-            if refined.cert.check().is_ok() {
+            };
+            if verify(cert).is_ok() {
                 return Ok(());
             }
             instances = refined.instances;
@@ -2059,6 +2071,12 @@ pub fn certify_counting(checked: &Checked, work: &mut Work) -> Result<(), Failur
 /// Tries each way of writing `checked`'s types until one verifies. Types as inferred cost the
 /// least to write, so they come first unless the program has a method, which needs one spelling.
 fn certify_here(checked: &Checked, work: &mut Work) -> Result<(), Failure> {
+    let out = attempt_writings(checked, work);
+    forget_unrollings();
+    out
+}
+
+fn attempt_writings(checked: &Checked, work: &mut Work) -> Result<(), Failure> {
     let types = &checked.typed.node_types;
     let mut reader = Reader::new(Some(types), true);
     reader.declare_host_group(&checked.root);
