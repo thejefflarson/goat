@@ -28,8 +28,7 @@ pub enum Failure {
     /// A construct `typing` has no rule for, or a host tag or open variant the calculus cannot
     /// type (`docs/design/certified-acceptance-inventory.md`).
     Gap(&'static str),
-    /// The certificate holds a recursive type and the verifier rejected it; ADR 0045 decision 5
-    /// adds the conversion that would accept it.
+    /// The certificate holds a recursive type and the verifier rejected it.
     Recursive(String),
     /// The exporter could not build a certificate from the checker's output.
     Internal(String),
@@ -959,31 +958,17 @@ impl<'a> Exporter<'a> {
         (cs, cr)
     }
 
-    /// `out` at the type `want`, by an unfold, a conversion and a fold as they are needed. A type
-    /// equal to `want` that these do not reach is left for its use to unfold.
+    /// `out` at the type `want`, by a conversion. A type equal to `want` that one conversion
+    /// does not reach is left as it is.
     fn fit(&mut self, out: Out, want: Option<Id>) -> Out {
         let Some(want) = want else { return out };
         if out.2 == want {
             return out;
         }
-        if convertible(self.types, out.2, want) {
-            return Self::converted(out, want);
-        }
-        let (from, to) = (self.types.unrolled(out.2), self.types.unrolled(want));
-        if convertible(self.types, from, to) {
-            let unfolded = self.unfolded(out);
-            let (e, dv, t) = Self::converted(unfolded, to);
-            let Node::Mu(body) = *self.types.node(want) else {
-                return (e, dv, t);
-            };
-            let deriv = Deriv::Fold {
-                mu_body: body,
-                inner: bx(dv),
-            };
-            return (Exp::Fold(bx(e)), deriv, want);
-        }
         // A receiver's type converts to nothing the checker wrote, so it is left as it is.
-        if self.writing.reach.receivers() || self.same_type(out.2, want) {
+        if !convertible(self.types, out.2, want)
+            && (self.writing.reach.receivers() || self.same_type(out.2, want))
+        {
             return out;
         }
         Self::converted(out, want)
@@ -1007,15 +992,9 @@ impl<'a> Exporter<'a> {
     }
 
     /// A recursive type's value as its one-step unfolding; any other as it is.
-    fn unfolded(&mut self, (e, dv, t): Out) -> Out {
-        let Node::Mu(body) = *self.types.node(t) else {
-            return (e, dv, t);
-        };
-        let deriv = Deriv::Unfold {
-            mu_body: body,
-            inner: bx(dv),
-        };
-        (Exp::Unfold(bx(e)), deriv, self.types.unrolled(t))
+    fn unfolded(&mut self, out: Out) -> Out {
+        let unrolled = self.types.unrolled(out.2);
+        Self::converted(out, unrolled)
     }
 
     fn var_use(&mut self, i: u32, field: Option<Label>, want: Option<Id>) -> R<Out> {
@@ -1130,7 +1109,7 @@ impl<'a> Exporter<'a> {
 
     /// Whether `core` is a use of `channel`, `bounded_channel` or `spawn`, whose instance is
     /// chosen to fit the type its node has, and whose result is that type's unrolling: a call
-    /// folds it (`fit`).
+    /// converts it (`fit`).
     fn is_task_host(&self, core: &Core) -> bool {
         matches!(core, Core::Host(k) if !self.hosts[*k].1.tq.is_empty())
     }
@@ -1192,15 +1171,11 @@ impl<'a> Exporter<'a> {
             }
             Core::Abs(body) => {
                 if let Some(mu) = want
-                    && let Node::Mu(knot) = *self.types.node(mu)
+                    && let Node::Mu(_) = self.types.node(mu)
                 {
                     let unrolled = self.types.unrolled(mu);
-                    let (e, dv, _) = self.rule(d, core, Some(unrolled))?;
-                    let deriv = Deriv::Fold {
-                        mu_body: knot,
-                        inner: bx(dv),
-                    };
-                    return Ok((Exp::Fold(bx(e)), deriv, mu));
+                    let out = self.rule(d, core, Some(unrolled))?;
+                    return Ok(Self::converted(out, mu));
                 }
                 let Some(whole) = want else {
                     return internal("a function has no function type");
@@ -1661,15 +1636,11 @@ impl<'a> Exporter<'a> {
         want: Option<Id>,
     ) -> R<Out> {
         if let Some(mu) = want
-            && let Node::Mu(body) = *self.types.node(mu)
+            && let Node::Mu(_) = self.types.node(mu)
         {
             let unrolled = self.types.unrolled(mu);
-            let (e, dv, _) = self.con(d, decl, tag, slots, Some(unrolled))?;
-            let deriv = Deriv::Fold {
-                mu_body: body,
-                inner: bx(dv),
-            };
-            return Ok((Exp::Fold(bx(e)), deriv, mu));
+            let out = self.con(d, decl, tag, slots, Some(unrolled))?;
+            return Ok(Self::converted(out, mu));
         }
         let w = self.group_of(decl);
         let ts = match want.map(|t| self.types.node(t)) {

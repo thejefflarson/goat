@@ -599,6 +599,15 @@ pub fn rm(l: Label, r: &Row) -> Option<(Typ, Row)> {
 }
 
 /// Whether the checker converts `a` to `b` in `d`.
+pub fn converts(d: &Denv, a: &Typ, b: &Typ) -> bool {
+    let mut table = Table::new();
+    let (Ok(a), Ok(b)) = (table.of_typ(a), table.of_typ(b)) else {
+        return false;
+    };
+    matches!(table.converts(d, a, b), Ok(true))
+}
+
+/// Whether `a` and `b` are `teqD` in `d`, unrolling nothing.
 pub fn teq_d(d: &Denv, a: &Typ, b: &Typ) -> bool {
     let mut table = Table::new();
     let (Ok(a), Ok(b)) = (table.of_typ(a), table.of_typ(b)) else {

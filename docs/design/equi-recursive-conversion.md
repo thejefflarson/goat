@@ -56,7 +56,7 @@ The owner chose fold-free equi-recursion. The pieces:
 - Type safety re-proved for `typing_eq`, and `typing e T` implies `typing_eq e T` when `e` has no
   `fold` or `unfold`.
 - The exporter emits conversions where it would emit folds, and the certificate checker decides
-  the equality (not done; see "What the certificate checker still needs").
+  the equality (see "The certificate checker").
 - `typing`, `teq` and the `Complete*` development stay as they are. ADR 0045 decision 5 carries
   the amendment.
 
@@ -108,20 +108,19 @@ Everything after that step is the argument `typing` uses.
 
 ### The check (`proofs/Calculus/ConvEqCheck.v`)
 
-The certificate checker needs to decide the equality over a finite set of assumed pairs. `checked
-D V` says that every pair in the list `V` unrolls on both sides to heads that match, where the
-components are `teqD D` or again in `V`, and records are matched entry for entry after each side
-is rewritten to a row `req` to its normal form (`hmatch`). `checked_sound` says a `checked` set,
-and anything `teqD D`, holds only of equal types.
+The certificate checker decides the equality over a finite set of assumed pairs. Two types `agree`
+on a set `V` when they are `teqD D` or the pair is in `V`. A set is `checked D V` when every pair in
+it unrolls on both sides to heads that match (`hmatch`): the same constructor, with components that
+`agree`, and record rows matched entry for entry. A head is compared as its canonical normal form
+(`canon_head D H = canon_typ (nfT D H)`): rows sorted by label, present entries written as fields,
+and entries absent at `D` dropped. `checked_sound` says that types which `agree` on a `checked` set
+are equal.
 
-A run of the algorithm builds such a set: to compare `a` with `b`, accept if `teqD D a b` or the
-pair is assumed; otherwise unroll both to their heads, add the pair, and compare the heads. It
-must reject a side with no head before adding the pair. Adding `(mu a. a, Int)` and then
-unrolling meets the same pair again, so an algorithm that adds first would accept it.
-`has_head` and `no_head_hnf` give the test: strip the leading `mu`s; a closed type has a head
-exactly when what is left is not an index.
+The check is sound. It is not shown complete, and two cases are known to be refused:
 
-The check is sound. It is not shown complete.
+- an entry whose presence is written as a recursive type that unrolls to `Unit` or `Bool`
+  (`nfT` reads a presence only as written);
+- two different types with no head.
 
 ### Safety
 
@@ -145,8 +144,34 @@ The soundness proof of `typing` is re-run over `typing_eq`. It is not generic in
 those lemmas are inductions on the `typing` inductive, so a second inductive needs its own
 copies. What does not induct on `typing` is shared.
 
-## What the certificate checker still needs
+## The certificate checker
 
-- `vtyping` (`proofs/Certificate/VTyping.v`) with a conversion rule into `typing_eq`.
-- A Verus spec and exec decision for the check, with a Rocq bridge to `checked`.
-- The exporter emits a conversion where it emitted a `fold`, and drops `unfold`.
+`vtyping` (`proofs/Certificate/VTyping.v`) has one conversion rule and no rule for `fold` or
+`unfold`, and `vtyping_sound` gives a `typing_eq` derivation:
+
+```coq
+| V_Conv : forall D G e T T' V,
+    vtyping D G e T -> checked D V -> agree D V T T' -> vtyping D G e T'
+```
+
+The Verus specification states the same rule over the same definitions (`checked`, `agree`,
+`hmatch`, `canon_head` and `hnf` in `cert/src/spec/env.rs`). A certificate does not carry `V`: it
+names only the type a conversion reaches, and `Table::converts` (`cert/src/table/equal.rs`) builds
+the set.
+
+- It tries `teqD` first, which unrolls nothing and is what most conversions need.
+- Otherwise it walks the two types. A pair already assumed is accepted. A side with no head is
+  refused before the pair is assumed. Otherwise the pair is assumed, both sides are unrolled to
+  their heads, and the heads are compared.
+- The walk never backtracks: the first mismatch refuses the conversion and drops the whole set, so
+  no pair assumed on a failed branch justifies anything.
+- The set is made for one conversion at one `D` and dropped with the answer.
+
+It terminates because every level assumes a pair not assumed before, and only finitely many types
+are reachable by unrolling and taking components. The proof of termination counts down from
+`u64::MAX`, more levels than the type table can name pairs for on any machine; running out refuses.
+
+The exporter writes a conversion where a method literal or a constructor is used at its recursive
+type, and where such a value is used at its unrolling. It decides whether one conversion is enough
+with a copy of the same walk (`checker/src/export/cert/convertible.rs`), which a test compares with
+the certificate checker's.

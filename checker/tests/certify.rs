@@ -203,11 +203,10 @@ fn three_methods_that_each_return_their_receiver_certify() {
 }
 
 #[test]
-fn a_function_over_two_recursive_types_is_left_uncertified() {
-    let source = format!(
+fn a_function_over_two_recursive_types_certifies() {
+    assert_certifies(&[&format!(
         "{BALL}\nkite = {{x: 1, tail: true, moved: program(self) do {{...self, x: self.x + 2}} done}}\nstep = program(b) do b.moved().x done\nstep(ball) + step(kite)"
-    );
-    assert!(matches!(certified(&source), Err(Failure::Recursive(_))));
+    )]);
 }
 
 #[test]

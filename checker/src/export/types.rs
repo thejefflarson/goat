@@ -298,6 +298,16 @@ impl Types {
         self.intern(node)
     }
 
+    /// Whether unrolling `t`'s leading `mu`s ends, at a type that is not one of their own
+    /// variables. Only such a type may be assumed equal to another while their heads are
+    /// compared.
+    pub(super) fn has_head(&self, mut t: Id) -> bool {
+        while let Node::Mu(body) = *self.node(t) {
+            t = body;
+        }
+        !matches!(self.node(t), Node::Bvar(_))
+    }
+
     /// `t`, unrolled once when it is recursive.
     pub(super) fn unrolled(&mut self, t: Id) -> Id {
         let Node::Mu(body) = *self.node(t) else {
@@ -597,10 +607,6 @@ fn each_number(d: &mut Deriv, each: &mut impl FnMut(&mut Id)) {
         Deriv::Proj(a) | Deriv::ToFloat(a) | Deriv::Restrict(a) => each_number(a, each),
         Deriv::Conv { to, inner } => {
             each(to);
-            each_number(inner, each);
-        }
-        Deriv::Fold { mu_body, inner } | Deriv::Unfold { mu_body, inner } => {
-            each(mu_body);
             each_number(inner, each);
         }
         Deriv::App(a, b) | Deriv::Bin(a, b) | Deriv::Spread(a, b) | Deriv::SpreadL(a, b) => {

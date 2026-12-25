@@ -100,6 +100,12 @@ certificate fail to verify, which is visible, instead of making a bad program ru
    contractive types named above: it needs no contractiveness, only that both sides of an
    assumed pair have a head. The certificate checker does not use this equality yet.
 
+   *Amendment 2026-12-25 (the certificate relation).* `vtyping` reads `typing_eq`, not `typing`:
+   it has no `V_Fold` or `V_Unfold`, its one conversion rule takes a `checked` set of pairs, and
+   `vtyping_sound` concludes `typing_eq`. Decision 2's "sound against `typing`" now reads
+   `typing_eq`. A certificate does not carry the set; the certificate checker builds it, so the
+   certificate's size does not grow with the types a conversion unrolls.
+
 6. **Trusted seams.** The proof leaves these on trust, and each is named so it can be shrunk:
    - **The exporter from HIR to `exp`.** It turns the checker's tree into the certificate's
      term, inserting `float` where the checker widens an `Int`, curry functions, and desugar

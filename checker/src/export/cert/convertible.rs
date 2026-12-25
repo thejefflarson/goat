@@ -1,12 +1,55 @@
-//! `teq_d` under no kinds, decided without writing the normal forms it compares. The exporter
-//! asks it at most nodes, of types that can have tens of thousands of parts.
+//! The verifier's conversion under no kinds, decided without writing the normal forms it
+//! compares. The exporter asks it at most nodes, of types that can have tens of thousands of
+//! parts, so `teq_d` is tried first and only then are recursive types unrolled.
 
 use super::{BOOL, EMPTY, Id, Node, Types, UNIT};
 use goat_cert::syntax::Label;
+use std::collections::HashSet;
 
 /// Whether one conversion relates `a` and `b`, whatever the kinds of their row variables.
-pub(super) fn convertible(types: &Types, a: Id, b: Id) -> bool {
-    related(types, a, b, true)
+pub(super) fn convertible(types: &mut Types, a: Id, b: Id) -> bool {
+    related(types, a, b, true) || unrolled_equal(types, a, b, &mut HashSet::new())
+}
+
+/// The head of `t`, which has one.
+fn head(types: &mut Types, mut t: Id) -> Id {
+    while let Node::Mu(_) = types.node(t) {
+        t = types.unrolled(t);
+    }
+    t
+}
+
+/// Whether `a` and `b` unroll to the same tree, given that every pair of `assumed` does.
+fn unrolled_equal(types: &mut Types, a: Id, b: Id, assumed: &mut HashSet<(Id, Id)>) -> bool {
+    if a == b || assumed.contains(&(a, b)) {
+        return true;
+    }
+    if !types.has_head(a) || !types.has_head(b) {
+        return false;
+    }
+    assumed.insert((a, b));
+    let (x, y) = (head(types, a), head(types, b));
+    match (types.node(x).clone(), types.node(y).clone()) {
+        (Node::Arrow(a, b), Node::Arrow(c, d)) => {
+            unrolled_equal(types, a, c, assumed) && unrolled_equal(types, b, d, assumed)
+        }
+        (Node::Grp(w, a), Node::Grp(v, b)) => w == v && unrolled_equal(types, a, b, assumed),
+        (Node::Record(r), Node::Record(s)) => {
+            let ((r, r_tail), (s, s_tail)) = (entries(types, r, true), entries(types, s, true));
+            r_tail == s_tail
+                && r.len() == s.len()
+                && r.iter().zip(&s).all(|(a, b)| {
+                    a.label == b.label
+                        && match (a.presence, b.presence) {
+                            (None, None) => true,
+                            (Some(p), Some(q)) => unrolled_equal(types, p, q, assumed),
+                            _ => false,
+                        }
+                        && unrolled_equal(types, a.ty, b.ty, assumed)
+                })
+        }
+        _ => x == y,
+    }
 }
 
 /// `normal`: outside every `mu`, where the normal form drops a closed row's absent entries.
@@ -88,7 +131,7 @@ fn rows(types: &Types, r: Id, s: Id, normal: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use goat_cert::env::{Denv, teq_d};
+    use goat_cert::env::{Denv, converts};
     use goat_cert::syntax::{Row as CRow, Typ as CTyp};
 
     fn types_of_depth(depth: usize) -> Vec<CTyp> {
@@ -130,19 +173,79 @@ mod tests {
         all
     }
 
-    #[test]
-    fn it_decides_what_the_verifiers_conversion_decides() {
-        let all = types_of_depth(1);
+    /// Recursive types of different periods and heads, some with none.
+    fn recursive_types() -> Vec<CTyp> {
+        let v = || CTyp::Bvar(0);
+        let arrow = CTyp::arrow;
+        let field = |t: CTyp| CTyp::record(CRow::ext(1, t, CRow::Empty));
+        let self_arrow = CTyp::mu(arrow(v(), CTyp::Int));
+        let stream = CTyp::mu(arrow(CTyp::Int, v()));
+        let object = CTyp::mu(field(v()));
+        vec![
+            CTyp::Int,
+            CTyp::mu(v()),
+            CTyp::mu(CTyp::mu(CTyp::Bvar(1))),
+            CTyp::mu(CTyp::mu(v())),
+            CTyp::mu(CTyp::mu(CTyp::Int)),
+            field(CTyp::mu(v())),
+            field(CTyp::Int),
+            self_arrow.clone(),
+            arrow(self_arrow.clone(), CTyp::Int),
+            stream.clone(),
+            CTyp::mu(arrow(CTyp::Int, arrow(CTyp::Int, v()))),
+            arrow(CTyp::Int, stream),
+            object.clone(),
+            field(object.clone()),
+            field(field(object.clone())),
+            CTyp::mu(field(field(field(v())))),
+            CTyp::mu(CTyp::record(CRow::maybe(
+                2,
+                CTyp::Bool,
+                v(),
+                CRow::ext(1, v(), CRow::Empty),
+            ))),
+        ]
+    }
+
+    fn agree_on(all: Vec<CTyp>) -> usize {
         let mut types = Types::new();
         let numbers: Vec<Id> = all.iter().map(|t| types.of(t)).collect();
         let mut related = 0;
         for (a, x) in all.iter().zip(&numbers) {
             for (b, y) in all.iter().zip(&numbers) {
-                let verifier = teq_d(&Denv::default(), a, b);
+                let verifier = converts(&Denv::default(), a, b);
                 related += usize::from(verifier);
-                assert_eq!(convertible(&types, *x, *y), verifier, "{a:?} and {b:?}");
+                assert_eq!(convertible(&mut types, *x, *y), verifier, "{a:?} and {b:?}");
             }
         }
-        assert!(related > all.len(), "no two different types were related");
+        related - all.len()
+    }
+
+    #[test]
+    fn it_decides_what_the_verifiers_conversion_decides() {
+        assert!(
+            agree_on(types_of_depth(1)) > 0,
+            "no two different types were related"
+        );
+        assert!(
+            agree_on(recursive_types()) > 0,
+            "no two different types were related"
+        );
+    }
+
+    #[test]
+    fn a_type_with_no_head_equals_only_itself() {
+        let mut types = Types::new();
+        let headless = types.of(&CTyp::mu(CTyp::Bvar(0)));
+        let field = |types: &mut Types, t: Id| {
+            let row = types.ext(1, t, EMPTY);
+            types.record(row)
+        };
+        let int = types.of(&CTyp::Int);
+        let (of_headless, of_int) = (field(&mut types, headless), field(&mut types, int));
+        for (a, b) in [(headless, int), (of_headless, of_int)] {
+            assert!(!convertible(&mut types, a, b));
+            assert!(!convertible(&mut types, b, a));
+        }
     }
 }

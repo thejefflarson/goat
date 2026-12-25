@@ -1,13 +1,13 @@
 (* A check for [geq_conv_eq] over a finite set of assumed pairs
-   (docs/design/equi-recursive-conversion.md), the shape the certificate
-   checker can run.
+   (docs/design/equi-recursive-conversion.md), the relation the certificate
+   checker decides ([cert/src/spec/env.rs], clause for clause).
 
    To compare [a] with [b]: accept when [teqD D a b] or the pair is already
    assumed.  Otherwise unroll both to their heads, assume the pair, and compare
-   the heads: components recursively, records by their canonical forms entry by
-   entry.  A run that succeeds leaves a set of pairs [V] that is [checked]:
-   every pair's heads match, given [V].  [checked_sound] says such a set holds
-   only of equal types.
+   the canonical forms of the two heads' normal forms: the same constructor,
+   components compared the same way, rows entry for entry.  A run that succeeds
+   leaves a set of pairs [V] that is [checked]: every pair's heads match, given
+   [V].  [checked_sound] says such a set holds only of equal types.
 
    A pair is assumed only once both sides have a head.  A [mu] with no head
    ([no_head]) never enters [V]; assuming it before unrolling would let
@@ -22,7 +22,9 @@ Require Import Goat.Calculus.RowNormalForm.
 Require Import Goat.Calculus.Defs.
 Require Import Goat.Calculus.IsoRecursive.
 Require Import Goat.Calculus.Conversion.
+Require Import Goat.Calculus.Typing.
 Require Import Goat.Calculus.ConvEq.
+Require Import Goat.Certificate.CanonicalForms.
 Require Import Stdlib.Lists.List.
 Import ListNotations.
 From Stdlib Require Import Lia.
@@ -40,29 +42,31 @@ Inductive row_pw (C : typ -> typ -> Prop) : row -> row -> Prop :=
  | pw_maybe : forall l P P' T T' R R', C P P' -> C T T' -> row_pw C R R' ->
      row_pw C (row_Maybe l P T R) (row_Maybe l P' T' R').
 
-(* One head against another.  A record is first rewritten to a canonical form:
-   any row [req] to its normal form. *)
-Inductive hmatch (D : denv) (C : typ -> typ -> Prop) : typ -> typ -> Prop :=
- | hm_int : hmatch D C typ_Int typ_Int
- | hm_float : hmatch D C typ_Float typ_Float
- | hm_bool : hmatch D C typ_Bool typ_Bool
- | hm_unit : hmatch D C typ_Unit typ_Unit
- | hm_string : hmatch D C typ_String typ_String
- | hm_var : forall a, hmatch D C (typ_Var a) (typ_Var a)
- | hm_bvar : forall i, hmatch D C (typ_Bvar i) (typ_Bvar i)
+(* One head against another. *)
+Inductive hmatch (C : typ -> typ -> Prop) : typ -> typ -> Prop :=
+ | hm_int : hmatch C typ_Int typ_Int
+ | hm_float : hmatch C typ_Float typ_Float
+ | hm_bool : hmatch C typ_Bool typ_Bool
+ | hm_unit : hmatch C typ_Unit typ_Unit
+ | hm_string : hmatch C typ_String typ_String
+ | hm_var : forall a, hmatch C (typ_Var a) (typ_Var a)
+ | hm_bvar : forall i, hmatch C (typ_Bvar i) (typ_Bvar i)
  | hm_arrow : forall A B A' B', C A A' -> C B B' ->
-     hmatch D C (typ_Arrow A B) (typ_Arrow A' B')
- | hm_grp : forall w A A', C A A' -> hmatch D C (typ_Grp w A) (typ_Grp w A')
- | hm_record : forall R1 R2 C1 C2,
-     req (nfR D R1) C1 -> req (nfR D R2) C2 -> row_pw C C1 C2 ->
-     hmatch D C (typ_Record R1) (typ_Record R2).
+     hmatch C (typ_Arrow A B) (typ_Arrow A' B')
+ | hm_grp : forall w A A', C A A' -> hmatch C (typ_Grp w A) (typ_Grp w A')
+ | hm_record : forall R1 R2, row_pw C R1 R2 ->
+     hmatch C (typ_Record R1) (typ_Record R2).
+
+(* A head as it is compared. *)
+Definition canon_head (D : denv) (H : typ) : typ := canon_typ (nfT D H).
 
 Definition agree (D : denv) (V : list (typ * typ)) (a b : typ) : Prop :=
   teqD D a b \/ In (a, b) V.
 
 Definition checked (D : denv) (V : list (typ * typ)) : Prop :=
   forall a b, In (a, b) V ->
-    exists H H', hnf a H /\ hnf b H' /\ hmatch D (agree D V) H H'.
+    exists H H', hnf a H /\ hnf b H' /\
+      hmatch (agree D V) (canon_head D H) (canon_head D H').
 
 (* ================================================================== *)
 (* Soundness                                                            *)
@@ -78,12 +82,28 @@ Proof.
   - apply rrel_maybe; auto.
 Qed.
 
-(* A canonical form is equal to its row. *)
-Lemma canonical_rrel : forall D R C, req (nfR D R) C -> rrel D (geq_conv_eq D) R C.
+Lemma hmatch_hrel : forall D (C S : typ -> typ -> Prop) X Y,
+  (forall x, S x x) -> (forall x y, C x y -> S x y) -> hmatch C X Y -> hrel D S X Y.
 Proof.
-  intros D R C H. apply (rrel_mono D (teqD D)); [ apply geq_teqD | ].
-  apply rrel_reqD. apply (req_reqD D) in H. unfold reqD in H |- *. rewrite nfR_idem in H. exact H.
+  intros D C S X Y Hr Hs H. destruct H; constructor; eauto using row_pw_rrel.
 Qed.
+
+Lemma geq_canon_head : forall D H, geq_conv_eq D H (canon_head D H).
+Proof.
+  intros D H. apply geq_trans with (b := nfT D H).
+  - apply geq_teqD. unfold teqD. rewrite nfT_idem. apply teq_refl.
+  - apply geq_teqD, teq_teqD, (proj1 canon_teq_mut).
+Qed.
+
+(* The canonical form keeps the head. *)
+Lemma canon_head_Bool : forall D H, canon_head D H = typ_Bool <-> H = typ_Bool.
+Proof.
+  intros D H. split; intros E; [ | subst; reflexivity ].
+  destruct H; try discriminate E; reflexivity.
+Qed.
+
+Lemma hmatch_Bool : forall C X Y, hmatch C X Y -> X = typ_Bool <-> Y = typ_Bool.
+Proof. intros C X Y H. destruct H; split; intros E; congruence. Qed.
 
 Theorem checked_sound : forall D V, checked D V ->
   forall a b, agree D V a b -> geq_conv_eq D a b.
@@ -95,28 +115,30 @@ Proof.
   assert (Hr : forall x, gclo D S x x) by (intros; apply gc_geq, geq_refl).
   assert (K : keeps_absent (gclo D S)).
   { apply gclo_keeps_absent. intros x y Hxy. destruct (HV _ _ Hxy) as (X & Y & HX & HY & J).
-    split; intros Hb.
-    - rewrite (hnf_det _ _ HX _ Hb) in J. inversion J; subst. exact HY.
-    - rewrite (hnf_det _ _ HY _ Hb) in J. inversion J; subst. exact HX. }
+    apply hmatch_Bool in J. rewrite !canon_head_Bool in J. split; intros Hb.
+    - rewrite <- (proj1 J (hnf_det _ _ HX _ Hb)). exact HY.
+    - rewrite <- (proj2 J (hnf_det _ _ HY _ Hb)). exact HX. }
   assert (Hstep : forall x y, S x y -> stepG D (gclo D S) x y).
   { intros x y Hxy. destruct (HV _ _ Hxy) as (X & Y & HX & HY & J).
+    assert (Hn : nmu (canon_head D X) /\ nmu (canon_head D Y)).
+    { eapply hrel_nmu, (hmatch_hrel D _ _ _ _ Hr Ha J). }
+    assert (Hc : forall Z, nmu Z -> nmu (canon_head D Z) -> hrel D (geq_conv_eq D) Z (canon_head D Z)).
+    { intros Z Hz Hz'. destruct (geq_step _ _ _ (geq_canon_head D Z)) as [F _].
+      destruct (F Z (hnf_here _ Hz)) as (W & HW & Q).
+      rewrite (hnf_nmu_eq _ _ Hz' HW) in Q. exact Q. }
     assert (Hh : hrel D (gclo D S) X Y).
-    { destruct J as [ | | | | | a0 | i | A B A' B' H1 H2 | w A A' H1 | R1 R2 C1 C2 H1 H2 Hp ];
-        try (constructor; auto; fail).
-      constructor.
-      (* [R1] to its canonical form, across, and back: the outer steps are
-         [geq_conv_eq], the middle one is the assumed pairs. *)
-      assert (Hg : forall p q, geq_conv_eq D p q -> gclo D S p q) by (intros; apply gc_geq; assumption).
-      assert (Hrow : rrel D (gclo D S) C1 C2) by (eapply row_pw_rrel; [ exact Hr | exact Ha | exact Hp ]).
-      assert (Hl : rrel D (gclo D S) R1 C1)
-        by (eapply rrel_mono; [ exact Hg | apply canonical_rrel; exact H1 ]).
-      assert (Hrr : rrel D (gclo D S) C2 R2).
-      { eapply rrel_mono; [ | apply rrel_flip, canonical_rrel; exact H2 ].
-        intros p q G. apply Hg, geq_sym. exact G. }
-      assert (Ht : forall M1 M2 M3, rrel D (gclo D S) M1 M2 -> rrel D (gclo D S) M2 M3 ->
-                rrel D (gclo D S) M1 M3).
-      { intros M1 M2 M3. apply rrel_trans; try exact K. intros; eapply gc_trans; eassumption. }
-      eauto. }
+    { assert (H1 : hrel D (geq_conv_eq D) X (canon_head D X))
+        by (apply Hc; [ eapply hnf_nmu; exact HX | apply Hn ]).
+      assert (H3 : hrel D (geq_conv_eq D) (canon_head D Y) Y).
+      { eapply hrel_mono; [ | apply hrel_flip, Hc; [ eapply hnf_nmu; exact HY | apply Hn ] ].
+        intros p q G. apply geq_sym. exact G. }
+      assert (H2 : hrel D (gclo D S) (canon_head D X) (canon_head D Y))
+        by (eapply hmatch_hrel; [ exact Hr | exact Ha | exact J ]).
+      assert (H12 : hrel D (gclo D S) X (canon_head D Y)).
+      { eapply hrel_trans; [ apply geq_keeps_absent | exact K | | exact H1 | exact H2 ].
+        intros p q s P Q. eapply gc_trans; [ apply gc_geq; exact P | exact Q ]. }
+      eapply hrel_trans; [ exact K | apply geq_keeps_absent | | exact H12 | exact H3 ].
+      intros p q s P Q. eapply gc_trans; [ exact P | apply gc_geq; exact Q ]. }
     split; intros Z Hz.
     - rewrite (hnf_det _ _ Hz _ HX). eauto.
     - rewrite (hnf_det _ _ Hz _ HY). eauto. }

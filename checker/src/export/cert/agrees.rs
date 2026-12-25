@@ -48,6 +48,9 @@ impl Agreement<'_> {
                 }
             };
         }
+        if !self.all.has_head(got) || !self.all.has_head(want) {
+            return got == want;
+        }
         if !self.seen.insert((got, want)) {
             return true;
         }
@@ -146,6 +149,20 @@ mod tests {
             assert!(!agrees(types, t, other));
             assert!(!agrees(types, other, t));
         }
+    }
+
+    #[test]
+    fn a_type_with_no_head_agrees_only_with_itself() {
+        let types = &mut Types::new();
+        let index = types.bvar(0);
+        let headless = types.mu(index);
+        let of_headless = record(types, &[(1, headless)], None);
+        let of_int = record(types, &[(1, INT)], None);
+        for (a, b) in [(headless, INT), (of_headless, of_int)] {
+            assert!(!agrees(types, a, b));
+            assert!(!agrees(types, b, a));
+        }
+        assert!(agrees(types, headless, headless));
     }
 
     #[test]

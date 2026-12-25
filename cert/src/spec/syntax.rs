@@ -1,5 +1,5 @@
 //! The specification twins of the calculus's types, rows and terms, and the operations that rewrite them:
-//! substitution, opening, local closure, guardedness and free variables.
+//! substitution, opening, local closure and free variables.
 
 use super::*;
 use vstd::prelude::*;
@@ -214,39 +214,6 @@ pub open spec fn lcr(k: nat, r: SRow) -> bool
         SRow::Maybe(_, p, t, rest) => lct(k, *p) && lct(k, *t) && lcr(k, *rest),
         _ => true,
     }
-}
-
-/// `gd`: every mention of the index `k` sits under a record field and a function type.
-pub open spec fn gd(r: bool, f: bool, k: nat, t: STyp) -> bool
-    decreases t,
-{
-    match t {
-        STyp::Arrow(a, b) => gd(r, true, k, *a) && gd(r, true, k, *b),
-        STyp::Record(row) => gdr(true, f, k, *row),
-        STyp::Bvar(n) => n == k ==> (r && f),
-        STyp::Mu(b) => gd(r, f, k + 1, *b),
-        STyp::Grp(_, a) => gd(true, true, k, *a),
-        _ => true,
-    }
-}
-
-pub open spec fn gdr(r: bool, f: bool, k: nat, row: SRow) -> bool
-    decreases row,
-{
-    match row {
-        SRow::Ext(_, t, rest) => gd(r, f, k, *t) && gdr(r, f, k, *rest),
-        SRow::Maybe(_, p, t, rest) => gd(r, f, k, *p) && (is_abs(*p) || gd(r, f, k, *t)) && gdr(
-            r,
-            f,
-            k,
-            *rest,
-        ),
-        _ => true,
-    }
-}
-
-pub open spec fn guarded(b: STyp) -> bool {
-    gd(false, false, 0, b)
 }
 
 pub open spec fn ftv_typ(t: STyp) -> Set<Atom>

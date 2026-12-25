@@ -1,7 +1,7 @@
 //! A method that returns its receiver, called through a function of the object. The checker
 //! gives the function's parameter a method result of its own, `mu s. {me: s -> r}`, and each
-//! use makes `r` the object's type. No conversion reaches under the method's arrow, so this
-//! writing types the function at `r = s`, an instance of the checker's type.
+//! use makes `r` the object's type. This writing types the function at `r = s`, an instance of
+//! the checker's type.
 
 use crate::infer::Typed;
 use crate::ty::{Row, Ty, TypeVar};

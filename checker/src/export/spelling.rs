@@ -1,7 +1,6 @@
 //! One spelling for each recursive type. The checker's types are equal when their infinite
 //! unrollings are; the calculus compares them as written. So equal types get one spelling here,
-//! and a spelling unrolls to exactly its head over the spellings of its parts. A fold or an unfold
-//! at the root of a type is then the only conversion between two readings of it.
+//! and a spelling unrolls to exactly its head over the spellings of its parts.
 
 use super::types::{BOOL, EMPTY, FLOAT, INT, STRING, Types, UNIT};
 use goat_cert::MixMap;

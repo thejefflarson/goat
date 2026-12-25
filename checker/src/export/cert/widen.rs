@@ -1,8 +1,7 @@
 //! A function over an object with methods, `program(o) do o.peek() done`. The checker gives the
 //! parameter a receiver of the one method the function calls, `mu s. {peek: s -> r | q}`, and each
 //! use puts the object's other methods into `q`. Those take the object, which is then written one
-//! unrolling deeper than the parameter, under a method's arrow where no conversion reaches. This
-//! writing names them in the parameter, `mu s. {peek: s -> r, pair: s -> t | q}`: the checker's
+//! unrolling deeper than the parameter, under a method's arrow. This writing names them in the parameter, `mu s. {peek: s -> r, pair: s -> t | q}`: the checker's
 //! type at that instance of `q`.
 
 use super::tie::each_receiver;

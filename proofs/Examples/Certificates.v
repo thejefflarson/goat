@@ -1,4 +1,4 @@
-(* Certificates for [vtyping] (Certificate/VTyping.v), carried to [typing] by
+(* Certificates for [vtyping] (Certificate/VTyping.v), carried to [typing_eq] by
    [vtyping_sound]:
 
      let id = program(a) do a done in {l0: id(true), l1: id(())}
@@ -6,7 +6,9 @@
 
    The first certificate generalizes the type variable [a], names the atom
    each binder opens at, and instantiates [id] at [Bool] and at [Unit].  The
-   second moves a field to the front of its row with an explicit [V_Conv]. *)
+   second moves a field to the front of its row with an explicit [V_Conv].  The
+   third converts a function between two spellings of one recursive type, with
+   the assumed pairs [V_Conv] carries. *)
 
 Require Import Metalib.Metatheory.
 Require Import Goat.Goat_ott.
@@ -17,6 +19,10 @@ Require Import Goat.Calculus.Defs.
 Require Import Goat.Soundness.Meta.
 Require Import Goat.Soundness.Sound.
 Require Import Goat.Examples.Operators.
+Require Import Goat.Calculus.ConvEq.
+Require Import Goat.Calculus.ConvEqCheck.
+Require Import Goat.Calculus.Conversion.
+Require Import Goat.Calculus.TypingEq.
 Require Import Goat.Certificate.VTyping.
 Require Import Stdlib.Lists.List.
 Import ListNotations.
@@ -95,7 +101,7 @@ Proof.
       eapply V_App; [ apply (id_var_at typ_Unit); [ simpl; auto | exact I ] | apply V_Unit; solve_uniq ].
 Qed.
 
-Example id_prog_types : typing d_any nil id_prog (typ_Record id_row).
+Example id_prog_types : typing_eq d_any nil id_prog (typ_Record id_row).
 Proof. exact (vtyping_sound _ _ _ _ id_cert). Qed.
 
 (* ---- a record spread, with an explicit conversion ---- *)
@@ -108,14 +114,67 @@ Definition spread_cert : vtyping d_any nil spread_prog
     (typ_Record (row_Ext l1 typ_Bool (row_Ext l0 typ_Int row_Empty))).
 Proof.
   unfold spread_prog.
-  eapply V_Conv with (T := typ_Record (row_Ext l0 typ_Int row_l1)).
+  eapply V_Conv with (T := typ_Record (row_Ext l0 typ_Int row_l1)) (V := nil).
   - eapply V_SpreadL with (R := row_l1).
     + apply V_Record; [ apply VF_cons_vtyping; [ apply V_True; solve_uniq | apply VF_nil_vtyping; solve_uniq ] | reflexivity | solve_nodup ].
     + reflexivity.
     + apply V_Num; [ solve_uniq | exact I ].
-  - apply teq_teqD. apply teq_rec. apply req_swap. unfold l0, l1. discriminate.
+  - intros a b [].
+  - left. apply teq_teqD. apply teq_rec. apply req_swap. unfold l0, l1. discriminate.
 Qed.
 
-Example spread_prog_types : typing d_any nil spread_prog
+Example spread_prog_types : typing_eq d_any nil spread_prog
     (typ_Record (row_Ext l1 typ_Bool (row_Ext l0 typ_Int row_Empty))).
 Proof. exact (vtyping_sound _ _ _ _ spread_cert). Qed.
+
+(* ---- a conversion between two spellings of a recursive type ---- *)
+
+(* [mu a. a -> a] unrolled once, and unrolled twice. *)
+Definition self_ty : typ := typ_Mu (typ_Arrow (typ_Bvar 0) (typ_Bvar 0)).
+
+Definition once_ty : typ := typ_Arrow self_ty self_ty.
+
+Definition twice_ty : typ := typ_Arrow self_ty once_ty.
+
+Definition self_pairs : list (typ * typ) :=
+  [ (typ_Arrow once_ty once_ty, typ_Arrow once_ty twice_ty);
+    (once_ty, twice_ty);
+    (self_ty, once_ty) ].
+
+Lemma self_pairs_checked : checked d_any self_pairs.
+Proof.
+  assert (Ho : hnf once_ty once_ty) by (apply hnf_here; exact I).
+  assert (Hs : hnf self_ty once_ty) by (apply hnf_mu, hnf_here; exact I).
+  intros a b [E | [E | [E | []]]]; inversion E; subst a b.
+  - exists (typ_Arrow once_ty once_ty), (typ_Arrow once_ty twice_ty).
+    split; [ apply hnf_here; exact I | split; [ apply hnf_here; exact I | ] ].
+    apply hm_arrow; [ left; apply teqD_refl | right; right; left; reflexivity ].
+  - exists once_ty, twice_ty.
+    split; [ exact Ho | split; [ apply hnf_here; exact I | ] ].
+    apply hm_arrow; [ left; apply teqD_refl | right; right; right; left; reflexivity ].
+  - exists once_ty, once_ty.
+    split; [ exact Hs | split; [ exact Ho | ] ].
+    apply hm_arrow; left; apply teqD_refl.
+Qed.
+
+Definition self_cert :
+  vtyping d_any nil (e_abs (e_fvar_b 0)) (typ_Arrow once_ty twice_ty).
+Proof.
+  apply V_Conv with (T := typ_Arrow once_ty once_ty) (V := self_pairs).
+  - apply V_Abs with (x := xa); [ simpl; fsetdec | ].
+    apply (V_Var _ _ xa (sch_mono once_ty) nil nil).
+    + solve_uniq.
+    + apply binds_cons_2; reflexivity.
+    + refine (conj _ (conj _ (conj _ (conj _ (conj _ _))))); [ intros p [] | intros p [] | intros a Ha; exfalso; simpl in Ha; fsetdec | intros r Hr; exfalso; simpl in Hr; fsetdec | constructor | constructor ].
+  - exact self_pairs_checked.
+  - right. left. reflexivity.
+Qed.
+
+Example self_prog_types : typing_eq d_any nil (e_abs (e_fvar_b 0)) (typ_Arrow once_ty twice_ty).
+Proof. exact (vtyping_sound _ _ _ _ self_cert). Qed.
+
+(* No assumed pairs make a [mu] with no head equal to [Int]. *)
+Example headless_is_not_int : forall V, checked d_any V -> ~ agree d_any V (typ_Mu (typ_Bvar 0)) typ_Int.
+Proof.
+  intros V Hc Ha. exact (geq_mu_var_not_int d_any (checked_sound d_any V Hc _ _ Ha)).
+Qed.

@@ -261,14 +261,6 @@ impl Lister {
             Deriv::Spread(a, b) => Deriv::Spread(self.boxed(a)?, self.boxed(b)?),
             Deriv::SpreadL(a, b) => Deriv::SpreadL(self.boxed(a)?, self.boxed(b)?),
             Deriv::Restrict(a) => Deriv::Restrict(self.boxed(a)?),
-            Deriv::Fold { mu_body, inner } => Deriv::Fold {
-                mu_body: self.typ(mu_body)?,
-                inner: self.boxed(inner)?,
-            },
-            Deriv::Unfold { mu_body, inner } => Deriv::Unfold {
-                mu_body: self.typ(mu_body)?,
-                inner: self.boxed(inner)?,
-            },
             Deriv::Con { ts, inner } => Deriv::Con {
                 ts: self.typs(ts)?,
                 inner: self.boxed(inner)?,

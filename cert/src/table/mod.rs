@@ -10,6 +10,7 @@ use crate::{spec, view::*};
 use vstd::prelude::*;
 
 mod conv;
+mod equal;
 mod kinds;
 mod pairmap;
 mod rows;

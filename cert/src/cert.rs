@@ -87,15 +87,6 @@ pub enum Deriv<T = Id, R = Id> {
     /// `V_SpreadL`: the base's row lacks the field.
     SpreadL(Box<Deriv<T, R>>, Box<Deriv<T, R>>),
     Restrict(Box<Deriv<T, R>>),
-    /// `V_Fold` and `V_Unfold`: the body of the recursive type.
-    Fold {
-        mu_body: T,
-        inner: Box<Deriv<T, R>>,
-    },
-    Unfold {
-        mu_body: T,
-        inner: Box<Deriv<T, R>>,
-    },
     /// `V_Con`: the group's parameters.
     Con {
         ts: Vec<T>,
@@ -129,7 +120,6 @@ pub enum Rule {
     Bin,
     Con,
     Conv,
-    Fold,
     If,
     Let,
     LetMono,
@@ -143,7 +133,6 @@ pub enum Rule {
     Spread,
     SpreadL,
     ToFloat,
-    Unfold,
     Var,
     ArmCons,
     ArmElse,
@@ -174,7 +163,6 @@ impl std::fmt::Display for Rule {
             Rule::Bin => "V_Bin",
             Rule::Con => "V_Con",
             Rule::Conv => "V_Conv",
-            Rule::Fold => "V_Fold",
             Rule::If => "V_If",
             Rule::Let => "V_Let",
             Rule::LetMono => "V_LetMono",
@@ -188,7 +176,6 @@ impl std::fmt::Display for Rule {
             Rule::Spread => "V_Spread",
             Rule::SpreadL => "V_SpreadL",
             Rule::ToFloat => "V_ToFloat",
-            Rule::Unfold => "V_Unfold",
             Rule::Var => "V_Var",
             Rule::ArmCons => "VA_cons",
             Rule::ArmElse => "VA_else",

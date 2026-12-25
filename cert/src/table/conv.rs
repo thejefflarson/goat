@@ -298,7 +298,7 @@ impl Table {
     }
 
     /// `nf_typ`; `memo` holds this `d`'s answers.
-    fn nf(&mut self, d: &Denv, i: Id, memo: &mut PairMap) -> (r: Res<Id>)
+    pub(super) fn nf(&mut self, d: &Denv, i: Id, memo: &mut PairMap) -> (r: Res<Id>)
         requires
             old(self).wf(),
             old(self).is_typ(i),

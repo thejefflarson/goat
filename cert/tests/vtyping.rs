@@ -332,7 +332,7 @@ fn a_match_that_misses_a_tag_is_rejected() {
 }
 
 /// `{m: program(self) do 1 done}`: a method of a literal takes the whole literal, which is a
-/// recursive type, so the field is folded and its receiver is read after one unrolling.
+/// recursive type, so the field is converted to it and its receiver is read after one unrolling.
 fn obj_cert(fuel: u32) -> Cert {
     let body = Typ::arrow(
         Typ::record(Row::ext(L0, Typ::Bvar(0), Row::Empty)),
@@ -342,14 +342,14 @@ fn obj_cert(fuel: u32) -> Cert {
     let receiver = Typ::record(Row::ext(L0, mu.clone(), Row::Empty));
     let exp = Exp::Rec(vec![Field {
         label: L0,
-        value: Exp::Fold(bx(Exp::Abs(bx(Exp::Num(1))))),
+        value: Exp::Abs(bx(Exp::Num(1))),
         method: true,
     }]);
     let deriv = Deriv::Obj {
         rt: Row::Empty,
         fuel: vec![fuel],
-        fields: vec![Deriv::Fold {
-            mu_body: body,
+        fields: vec![Deriv::Conv {
+            to: mu.clone(),
             inner: bx(Deriv::Abs {
                 x: XA,
                 t1: receiver,
@@ -448,7 +448,7 @@ fn receiver_under_lacks_cert() -> Cert {
     let exp = Exp::Let(
         bx(Exp::Rec(vec![Field {
             label: L0,
-            value: Exp::Fold(bx(Exp::Abs(bx(Exp::Num(1))))),
+            value: Exp::Abs(bx(Exp::Num(1))),
             method: true,
         }])),
         bx(Exp::Unit),
@@ -456,8 +456,8 @@ fn receiver_under_lacks_cert() -> Cert {
     let obj = Deriv::Obj {
         rt: Row::Var(7),
         fuel: vec![1],
-        fields: vec![Deriv::Fold {
-            mu_body: body,
+        fields: vec![Deriv::Conv {
+            to: mu.clone(),
             inner: bx(Deriv::Abs {
                 x: XA,
                 t1: receiver_in(mu.clone()),
@@ -489,41 +489,42 @@ fn a_method_receiver_is_compared_by_teq_not_by_the_kinding_environment() {
 }
 
 #[test]
-fn an_unguarded_recursive_type_does_not_fold() {
-    let body = Typ::Bvar(0);
-    let cert = no_host(
-        Exp::Fold(bx(Exp::Unit)),
-        Typ::mu(body.clone()),
-        Deriv::Fold {
-            mu_body: body,
-            inner: bx(Deriv::Unit),
-        },
-    );
-    rejected(&cert, "V_Fold");
-}
-
-#[test]
 fn a_derivation_that_does_not_fit_its_term_is_rejected() {
     rejected(&no_host(Exp::True, Typ::Bool, Deriv::False), "vtyping");
 }
 
+fn converted(to: Typ, inner: Deriv) -> Deriv {
+    Deriv::Conv {
+        to,
+        inner: bx(inner),
+    }
+}
+
 #[test]
-fn a_fold_unfolds_back() {
+fn a_value_converts_to_its_recursive_type_and_back() {
     let body = Typ::record(Row::ext(L0, Typ::Unit, Row::Empty));
     let rec = Exp::Rec(vec![field(L0, Exp::Unit)]);
-    let folded = Deriv::Fold {
-        mu_body: body.clone(),
-        inner: bx(Deriv::Record(vec![Deriv::Unit])),
-    };
-    let cert = no_host(
-        Exp::Unfold(bx(Exp::Fold(bx(rec)))),
-        body.clone(),
-        Deriv::Unfold {
-            mu_body: body,
-            inner: bx(folded),
-        },
-    );
+    let there = converted(Typ::mu(body.clone()), Deriv::Record(vec![Deriv::Unit]));
+    let cert = no_host(rec, body.clone(), converted(body, there));
     assert_eq!(cert.check(), Ok(()));
+}
+
+#[test]
+fn a_fold_or_an_unfold_in_the_term_has_no_rule() {
+    for exp in [Exp::Fold(bx(Exp::Unit)), Exp::Unfold(bx(Exp::Unit))] {
+        rejected(&no_host(exp, Typ::Unit, Deriv::Unit), "vtyping");
+    }
+}
+
+#[test]
+fn a_type_with_no_head_is_not_reached_by_a_conversion() {
+    let headless = Typ::mu(Typ::Bvar(0));
+    let cert = no_host(
+        Exp::Unit,
+        headless.clone(),
+        converted(headless, Deriv::Unit),
+    );
+    rejected(&cert, "V_Conv");
 }
 
 fn unit_record() -> Exp {
@@ -1007,52 +1008,13 @@ fn a_receiver_unrolls_with_fuel_to_spare() {
     assert_eq!(obj_cert(5).check(), Ok(()));
 }
 
-fn fold_body() -> Typ {
-    Typ::record(Row::ext(L0, Typ::Unit, Row::Empty))
-}
-
 #[test]
-fn a_fold_of_something_that_is_not_the_unrolling_is_rejected() {
-    let body = fold_body();
+fn a_conversion_of_something_that_is_not_the_unrolling_is_rejected() {
+    let body = Typ::record(Row::ext(L0, Typ::Unit, Row::Empty));
     let cert = no_host(
-        Exp::Fold(bx(Exp::Unit)),
+        Exp::Unit,
         Typ::mu(body.clone()),
-        Deriv::Fold {
-            mu_body: body,
-            inner: bx(Deriv::Unit),
-        },
+        converted(Typ::mu(body), Deriv::Unit),
     );
-    rejected(&cert, "V_Fold");
-}
-
-#[test]
-fn an_unfold_of_something_that_is_not_the_recursive_type_is_rejected() {
-    let body = fold_body();
-    let cert = no_host(
-        Exp::Unfold(bx(Exp::Unit)),
-        body.clone(),
-        Deriv::Unfold {
-            mu_body: body,
-            inner: bx(Deriv::Unit),
-        },
-    );
-    rejected(&cert, "V_Unfold");
-}
-
-#[test]
-fn an_unfold_of_an_unguarded_recursive_type_is_rejected() {
-    let body = Typ::Bvar(0);
-    let mu = Typ::mu(body.clone());
-    let cert = no_host(
-        Exp::Unfold(bx(Exp::Fold(bx(Exp::Unit)))),
-        mu.clone(),
-        Deriv::Unfold {
-            mu_body: body.clone(),
-            inner: bx(Deriv::Fold {
-                mu_body: body,
-                inner: bx(Deriv::Unit),
-            }),
-        },
-    );
-    rejected(&cert, "V_Unfold");
+    rejected(&cert, "V_Conv");
 }
