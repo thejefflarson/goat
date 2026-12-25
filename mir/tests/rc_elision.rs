@@ -443,3 +443,207 @@ both({{a: link(1, [])}}, {{a: link(2, [])}}) * 10 + nested({{inner: {{a: link(3,
     assert_eq!(dups(&p), 0, "{p:#?}");
     assert_eq!(outcome(&src).value, Value::Int(123));
 }
+
+/// How many parameters holding a record of this program's `{v, w}` shape are borrowed.
+fn lent_pairs(p: &Program) -> usize {
+    p.funcs
+        .iter()
+        .flat_map(|f| f.borrowed.iter().map(|&x| f.local_ty(x)))
+        .filter(|ty| {
+            matches!(ty, Some(MTy::Ptr(HeapKind::Record(l)))
+                if matches!(&p.layouts[l.0 as usize], Layout::Record(fields)
+                    if fields.len() == 2 && fields.iter().all(|f| !f.is_ptr())))
+        })
+        .count()
+}
+
+/// `norm` only reads its record and calls nothing.
+const NORM: &str = "norm = program(r) do r.v * 10 + r.w done\n";
+
+#[test]
+fn a_record_its_caller_goes_on_using_is_lent_and_costs_no_count() {
+    let src = format!(
+        "{NORM}f = program(r) do
+  a = norm(r)
+  a + r.v
+done
+f({{v: 1, w: 2}})"
+    );
+    let p = lower(&src);
+    assert_eq!(lent_pairs(&p), 1, "{p:#?}");
+    assert_eq!(dups(&p), 0, "{p:#?}");
+    assert_eq!(outcome(&src).value, Value::Int(13));
+}
+
+#[test]
+fn one_call_that_would_have_to_release_keeps_the_parameter_owned() {
+    for (why, call) in [
+        (
+            "dead after the call",
+            "f = program(r) do 1 + norm(r) done\nf({v: 1, w: 2})",
+        ),
+        (
+            "dead after the second call",
+            "f = program(r) do norm(r) + norm(r) done\nf({v: 1, w: 2})",
+        ),
+        (
+            "a computed argument",
+            "f = program(n) do\n  a = norm({v: n, w: 0})\n  a + n\ndone\nf(3)",
+        ),
+        (
+            "kept by one caller and not by another",
+            "f = program(r) do\n  a = norm(r)\n  a + r.v\ndone\n\
+             g = program(r) do 1 + norm(r) done\nf({v: 1, w: 2}) + g({v: 3, w: 4})",
+        ),
+        (
+            "dead in one branch",
+            "f = program(r, n) do\n  a = if n > 0 then norm(r) + r.v else norm(r) done\n  a + n\ndone\n\
+             f({v: 1, w: 2}, 1)",
+        ),
+    ] {
+        let src = format!("{NORM}{call}");
+        let p = lower(&src);
+        assert_eq!(lent_pairs(&p), 0, "{why}: {p:#?}");
+        outcome(&src);
+    }
+}
+
+#[test]
+fn a_record_both_lent_and_moved_in_one_call_outlives_the_call() {
+    let both = "keep = program(a, b) do {v: a.v + b.v, w: b.w} done\n";
+    for args in ["r, r", "r, {v: 5, w: 6}", "{v: 5, w: 6}, r"] {
+        let src = format!(
+            "{NORM}{both}f = program(r) do
+  a = norm(keep({args}))
+  a + norm(r) + r.v
+done
+f({{v: 1, w: 2}})"
+        );
+        outcome(&src);
+    }
+    let src = "add = program(a, b) do {v: a.v + b.v, w: a.w + b.w} done
+f = program(r) do
+  s = add(r, r)
+  s.v * 100 + r.w
+done
+f({v: 1, w: 2})";
+    assert_eq!(outcome(src).value, Value::Int(202));
+}
+
+#[test]
+fn strings_and_lists_read_by_a_leaf_are_lent() {
+    let src = "first = program(xs) do 0 + (match xs do [x, ...later] then x [] then 0 done) done
+f = program(n) do
+  xs = link(n, [])
+  a = 1 + first(xs)
+  b = 1 + first(xs)
+  c = match xs do [x, ...later] then x [] then 0 done
+  a * 100 + b * 10 + c
+done
+f(4)";
+    let p = lower(src);
+    assert!(p.funcs.iter().any(|f| !f.borrowed.is_empty()), "{p:#?}");
+    assert_eq!(outcome(src).value, Value::Int(554));
+}
+
+#[test]
+fn a_record_that_outlives_the_read_is_not_borrowed() {
+    // Only `norm` borrows, from a caller that keeps the record; `f`, and what it calls, never do.
+    for (why, define, call) in [
+        ("returned", "f = program(r) do r done", "f(make())"),
+        (
+            "stored in a record",
+            "f = program(r) do {all: r} done",
+            "f(make()).all",
+        ),
+        (
+            "stored in a list",
+            "f = program(r) do link(r, []) done",
+            "expect(item(f(make()), 0), \"one\")",
+        ),
+        (
+            "captured by a closure",
+            "f = program(r) do program() do r done done",
+            "f(make())()",
+        ),
+        (
+            "sent on a channel",
+            "talk = channel()\nf = program(r) do talk.send(r) done\nsent = program() do\n  f(make());\n  talk.receive()\ndone",
+            "sent()",
+        ),
+        (
+            "passed to spawn",
+            "f = program(r) do spawn(program() do r done) done",
+            "unwrap(f(make()).receive())",
+        ),
+        (
+            "passed to an unknown function",
+            "f = program(r, g) do g(r) done",
+            "f(make(), same)",
+        ),
+        (
+            "passed on",
+            "g = program(r) do r.v done\nf = program(r) do g(r) + 0 done",
+            "{v: f(make()), w: 0}",
+        ),
+    ] {
+        let src = format!(
+            "{NORM}same = program(x) do x done
+make = program() do {{v: 7, w: 1}} done
+{define}
+got = {call}
+a = norm(got)
+a + got.v"
+        );
+        let p = lower(&src);
+        assert_eq!(lent_pairs(&p), 1, "{why}: {p:#?}");
+        outcome(&src);
+    }
+}
+
+#[test]
+fn a_function_that_is_tail_called_borrows_nothing() {
+    for src in [
+        "f = program(r) do norm(r) done\nf({v: 1, w: 2}) + norm({v: 3, w: 4})",
+        "g = norm\ng({v: 1, w: 2}) + norm({v: 3, w: 4})",
+    ] {
+        let src = format!("{NORM}{src}");
+        let p = lower(&src);
+        assert_eq!(lent_pairs(&p), 0, "{p:#?}");
+        assert_eq!(outcome(&src).value, Value::Int(46));
+    }
+}
+
+#[test]
+fn a_loop_and_mutual_recursion_lend_the_same_record_every_step() {
+    let src = format!(
+        "{NORM}count = program(n, acc, r) do
+  if n == 0 then acc else count(n - 1, acc + norm(r), r) done
+done
+even = program(n, acc, r) do
+  if n == 0 then acc else odd(n - 1, acc + norm(r), r) done
+done
+odd = program(n, acc, r) do
+  if n == 0 then acc else even(n - 1, acc - norm(r), r) done
+done
+r = {{v: 1, w: 2}}
+a = count(10000, 0, r)
+b = even(10001, 0, r)
+c = norm(r)
+a + b + c + r.w - 2"
+    );
+    let p = lower(&src);
+    assert_eq!(lent_pairs(&p), 1, "{p:#?}");
+    assert_eq!(outcome(&src).value, Value::Int(120_000 + 12 + 12));
+}
+
+#[test]
+fn a_program_that_stops_inside_a_borrowing_function_releases_nothing_twice() {
+    let src = "over = program(r, d) do r.v // d done
+f = program(r) do over(r, 0) + over(r, 1) done
+f({v: 1, w: 2})";
+    assert_eq!(
+        run(&lower(src)),
+        Err(InterpError::Trap("division by zero".to_string()))
+    );
+}

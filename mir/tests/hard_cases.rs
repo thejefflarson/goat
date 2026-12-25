@@ -56,6 +56,7 @@ fn closure_fn(ps: Vec<(u32, MTy)>, env: u32, captures: Vec<MTy>, ret: MTy, body:
         ret,
         body,
         locals: Default::default(),
+        borrowed: Default::default(),
     }
 }
 
@@ -66,6 +67,7 @@ fn plain_fn(ps: Vec<(u32, MTy)>, ret: MTy, body: Expr) -> Func {
         ret,
         body,
         locals: Default::default(),
+        borrowed: Default::default(),
     }
 }
 

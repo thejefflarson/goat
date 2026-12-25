@@ -10,7 +10,10 @@ pub struct VerifyError {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ErrorKind {
-    TypeMismatch { expected: MTy, found: MTy },
+    TypeMismatch {
+        expected: MTy,
+        found: MTy,
+    },
     NotNumeric(MTy),
     NotAPointer(MTy),
     NotAClosure(MTy),
@@ -18,7 +21,10 @@ pub enum ErrorKind {
     NotAVariant(MTy),
     NotAString(MTy),
     NotAHandle(MTy),
-    ArityMismatch { expected: usize, found: usize },
+    ArityMismatch {
+        expected: usize,
+        found: usize,
+    },
     UnboundLocal(Local),
     DuplicateLocal(Local),
     UseAfterDrop(Local),
@@ -35,17 +41,41 @@ pub enum ErrorKind {
     BadTag(u32),
     NotUnique(Local),
     NotAToken(Local),
-    ReuseSizeMismatch { from: LayoutId, to: LayoutId },
+    ReuseSizeMismatch {
+        from: LayoutId,
+        to: LayoutId,
+    },
     DuplicateSwitchArm(u32),
     TailCallNotInTail,
     UnexpectedEnv(FuncId),
     MissingEnv(FuncId),
     EnvSigMismatch(SigId),
     BadEntry,
+    /// A borrowed parameter the function consumes, or whose reference it adds to.
+    ConsumedBorrow(Local),
+    /// A borrowed parameter that is no pointer parameter of a function called only by call nodes.
+    BadBorrow(Local),
+    /// A borrowed parameter given something other than a local the caller holds.
+    LentTemporary(FuncId),
+    /// A tail call to a function that borrows, after which nothing could release.
+    TailCallBorrows(FuncId),
 }
 
 pub fn verify(program: &Program) -> Result<(), Vec<VerifyError>> {
     let mut errors = Vec::new();
+    let host_called = program.host_called();
+    for (i, func) in program.funcs.iter().enumerate() {
+        let id = FuncId(i as u32);
+        for &local in &func.borrowed {
+            let param = func.params.iter().any(|&(x, ty)| x == local && ty.is_ptr());
+            if !param || func.env.is_some() || host_called.contains(&id) {
+                errors.push(VerifyError {
+                    func: id,
+                    kind: ErrorKind::BadBorrow(local),
+                });
+            }
+        }
+    }
     match program.funcs.get(program.entry.0 as usize) {
         Some(f) if f.params.is_empty() && f.env.is_none() => {}
         _ => errors.push(VerifyError {
@@ -74,6 +104,8 @@ pub fn verify(program: &Program) -> Result<(), Vec<VerifyError>> {
 #[derive(Clone, Copy, PartialEq)]
 enum Own {
     Live(u32),
+    /// A borrowed parameter: usable, and never consumed.
+    Lent,
     Token,
     Dropped,
     Moved,
@@ -83,7 +115,7 @@ impl Own {
     fn agrees_with(self, other: Own) -> bool {
         match (self, other) {
             (Own::Live(a), Own::Live(b)) => a == b,
-            (Own::Token, Own::Token) => true,
+            (Own::Token, Own::Token) | (Own::Lent, Own::Lent) => true,
             (Own::Live(_) | Own::Token, _) | (_, Own::Live(_) | Own::Token) => false,
             _ => true,
         }
@@ -135,6 +167,9 @@ impl<'a> Checker<'a> {
         }
         for &(local, ty) in &self.func.params {
             self.bind(local, ty);
+            if ty.is_ptr() && self.func.borrowed.contains(&local) {
+                self.own.insert(local, Own::Lent);
+            }
         }
         let body = self.expr(&self.func.body, true);
         self.expect(body, self.func.ret);
@@ -226,6 +261,9 @@ impl<'a> Checker<'a> {
 
     fn consume(&mut self, local: Local, how: Own) -> Option<MTy> {
         let ty = self.borrow(local)?;
+        if self.own.get(&local) == Some(&Own::Lent) {
+            self.err(ErrorKind::ConsumedBorrow(local));
+        }
         if let Some(Own::Live(n)) = self.own.get(&local).copied() {
             let next = if n > 1 { Own::Live(n - 1) } else { how };
             self.own.insert(local, next);
@@ -329,6 +367,55 @@ impl<'a> Checker<'a> {
             return None;
         }
         Some((func.params.iter().map(|p| p.1).collect(), func.ret))
+    }
+
+    fn borrows(&self, f: FuncId) -> bool {
+        self.program
+            .funcs
+            .get(f.0 as usize)
+            .is_some_and(|func| !func.borrowed.is_empty())
+    }
+
+    /// The moved arguments are evaluated first, so a lent local that one of them consumed is
+    /// caught: the caller must still hold it when the call runs.
+    #[inline(never)]
+    fn call_direct(&mut self, f: FuncId, args: &[Expr]) -> Ty {
+        let Some((params, ret)) = self.direct_signature(f) else {
+            self.args(args, None);
+            return Ty::Bad;
+        };
+        if params.len() != args.len() {
+            self.err(ErrorKind::ArityMismatch {
+                expected: params.len(),
+                found: args.len(),
+            });
+        }
+        let lent = self.program.funcs[f.0 as usize].lent();
+        let mut held = Vec::new();
+        for (i, arg) in args.iter().enumerate() {
+            let want = params.get(i).copied();
+            if lent.get(i) == Some(&true) {
+                match arg {
+                    Expr::Local(x) => held.push((*x, want)),
+                    _ => {
+                        self.err(ErrorKind::LentTemporary(f));
+                    }
+                }
+                continue;
+            }
+            let ty = self.expr(arg, false);
+            if let Some(want) = want {
+                self.expect(ty, want);
+            }
+        }
+        for (x, want) in held {
+            if let Some(found) = self.borrow(x)
+                && let Some(want) = want
+            {
+                self.expect(Ty::Val(found), want);
+            }
+        }
+        Ty::Val(ret)
     }
 
     fn closure_signature(&mut self, closure: &Expr) -> Option<(Vec<MTy>, MTy)> {
@@ -470,10 +557,7 @@ impl<'a> Checker<'a> {
                 branches.push(self.branch(default, tail, &before));
                 self.join(&before, branches)
             }
-            Expr::CallDirect(f, args) => {
-                let sig = self.direct_signature(*f);
-                self.call(sig, args)
-            }
+            Expr::CallDirect(f, args) => self.call_direct(*f, args),
             Expr::CallClosure(closure, args) => {
                 let sig = self.closure_signature(closure);
                 self.call(sig, args)
@@ -483,7 +567,12 @@ impl<'a> Checker<'a> {
                     self.err(ErrorKind::TailCallNotInTail);
                 }
                 let sig = match callee {
-                    Callee::Direct(f) => self.direct_signature(*f),
+                    Callee::Direct(f) => {
+                        if self.borrows(*f) {
+                            self.err(ErrorKind::TailCallBorrows(*f));
+                        }
+                        self.direct_signature(*f)
+                    }
                     Callee::Closure(closure) => self.closure_signature(closure),
                 };
                 if let Ty::Val(ret) = self.call(sig, args) {
@@ -783,6 +872,9 @@ impl<'a> Checker<'a> {
             Expr::Dup(x) => {
                 if self.borrow_ptr(*x).is_none() {
                     return Ty::Bad;
+                }
+                if self.own.get(x) == Some(&Own::Lent) {
+                    return self.err(ErrorKind::ConsumedBorrow(*x));
                 }
                 if let Some(Own::Live(n)) = self.own.get(x).copied() {
                     self.own.insert(*x, Own::Live(n + 1));

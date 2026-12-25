@@ -509,3 +509,16 @@ million.
    keeps (a quarter of `particles`' counts, and nearly all of `mandelbrot`'s), and no parameter is
    borrowed across a call (another quarter of `particles`'). Both change the calling convention
    (ADR 0004).
+
+**Amendment (2026-12-24, #1326, M9c): a leaf function borrows what it only reads.**
+
+After M9b, the only atomic counts left in each step of `particles` on a compiled engine were for
+`q.v`: retained because `step` uses it again, and released inside vector add. A leaf function now
+borrows such a parameter (ADR 0004, amendment 2026-12-24). Counts stay atomic.
+
+1. **Release without a decrement, not taken.** A release that finds a count of 1 could free the
+   object without the atomic decrement. Under 1% of the counted operations in `particles`,
+   `rc_list` and `mandelbrot` are a release that finds 1, because M9a and M9b already free most
+   dying cells without one.
+2. **Borrowed closure environments, not taken.** Dropping every closure count, an unsound upper
+   bound, moved cycles by under 1% on `particles` and `mandelbrot`.
