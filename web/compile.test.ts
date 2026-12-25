@@ -20,6 +20,11 @@ test("a type error returns the checker's rendered diagnostics", async () => {
   assert.match(result.diagnostics, /\^/);
 });
 
+test("a program of many objects compiles", async () => {
+  const objects = Array.from({ length: 600 }, (_, i) => `o${i} = {x: ${i}, me: program(self) do self done}`);
+  assert.ok((await compile(compiler, [...objects, "o0.me().x"].join("\n"))).ok);
+});
+
 test("the compiler module is reusable across compiles", async () => {
   for (const source of ["forward(1)", "1 + true", "forward(2)"]) {
     assert.equal((await compile(compiler, source)).ok, !source.includes("true"));
