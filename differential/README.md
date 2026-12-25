@@ -1,4 +1,4 @@
-# Differential tests: the extracted lexer and parser against the Rust ones
+# Differential tests: the proofs' lexer, parser and `?` rewrite against the Rust ones
 
 ADR 0037 (decision 6) ties the lexer and parser proved in `proofs/` to `parser/` by running both
 on the same programs. (The extracted inference algorithm and its row fuzzer were retired with
@@ -8,6 +8,9 @@ Rocq W; ADR 0037, 2026-12-19 amendment.)
 - `proofs/Extract/Lexer.v` and `proofs/Extract/Parser.v` extract the Rocq lexer and parser to OCaml.
 - `lex_driver.ml` and `parse_driver.ml` run them on those programs and exit non-zero on any
   disagreement with the Rust lexer and parser.
+
+- `proofs/Extract/Tries.v` extracts `untry`, the model of the `?` rewrite, and
+  `tries_driver.ml` compares it with `checker/src/tries.rs` ([below](#the--rewrite)).
 
 Run it with `make -C proofs differential` (it is part of `make -C proofs ci` and of the `coq`
 workflow).
@@ -56,3 +59,18 @@ relation's semantics. A source `parse` refuses only for nesting (`MAX_NESTING`) 
 not written; the model has fuel in its place (`400 * (tokens + 8)` in the driver).
 Running out of fuel, a different tree, or a parse on one side only prints the
 tokens and both results and fails the run.
+
+## The `?` rewrite
+
+The parsing theorem reads `e?` as the `match` the checker rewrites it to, by a model of that
+rewrite (`proofs/Syntax/Denotation/Tries.v`, ADR 0051). `corpus --tries` writes each program that
+holds a `?` twice, as calculus terms: as lowered, with each `?` marked option or result from the
+checker's types, and as rewritten. `tries_driver.ml` runs `untry` on the first and requires the
+second exactly.
+
+The programs are one for each place a `?` can stand, which must all be compared, and those the
+repository holds that need no more of the prelude than `Option` and `Result`; the rest are
+counted on stderr. A program is also left out where the two build terms that differ and behave
+the same: a `?` after the first argument of a call or the first field of a spread (the model's
+calls and spreads take one value at a time, so it names the call so far), and a block where the
+rewrite moves a function above a value (the model leaves it in place).

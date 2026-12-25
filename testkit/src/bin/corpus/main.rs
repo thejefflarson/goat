@@ -64,6 +64,9 @@
 //! counts, on stdout, the accepted programs that use a construct `typing` in `proofs/Calculus/Defs.v`
 //! has no rule for (`docs/design/certified-acceptance-inventory.md`).
 //!
+//! With `--tries` it writes the programs that hold a `?` instead, for the differential of the
+//! proofs' model of the rewrite (`differential/README.md`).
+//!
 //! With `--sources` it writes every source it collected, whether or not it is
 //! in the fragment, one per line as decimal code points: the programs the
 //! lexer's differential test reads (`parser/examples/lex_dump.rs`).
@@ -73,6 +76,7 @@ mod coverage;
 mod emit;
 mod generate;
 mod known;
+mod tries;
 mod walk;
 
 use std::path::Path;
@@ -87,6 +91,8 @@ fn main() {
     } else if flag("--certify") {
         sources.extend(goat_testkit::corpus::other_test_programs());
         certify::report(&sources, flag("--samples"));
+    } else if flag("--tries") {
+        tries::write(&sources);
     } else if flag("--sources") {
         for source in &sources {
             let code_points: Vec<String> = source.chars().map(|c| (c as u32).to_string()).collect();

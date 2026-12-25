@@ -1210,6 +1210,7 @@ impl<'a> Exporter<'a> {
             Core::Match(decl, scrutinee, arms, otherwise) => {
                 self.match_(d, (decl, scrutinee, arms, otherwise.as_deref()), want)
             }
+            Core::Try(..) => internal("a `?` that was not rewritten"),
         }
     }
 

@@ -9,7 +9,7 @@
 # `make check-assumptions` fail unless every theorem in assumptions.expected is closed (T1 over text rests on the two Unicode parameters alone).
 # `make check-names` fail when a top-level name is defined in two files (names.allow lists the intentional ones).
 # `make check-axioms` fail on any axiom, parameter or admit outside the lexer's two Unicode parameters.
-# `make differential` extract the lexer and the parser, and compare them with the Rust lexer and parser.
+# `make differential` extract the lexer, the parser and the `?` rewrite, and compare them with the Rust ones.
 # `make check-gates` self-check check-names, check-axioms and check-assumptions on injected cheats.
 # `make check-cache` self-check cache.sh on a two-file project.
 # `make ci`           check Ott and grammar sync + admit count, compile, check assumptions, differential.
@@ -104,8 +104,8 @@ check-admits:
 check-names: coq
 	@python3 -I check-names.py
 
-# The proven lexer and parser are tied to the Rust ones by running both on the
-# same programs (ADR 0037, decision 6; differential/README.md).
+# The proven lexer and parser, and the model of the `?` rewrite, are tied to the Rust ones by
+# running both on the same programs (ADR 0037, decision 6; differential/README.md).
 differential: coq
 	rm -rf $(DIFF_DIR)
 	mkdir $(DIFF_DIR)
@@ -123,6 +123,12 @@ differential: coq
 	@$(call phase,differential: run parser)
 	$(PARSEDUMP) < $(DIFF_DIR)/lex.tsv > $(DIFF_DIR)/parse.tsv
 	$(DIFF_DIR)/parse_driver $(DIFF_DIR)/parse.tsv
+	@$(call phase,differential: extract the ? rewrite)
+	cd $(DIFF_DIR) && rocq compile -R .. Goat -o Tries.vo ../Extract/Tries.v
+	cp ../differential/tries_driver.ml $(DIFF_DIR)/
+	cd $(DIFF_DIR) && ocamlfind ocamlopt -w -a goat_tries.mli goat_tries.ml tries_driver.ml -o tries_driver
+	$(CORPUS) -- --tries > $(DIFF_DIR)/tries.tsv
+	$(DIFF_DIR)/tries_driver $(DIFF_DIR)/tries.tsv
 	@$(call phase,done)
 
 # A wall-clock marker, so a log shows how long each phase took.
