@@ -431,7 +431,10 @@ impl<'a> Reader<'a> {
         let group = match *unit {
             Unit::Value(at) => {
                 let (symbol, _, value) = bindings[at];
-                let value = self.read(value)?;
+                let mut value = self.read(value)?;
+                if self.certify {
+                    value = expand_members(value);
+                }
                 self.scope.push(Binder::Bound(symbol));
                 let body = self.chain(bindings, groups, units, tail);
                 self.scope.pop();
@@ -991,6 +994,38 @@ impl<'a> Reader<'a> {
             }
             _ => None,
         }
+    }
+}
+
+/// `value`, a `let`'s, with each group member it holds written `program(x) do f(x) done`. A
+/// member is read as a projection of its group, which the calculus's `let` does not generalize,
+/// and the checker's does, as it does any name. The function written does what `f` does.
+fn expand_members(value: Core) -> Core {
+    let each = |part: Box<Core>| Box::new(expand_members(*part));
+    let all = |parts: Vec<Core>| parts.into_iter().map(expand_members).collect();
+    match value {
+        Core::Node(meta, inner) => match *inner {
+            Core::Proj(group, label) if let Core::Var(depth) = *group => {
+                let member = Core::Proj(Box::new(Core::Var(depth + 1)), label);
+                let call = Core::App(
+                    Box::new(Core::Node(meta, Box::new(member))),
+                    Box::new(Core::Var(0)),
+                );
+                Core::Node(meta, Box::new(Core::Abs(Box::new(call))))
+            }
+            inner => Core::Node(meta, each(Box::new(inner))),
+        },
+        Core::Meth(part) => Core::Meth(each(part)),
+        Core::ToFloat(part) => Core::ToFloat(each(part)),
+        Core::Rec(fields) => Core::Rec(
+            fields
+                .into_iter()
+                .map(|(label, value)| (label, expand_members(value)))
+                .collect(),
+        ),
+        Core::Con(decl, tag, slots) => Core::Con(decl, tag, all(slots)),
+        Core::Spread(base, label, value) => Core::Spread(each(base), label, each(value)),
+        other => other,
     }
 }
 

@@ -332,3 +332,17 @@ variable. Over 196,923 generated programs from earlier and new runs, 106,975 of 
 this exporter and the previous one certify the same 106,946. The other 29 did not certify before
 either (`V_Conv: the types are not convertible`): 15 generated functions that pass each other
 recursive values, and 14 that divide records.
+
+### Re-measured, 2026-12-25: group members held by a `let`, and `/` per variable
+
+Both causes of the 29 are in the exporter, and all 29 now certify. The 15 named a function of a
+recursive group in a `let`'s value, as in `r0 = f0`. The term read the function as a field of the
+group, which `is_gen_value` does not count as a value, so the `let` did not generalize where the
+checker did. Such a function is now written `program(x) do f(x) done` there. The 14 needed `Float`
+for one function's variable and the variable for another's. The exporter now chooses for each
+variable from the types the checker's uses give it, and writes the program once, so the second
+writing of a `/` variable above is gone.
+
+No program that certified before stopped certifying: 20,130 accepted programs from earlier runs, the
+34,672 of `corpus --certify`, and 14,955 generated around these two shapes, of which the previous
+exporter certified 7,479.
