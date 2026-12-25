@@ -172,3 +172,12 @@ construct with no rule. Three findings shape the milestones:
 Decision 3 says the shadow verifier reports disagreement "in CI and in the nightly fuzz". The
 nightly fuzz is retired (ADR 0037, 2026-12-16 amendment), so a disagreement is reported through CI
 alone: the per-PR tests and the differential.
+
+## Amendment (2026-12-25): the exporter attests the checker's types
+
+The exporter derives a node at the checker's type by a conversion the verifier judges, and compares
+no types itself. It MUST NOT add a writing that types a program at an instance of the checker's
+types to make it verify, beyond the substitutions listed under "Layer 3" in
+[`docs/verification.md`](../verification.md). A program that would need one stays uncertified until
+the verifier's rules cover it.
+

@@ -171,7 +171,6 @@ It terminates because every level assumes a pair not assumed before, and only fi
 are reachable by unrolling and taking components. The proof of termination counts down from
 `u64::MAX`, more levels than the type table can name pairs for on any machine; running out refuses.
 
-The exporter writes a conversion where a method literal or a constructor is used at its recursive
-type, and where such a value is used at its unrolling. It decides whether one conversion is enough
-with a copy of the same walk (`checker/src/export/cert/convertible.rs`), which a test compares with
-the certificate checker's.
+The exporter writes a conversion wherever the type it derived for a node is not the checker's, and
+where a value of a recursive type is used at its unrolling. It does not decide whether a conversion
+holds; only the certificate checker does.

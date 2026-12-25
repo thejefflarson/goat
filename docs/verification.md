@@ -151,32 +151,23 @@ which would reject a program whose certificate fails with a diagnostic that says
 a bug, is not on. The inventory of which HIR node maps to which rule is
 [`docs/design/certified-acceptance-inventory.md`](design/certified-acceptance-inventory.md).
 
-A certificate attests that the program's term is well typed. It attests less about the checker's
-own types in three cases, all in attempts that run only after every other writing has failed
-(`checker/src/export/cert.rs`).
+A certificate attests that the program's term is well typed, at the checker's types. Where the
+exporter's derivation of a node has another type than the checker gave that node, it writes a
+conversion to the checker's type and the verifier judges it (`checker/src/export/cert.rs`). The
+exporter compares no types itself, so a wrong checker type is refused as a conversion that does not
+hold (`checker/tests/certify.rs` types a record, a function and an object wrongly, one node at a
+time, and each is refused). "The checker's type" is its type as the exporter writes it:
 
-- **One receiver over an object built by spreading** (`Reach::Receivers` and `Reach::Replaced`).
-  The checker types a method's `self` as the fields the method reads and the certificate types it
-  as the whole object. Such a certificate compares the program's type with the checker's, and the
-  type of each node the checker typed with only base types and variants of them. It does not
-  compare the checker's type of a node that holds a record, a function or a type variable, so a
-  wrong type of that kind goes unnoticed there.
-- **A method result written as the receiver** (`checker/src/export/cert/tie.rs`). A function that
-  calls `o.me()`, where `me` returns `self`, has a result variable of its own in the checker's
-  type. The certificate types the function at the instance where that variable is the receiver's
-  type, and verification fails if a use in the program needs another result. It therefore does
-  not attest that the function is generic in that result. Every node is compared with the checker's type after that
-  one substitution, except under a receiver over the whole object, which compares what the first
-  case does.
-- **A parameter given its arguments' methods** (`checker/src/export/cert/widen.rs`). The checker
-  types the parameter of `program(o) do o.peek() done` as the one method it calls and a row
-  variable. An argument's other methods take the argument, so the certificate names them in the
-  parameter, taking the parameter: an instance of the row variable. The methods come from the
-  certificate's types of the objects in scope. The certificate therefore does not attest that the
-  function accepts an object without them. Nodes are compared with the checker's types after that
-  substitution, and under a receiver over the whole object as in the first case.
+- Recursive types that unroll alike may be written one way, in a program with a method in a record literal
+  (`checker/src/export/spelling.rs`). They are equal types.
+- A variable that only `/` constrains is written `Float`, and the certificate then attests the
+  program at `Float`. When that does not verify, as when a record is divided through it, it is
+  written as the variable.
+- A variable no `let` generalizes is written as a type of its sort: `Unit`, `Int` or `Float`.
 
-The other attempts convert each node to the checker's type, and the verifier refuses a wrong one.
+Some nodes' types are not read at all: a `let` block's (its last value's is), a trap's, a `foreign`
+declaration's (the certificate takes the declared signature), and that of the record of a tag's
+several values (each value's is).
 
 Some accepted programs have no certificate. In each diagnosed one, either no writing gives two
 types that are equal, or the types are too large to write.

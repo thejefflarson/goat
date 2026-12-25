@@ -7,11 +7,11 @@ use goat_cert::table::{Id, Node};
 /// The entries of a method's receiver past the labels of its literal, `fields`: the row that
 /// lets a method run on a record with more fields than the literal wrote.
 pub(super) fn receiver_tail<V>(types: &mut Types, method: Id, fields: &[(usize, V)]) -> Option<Id> {
-    let method = types.unrolled(method);
+    let method = types.head(method);
     let Node::Arrow(param, _) = *types.node(method) else {
         return None;
     };
-    let param = types.unrolled(param);
+    let param = types.head(param);
     let row = types.as_record(param)?;
     let read = types.entries(row);
     let past = read

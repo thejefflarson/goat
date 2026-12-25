@@ -3,7 +3,6 @@
 //! built over the same term.
 
 mod cert;
-mod instances;
 mod read;
 mod receiver;
 mod sexp;

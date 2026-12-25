@@ -465,6 +465,24 @@ fn a_record_of_texts_typed_as_divided_does_not_certify() {
     assert_rejected(&numbers, "a quotient of numbers typed as a record of texts");
 }
 
+/// A numeral beside such a variable needs it written `Float`, which no record is.
+#[test]
+fn a_function_that_only_divides_takes_two_records() {
+    assert_certifies(&[
+        "half = program(a, b) do a / b done\nhalf({x: 1, y: 2}, {x: 1.5, y: 2.5})",
+        "same = program(a, b) do a / b == b / a done\nsame({x: {a: 1}}, {x: {a: 2}})",
+    ]);
+}
+
+/// The method a spread adds takes a type with two binders around its record, both of which a
+/// projection unrolls.
+#[test]
+fn a_method_a_spread_adds_that_calls_itself_certifies() {
+    assert_certifies(&["a = {x: 7}\n\
+         b = {...a, grow: program(self, n) do if n < 1 then self else self.grow(n - 1) done done}\n\
+         b.grow(3).grow(2).x"]);
+}
+
 const WIDENED_ITEM: &str = "w = floor(3.7)\n[w, 2.5]";
 
 #[test]
@@ -556,7 +574,7 @@ fn an_object_and_an_object_that_spreads_it_certify_side_by_side() {
 const SPREADS_BALL: &str = "other = {...ball, twice: program(self, k) do self.x * k done}";
 
 #[test]
-fn spreads_that_certify_only_under_the_usual_spelling_certify() {
+fn spreads_that_call_functions_over_their_objects_certify() {
     assert_certifies(&[
         "a = {x: 1, n: 3, both: program(self, o) do {...self, x: o.x} done}\n\
          b = {...a, n: 3, me: program(self) do self done}\n\
@@ -617,7 +635,6 @@ fn chains_of_two_and_three_spreads_certify() {
     ]);
 }
 
-/// The receiver's type grows with each spread that adds to it, to many times what its parts take.
 #[test]
 fn a_chain_of_spreads_with_a_large_receiver_certifies() {
     let source = "a = {x: 7, both: program(self, o) do {...self, x: o.x} done, \
@@ -632,10 +649,9 @@ fn a_chain_of_spreads_with_a_large_receiver_certifies() {
     assert_wrong_numbers_do_not_certify(source);
 }
 
-/// The type of an object a spread built, which certifies only with a receiver over the whole
-/// object, is still compared with the certificate's.
+/// The verifier compares the program's type, an object a spread built, with the certificate's.
 #[test]
-fn a_wrong_program_type_does_not_certify_beside_a_receiver() {
+fn a_wrong_type_of_an_object_a_spread_built_does_not_certify() {
     let source = format!("{ONE}\n{BOTH}\nb.both(b).both(a)");
     assert_certifies(&[&source]);
     let wrong: [(&str, Tamper); 4] = [
@@ -664,14 +680,12 @@ fn a_wrong_program_type_does_not_certify_beside_a_receiver() {
     }
 }
 
-/// A node the checker typed with no record or function is derived at that type.
 #[test]
-fn a_wrong_type_of_a_number_does_not_certify_beside_a_receiver() {
+fn a_wrong_type_of_a_number_does_not_certify_beside_a_method() {
     let source = format!("{ONE}\n{MOVES}\nb.moved().moved().x + b.moved().x");
     assert_wrong_numbers_do_not_certify(&source);
 }
 
-/// A method call's result that the program calls on again takes its receiver from that call.
 #[test]
 fn a_method_result_is_called_with_an_object_of_more_fields() {
     let source = format!("{ONE}\n{BOTH}\nb.both(a).both(b).x");
@@ -714,8 +728,7 @@ fn a_function_over_an_object_takes_two_whose_method_returns_itself() {
     }
 }
 
-/// The same function beside a spread that adds a method, which needs a receiver over the whole
-/// object as well.
+/// The same function beside a spread that adds a method.
 #[test]
 fn a_function_over_an_object_takes_one_a_spread_added_a_method_to() {
     let source = "a = {x: 1, me: program(self) do self done}\n\
@@ -727,7 +740,7 @@ fn a_function_over_an_object_takes_one_a_spread_added_a_method_to() {
 }
 
 /// `f`'s parameter has the one method `f` calls, and its arguments have others that take the
-/// object, which the parameter is given too.
+/// object.
 #[test]
 fn a_function_over_an_object_takes_one_with_other_methods() {
     for source in [
@@ -749,9 +762,8 @@ fn a_function_over_an_object_takes_one_with_other_methods() {
     }
 }
 
-/// Only a receiver over the whole object certifies this, at a size the other writings do not reach.
 #[test]
-fn an_object_larger_than_most_writings_build_certifies() {
+fn a_chain_of_spreads_that_replace_a_method_certifies() {
     let source = format!(
         "a = {{x: 1, me: program(self) do self done}}\n\
          b = {{...a, me: program(self) do self done, \
@@ -775,6 +787,69 @@ fn a_certificate_with_very_large_types_certifies() {
     );
     assert_certifies(&[&source]);
     assert_wrong_numbers_do_not_certify(&source);
+}
+
+/// Each node the checker typed with a record, a function or a recursive object, typed with
+/// another of the same shape. The verifier compares the two: the exporter does not.
+#[test]
+fn a_wrong_type_of_a_record_a_function_or_an_object_does_not_certify() {
+    let source = "a = {x: 1, me: program(self) do self done}\n\
+                  r = {y: 2}\n\
+                  inc = program(n) do n + 1 done\n\
+                  inc(r.y) + a.me().x";
+    let checked = check(source).expect("the program is accepted");
+    certify(&checked).expect("the program certifies");
+    let mut nodes = Vec::new();
+    for_each_node(&checked.root, &mut |e| {
+        // A block's own type and a foreign declaration's are not read: the first is its last
+        // value's, and the second is the signature as declared.
+        let unread = matches!(e.kind, ExprKind::Let { .. } | ExprKind::Foreign { .. });
+        if let Some(t) = checked.typed.node_types.get(&e.id).filter(|_| !unread) {
+            nodes.push((e.id, shape(t)));
+        }
+    });
+    for wanted in [Shape::Record, Shape::Function, Shape::Object] {
+        let ids: Vec<_> = nodes.iter().filter(|(_, s)| *s == wanted).collect();
+        assert!(!ids.is_empty(), "no node holds a {wanted:?}");
+        for (id, _) in ids {
+            let mut tampered = check(source).expect("the program is accepted");
+            let t = tampered.typed.node_types.get_mut(id).expect("a typed node");
+            retype(t);
+            let failure = certify(&tampered).expect_err("a wrong type");
+            assert!(
+                matches!(failure, Failure::Verify(_) | Failure::Recursive(_)),
+                "node {id:?}, a {wanted:?}: {failure}"
+            );
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Shape {
+    Record,
+    Function,
+    Object,
+    Other,
+}
+
+fn shape(t: &Ty) -> Shape {
+    match t {
+        Ty::Record(_) => Shape::Record,
+        Ty::Func(..) => Shape::Function,
+        Ty::Rec(..) => Shape::Object,
+        _ => Shape::Other,
+    }
+}
+
+/// A function with another result, or a record whose first field is a `String`.
+fn retype(t: &mut Ty) {
+    match t {
+        Ty::Func(_, result) => *result = Arc::new(Ty::Str),
+        _ => edit_row(t, &mut |row| match row {
+            Row::Extend { field, .. } => *field = Arc::new(Ty::Str),
+            other => panic!("a record with a field, not {other:?}"),
+        }),
+    }
 }
 
 /// The program's value and each node the checker typed `Int`, typed `String` instead. A `let`

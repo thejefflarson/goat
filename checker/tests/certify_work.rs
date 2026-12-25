@@ -53,7 +53,7 @@ fn a_type_is_listed_once_however_often_the_program_writes_it() {
 }
 
 #[test]
-fn an_attempt_that_would_write_the_same_certificate_again_is_not_exported() {
+fn a_program_that_does_not_certify_is_not_written_another_way() {
     let source = "a = {x: 1, both: program(self, o) do {...self, x: o.x} done}\n\
                   b = {...a, peek: program(self) do self.x done}\n\
                   c = {...b, me: program(self) do self done}\n\
@@ -62,5 +62,14 @@ fn an_attempt_that_would_write_the_same_certificate_again_is_not_exported() {
     checked.typed.root_ty = Ty::Str;
     let mut work = Work::default();
     certify_counting(&checked, &mut work).expect_err("the program has no such type");
-    assert_eq!(work.exports, 11);
+    assert_eq!(work.exports, 2);
+}
+
+#[test]
+fn a_program_with_a_variable_only_division_constrains_is_written_both_ways() {
+    let source = "half = program(a, b) do a / b done\nhalf({x: 1.5}, {x: 2.5})";
+    let checked = check(source).expect("the program is accepted");
+    let mut work = Work::default();
+    certify_counting(&checked, &mut work).expect("the program certifies");
+    assert_eq!(work.exports, 2);
 }

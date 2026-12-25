@@ -12,10 +12,6 @@ use std::collections::{BTreeMap, BTreeSet};
 /// that grows with every order of them.
 const LARGEST_SPELLING: usize = 50_000;
 
-/// The same for spellings that give the entries of a spread a `mu`, which are one more attempt at
-/// a program that has already failed, so they are held to less.
-const LARGEST_EXTENDED_SPELLING: usize = 2_000;
-
 /// What a type is made of, apart from its parts.
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 enum Head {
@@ -57,21 +53,12 @@ type Graph = (Vec<Node>, usize);
 /// at each export of it.
 #[derive(Default)]
 pub(super) struct Spellings {
-    /// Whether each entry a spread adds to an object gets a `mu`.
-    binds_extensions: bool,
     known: MixMap<Graph, Option<Id>>,
     /// `known` again, by the type's number, so that one seen before is not read into a graph.
     numbered: MixMap<Id, Option<Id>>,
 }
 
 impl Spellings {
-    pub(super) fn binding_extensions() -> Spellings {
-        Spellings {
-            binds_extensions: true,
-            ..Spellings::default()
-        }
-    }
-
     /// The spelling of the closed type `t`, or `None` when it would pass `LARGEST_SPELLING`.
     /// `objects` holds the labels of each literal with methods, and is the same at every call.
     /// Such a record gets a `mu` before any other type does: every method's parameter is that
@@ -93,7 +80,7 @@ impl Spellings {
             return *known;
         }
         let (merged, root) = merge_equal(graph.0.clone(), root);
-        let spelled = Speller::new(merged, objects, self.binds_extensions)
+        let spelled = Speller::new(merged, objects)
             .spell(types, root, &[])
             .map(|(id, _)| id);
         self.known.insert(graph, spelled);
@@ -313,22 +300,13 @@ fn recurs(graph: &[Node], knot: &BTreeSet<usize>, bound: &BTreeSet<usize>) -> bo
 /// Where a `mu` goes in a knot of types that recur through each other, the most wanted first.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Place {
-    /// An entry a spread added to an object. It gets a `mu` whether or not a cycle needs one, so
-    /// the object's record is spelled as the instance of its row that holds the entry.
-    Extension,
     Object,
     Record,
     Group,
     Function,
 }
 
-const PLACES: [Place; 5] = [
-    Place::Extension,
-    Place::Object,
-    Place::Record,
-    Place::Group,
-    Place::Function,
-];
+const PLACES: [Place; 4] = [Place::Object, Place::Record, Place::Group, Place::Function];
 
 /// The literals with methods whose labels are all among `entries`.
 fn literals_within<'a>(
@@ -338,28 +316,6 @@ fn literals_within<'a>(
     objects
         .iter()
         .filter(|o| o.iter().all(|l| entries.iter().any(|(e, _)| e == l)))
-}
-
-/// The types of the entries that a record holds beyond the object literal it extends.
-fn extensions(graph: &[Node], objects: &[Vec<Label>]) -> BTreeSet<usize> {
-    let mut found = BTreeSet::new();
-    for node in graph {
-        let Head::Record { entries, .. } = &node.head else {
-            continue;
-        };
-        let literals: Vec<_> = literals_within(entries, objects).collect();
-        let mut parts = node.parts.iter();
-        for (label, presence) in entries {
-            if *presence == Presence::Maybe {
-                parts.next();
-            }
-            let part = parts.next();
-            if !literals.is_empty() && literals.iter().all(|o| !o.contains(label)) {
-                found.extend(part);
-            }
-        }
-    }
-    found
 }
 
 fn place(node: &Node, objects: &[Vec<Label>]) -> Place {
@@ -374,19 +330,8 @@ fn place(node: &Node, objects: &[Vec<Label>]) -> Place {
 }
 
 /// The types of `knot` that get a `mu`, in the order they are solved.
-fn binders_of(
-    graph: &[Node],
-    knot: &BTreeSet<usize>,
-    objects: &[Vec<Label>],
-    extensions: &BTreeSet<usize>,
-) -> Vec<usize> {
-    let place = |n: usize| {
-        if extensions.contains(&n) {
-            Place::Extension
-        } else {
-            place(&graph[n], objects)
-        }
-    };
+fn binders_of(graph: &[Node], knot: &BTreeSet<usize>, objects: &[Vec<Label>]) -> Vec<usize> {
+    let place = |n: usize| place(&graph[n], objects);
     let mut ranked: Vec<usize> = knot.iter().copied().collect();
     ranked.sort_by_cached_key(|n| (place(*n), description(graph, *n)));
     let mut bound = BTreeSet::new();
@@ -397,7 +342,7 @@ fn binders_of(
         }
     }
     for n in ranked.iter().rev() {
-        if !extensions.contains(n) && bound.remove(n) && recurs(graph, knot, &bound) {
+        if bound.remove(n) && recurs(graph, knot, &bound) {
             bound.insert(*n);
         }
     }
@@ -418,20 +363,14 @@ struct Speller {
     graph: Vec<Node>,
     binders: BTreeMap<usize, Binder>,
     size: usize,
-    largest: usize,
     /// Each node's spelling under each scope it was spelled in, with its size written out.
     spelled: MixMap<(usize, Scope), (Id, usize)>,
 }
 
 impl Speller {
-    fn new(graph: Vec<Node>, objects: &[Vec<Label>], binds_extensions: bool) -> Speller {
+    fn new(graph: Vec<Node>, objects: &[Vec<Label>]) -> Speller {
         let reached: Vec<BTreeSet<usize>> =
             (0..graph.len()).map(|n| reached_from(&graph, n)).collect();
-        let extensions = if binds_extensions {
-            extensions(&graph, objects)
-        } else {
-            BTreeSet::new()
-        };
         let mut binders = BTreeMap::new();
         let mut placed = BTreeSet::new();
         for n in 0..graph.len() {
@@ -440,10 +379,7 @@ impl Speller {
             }
             let mut knot = reached[n].clone();
             knot.retain(|m| reached[*m].contains(&n));
-            for (rank, m) in binders_of(&graph, &knot, objects, &extensions)
-                .into_iter()
-                .enumerate()
-            {
+            for (rank, m) in binders_of(&graph, &knot, objects).into_iter().enumerate() {
                 binders.insert(m, Binder { knot: n, rank });
             }
             placed.extend(knot);
@@ -453,11 +389,6 @@ impl Speller {
             binders,
             size: 0,
             spelled: MixMap::default(),
-            largest: if binds_extensions {
-                LARGEST_EXTENDED_SPELLING
-            } else {
-                LARGEST_SPELLING
-            },
         }
     }
 
@@ -475,10 +406,10 @@ impl Speller {
         let before = self.size;
         if let Some(&(id, size)) = self.spelled.get(&key) {
             self.size += size;
-            return (self.size <= self.largest).then_some((id, size));
+            return (self.size <= LARGEST_SPELLING).then_some((id, size));
         }
         self.size += 1;
-        if self.size > self.largest {
+        if self.size > LARGEST_SPELLING {
             return None;
         }
         let id = self.spell_new(types, node, scope)?;

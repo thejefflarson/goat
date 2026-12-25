@@ -50,8 +50,6 @@ pub struct Reader<'a> {
     pub stuck: Option<&'static str>,
     /// The labels of each record literal with a method, whose receiver's type is recursive.
     pub(super) objects: Vec<Vec<String>>,
-    /// Whether a spread adds a method, for a certificate.
-    pub(super) spreads_methods: bool,
 }
 
 /// The type of a host name in a certificate: a function over the boundary types, or one of the
@@ -156,7 +154,6 @@ impl<'a> Reader<'a> {
             host_sigs: Vec::new(),
             stuck: None,
             objects: Vec::new(),
-            spreads_methods: false,
         }
     }
 }
@@ -955,11 +952,7 @@ impl<'a> Reader<'a> {
                     .iter()
                     .try_fold(self.read(base)?, |base, (label, value)| {
                         let label = self.label(label);
-                        let mut field = self.read(value)?;
-                        if self.certify && is_method(value) {
-                            self.spreads_methods = true;
-                            field = Core::Meth(Box::new(field));
-                        }
+                        let field = self.read(value)?;
                         Some(Core::Spread(Box::new(base), label, Box::new(field)))
                     })
             }
