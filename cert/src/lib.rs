@@ -25,9 +25,14 @@ pub mod env;
 #[cfg(verus_keep_ghost)]
 mod spec;
 pub mod syntax;
+pub mod table;
+#[cfg(not(verus_keep_ghost))]
+mod tree;
 mod trusted;
 #[cfg(verus_keep_ghost)]
 mod view;
 
 pub use cert::{ArmDeriv, Cert, CertError, Deriv, Rule};
 pub use check::check;
+#[cfg(not(verus_keep_ghost))]
+pub use tree::{TreeArm, TreeCert, TreeDeriv};

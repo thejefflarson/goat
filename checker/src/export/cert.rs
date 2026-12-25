@@ -12,13 +12,12 @@ use crate::hir::{BinOp, Boundary, Builtin, ExprId, Symbol};
 use crate::infer::Typed;
 use crate::kinds::{Kind, Kinds};
 use crate::ty::{Group, Row, Ty, TypeVar};
-use goat_cert::cert::{ArmDeriv, Cert, Deriv};
 use goat_cert::env::{
     CRKind, CSort, Denv, RKind, Scheme as CScheme, Sort, gen_env, generalize, rlacks_d, rm,
     tag_payload,
 };
 use goat_cert::syntax::{self as cx, Atom, Bop, Exp, Field, Label, open_typ};
-use goat_cert::{CertError, check};
+use goat_cert::{CertError, TreeArm as ArmDeriv, TreeCert as Cert, TreeDeriv as Deriv};
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap};
@@ -1970,7 +1969,7 @@ impl Certifying<'_> {
         if too_large_to_verify(writing, &attempt.cert) {
             return Err(Failure::Gap("a certificate too large to verify"));
         }
-        let Err(refused) = check(&attempt.cert) else {
+        let Err(refused) = attempt.cert.check() else {
             return Ok(None);
         };
         let failure = if attempt.has_mu {
@@ -1999,7 +1998,7 @@ impl Certifying<'_> {
             if too_large_to_verify(writing, &refined.cert) {
                 break;
             }
-            if check(&refined.cert).is_ok() {
+            if refined.cert.check().is_ok() {
                 return Ok(());
             }
             instances = refined.instances;
