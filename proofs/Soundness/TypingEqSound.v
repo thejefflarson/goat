@@ -559,7 +559,7 @@ Proof.
   destruct (record_retype _ _ _ _ _ Hg1 Hq1) as (Rs & Rf1 & Hst1 & Hf1 & Hr1).
   destruct (record_retype _ _ _ _ _ Hg2 Hq2) as (Rs2 & Rf2 & Hst2 & Hf2 & Hr2).
   rewrite (settled_det _ _ Hst2 _ Hst1) in Hr2.
-  apply (req_reqD D) in Hr1. apply (req_reqD D) in Hr2. unfold reqD in Hr1, Hr2.
+  unfold reqD in Hr1, Hr2.
   eapply TQ_Conv; [ | apply geq_settled; exact Hst1 ].
   destruct (zip_typing_q _ _ o _ _ (field_typing_eq_fs_plain _ _ _ _ (field_typing_eq_nf _ _ _ _ Hf1))
               (no_meth_plain fs1) _ _ _
@@ -790,7 +790,7 @@ Proof.
     apply proj_inv_q in Hty. destruct Hty as [T0 [R [Hrec Hteq]]].
     apply rec_inv_q in Hrec. destruct Hrec as [Rg [Hg Hgq]].
     destruct (record_retype _ _ _ _ _ Hg Hgq) as (X & R' & Hst & Hft & Hreq).
-    inversion Hst; subst. apply (req_reqD D) in Hreq. unfold reqD in Hreq.
+    inversion Hst; subst. unfold reqD in Hreq.
     rewrite nfR_ext in Hreq.
     apply req_surface in Hreq. destruct Hreq as [T1 [rest [Hpi Hteq1]]].
     rewrite pi_nf in Hpi. destruct (map_cons_inv _ _ _ _ _ _ Hpi) as [T2 [rest2 [Hpi2 [E1 _]]]].

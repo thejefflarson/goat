@@ -46,14 +46,9 @@ conversion is safe only because `teq (Mu B) T` forces `T = Mu B'`.
 
 So `typing_eq` omits both rules, and with them every term containing `e_fold` or `e_unfold`.
 
-## Stop conditions recorded
-
-A premise of an existing rule changing, a type-safety failure for the new rule, or a new axiom
-goes to the owner.
-
 ## Decision 2026-12-16: fold-free equi-recursion
 
-The owner chose the first way out above. The pieces:
+The owner chose fold-free equi-recursion. The pieces:
 
 - An equality under which `mu B` equals its unfolding (`geq_conv_eq D`, below).
 - `typing_eq`, a new typing relation with every `typing` constructor except `T_Fold` and
@@ -105,7 +100,8 @@ place a row is read, a record literal (`proofs/Calculus/TypingEqRecord.v`):
 
 - `settled R R'`: `R'` is `R` with each presence replaced by its head, `Unit` or `Bool`.
 - `record_retype`: if a literal is typed at the row `Rf` and `Record Rf` equals `Record R`, then
-  the literal is also typed at a row `req` to a settled form of `R`. Each field is converted to
+  the literal is also typed at a row whose normal form is `req` to that of a settled form of `R`
+  (`reqD D`). Each field is converted to
   the matching entry type of `R`.
 
 Everything after that step is the argument `typing` uses.

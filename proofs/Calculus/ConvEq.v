@@ -25,7 +25,6 @@ Require Import Goat.Calculus.Conversion.
 Require Import Goat.Calculus.Subst.
 Require Import Stdlib.Lists.List.
 Import ListNotations.
-From Stdlib Require Import Lia.
 
 (* ================================================================== *)
 (* Definitions                                                          *)
@@ -224,6 +223,18 @@ Lemma hrel_trans : forall D (R1 R2 R3 : typ -> typ -> Prop) X M Y,
 Proof.
   intros D R1 R2 R3 X M Y K1 K2 Hc H1 H2.
   destruct H1; inversion H2; subst; constructor; eauto using rrel_trans.
+Qed.
+
+(* A round follows from a forward simulation in each direction. *)
+Lemma stepG_of_sims : forall D (S S' : typ -> typ -> Prop) a b,
+  (forall x y, S' x y -> S y x) ->
+  (forall H, hnf a H -> exists H', hnf b H' /\ hrel D S H H') ->
+  (forall H, hnf b H -> exists H', hnf a H' /\ hrel D S' H H') ->
+  stepG D S a b.
+Proof.
+  intros D S S' a b Hf Hab Hba. split; [ exact Hab | ].
+  intros H Hh. destruct (Hba _ Hh) as (H' & Hh' & J). exists H'. split; [ exact Hh' | ].
+  eapply hrel_mono; [ intros x y G; exact (Hf y x G) | apply hrel_flip; exact J ].
 Qed.
 
 (* Pairs whose heads match, whatever their components, are absent together. *)
@@ -440,11 +451,6 @@ Proof.
   - rewrite nfR_maybe. destruct (is_abs P && rlacksD D l (nfR D R)); exact IH.
 Qed.
 
-Lemma teqD_nfT : forall D T, teqD D T (nfT D T).
-Proof.
-  intros D T. unfold teqD. rewrite (proj1 (nf_idem_mut D) T). apply teq_refl.
-Qed.
-
 (* The normal form drops only entries [rrel] drops. *)
 Lemma rrel_nfR : forall D R, rrel D (teqD D) R (nfR D R).
 Proof.
@@ -453,7 +459,7 @@ Proof.
   - apply rrel_refl. intros; apply teqD_refl.
   - destruct IH as [Ht He]. apply rr_intro; [ symmetry; apply rtail_nfR | ].
     intros l. rewrite nfR_ext. cbn [raw rtail]. destruct (Nat.eqb l l0); [ | apply He ].
-    apply er_cons; [ apply teqD_refl | right; apply teqD_nfT | apply He ].
+    apply er_cons; [ apply teqD_refl | right; apply teqD_nf | apply He ].
   - destruct IH as [Ht He]. apply rr_intro; [ symmetry; apply rtail_nfR | ].
     intros l. rewrite nfR_maybe.
     destruct (is_abs P && rlacksD D l0 (nfR D R)) eqn:E.
@@ -466,7 +472,7 @@ Proof.
       apply er_end; [ constructor; [ apply hnf_here; exact I | exact Ha1 ] | exact Hab | ].
       intros Hf. congruence.
     + cbn [raw rtail]. destruct (Nat.eqb l l0); [ | apply He ].
-      apply er_cons; [ apply teqD_nfT | right; apply teqD_nfT | apply He ].
+      apply er_cons; [ apply teqD_nf | right; apply teqD_nf | apply He ].
 Qed.
 
 Lemma rrel_reqD : forall D R R', req (nfR D R) (nfR D R') -> rrel D (teqD D) R R'.
@@ -632,6 +638,15 @@ Proof.
   apply er_cons; [ apply Hr | right; exact HT | apply He ].
 Qed.
 
+Lemma rrel_maybe : forall D (R : typ -> typ -> Prop) l P Q T T' R1 R2,
+  R P Q -> hnf P typ_Bool /\ hnf Q typ_Bool \/ R T T' -> rrel D R R1 R2 ->
+  rrel D R (row_Maybe l P T R1) (row_Maybe l Q T' R2).
+Proof.
+  intros D R l P Q T T' R1 R2 HP HT [Ht He]. apply rr_intro; [ exact Ht | ].
+  intros m. cbn [raw rtail]. destruct (Nat.eqb m l); [ | apply He ].
+  apply er_cons; [ exact HP | exact HT | apply He ].
+Qed.
+
 Lemma geq_spine : forall D Ts Ts', Forall2 (geq_conv_eq D) Ts Ts' -> geq_conv_eq D (spine Ts) (spine Ts').
 Proof.
   intros D Ts Ts' H. induction H; simpl; [ apply geq_refl | apply geq_arrow; assumption ].
@@ -735,31 +750,40 @@ Proof.
     intros Hc. apply rlacksD_raw. exact (rlacksD_ap D D' st sr l (rtail R1) Hk Hc).
 Qed.
 
-Definition SapG (D D' : denv) (st : tsub) (sr : rsub) (P P' : typ) : Prop :=
-  geq_conv_eq D' P P' \/ exists C C', geq_conv_eq D C C' /\ P = ap_typ st sr C /\ P' = ap_typ st sr C'.
+(* Equal types, or instances of equal types under the two substitutions. *)
+Definition Sap (D D' : denv) (st : tsub) (sr : rsub) (st' : tsub) (sr' : rsub) (P P' : typ) : Prop :=
+  geq_conv_eq D' P P' \/
+  exists C C', geq_conv_eq D C C' /\ P = ap_typ st sr C /\ P' = ap_typ st' sr' C'.
 
-Lemma SapG_ap : forall D D' st sr C C', geq_conv_eq D C C' ->
-  SapG D D' st sr (ap_typ st sr C) (ap_typ st sr C').
+Lemma Sap_ap : forall D D' st sr st' sr' C C', geq_conv_eq D C C' ->
+  Sap D D' st sr st' sr' (ap_typ st sr C) (ap_typ st' sr' C').
 Proof. intros. right. exists C, C'. repeat split; assumption. Qed.
 
-Lemma SapG_refl : forall D D' st sr x, SapG D D' st sr x x.
+Lemma Sap_refl : forall D D' st sr st' sr' x, Sap D D' st sr st' sr' x x.
 Proof. intros. left. apply geq_refl. Qed.
+
+Lemma Sap_flip : forall D D' st sr st' sr' x y,
+  Sap D D' st sr st' sr' x y -> Sap D D' st' sr' st sr y x.
+Proof.
+  intros D D' st sr st' sr' x y [G | (C & C' & G & -> & ->)];
+    [ left; apply geq_sym; exact G | apply Sap_ap, geq_sym; exact G ].
+Qed.
 
 Lemma hrel_ap : forall D D' st sr, rkres D D' sr -> lc_sub st sr ->
   forall X Y, hrel D (geq_conv_eq D) X Y -> (forall a, X <> typ_Var a) ->
-  hrel D' (SapG D D' st sr) (ap_typ st sr X) (ap_typ st sr Y).
+  hrel D' (Sap D D' st sr st sr) (ap_typ st sr X) (ap_typ st sr Y).
 Proof.
   intros D D' st sr Hk Hl X Y H Hv. destruct H; cbn [ap_typ];
-    try (constructor; auto using SapG_ap; fail).
+    try (constructor; auto using Sap_ap; fail).
   - exfalso. eapply Hv. reflexivity.
-  - constructor. eapply rrel_ap; [ exact Hk | exact Hl | apply SapG_refl | apply SapG_ap | exact H ].
+  - constructor. eapply rrel_ap; [ exact Hk | exact Hl | apply Sap_refl | apply Sap_ap | exact H ].
 Qed.
 
 (* The head of an instance is the instance of the head, except at a variable,
    whose image both sides share. *)
 Lemma ap_hnf_fwd : forall D D' st sr, rkres D D' sr -> lc_sub st sr ->
   forall P X, hnf P X -> forall C C', P = ap_typ st sr C -> geq_conv_eq D C C' ->
-    exists X', hnf (ap_typ st sr C') X' /\ hrel D' (SapG D D' st sr) X X'.
+    exists X', hnf (ap_typ st sr C') X' /\ hrel D' (Sap D D' st sr st sr) X X'.
 Proof.
   intros D D' st sr Hk Hl P X Hh. induction Hh as [P Hn | B X Hh IH]; intros C C' E Hc.
   - assert (HnC : nmu C) by (destruct C; try exact I; subst P; simpl in Hn; contradiction).
@@ -769,7 +793,7 @@ Proof.
     destruct Hdec as [(a & ->) | Hne].
     + inversion J; subst Hc'. exists P. split.
       * eapply hnf_ap; [ exact Hl | exact D1 | simpl in E |- *; rewrite <- E; apply hnf_here; exact Hn ].
-      * apply hrel_refl; [ apply SapG_refl | exact Hn ].
+      * apply hrel_refl; [ apply Sap_refl | exact Hn ].
     + pose proof (hrel_ap D D' st sr Hk Hl _ _ J Hne) as J2.
       exists (ap_typ st sr Hc'). split.
       * eapply hnf_ap; [ exact Hl | exact D1 | apply hnf_here; exact (proj2 (hrel_nmu _ _ _ _ J2)) ].
@@ -779,7 +803,7 @@ Proof.
       destruct (geq_hnf_hrel _ _ _ _ Hc (hnf_here (typ_Var a) I)) as (Hc' & D1 & J).
       inversion J; subst Hc'. exists X. split.
       * eapply hnf_ap; [ exact Hl | exact D1 | simpl; rewrite <- E; apply hnf_mu; exact Hh ].
-      * apply hrel_refl; [ apply SapG_refl | eapply hnf_nmu; exact Hh ].
+      * apply hrel_refl; [ apply Sap_refl | eapply hnf_nmu; exact Hh ].
     + simpl in E. injection E as E. subst B.
       destruct (IH (open_typ 0 (typ_Mu C) C) C') as (X' & DX & CX).
       * rewrite (ap_open st sr C 0 (typ_Mu C) Hl). reflexivity.
@@ -788,24 +812,20 @@ Proof.
 Qed.
 
 Lemma ap_stepG : forall D D' st sr, rkres D D' sr -> lc_sub st sr ->
-  forall P P', SapG D D' st sr P P' -> stepG D' (SapG D D' st sr) P P'.
+  forall P P', Sap D D' st sr st sr P P' -> stepG D' (Sap D D' st sr st sr) P P'.
 Proof.
   intros D D' st sr Hk Hl P P' [H | (C & C' & Hc & -> & ->)].
   - eapply stepG_mono; [ | apply geq_step; exact H ]. intros x y Hxy. left. exact Hxy.
-  - split; intros X Hh.
+  - eapply stepG_of_sims; [ apply Sap_flip | | ]; intros X Hh.
     + eapply ap_hnf_fwd; [ exact Hk | exact Hl | exact Hh | reflexivity | exact Hc ].
-    + destruct (ap_hnf_fwd D D' st sr Hk Hl _ _ Hh C' C eq_refl (geq_sym _ _ _ Hc)) as (X' & DX & J).
-      exists X'. split; [ exact DX | ].
-      eapply hrel_mono; [ | apply hrel_flip; exact J ].
-      intros x y [G | (A & A' & G & -> & ->)]; [ left; apply geq_sym; exact G | ].
-      apply SapG_ap. apply geq_sym. exact G.
+    + eapply ap_hnf_fwd; [ exact Hk | exact Hl | exact Hh | reflexivity | apply geq_sym; exact Hc ].
 Qed.
 
 Lemma geq_ap : forall D D' st sr, rkres D D' sr -> lc_sub st sr -> forall T T', geq_conv_eq D T T' ->
   geq_conv_eq D' (ap_typ st sr T) (ap_typ st sr T').
 Proof.
-  intros D D' st sr Hk Hl T T' H. apply (geq_coind D' (SapG D D' st sr)); [ apply ap_stepG; assumption | ].
-  apply SapG_ap. exact H.
+  intros D D' st sr Hk Hl T T' H. apply (geq_coind D' (Sap D D' st sr st sr)); [ apply ap_stepG; assumption | ].
+  apply Sap_ap. exact H.
 Qed.
 
 (* ================================================================== *)
@@ -816,10 +836,6 @@ Qed.
    Unrolling then puts each side's own [mu] for [a]. *)
 Definition tsub1 (a : typvar) (U : typ) : tsub :=
   fun b => if AtomSetImpl.mem b {{a}} then U else typ_Var b.
-
-Definition Smu (D : denv) (st st' : tsub) (P P' : typ) : Prop :=
-  geq_conv_eq D P P' \/
-  exists C C', geq_conv_eq D C C' /\ P = ap_typ st idr C /\ P' = ap_typ st' idr C'.
 
 (* Two images of one variable, each a [mu] of the other's body. *)
 Section MuCongruence.
@@ -853,16 +869,10 @@ Section MuCongruence.
 
   Let st := tsub1 a (typ_Mu B).
   Let st' := tsub1 a (typ_Mu B').
-  Let S := Smu D st st'.
+  Let S := Sap D D st idr st' idr.
 
   Let Hl : lc_sub st idr := lc_tsub1 _ Hlc.
   Let Hl' : lc_sub st' idr := lc_tsub1 _ Hlc'.
-
-  Lemma Smu_ap : forall C C', geq_conv_eq D C C' -> S (ap_typ st idr C) (ap_typ st' idr C').
-  Proof. intros. right. exists C, C'. repeat split; assumption. Qed.
-
-  Lemma Smu_refl : forall x, S x x.
-  Proof. intros x. left. apply geq_refl. Qed.
 
   (* The two substitutions agree away from [a], and at [a] they give [mu]s,
      which are no heads. *)
@@ -872,7 +882,7 @@ Section MuCongruence.
     intros X Y H Hn.
     assert (J : hrel D S (ap_typ st idr X) (ap_typ st' idr Y)).
     { destruct H; cbn [ap_typ] in Hn |- *;
-        try (constructor; auto using Smu_ap; fail).
+        try (constructor; try (apply (Sap_ap D D st idr st' idr); assumption); fail).
       - unfold st, st', tsub1 in Hn |- *. destruct (AtomSetImpl.mem a0 {{a}});
           [ contradiction | constructor ].
       - constructor. destruct H as [Ht He].
@@ -887,7 +897,7 @@ Section MuCongruence.
                        /\ raw l (rtail Rw) = []).
           { clear. induction Rw; try (repeat split; reflexivity); assumption. }
           destruct Htail as (-> & -> & ->). rewrite !app_nil_r.
-          eapply erel_map; [ exact Hl | exact Hl' | exact Smu_ap | apply He ]. }
+          eapply erel_map; [ exact Hl | exact Hl' | exact (Sap_ap D D st idr st' idr) | apply He ]. }
     split; [ exact (proj2 (hrel_nmu _ _ _ _ J)) | exact J ].
   Qed.
 
@@ -930,17 +940,12 @@ Proof.
   assert (Hb' : geq_conv_eq D (open_typ 0 (typ_Var a) B') (open_typ 0 (typ_Var a) B))
     by (apply geq_sym; exact Hb).
   set (st := tsub1 a (typ_Mu B)). set (st' := tsub1 a (typ_Mu B')).
-  apply (geq_coind D (Smu D st st')).
+  apply (geq_coind D (Sap D D st idr st' idr)).
   - intros x y [G | (C & C' & G & -> & ->)].
     + eapply stepG_mono; [ | apply geq_step; exact G ]. intros p q Hpq. left. exact Hpq.
-    + split; intros X Hh.
+    + eapply stepG_of_sims; [ apply Sap_flip | | ]; intros X Hh.
       * eapply (mu_hnf_fwd D a B B'); eauto.
-      * destruct (mu_hnf_fwd D a B' B Ha' Ha Hc' Hc Hb' _ _ Hh C' C eq_refl (geq_sym _ _ _ G))
-          as (X' & DX & J).
-        exists X'. split; [ exact DX | ].
-        eapply hrel_mono; [ | apply hrel_flip; exact J ].
-        intros p q [G' | (A & A' & G' & -> & ->)]; [ left; apply geq_sym; exact G' | ].
-        right. exists A', A. repeat split. apply geq_sym. exact G'.
+      * eapply (mu_hnf_fwd D a B' B); eauto using geq_sym.
   - right. exists (typ_Var a), (typ_Var a). split; [ apply geq_refl | ].
     cbn [ap_typ]. unfold st, st', tsub1.
     replace (AtomSetImpl.mem a {{a}}) with true; [ split; reflexivity | ].

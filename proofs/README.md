@@ -90,7 +90,7 @@ The headline theorems are the list in `assumptions.expected`. By subject:
 - **Recursive types.** `typing` has iso-recursive `fold` and `unfold`; `typing_eq` has none and
   treats a recursive type as equal to its unrolling, anywhere in a type
   (`Calculus/ConvEq.v`, `geq_conv_eq`: the union of all bisimulations; `checked_sound` in
-  `ConvEqCheck.v` proves a finite check for it). `typing_typing_eq` carries a fold-free `typing` derivation to `typing_eq`, and
+  `ConvEqCheck.v` proves a finite check for it sound). `typing_typing_eq` carries a fold-free `typing` derivation to `typing_eq`, and
   `soundness_fold_free` states type safety for it
   ([design](../docs/design/equi-recursive-conversion.md)).
 - **Elaboration.** `erase_step`, `erase_traps`, `coerce_typing`: a term with the `fold`s and

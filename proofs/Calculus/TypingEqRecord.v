@@ -14,6 +14,7 @@ Require Import Goat.Goat_ott.
 Require Import Goat.Calculus.Rows.
 Require Import Goat.Calculus.RowNormalForm.
 Require Import Goat.Calculus.Defs.
+Require Import Goat.Calculus.Conversion.
 Require Import Goat.Calculus.Presence.
 Require Import Goat.Calculus.RecordArithmetic.
 Require Import Goat.Calculus.ConvEq.
@@ -53,9 +54,7 @@ Proof.
   - apply rrel_refl. apply geq_refl.
   - apply rrel_refl. apply geq_refl.
   - apply rrel_ext; [ apply geq_refl | apply geq_refl | exact IHsettled ].
-  - destruct IHsettled as [Ht He]. apply rr_intro; [ exact Ht | ].
-    intros m. cbn [raw rtail]. destruct (Nat.eqb m l); [ | apply He ].
-    apply er_cons; [ apply geq_hnf; assumption | right; apply geq_refl | apply He ].
+  - apply rrel_maybe; [ apply geq_hnf; assumption | right; apply geq_refl | exact IHsettled ].
 Qed.
 
 Lemma settled_presence : forall P Q k, hnf P Q -> P = typ_Bool \/ k -> Q = typ_Bool \/ k.
@@ -190,21 +189,19 @@ Proof.
   intros D G fs. revert D G.
   induction fs as [ | l e fs IH | l e fs IH ]; intros D G Rf H Q Hfill Hlit;
     inversion H; subst.
+  2, 3: edestruct field_at as (T' & Q0 & He & Hf0 & Hl0 & Hq); try eassumption;
+    edestruct IH as (Rm & Hm & Hrm); try eassumption;
+    exists (row_Ext l T' Rm);
+    (split; [ | eapply req_trans; [ apply req_head; [ apply teq_refl | exact Hrm ] | exact Hq ] ]).
   - exists row_Empty. split; [ exact H | eapply req_empty_filled; eassumption ].
-  - edestruct field_at as (T' & Q0 & He & Hf0 & Hl0 & Hq); try eassumption.
-    edestruct IH as (Rm & Hm & Hrm); try eassumption.
-    exists (row_Ext l T' Rm). split; [ apply FQ_cons_typing_eq; assumption | ].
-    eapply req_trans; [ apply req_head; [ apply teq_refl | exact Hrm ] | exact Hq ].
-  - edestruct field_at as (T' & Q0 & He & Hf0 & Hl0 & Hq); try eassumption.
-    edestruct IH as (Rm & Hm & Hrm); try eassumption.
-    exists (row_Ext l T' Rm). split; [ apply FQ_meth; assumption | ].
-    eapply req_trans; [ apply req_head; [ apply teq_refl | exact Hrm ] | exact Hq ].
+  - apply FQ_cons_typing_eq; assumption.
+  - apply FQ_meth; assumption.
 Qed.
 
 (* The record inversion the safety proof runs on. *)
 Theorem record_retype : forall D G fs Rf R,
   field_typing_eq D G fs Rf -> geq_conv_eq D (typ_Record Rf) (typ_Record R) ->
-  exists R' Rm, settled R R' /\ field_typing_eq D G fs Rm /\ req Rm R'.
+  exists R' Rm, settled R R' /\ field_typing_eq D G fs Rm /\ reqD D Rm R'.
 Proof.
   intros D G fs Rf R Hf Hg.
   destruct (settled_exists R) as (R' & HR').
@@ -219,7 +216,7 @@ Proof.
   destruct (fields_at _ _ _ _ Hf R') as (Rm & Hm & Hq).
   - apply geq_Record_inv. eapply geq_trans; [ exact Hg | apply geq_record, settled_rrel; exact HR' ].
   - eapply settled_literal; exact HR'.
-  - exists R', Rm. auto.
+  - exists R', Rm. auto using req_reqD.
 Qed.
 
 Lemma geq_settled : forall D R R', settled R R' -> geq_conv_eq D (typ_Record R') (typ_Record R).

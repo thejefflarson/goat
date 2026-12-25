@@ -207,11 +207,9 @@ Proof.
   - inversion Hval; subst.
     destruct (record_retype _ _ _ _ _ H Hg) as (R' & Rm & Hs & Hf & Hq).
     exists fs, (nfR D Rm), R'. repeat split; auto using field_typing_eq_nf_q.
-    apply req_reqD. exact Hq.
   - inversion Hval; subst.
     destruct (record_retype _ _ _ _ _ H Hg) as (R' & Rm & Hs & Hf & Hq).
     exists fs, (nfR D Rm), R'. repeat split; auto using field_typing_eq_nf_q.
-    apply req_reqD. exact Hq.
   - eapply IHHty; [ exact Hval | eapply geq_trans; eassumption ].
 Qed.
 

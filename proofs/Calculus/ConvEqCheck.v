@@ -75,16 +75,14 @@ Proof.
   - apply rrel_refl. exact Hr.
   - apply rrel_refl. exact Hr.
   - apply rrel_ext; auto.
-  - destruct IHrow_pw as [Ht He]. apply rr_intro; [ exact Ht | ]. intros m. cbn [raw rtail].
-    destruct (Nat.eqb m l); [ | apply He ].
-    apply er_cons; [ auto | right; auto | apply He ].
+  - apply rrel_maybe; auto.
 Qed.
 
 (* A canonical form is equal to its row. *)
 Lemma canonical_rrel : forall D R C, req (nfR D R) C -> rrel D (geq_conv_eq D) R C.
 Proof.
-  intros D R C H. apply geq_Record_inv, geq_teqD, teqD_Record.
-  apply (req_reqD D) in H. unfold reqD in H. rewrite nfR_idem in H. exact H.
+  intros D R C H. apply (rrel_mono D (teqD D)); [ apply geq_teqD | ].
+  apply rrel_reqD. apply (req_reqD D) in H. unfold reqD in H |- *. rewrite nfR_idem in H. exact H.
 Qed.
 
 Theorem checked_sound : forall D V, checked D V ->

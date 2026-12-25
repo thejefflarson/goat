@@ -38,7 +38,7 @@ What is proved, by theorem (the list is `proofs/assumptions.expected`):
   unfolds behaves as its erasure.
 - **Equi-recursive soundness.** `typing_typing_eq`, `soundness_q`, `soundness_fold_free`: the
   fold-free calculus `typing_eq`, in which a recursive type equals its unrolling anywhere in a
-  type, is also sound, and `checked_sound` proves a finite check for that equality. Certificates
+  type, is also sound, and `checked_sound` proves a finite check for that equality sound. Certificates
   do not use it yet ([design](design/equi-recursive-conversion.md)).
 - **The syntax.** `peg_deterministic` (a token stream has at most one parse), `parse_denotes_lc`
   (a parse tree lowering accepts denotes a locally closed term; `?` denotes the `match` it is

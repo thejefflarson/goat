@@ -124,7 +124,7 @@ Proof.
   destruct (record_retype _ _ _ _ _ Hg Hteq) as (X & Rf & Hst & Hft & Hq0).
   inversion Hst as [ | | | l0 P0 Q T0 R1 R' _ _ Hst' ]; subst l0 P0 T0 R1 X.
   eapply TQ_Conv; [ | apply geq_settled, st_ext; exact Hst' ].
-  apply (req_reqD D) in Hq0. rename Hq0 into Hreq.
+  rename Hq0 into Hreq.
   destruct (presence_invD D Rf l Q T R' (field_typing_eq_plain _ _ _ _ Hft) Hreq)
     as [-> | [-> [Hr Hpi]]].
   - (* an update *)
@@ -165,7 +165,7 @@ Proof.
   destruct (record_retype _ _ _ _ _ Hg Hteq) as (X & Rf & Hst & Hft & Hq0).
   destruct (rm_settled _ _ _ _ _ Hst Hrm) as (S & HrmS & HstS).
   eapply TQ_Conv; [ | apply geq_settled; exact HstS ].
-  apply (req_reqD D) in Hq0. unfold reqD in Hq0.
+  unfold reqD in Hq0.
   destruct (rm_req _ _ (req_sym _ _ Hq0) _ _ _ (rm_nf D _ _ _ _ HrmS)) as [T' [R' [Hrm' [_ Hq]]]].
   eapply TQ_ConvD.
   - apply TQ_Record; [ | apply no_meth_plain | rewrite labels_plain; apply nodup_labels_drop; exact Hd ].
@@ -185,7 +185,7 @@ Proof.
   destruct (record_retype _ _ _ _ _ Hg Hteq) as (R' & Rf & Hst & Hft & Hq0).
   eapply TQ_Conv; [ | apply geq_settled, st_ext; exact Hst ].
   apply (rlacksD_settled _ _ _ _ Hst) in Hl.
-  apply (req_reqD D) in Hq0. rename Hq0 into Hreq. unfold reqD in Hreq.
+  rename Hq0 into Hreq. unfold reqD in Hreq.
   assert (Hpi : pi l Rf = nil).
   { pose proof (req_pi _ _ Hreq l) as Hp.
     rewrite (rlacksD_pi D l (nfR D R')) in Hp by (rewrite nf_rlacksD; exact Hl).
