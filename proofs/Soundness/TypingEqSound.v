@@ -24,9 +24,9 @@ Require Import Goat.Calculus.Subst.
 Require Import Goat.Calculus.Freshening.
 Require Import Goat.Calculus.SubstHM.
 Require Import Goat.Soundness.Sound.
-Require Import Goat.Calculus.Equi.
 Require Import Goat.Calculus.ConvEq.
 Require Import Goat.Calculus.TypingEq.
+Require Import Goat.Calculus.TypingEqRecord.
 Require Import Goat.Soundness.TypingEqMeta.
 Require Import Goat.Calculus.TypingEqSpread.
 Require Import Goat.Calculus.TypingEqSubst.
@@ -490,12 +490,14 @@ Proof.
   intros D A T0 Hq Hl Hg.
   assert (Hn0 : nmu T0) by (destruct T0; simpl in Hl; try exact I; try contradiction;
                             try (destruct Hl as [Hl | Hl]; discriminate Hl)).
-  assert (Ha : forall X B, A = typ_Arrow X B -> False)
-    by (intros X B E; subst; simpl in Hq; discriminate Hq).
-  assert (Hm : forall B, A = typ_Mu B -> False) by (intros B E; subst; simpl in Hq; contradiction).
-  assert (Hgp : forall w X, A = typ_Grp w X -> False) by (intros w X E; subst; simpl in Hq; contradiction).
-  pose proof (geq_nmu_base D T0 A Hg Hn0 (fun X B E => Ha X B E) (fun w X E => Hgp w X E) (fun B E => Hm B E)) as Ht.
-  apply (quot_literal_float D A Hq). eapply teqD_sat; [ exact Ht | right; reflexivity | exact Hl ].
+  assert (Hm : nmu A) by (destruct A; try exact I; simpl in Hq; contradiction).
+  assert (Ht : T0 = A).
+  { eapply geq_atom; try eassumption; intros * ->; simpl in Hq; try discriminate Hq;
+      try contradiction.
+    apply geq_head_tag with (H := T0) (H' := typ_Record R) in Hg;
+      [ | apply hnf_here; exact Hn0 | apply hnf_here; exact I ].
+    destruct T0; simpl in Hl, Hg; try discriminate Hg; contradiction. }
+  apply (quot_literal_float D A Hq). rewrite <- Ht. exact Hl.
 Qed.
 
 (* A record operand of an arithmetic operator has a record signature type. *)
@@ -525,7 +527,7 @@ Proof.
     all: apply typing_of_bool_q; exact Hu. }
   assert (HnR : forall R0, A <> typ_Record R0).
   { intros R0 HA. subst A.
-    destruct (canon_record_q _ _ _ _ _ Hv1 H1 (geq_refl _ _)) as [fs [Rf [-> _]]].
+    destruct (canon_record_q _ _ _ _ _ Hv1 H1 (geq_refl _ _)) as [fs [Rf [R' [-> _]]]].
     inversion Hb; subst; try congruence; try (simpl in *; discriminate);
       try (match goal with Hf : fl_pair _ _ |- _ => inversion Hf end). }
   destruct Hb; inversion Hs; subst;
@@ -550,16 +552,19 @@ Lemma binrec_typing_q : forall D G o fs1 fs2 fs A B R, kind o <> k_cmp ->
   rec_zip o (fs_plain fs1) (fs_plain fs2) fs -> typing_eq D G (e_rec fs) R.
 Proof.
   intros D G o fs1 fs2 fs A B R Hnc Hs H1 H2 Hz.
-  destruct (rec_inv_ok_q _ _ _ _ H1) as [Rf1 [Hf1 [_ [Hd1 Hq1]]]].
-  destruct (rec_inv_q _ _ _ _ H2) as [Rf2 [Hf2 Hq2]].
+  destruct (rec_inv_ok_q _ _ _ _ H1) as [Rg1 [Hg1 [_ [Hd1 Hq1]]]].
+  destruct (rec_inv_q _ _ _ _ H2) as [Rg2 [Hg2 Hq2]].
   destruct (bin_sig_rec_head _ _ _ _ _ _ Hnc Hs Hq1) as [Ra ->].
-  pose proof (geq_Record_inv_q _ _ _ Hq1) as Hr1.
   destruct (bin_sig_record _ _ _ _ _ Hnc Hs) as [-> [-> Hrow]].
-  pose proof (geq_Record_inv_q _ _ _ Hq2) as Hr2.
+  destruct (record_retype _ _ _ _ _ Hg1 Hq1) as (Rs & Rf1 & Hst1 & Hf1 & Hr1).
+  destruct (record_retype _ _ _ _ _ Hg2 Hq2) as (Rs2 & Rf2 & Hst2 & Hf2 & Hr2).
+  rewrite (settled_det _ _ Hst2 _ Hst1) in Hr2.
+  apply (req_reqD D) in Hr1. apply (req_reqD D) in Hr2. unfold reqD in Hr1, Hr2.
+  eapply TQ_Conv; [ | apply geq_settled; exact Hst1 ].
   destruct (zip_typing_q _ _ o _ _ (field_typing_eq_fs_plain _ _ _ _ (field_typing_eq_nf _ _ _ _ Hf1))
               (no_meth_plain fs1) _ _ _
               (field_typing_eq_fs_plain _ _ _ _ (field_typing_eq_nf _ _ _ _ Hf2)) Hr1 Hr2
-              (row_sig_nf _ _ _ Hrow)) as [fs' [Ro [Hz' [Hf Hq]]]].
+              (row_sig_nf _ _ _ (row_sig_settled _ _ _ _ Hst1 Hrow))) as [fs' [Ro [Hz' [Hf Hq]]]].
   rewrite (rec_zip_det _ _ _ _ Hz _ Hz').
   eapply TQ_ConvD; [ apply TQ_Record;
     [ exact Hf | eapply rec_zip_no_meth; exact Hz'
@@ -696,10 +701,10 @@ Proof.
   intros w w' tg v ars body Hv Hf D S G T HS Hty.
   destruct (match_inv_q _ _ _ _ _ _ Hty) as [L [Ts [T0 [Hs [Hwf [Harm [Hdef Hteq]]]]]]].
   destruct (con_inv_q _ _ _ _ _ _ Hs) as [Ts' [Hlt [Hp Hgrp]]].
-  apply geq_Grp_w in Hgrp. destruct Hgrp as [Ew Hsp]. subst w'.
-  apply teqD_spine_inv in Hsp.
+  apply geq_Grp_inv in Hgrp. destruct Hgrp as [Ew Hsp]. subst w'.
+  apply geq_spine_inv in Hsp.
   assert (Hv' : typing_eq D G v (tag_payload w Ts tg))
-    by (eapply TQ_ConvD; [ exact Hp | apply teqD_tag_payload; exact Hsp ]).
+    by (eapply TQ_Conv; [ exact Hp | apply geq_tag_payload; exact Hsp ]).
   pick fresh x for (L \u fv_exp body).
   assert (HxL : x `notin` L) by fsetdec.
   assert (Hxe : x `notin` fv_exp body) by fsetdec.
@@ -783,8 +788,9 @@ Proof.
   - (* st_projrec: field access on a finished record steps to the field. *)
     intros fs l v Hrv Hlook D S G T HS HX Hty.
     apply proj_inv_q in Hty. destruct Hty as [T0 [R [Hrec Hteq]]].
-    apply rec_inv_q in Hrec. destruct Hrec as [R' [Hft Hreq]].
-    apply geq_Record_inv_q in Hreq.
+    apply rec_inv_q in Hrec. destruct Hrec as [Rg [Hg Hgq]].
+    destruct (record_retype _ _ _ _ _ Hg Hgq) as (X & R' & Hst & Hft & Hreq).
+    inversion Hst; subst. apply (req_reqD D) in Hreq. unfold reqD in Hreq.
     rewrite nfR_ext in Hreq.
     apply req_surface in Hreq. destruct Hreq as [T1 [rest [Hpi Hteq1]]].
     rewrite pi_nf in Hpi. destruct (map_cons_inv _ _ _ _ _ _ Hpi) as [T2 [rest2 [Hpi2 [E1 _]]]].

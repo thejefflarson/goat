@@ -19,7 +19,6 @@ Require Import Goat.Calculus.Rows.
 Require Import Goat.Calculus.Defs.
 Require Import Goat.Calculus.Conversion.
 Require Import Goat.Soundness.Meta.
-Require Import Goat.Calculus.Equi.
 Require Import Goat.Calculus.ConvEq.
 Require Import Stdlib.Lists.List.
 

@@ -29,9 +29,16 @@ Goat.Syntax.Peg.Exec.pf_sound
 Goat.Syntax.Peg.Exec.parse_fuel_denotes_lc
 Goat.Certificate.VTyping.vtyping_sound
 Goat.Calculus.TypingEq.typing_typing_eq
+Goat.Calculus.ConvEq.geq_ap
+Goat.Calculus.ConvEq.geq_mu
+Goat.Calculus.ConvEqCheck.checked_sound
+Goat.Calculus.ConvEqCheck.has_head
+Goat.Calculus.ConvEqCheck.no_head_apart
 Goat.Soundness.TypingEqMeta.progress_q
 Goat.Soundness.TypingEqSound.preservation_q
 Goat.Soundness.TypingEqSound.soundness_q
+Goat.Soundness.TypingEqSound.preservation_host_q
+Goat.Soundness.TypingEqSound.soundness_host_q
 Goat.Soundness.TypingEqSound.no_fold_q
 Goat.Soundness.TypingEqSound.soundness_fold_free
 Goat.Syntax.Lexer.Text.parse_text_denotes_xid

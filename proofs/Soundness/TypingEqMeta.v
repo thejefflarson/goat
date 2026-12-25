@@ -3,9 +3,10 @@
    theorem, with the inversion lemmas the preservation proof uses.
 
    The proofs are those of Soundness/Meta.v, with the conversion [teqD] replaced by
-   [geq_conv_eq] (Calculus/ConvEq.v).  An inversion that read a head off a [teqD] now reads it
-   off a [geq_conv_eq] by [hnf]; a canonical form for a type that unrolls to a record, an
-   arrow or a group does not care which recursive type it came from.
+   [geq_conv_eq] (Calculus/ConvEq.v).  A head is read off a conversion through [hnf],
+   so a canonical form for a type that unrolls to a record, an arrow or a group
+   does not depend on the recursive type it came from.  A record's row is read
+   through [record_retype] (Calculus/TypingEqRecord.v).
 
    Axiom- and admit-free. *)
 
@@ -21,9 +22,9 @@ Require Import Goat.Calculus.IsoRecursive.
 Require Import Goat.Calculus.TagGroups.
 Require Import Goat.Calculus.Conversion.
 Require Import Goat.Soundness.Meta.
-Require Import Goat.Calculus.Equi.
 Require Import Goat.Calculus.ConvEq.
 Require Import Goat.Calculus.TypingEq.
+Require Import Goat.Calculus.TypingEqRecord.
 Require Import Stdlib.Lists.List.
 From Stdlib Require Import Lia.
 
@@ -194,7 +195,8 @@ Qed.
 
 Lemma canon_record_q : forall D G v T R,
   value v -> typing_eq D G v T -> geq_conv_eq D T (typ_Record R) ->
-  exists fs R0, v = e_rec fs /\ rec_value fs /\ field_typing_eq D G fs R0 /\ req R0 (nfR D R).
+  exists fs R0 R', v = e_rec fs /\ rec_value fs /\ field_typing_eq D G fs R0
+    /\ settled R R' /\ req R0 (nfR D R').
 Proof.
   intros D G v T R Hval Hty. revert R Hval.
   induction Hty; intros Rq Hval Hg;
@@ -203,22 +205,20 @@ Proof.
   - exfalso. destruct T; simpl in *; try contradiction;
       try (destruct H0 as [H1 | H1]; discriminate H1); clash_typing_eq_meta Hg.
   - inversion Hval; subst.
-    destruct (geq_to_Record _ _ _ Hg) as (R0 & Hh & Hq).
-    inversion Hh; subst. exists fs; eexists. repeat split; auto.
-    + apply field_typing_eq_nf_q. eassumption.
-    + eassumption.
+    destruct (record_retype _ _ _ _ _ H Hg) as (R' & Rm & Hs & Hf & Hq).
+    exists fs, (nfR D Rm), R'. repeat split; auto using field_typing_eq_nf_q.
+    apply req_reqD. exact Hq.
   - inversion Hval; subst.
-    destruct (geq_to_Record _ _ _ Hg) as (R0 & Hh & Hq).
-    inversion Hh; subst. exists fs; eexists. repeat split; auto.
-    + apply field_typing_eq_nf_q. eassumption.
-    + eassumption.
+    destruct (record_retype _ _ _ _ _ H Hg) as (R' & Rm & Hs & Hf & Hq).
+    exists fs, (nfR D Rm), R'. repeat split; auto using field_typing_eq_nf_q.
+    apply req_reqD. exact Hq.
   - eapply IHHty; [ exact Hval | eapply geq_trans; eassumption ].
 Qed.
 
 Lemma canon_grp_q : forall D G v T w A,
   value v -> typing_eq D G v T -> geq_conv_eq D T (typ_Grp w A) ->
   exists tg v' Ts, v = e_con w tg v' /\ value v' /\ tg < length (gtags w) /\
-    teqD D A (spine Ts) /\ typing_eq D G v' (tag_payload w Ts tg).
+    geq_conv_eq D A (spine Ts) /\ typing_eq D G v' (tag_payload w Ts tg).
 Proof.
   intros D G v T w A Hval Hty. revert w A Hval.
   induction Hty; intros w0 A0 Hval Hg;
@@ -227,8 +227,8 @@ Proof.
   - exfalso. destruct T; simpl in *; try contradiction;
       try (destruct H0 as [H1 | H1]; discriminate H1); clash_typing_eq_meta Hg.
   - eapply IHHty; [ exact Hval | eapply geq_trans; eassumption ].
-  - inversion Hval; subst. destruct (geq_Grp_w _ _ _ _ _ Hg) as [<- Hs].
-    exists tg, e, Ts. repeat split; auto. apply teqD_sym. assumption.
+  - inversion Hval; subst. destruct (geq_Grp_inv _ _ _ _ _ Hg) as [<- Hs].
+    exists tg, e, Ts. repeat split; auto. apply geq_sym. assumption.
 Qed.
 
 Lemma canon_base_q : forall D G v T,
@@ -287,8 +287,7 @@ Proof.
     | (apply geq_sym in H;
        destruct (geq_hnf_hrel _ _ _ _ H Hh) as (H1 & Hh1 & J);
        eapply IHHty; [ exact Hval | exact Hh1 | ];
-       rewrite <- Ht; destruct Hd, H1; simpl in J |- *; try contradiction; try reflexivity;
-       apply teqD_thead in J; symmetry; exact J) ].
+       rewrite <- Ht; symmetry; eapply hrel_tag; exact J) ].
 Qed.
 
 (* ---- ported from Calculus/RecordArithmetic.v ---- *)
@@ -404,6 +403,14 @@ Proof.
   intros D T H Hh. induction Hh; intros Hs; [ exact Hs | apply IHHh; apply sat_eq_unroll; exact Hs ].
 Qed.
 
+(* Only a spine satisfies a group's [Eq] demand. *)
+Lemma spine_sat_spine : forall D w A j, spine_sat D w j A -> exists Ts, A = spine Ts.
+Proof.
+  intros D w A. induction A; intros j H; simpl in H; try contradiction.
+  - exists nil. reflexivity.
+  - destruct H as [_ H]. destruct (IHA2 _ H) as [Ts ->]. exists (cons A1 Ts). reflexivity.
+Qed.
+
 Lemma cmp_total_size_q : forall n D G T v1 v2,
   vsize v1 < n -> sat D k_Eq T -> value v1 -> value v2 ->
   typing_eq D G v1 T -> typing_eq D G v2 T -> exists c, cmp_rel v1 v2 c.
@@ -443,9 +450,13 @@ Proof.
   - (* Arrow *)
     discriminate Hs.
   - (* Record: the labels of the first record, each read in both *)
-    destruct (canon_record_q _ _ _ _ _ Hv1 H1 (geq_refl _ _)) as [fs1 [Rf1 [-> [Hr1 [Hf1 Hq1]]]]].
-    destruct (canon_record_q _ _ _ _ _ Hv2 H2 (geq_refl _ _)) as [fs2 [Rf2 [-> [Hr2 [Hf2 Hq2]]]]].
-    assert (Hs' : rsat D k_Eq (nfR D R)) by (apply rsat_nf; exact Hs).
+    destruct (canon_record_q _ _ _ _ _ Hv1 H1 (geq_refl _ _))
+      as [fs1 [Rf1 [R' [-> [Hr1 [Hf1 [Hst1 Hq1]]]]]]].
+    destruct (canon_record_q _ _ _ _ _ Hv2 H2 (geq_refl _ _))
+      as [fs2 [Rf2 [R2' [-> [Hr2 [Hf2 [Hst2 Hq2]]]]]]].
+    rewrite (settled_det _ _ Hst2 _ Hst1) in Hq2.
+    assert (Hs' : rsat D k_Eq (nfR D R'))
+      by (apply rsat_nf; eapply rsat_settled; [ exact Hst1 | exact Hs ]).
     assert (Hall : forall l, In l (rec_labels fs1) -> exists w1 w2 c,
               lookup_first l fs1 = Some w1 /\ lookup_first l fs2 = Some w2 /\ cmp_rel w1 w2 c).
     { intros l Hl.
@@ -467,20 +478,17 @@ Proof.
   - (* Grp: tags by position, then payload *)
     destruct (canon_grp_q _ _ _ _ _ _ Hv1 H1 (geq_refl _ _)) as [tg1 [u1 [Ts1 [-> [Hu1 [Hl1 [Hq1 Hy1]]]]]]].
     destruct (canon_grp_q _ _ _ _ _ _ Hv2 H2 (geq_refl _ _)) as [tg2 [u2 [Ts2 [-> [Hu2 [Hl2 [Hq2 Hy2]]]]]]].
-    destruct (teqD_spine_exists _ _ _ Hq1) as [As [Ea Hf1]].
-    destruct (teqD_spine_exists _ _ _ Hq2) as [As2 [Eb Hf2]].
-    assert (Es : spine As2 = spine As) by (rewrite <- Ea, <- Eb; reflexivity).
-    apply spine_inj in Es. subst As2.
-    assert (Hg : sat D k_Eq (typ_Grp w (spine As))).
-    { pose proof (proj2 (sat_nf D k_Eq (typ_Grp w A)) Hs) as H0. cbn [nfT] in H0.
-      rewrite Ea in H0. exact H0. }
+    assert (Hsp : spine_sat D w 0 A) by exact Hs.
+    destruct (spine_sat_spine _ _ _ _ Hsp) as [As Ea]. rewrite Ea in Hq1, Hq2.
+    apply geq_spine_inv in Hq1. apply geq_spine_inv in Hq2.
+    assert (Hg : sat D k_Eq (typ_Grp w (spine As))) by (rewrite <- Ea; exact Hs).
     destruct (Nat.lt_trichotomy tg1 tg2) as [Hlt | [Heq | Hgt]].
     + eexists. apply cr_con_lt. exact Hlt.
     + subst tg2. simpl in Hn.
       assert (Hy1' : typing_eq D G u1 (tag_payload w As tg1))
-        by (eapply TQ_ConvD; [ exact Hy1 | apply teqD_tag_payload; exact Hf1 ]).
+        by (eapply TQ_Conv; [ exact Hy1 | apply geq_sym, geq_tag_payload; exact Hq1 ]).
       assert (Hy2' : typing_eq D G u2 (tag_payload w As tg1))
-        by (eapply TQ_ConvD; [ exact Hy2 | apply teqD_tag_payload; exact Hf2 ]).
+        by (eapply TQ_Conv; [ exact Hy2 | apply geq_sym, geq_tag_payload; exact Hq2 ]).
       destruct (IH D G _ u1 u2 ltac:(lia) (sat_tag_payload _ _ _ _ Hg Hl1) Hu1 Hu2 Hy1' Hy2')
         as [c Hc].
       exists c. apply cr_con_eq. exact Hc.
@@ -583,10 +591,14 @@ Proof.
       destruct (cmp_total_q _ _ _ _ _ HB Hv1 Hv2 H1 H2) as [c Hcmp] end.
     left. eexists. apply bs_cmp; [ exact Hc | exact Hcmp ].
   - destruct (bin_sig_record _ _ _ _ _ Hnc Hs) as [-> [_ Hrow]].
-  destruct (canon_record_q _ _ _ _ _ Hv1 H1 (geq_refl _ _)) as [fs1 [Rf1 [-> [Hr1 [Hf1 Hq1]]]]].
-  destruct (canon_record_q _ _ _ _ _ Hv2 H2 (geq_refl _ _)) as [fs2 [Rf2 [-> [Hr2 [Hf2 Hq2]]]]].
+  destruct (canon_record_q _ _ _ _ _ Hv1 H1 (geq_refl _ _))
+    as [fs1 [Rf1 [R' [-> [Hr1 [Hf1 [Hst1 Hq1]]]]]]].
+  destruct (canon_record_q _ _ _ _ _ Hv2 H2 (geq_refl _ _))
+    as [fs2 [Rf2 [R2' [-> [Hr2 [Hf2 [Hst2 Hq2]]]]]]].
+  rewrite (settled_det _ _ Hst2 _ Hst1) in Hq2.
+  pose proof (row_sig_settled _ _ _ _ Hst1 Hrow) as Hrow'.
   destruct (zip_typing_q _ _ o _ _ (field_typing_eq_fs_plain _ _ _ _ Hf1) (no_meth_plain fs1) _ _ _
-              (field_typing_eq_fs_plain _ _ _ _ Hf2) Hq1 Hq2 (row_sig_nf _ _ _ Hrow)) as [fs [Ro [Hz _]]].
+              (field_typing_eq_fs_plain _ _ _ _ Hf2) Hq1 Hq2 (row_sig_nf _ _ _ Hrow')) as [fs [Ro [Hz _]]].
   right. right. exists (e_rec fs). apply st_binrec; assumption.
 Qed.
 
@@ -632,8 +644,8 @@ Proof.
   intros D G v w Ts Hval Hty.
   destruct (canon_grp_q _ _ _ _ _ _ Hval Hty (geq_refl _ _)) as [tg [v' [Ts0 [Hv [Hv' [Hlt [Hq Ht]]]]]]].
   exists tg, v'. repeat split; auto.
-  eapply TQ_ConvD; [ exact Ht | ].
-  apply teqD_tag_payload. apply teqD_spine_inv. apply teqD_sym. exact Hq.
+  eapply TQ_Conv; [ exact Ht | ].
+  apply geq_tag_payload. apply geq_spine_inv. apply geq_sym. exact Hq.
 Qed.
 
 Lemma progress_mut_q :
@@ -713,8 +725,9 @@ Proof.
        exists, so we can look the field up and take it (st_projrec). *)
     intros D G e l T R Hty IH HG; subst.
     right. destruct (IH HG) as [Hv | [[e' Hs] | [k Hk]]].
-    + destruct (canon_record_q _ _ _ _ _ Hv Hty (geq_refl _ _)) as [fs [R0 [Hev [Hrv [Hft Hreq]]]]]; subst.
-      apply req_surface in Hreq. destruct Hreq as [T0 [rest [Hpi Hteq]]].
+    + destruct (canon_record_q _ _ _ _ _ Hv Hty (geq_refl _ _))
+        as [fs [R0 [R' [Hev [Hrv [Hft [Hst Hreq]]]]]]]; subst.
+      inversion Hst; subst. rewrite nfR_ext in Hreq. apply req_surface in Hreq. destruct Hreq as [T0 [rest [Hpi Hteq]]].
       destruct (field_lookup_some_q _ _ _ _ _ _ _ Hft Hpi) as [e0 [Hlook Hty0]].
       left. exists e0. apply st_projrec; auto.
     + left. exists (e_proj e' l). apply st_proj; auto.
@@ -766,7 +779,7 @@ Proof.
        type says (fs_set is total); otherwise a subterm steps or traps. *)
     intros D G e1 l e2 P T R Ht1 IH1 Ht2 IH2 HG; subst.
     right. destruct (IH1 HG) as [Hv1 | [[e1' Hs1] | [k Hk1]]].
-    + destruct (canon_record_q _ _ _ _ _ Hv1 Ht1 (geq_refl _ _)) as [fs [R0 [-> [Hrv _]]]].
+    + destruct (canon_record_q _ _ _ _ _ Hv1 Ht1 (geq_refl _ _)) as [fs [R0 [R' [-> [Hrv _]]]]].
       destruct (IH2 HG) as [Hv2 | [[e2' Hs2] | [k Hk2]]].
       * left. exists (e_rec (fs_plain (fs_set l e2 fs))). apply st_spread; auto.
       * left. exists (e_spread (e_rec fs) l e2'). apply st_spread2; auto.
@@ -777,7 +790,7 @@ Proof.
        same steps. *)
     intros D G e1 l e2 T R Ht1 IH1 Hl Ht2 IH2 HG; subst.
     right. destruct (IH1 HG) as [Hv1 | [[e1' Hs1] | [k Hk1]]].
-    + destruct (canon_record_q _ _ _ _ _ Hv1 Ht1 (geq_refl _ _)) as [fs [R0 [-> [Hrv _]]]].
+    + destruct (canon_record_q _ _ _ _ _ Hv1 Ht1 (geq_refl _ _)) as [fs [R0 [R' [-> [Hrv _]]]]].
       destruct (IH2 HG) as [Hv2 | [[e2' Hs2] | [k Hk2]]].
       * left. exists (e_rec (fs_plain (fs_set l e2 fs))). apply st_spread; auto.
       * left. exists (e_spread (e_rec fs) l e2'). apply st_spread2; auto.
@@ -788,7 +801,7 @@ Proof.
        comes out (fs_drop is total). *)
     intros D G e l R0 T R Ht IH Hrm HG; subst.
     right. destruct (IH HG) as [Hv | [[e' Hs] | [k Hk]]].
-    + destruct (canon_record_q _ _ _ _ _ Hv Ht (geq_refl _ _)) as [fs [Rf [-> [Hrv _]]]].
+    + destruct (canon_record_q _ _ _ _ _ Hv Ht (geq_refl _ _)) as [fs [Rf [R' [-> [Hrv _]]]]].
       left. exists (e_rec (fs_plain (fs_drop l fs))). apply st_restrict; auto.
     + left. exists (e_restrict e' l). apply st_restrict1; auto.
     + right. exists k. apply tr_restrict; auto.
