@@ -18,7 +18,7 @@ One `-R . Goat` mapping in `_CoqProject` gives every file a logical name from it
 | Directory | Holds |
 | --- | --- |
 | `Syntax/` | The grammar (`Grammar.v`, generated from `grammar/goat.peg`), the PEG semantics (`Peg/`), the lexer (`Lexer/`), operator precedence (`Precedence/`), the shape of parse trees (`Shape.v`), the denotation of a parse tree as a term (`Denotation/`, `Groups/`), the printer (`Printer/`) and the round trip (`Roundtrip/`). |
-| `Calculus/` | The calculus. The declarative type system and small-step semantics are in `Defs.v`, which re-exports `Types`, `Values`, `Operators`, `Unroll`, `Typing`, `Step` and `Multistep`. Around it: rows (`Rows`, `RowKinds`, `RowNormalForm`, `Presence`), conversion (`Conversion`, `ConvEq`), substitution (`Subst`, `SubstHM`), tag groups, iso-recursive types (`IsoRecursive`, `UnrollEqb`, `UnrollInv`) and their elaboration (`Elab`), renaming of a binder's variable (`Renaming`), equi-recursive types (`Equi`, `TypingEq*`), spread, restrict and record arithmetic. |
+| `Calculus/` | The calculus. The declarative type system and small-step semantics are in `Defs.v`, which re-exports `Types`, `Values`, `Operators`, `Unroll`, `Typing`, `Step` and `Multistep`. Around it: rows (`Rows`, `RowKinds`, `RowNormalForm`, `Presence`), conversion (`Conversion`), substitution (`Subst`, `SubstHM`), tag groups, iso-recursive types (`IsoRecursive`, `UnrollEqb`, `UnrollInv`) and their elaboration (`Elab`), renaming of a binder's variable (`Renaming`), equi-recursive types (`ConvEq`, `ConvEqCheck`, `TypingEq*`), spread, restrict and record arithmetic. |
 | `Soundness/` | Progress and preservation for `typing` (`Meta.v`, `Sound.v`, each re-exporting the files that hold its parts) and for `typing_eq` (`TypingEqMeta.v`, `TypingEqSound.v`). |
 | `Certificate/` | `VTyping.v`, the checkable reading of `typing`, with its soundness (`vtyping_sound`); `CanonicalForms.v` and `ReceiverUnroll.v`, which justify the certificate checker's decision procedures. |
 | `Examples/` | Worked programs, one file per feature; each states what has a derivation and what has none. |
@@ -88,8 +88,9 @@ The headline theorems are the list in `assumptions.expected`. By subject:
   and a task's gives `Result(a, String)`. `send`, `receive` and `try_receive` are
   fields of the records the built-ins return, not names.
 - **Recursive types.** `typing` has iso-recursive `fold` and `unfold`; `typing_eq` has none and
-  treats a recursive type as equal to its unrolling (`Calculus/Equi.v`, `ceq`: the union of all
-  bisimulations). `typing_typing_eq` carries a fold-free `typing` derivation to `typing_eq`, and
+  treats a recursive type as equal to its unrolling, anywhere in a type
+  (`Calculus/ConvEq.v`, `geq_conv_eq`: the union of all bisimulations; `checked_sound` in
+  `ConvEqCheck.v` proves a finite check for it). `typing_typing_eq` carries a fold-free `typing` derivation to `typing_eq`, and
   `soundness_fold_free` states type safety for it
   ([design](../docs/design/equi-recursive-conversion.md)).
 - **Elaboration.** `erase_step`, `erase_traps`, `coerce_typing`: a term with the `fold`s and
