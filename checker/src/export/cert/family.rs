@@ -1,6 +1,6 @@
 //! One recursive type for every object of the program.
 
-use super::extend::spread_chain;
+use super::extend::{FIRST_RECEIVER_VAR, spread_chain};
 use super::tie::{Knot, Ties};
 use super::*;
 use std::collections::BTreeMap;
@@ -13,7 +13,7 @@ const FIRST_OBJECT: TypeVar = 1 << 30;
 /// checking.
 const MOST_ENTRIES: usize = 2048;
 const NO_BINDER: TypeVar = TypeVar::MAX;
-pub(super) const FIRST_PRESENCE_VAR: Atom = 1 << 29;
+const FIRST_PRESENCE_VAR: Atom = 1 << 29;
 
 /// Each label of an object, with its type as the object that first wrote it has it, and whether
 /// it is a method.
@@ -38,11 +38,7 @@ fn written<'c>(core: &'c Core, out: &mut Vec<(Label, &'c Core)>, objects: &mut u
 }
 
 fn is_method(core: &Core) -> bool {
-    match core {
-        Core::Meth(_) => true,
-        Core::Node(_, inner) => is_method(inner),
-        _ => false,
-    }
+    matches!(unnoded(core), Core::Meth(_))
 }
 
 fn without_method(core: &Core) -> &Core {
@@ -59,14 +55,6 @@ fn record_row(ty: &Ty) -> Option<&Row> {
         Ty::Record(row) => Some(row),
         Ty::Rec(_, body) => record_row(body),
         _ => None,
-    }
-}
-
-fn is_variable(core: &Core) -> bool {
-    match core {
-        Core::Var(_) => true,
-        Core::Node(_, inner) => is_variable(inner),
-        _ => false,
     }
 }
 
@@ -122,11 +110,11 @@ impl Family {
 }
 
 impl Exporter<'_> {
-    fn label_of(&mut self, name: &str) -> Option<(Label, bool, Ty)> {
+    fn label_of(&mut self, name: &str) -> Option<(Label, bool)> {
         let family = self.family?;
         let label = self.label(name);
-        let (method, ty) = family.labels.get(&label)?;
-        Some((label, *method, ty.clone()))
+        let (method, _) = family.labels.get(&label)?;
+        Some((label, *method))
     }
 
     /// Whether `ty` is a record with a method of the program's objects.
@@ -207,6 +195,7 @@ impl Exporter<'_> {
         let next = FIRST_PRESENCE_VAR + self.presences.len() as Atom;
         let a = *self.presences.entry((key, label)).or_insert(next);
         self.tail_vars.insert(a, key);
+        self.presence_labels.insert(a, label);
         a
     }
 
@@ -243,6 +232,11 @@ impl Exporter<'_> {
         signature == self.types.bvar(0)
     }
 
+    /// Whether `a` says if an object has a field.
+    pub(super) fn is_presence_var(a: Atom) -> bool {
+        (FIRST_PRESENCE_VAR..FIRST_RECEIVER_VAR).contains(&a)
+    }
+
     /// Whether `a` says which other fields an object has, which its `let` generalizes.
     pub(super) fn is_object_presence(&self, a: Atom) -> bool {
         self.tail_vars.get(&a).is_some_and(|q| *q >= FIRST_OBJECT)
@@ -260,9 +254,6 @@ impl Exporter<'_> {
     /// The family's type where a `self` has the type `receiver`: the entries its row lists are
     /// there, and each other is absent or, in an open row, there by a variable.
     pub(super) fn family_type(&mut self, receiver: &Ty) -> R<Id> {
-        if self.family.is_none() {
-            return internal("no family");
-        };
         let (listed, tail) = self.listed_fields(receiver)?;
         self.receiver(&listed, tail)
     }
@@ -297,7 +288,7 @@ impl Exporter<'_> {
                     ..
                 } => (label, field, Some(*pres), rest),
             };
-            let Some((label, method, _)) = self.label_of(name) else {
+            let Some((label, method)) = self.label_of(name) else {
                 return internal("a receiver has a label no object has");
             };
             let same = match method {
@@ -444,10 +435,8 @@ impl Exporter<'_> {
     }
 
     fn has_method_field(&self, present: &Listed) -> bool {
-        let family = self.family;
-        present
-            .keys()
-            .any(|l| family.is_some_and(|f| f.labels.get(l).is_some_and(|l| l.0)))
+        self.family
+            .is_some_and(|f| present.keys().any(|l| f.labels.get(l).is_some_and(|l| l.0)))
     }
 
     /// The labels the receiver of the method type `t` surely has.
@@ -548,17 +537,10 @@ impl Exporter<'_> {
             .filter(|e| !labelled.contains(&e.0))
             .rev()
             .fold(EMPTY, |rest, (l, p, t)| self.types.entry(l, p, t, rest));
-        let labelled: Vec<(Label, Id)> = self
-            .types
-            .entries(self.types.as_record(object.ty).unwrap_or(EMPTY))
-            .entries
-            .into_iter()
-            .map(|(l, _, t)| (l, t))
-            .collect();
-        let order: Vec<(Label, Id)> = object
-            .fields
+        let written = self.types.as_record(object.ty).unwrap_or(EMPTY);
+        let order: Vec<(Label, Id)> = labelled
             .iter()
-            .filter_map(|(l, _)| labelled.iter().find(|e| e.0 == *l).copied())
+            .filter_map(|&l| Some((l, self.types.entry_type(written, l)?)))
             .collect();
         let row = self.types.row_of(order, EMPTY);
         let ty = self.types.record(row);
@@ -577,13 +559,11 @@ impl Exporter<'_> {
             return internal("a variable has no binder");
         };
         let scheme = Rc::clone(&self.scope[index]);
-        let presences: HashMap<Atom, (TypeVar, Label)> =
-            self.presences.iter().map(|(&of, &a)| (a, of)).collect();
         let mut cs = TypeMap::new();
         for &a in &scheme.tq {
-            let t = match presences.get(&a) {
-                Some((_, label)) if object.listed.contains_key(label) => UNIT,
-                Some(&(_, label)) => self.presence(object.key, label),
+            let t = match self.presence_labels.get(&a).copied() {
+                Some(label) if object.listed.contains_key(&label) => UNIT,
+                Some(label) => self.presence(object.key, label),
                 None => witness(&scheme, a),
             };
             cs.insert(a, t);
@@ -625,7 +605,7 @@ impl Exporter<'_> {
             Core::Spread(from, ..) => self.check_object_nodes(from, whole, base),
             Core::Node(meta, inner) => {
                 let got = match base {
-                    Some(base) if is_variable(inner) => base,
+                    Some(base) if matches!(unnoded(inner), Core::Var(_)) => base,
                     _ => whole,
                 };
                 if let Some(id) = meta.id {
@@ -674,14 +654,14 @@ impl Exporter<'_> {
     /// Whether `got`, the type of an object, has each field the checker's type `want` of it
     /// lists, at the family's type for its label. `got` may have more.
     pub(super) fn check_object(&mut self, got: Id, want: &Ty) -> R<()> {
-        self.family_type(want)?;
+        self.listed_fields(want)?;
         let got = self.types.unrolled(got);
         let Some(row) = self.types.as_record(got) else {
             return internal("an object is not a record");
         };
         let mut wanted = record_row(want);
         while let Some(Row::Extend { label, rest, .. }) = wanted {
-            let Some((label, method, _)) = self.label_of(label) else {
+            let Some((label, method)) = self.label_of(label) else {
                 return internal("an object has a label no other has");
             };
             let Some(found) = self.types.entry_type(row, label) else {

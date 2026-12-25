@@ -199,6 +199,8 @@ struct Exporter<'a> {
     itself: Option<Option<Ty>>,
     /// The variable that says whether an entry is there, by the row and label it stands for.
     presences: HashMap<(TypeVar, Label), Atom>,
+    /// The entry each of those variables stands for.
+    presence_labels: HashMap<Atom, Label>,
     /// The family's entries, by label, and whether one is being written.
     table: HashMap<Label, Id>,
     writing_table: bool,
@@ -966,7 +968,7 @@ impl<'a> Exporter<'a> {
         }
         let (mut cs, mut cr) = (m.cs, m.cr);
         for &a in &s.tq {
-            let absent = (family::FIRST_PRESENCE_VAR..extend::FIRST_RECEIVER_VAR).contains(&a);
+            let absent = Exporter::is_presence_var(a);
             cs.entry(a)
                 .or_insert_with(|| if absent { BOOL } else { witness(s, a) });
         }
@@ -1511,17 +1513,14 @@ impl<'a> Exporter<'a> {
                 let tm = pin_type(self.types, t1, &pinned);
                 let (ks, rks) = self.kinds(&vt, &vr);
                 let inner = gen_env(d, &vt, &vr, &ks, &rks);
-                let (ve, vd, t1) = match extension {
-                    _ if object.is_some() => {
-                        let object = object.unwrap_or_else(|| unreachable!());
-                        self.write_object(&inner, object)?
-                    }
-                    Some(extension) => {
+                let (ve, vd, t1) = match (object, extension) {
+                    (Some(object), _) => self.write_object(&inner, object)?,
+                    (None, Some(extension)) => {
                         let out = self.extend(&inner, extension)?;
                         self.same_data_at(v, out.2)?;
                         out
                     }
-                    None => self.go(&inner, v, Some(t1))?,
+                    (None, None) => self.go(&inner, v, Some(t1))?,
                 };
                 let scheme = Scheme {
                     tq: vt,
@@ -1931,6 +1930,7 @@ fn run(
         family: program.family.as_ref().filter(|_| writing.family),
         itself: None,
         presences: HashMap::new(),
+        presence_labels: HashMap::new(),
         table: HashMap::new(),
         writing_table: false,
         checking: Vec::new(),
