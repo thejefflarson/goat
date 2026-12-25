@@ -21,7 +21,7 @@ goat_abi = { version = "0.1.0", path = "../abi", features = ["alloc"] }
 goat_parser = { version = "0.1.0", path = "../parser" }
 goat_tasks = { version = "0.1.0", path = "../tasks" }
 goat_wasm = { version = "0.1.0", path = "../wasm" }
-wasmtime = { version = "51.0.0", default-features = false, features = ["cranelift", "pulley", "runtime", "std", "threads"] }
+wasmtime = { version = "52.0.0", default-features = false, features = ["cranelift", "pulley", "runtime", "std", "threads"] }
 
 [dev-dependencies]
 goat_checker = { path = "../checker" }
