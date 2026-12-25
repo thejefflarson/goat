@@ -36,6 +36,7 @@ mod suggest;
 mod tags;
 #[cfg(test)]
 mod tests;
+mod tries;
 
 pub use known::{Known, PreludeFn};
 pub use prune::{Pruned, prune_unreached_prelude};
@@ -232,6 +233,7 @@ impl PreludeLowered {
         };
         let interactive = ctx.make_interactive(&mut root, &self.vocab);
         if interactive.is_some() {
+            ctx.refuse_contract_tries(&mut root);
             ctx.refuse_run_once_uses(&root, &self.run_once);
         }
         let groups = ctx.tags.named_groups(self.ctx.tags.declared.len());
@@ -241,6 +243,8 @@ impl PreludeLowered {
         let tag_groups = ctx.tags.group_labels();
         let mut known = ctx.known;
         known.prelude = PreludeFn::bound_in(&self.ctx.names.prelude_scope);
+        known.option = ctx.tags.prelude.get("Some").cloned().flatten();
+        known.result = ctx.tags.prelude.get("Ok").cloned().flatten();
         Ok(Lowered {
             replaced,
             root,
@@ -479,6 +483,8 @@ struct Lower {
     known: Known,
     budget: Budget,
     file: FileId,
+    /// What a `?` here would hand its failure back to.
+    returns: tries::Returns,
 }
 
 impl Lower {

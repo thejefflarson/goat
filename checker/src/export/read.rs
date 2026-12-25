@@ -8,7 +8,7 @@ use crate::hir::{
     BinOp, Boundary, Builtin, Expr, ExprId, ExprKind, MatchArm, PatternPayload, Symbol,
 };
 use crate::lower::payload::index_of;
-use crate::ty::{Group, Ty, TypeVar};
+use crate::ty::{Group, Ty, TypeVar, Wrapper};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -26,6 +26,8 @@ pub struct Reader<'a> {
     types: Option<&'a HashMap<ExprId, Ty>>,
     /// How many comparison operands the reader is inside.
     in_comparison: usize,
+    /// The types that say whether each `?` of a tree not yet rewritten takes a result.
+    marks: Option<&'a HashMap<ExprId, Ty>>,
     /// The symbols of function parameters. A `let` of one (a record pattern
     /// binds its source so) holds no numeral the calculus could generalize.
     /// Why the reader stopped, when the cause is the shape of the program and
@@ -145,6 +147,7 @@ impl<'a> Reader<'a> {
             unary: true,
             types,
             in_comparison: 0,
+            marks: None,
             empty_rest: false,
             groups: Vec::new(),
             host_group: None,
@@ -158,7 +161,12 @@ impl<'a> Reader<'a> {
     }
 }
 
-impl Reader<'_> {
+impl<'a> Reader<'a> {
+    /// Reads each `?` as a marked node, its kind taken from `types`.
+    pub fn marking(&mut self, types: Option<&'a HashMap<ExprId, Ty>>) {
+        self.marks = types;
+    }
+
     pub(super) fn has_method(&self) -> bool {
         !self.objects.is_empty()
     }
@@ -464,7 +472,7 @@ impl Reader<'_> {
 
     /// `group` as the calculus declares it: numbered by first use, so two
     /// groups of one shape stay two.
-    fn group_decl(&mut self, group: &Arc<Group>) -> Option<GroupDecl> {
+    pub fn group_decl(&mut self, group: &Arc<Group>) -> Option<GroupDecl> {
         let Some(slots) = group_slots(group, self.certify) else {
             self.stuck.get_or_insert("a tag payload with no slot");
             return None;
@@ -690,6 +698,7 @@ impl Reader<'_> {
                 ExprKind::Field { .. } => "a field",
                 ExprKind::Tag { .. } => "a tag with an unwritable payload",
                 ExprKind::Match { .. } => "a match with an unwritable arm",
+                ExprKind::Try(_) => "a `?` that was not rewritten",
             });
         }
         Some(Core::Node(meta, Box::new(kind?)))
@@ -697,6 +706,13 @@ impl Reader<'_> {
 
     fn read_kind(&mut self, expr: &Expr) -> Option<Core> {
         match &expr.kind {
+            ExprKind::Try(operand) => {
+                let Ty::Variant(row) = self.marks?.get(&operand.id)?.unfold_head() else {
+                    return None;
+                };
+                let result = Wrapper::of(&row)? == Wrapper::Result;
+                Some(Core::Try(result, Box::new(self.read(operand)?)))
+            }
             ExprKind::Int(n) => {
                 // The differential's fragment stops at 2^30; a certificate holds any numeral.
                 let num = Some(*n)

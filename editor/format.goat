@@ -61,7 +61,22 @@ operators = [
   "::"
 ]
 
-puncts = ["(", ")", "{", "}", "[", "]", "=", ":", ";", "|", ",", "...", "."]
+puncts = [
+  "(",
+  ")",
+  "{",
+  "}",
+  "[",
+  "]",
+  "=",
+  ":",
+  ";",
+  "|",
+  ",",
+  "...",
+  ".",
+  "?"
+]
 
 # The byte at 0-based position p, or -1 outside the text.
 at = program(text, p) do
@@ -247,7 +262,7 @@ done
 # Can this token end an expression, so that a `-` after it subtracts?
 ends_value = program(text, token) do
   token.kind == name or token.kind == number or token.kind == string or token.kind == literal
-    or closes_bracket(text, token) or is_keyword(text, token, "done")
+    or closes_bracket(text, token) or is_keyword(text, token, "done") or is_punct(text, token, "?")
 done
 
 # The line breaks in the bytes from p to end: `\n`, and `\r` not followed by `\n`.
@@ -558,7 +573,7 @@ spacing = program(text, earlier, before, token) do
   else if is_text(text, before, "start") and is_text(text, token, "at") and before.kind == name and token.kind == name then leave
   else if opens_bracket(text, before) then none
   else if closes_bracket(text, token) then none
-  else if is_punct(text, token, ",") or is_punct(text, token, ";") then none
+  else if is_punct(text, token, ",") or is_punct(text, token, ";") or is_punct(text, token, "?") then none
   else if is_punct(text, token, ":") then
     if before.kind == name or before.kind == string or before.kind == number or before.kind == literal or closes_bracket(text, before)
       then none
@@ -570,11 +585,11 @@ spacing = program(text, earlier, before, token) do
     if token.kind == name then none else keep done
   else if is_punct(text, token, "(") then
     if (before.kind == name and not is_contextual(text, before)) or opens_function(text, before)
-        or is_punct(text, before, ")") or is_punct(text, before, "]")
+        or is_punct(text, before, ")") or is_punct(text, before, "]") or is_punct(text, before, "?")
       then none
       else one done
   else if is_punct(text, token, ".") then
-    if before.kind == name or closes_bracket(text, before) then none else keep done
+    if before.kind == name or closes_bracket(text, before) or is_punct(text, before, "?") then none else keep done
   else if is_operator(text, before, "::") or is_operator(text, token, "::") then keep
   else if is_operator(text, before, "-") and not ends_value(text, earlier) then none
   else one done done done done done done done done done done done done done

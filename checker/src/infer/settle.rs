@@ -5,6 +5,7 @@
 //! enclosing function, whole. So the order of statements does not change what is decided.
 
 use super::quotient::Quotient;
+use super::tries::Try;
 use super::{Flow, RESOLVE_DEPTHS, Scope, Solver};
 use crate::hir::Symbol;
 use crate::invariant::required;
@@ -20,6 +21,8 @@ pub(super) struct Unsolved {
     pub(super) flows: Vec<Flow>,
     /// Divisions not yet known to be of numbers or of records.
     pub(super) divisions: Vec<Quotient>,
+    /// `?`s not yet known to take an option or a result.
+    pub(super) tries: Vec<Try>,
 }
 
 /// How much had been recorded at some point.
@@ -27,6 +30,7 @@ pub(super) struct Unsolved {
 pub(super) struct Mark {
     flows: usize,
     divisions: usize,
+    tries: usize,
 }
 
 impl Unsolved {
@@ -34,6 +38,7 @@ impl Unsolved {
         Mark {
             flows: self.flows.len(),
             divisions: self.divisions.len(),
+            tries: self.tries.len(),
         }
     }
 
@@ -42,16 +47,18 @@ impl Unsolved {
         Unsolved {
             flows: self.flows.split_off(mark.flows),
             divisions: self.divisions.split_off(mark.divisions),
+            tries: self.tries.split_off(mark.tries),
         }
     }
 
     pub(super) fn append(&mut self, mut other: Unsolved) {
         self.flows.append(&mut other.flows);
         self.divisions.append(&mut other.divisions);
+        self.tries.append(&mut other.tries);
     }
 
     fn is_empty(&self) -> bool {
-        self.flows.is_empty() && self.divisions.is_empty()
+        self.flows.is_empty() && self.divisions.is_empty() && self.tries.is_empty()
     }
 }
 
@@ -91,6 +98,9 @@ impl Solver {
                 break;
             }
             self.unify_flows_without_numbers(&mut unsolved.flows);
+            if self.decide_tries(&mut unsolved.tries) {
+                continue;
+            }
             if self.divide_known_numbers(flows, &mut unsolved.divisions) {
                 continue;
             }
@@ -114,6 +124,13 @@ impl Solver {
                 .partition(|f| !free_vars(&self.u, f.types()).is_disjoint(&held));
             unsolved.flows = kept;
             if now.is_empty() {
+                let (kept, due): (Vec<Try>, Vec<Try>) = std::mem::take(&mut unsolved.tries)
+                    .into_iter()
+                    .partition(|t| !free_vars(&self.u, t.types()).is_disjoint(&held));
+                unsolved.tries = kept;
+                for t in &due {
+                    self.refuse_try(t);
+                }
                 break;
             }
             self.solve_flows(now);
@@ -121,12 +138,14 @@ impl Solver {
         let mut withheld = free_vars(&self.u, unsolved.flows.iter().flat_map(Flow::types));
         let divided = unsolved.divisions.iter().flat_map(Quotient::types);
         withheld.extend(free_vars(&self.u, divided));
+        let tried = unsolved.tries.iter().flat_map(Try::types);
+        withheld.extend(free_vars(&self.u, tried));
         flows.withheld = withheld;
         flows.pending.append(unsolved);
     }
 
-    /// The variables of every set of flows and divisions that a later statement can add to: one
-    /// with a variable `scope` mentions, or one in the record a receiver stands for.
+    /// The variables of every set of flows, divisions and `?`s that a later statement can add
+    /// to: one with a variable `scope` mentions, or one in the record a receiver stands for.
     fn held_vars(&mut self, scope: &mut Scope, unsolved: &Unsolved) -> BTreeSet<TypeVar> {
         scope.sync(&mut self.u);
         let selves = required(
@@ -148,6 +167,9 @@ impl Solver {
         }
         for quotient in &unsolved.divisions {
             link(&quotient.types());
+        }
+        for t in &unsolved.tries {
+            link(&t.types());
         }
         let held: BTreeSet<usize> = at
             .iter()

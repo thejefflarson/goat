@@ -43,6 +43,7 @@ const RULES: &[(&str, &str)] = &[
     ("_postfix", "e"),
     ("access", "e_proj"),
     ("take", "e_proj"),
+    ("try_op", "e_match|e_con|e_let|e_app|e_abs"),
     ("call", "e_app"),
     ("arguments", "e_app"),
     ("_primary", "e"),

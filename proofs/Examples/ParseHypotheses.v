@@ -162,10 +162,10 @@ Proof. acc_all. Qed.
 (* T1 applies to a concrete program: f = program(y) do y done  f(1). *)
 Example application_denotes_lc : forall var_of,
   exists t e,
-    [application_tree] = [t] /\ Den_goat var_of [] t e /\ lc_exp e /\ lc e.
+    [application_tree] = [t] /\ Den_goat var_of [] (fun _ => false) t e /\ lc_exp e /\ lc e /\ has_try e = false.
 Proof.
   intros var_of.
-  exact (parse_denotes_accepted var_of [] application [application_tree] []
+  exact (parse_denotes_accepted var_of [] (fun _ => false) application [application_tree] []
            application_parses application_core application_complete application_known application_accepted).
 Qed.
 
@@ -284,10 +284,10 @@ Proof. acc_all. Qed.
 (* T1 applies to the conditional program. *)
 Example conditional_denotes_lc : forall var_of,
   exists t e,
-    [conditional_tree] = [t] /\ Den_goat var_of [] t e /\ lc_exp e /\ lc e.
+    [conditional_tree] = [t] /\ Den_goat var_of [] (fun _ => false) t e /\ lc_exp e /\ lc e /\ has_try e = false.
 Proof.
   intros var_of.
-  exact (parse_denotes_accepted var_of [] conditional_program [conditional_tree] []
+  exact (parse_denotes_accepted var_of [] (fun _ => false) conditional_program [conditional_tree] []
            conditional_parses conditional_core conditional_complete conditional_known conditional_accepted).
 Qed.
 
@@ -378,10 +378,10 @@ Proof. acc_all. Qed.
 
 Example countdown_denotes_lc : forall var_of,
   exists t e,
-    [countdown_tree] = [t] /\ Den_goat var_of [] t e /\ lc_exp e /\ lc e.
+    [countdown_tree] = [t] /\ Den_goat var_of [] (fun _ => false) t e /\ lc_exp e /\ lc e /\ has_try e = false.
 Proof.
   intros var_of.
-  exact (parse_denotes_accepted var_of [] countdown_program [countdown_tree] []
+  exact (parse_denotes_accepted var_of [] (fun _ => false) countdown_program [countdown_tree] []
            countdown_parses countdown_core countdown_complete countdown_known countdown_accepted).
 Qed.
 
@@ -478,11 +478,14 @@ End CountdownDenotation.
 
 Example countdown_denotes_the_group : forall var_of,
   var_of "n" <> var_of "countdown" ->
-  Den_goat var_of [] countdown_tree countdown.
+  Den_goat var_of [] (fun _ => false) countdown_tree countdown.
 Proof.
   intros var_of Hne. unfold Den_goat.
   exists [], [Node R_expr (countdown_decl :: countdown_rest)].
-  split; [ reflexivity | split; [ apply Forall_nil | apply DBo_some ] ].
+  exists countdown.
+  split; [ reflexivity | split; [ apply Forall_nil | split;
+    [ | symmetry; apply program_term_unmarked; reflexivity ] ] ].
+  apply DBo_some.
   assert (Hlabels : labels countdown_tree = []) by (vm_compute; reflexivity).
   rewrite Hlabels.
   rewrite <- (countdown_group_is_the_phase_2_term var_of Hne).
@@ -492,7 +495,7 @@ Qed.
 (* The program that parses is the term Examples/Recursion.v types as an Int. *)
 Example countdown_source_types : forall var_of,
   var_of "n" <> var_of "countdown" ->
-  Den_goat var_of [] countdown_tree countdown /\ typing d_any nil countdown typ_Int.
+  Den_goat var_of [] (fun _ => false) countdown_tree countdown /\ typing d_any nil countdown typ_Int.
 Proof.
   intros var_of Hne.
   exact (conj (countdown_denotes_the_group var_of Hne) recursive_group_types).
@@ -578,10 +581,10 @@ Proof. acc_all. Qed.
 
 Example run_denotes_lc : forall var_of,
   exists t e,
-    [run_tree] = [t] /\ Den_goat var_of [] t e /\ lc_exp e /\ lc e.
+    [run_tree] = [t] /\ Den_goat var_of [] (fun _ => false) t e /\ lc_exp e /\ lc e /\ has_try e = false.
 Proof.
   intros var_of.
-  exact (parse_denotes_accepted var_of [] run_program [run_tree] []
+  exact (parse_denotes_accepted var_of [] (fun _ => false) run_program [run_tree] []
            run_parses run_core run_complete run_known run_accepted).
 Qed.
 

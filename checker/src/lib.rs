@@ -16,6 +16,7 @@ mod must_handle;
 mod order;
 pub(crate) mod partition;
 pub mod query;
+mod tries;
 pub mod ty;
 pub mod vocab;
 
@@ -163,13 +164,6 @@ fn check_keeping(
     facts.replaced = lowered.replaced;
     let mut typed = infer::infer_program(&root, lowered.interactive.as_ref(), vocab, facts, stats)?;
     typed.warnings.splice(0..0, lowered.warnings);
-    let generalized = typed
-        .schemes
-        .iter()
-        .filter(|(_, scheme)| !scheme.vars.is_empty())
-        .map(|(symbol, _)| *symbol)
-        .collect();
-    let captures = captures::capture_sets(&root, &generalized);
     // Order is judged on the names the source writes: a function still uses a
     // generalized value it names, however mono later lowers that value.
     let named = captures::capture_sets(&root, &HashSet::new());
@@ -178,6 +172,15 @@ fn check_keeping(
     if !errors.is_empty() {
         return Err(errors);
     }
+    let mut root = root;
+    tries::rewrite(&mut root, &mut typed, &lowered.known);
+    let generalized = typed
+        .schemes
+        .iter()
+        .filter(|(_, scheme)| !scheme.vars.is_empty())
+        .map(|(symbol, _)| *symbol)
+        .collect();
+    let captures = captures::capture_sets(&root, &generalized);
     let checked = Checked {
         root,
         typed,

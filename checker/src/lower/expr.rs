@@ -254,12 +254,16 @@ impl Lower {
         inner: &mut Peekable<Children>,
     ) -> Expr {
         let mut after_access = false;
-        while let Some(postfix) =
-            inner.next_if(|p| matches!(p.rule(), Some(Rule::Access | Rule::Take | Rule::Call)))
-        {
+        while let Some(postfix) = inner.next_if(|p| {
+            matches!(
+                p.rule(),
+                Some(Rule::Access | Rule::Take | Rule::Call | Rule::TryOp)
+            )
+        }) {
             let span = expr.span.to(self.span_of(&postfix));
             let was_access = std::mem::replace(&mut after_access, postfix.is_rule(Rule::Access));
             expr = match postfix.rule() {
+                Some(Rule::TryOp) => self.lower_try(span, expr),
                 Some(Rule::Access | Rule::Take) => {
                     let label = required(
                         postfix.first_child(),
@@ -457,9 +461,12 @@ impl Lower {
         let minus = required(inner.next(), "negation begins with `-`");
         let mut ahead = inner.clone();
         let bare_number = ahead.next().is_some_and(|n| n.is_rule(Rule::Number))
-            && ahead
-                .peek()
-                .is_none_or(|p| !matches!(p.rule(), Some(Rule::Access | Rule::Take | Rule::Call)));
+            && ahead.peek().is_none_or(|p| {
+                !matches!(
+                    p.rule(),
+                    Some(Rule::Access | Rule::Take | Rule::Call | Rule::TryOp)
+                )
+            });
         if bare_number {
             let number = required(inner.next(), "a bare number follows the `-`");
             return self.lower_number(span, number.text(), true);

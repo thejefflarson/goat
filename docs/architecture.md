@@ -162,6 +162,7 @@ Each large module is split along a responsibility it holds, not a size
 | `infer/` | Inference: `mod` (the walk), `expr`, `calls`, `bindings`, `records` (spread, restrict, dot calls), `scheme`, `held` (held equations), `numbers` (widening), `contract` (host contracts), `diagnose` (messages). |
 | `hir/`, `error.rs`, `ty.rs`, `kinds.rs` | The owned tree; diagnostics with spans; re-exports of `goat_unify`'s types with the plain-language messages added. |
 | `vocab.rs`, `query.rs`, `captures.rs`, `order.rs`, `flow.rs`, `invariant.rs` | Host vocabularies ([ADR 0020](adr/0020-host-vocabulary.md)); editor queries over a half-typed buffer; captures shared with mono; the evaluation-order check ([ADR 0003](adr/0003-binding-semantics.md)); the numeric-flow solver; the one place that states "this cannot be absent". |
+| `tries.rs` | Rewrites each `?` to a `match` after inference ([ADR 0051](adr/0051-question-mark-is-rewritten-to-match.md)). |
 | `export/` | The exporter from the HIR to the calculus's term: `read` (the reader the differential test uses), `cert` (the certificate builder `shadow` calls), `sexp`, `slots`. |
 | `partition.rs` | A set of items split into groups, merged by joining two items (union-find); inference uses it for held equations. |
 

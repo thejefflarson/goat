@@ -82,13 +82,15 @@ Qed.
 
 (* The block binds the name to the host constant, which the context types. *)
 Example forward_denotes : forall var_of,
-  Den_goat var_of [] forward_tree
+  Den_goat var_of [] (fun _ => false) forward_tree
     (e_let (e_fvar_f (var_of (host_name "forward")))
            (close_exp (var_of "forward")
               (e_app (e_fvar_f (var_of "forward")) (e_num (z_of_nat 10))))).
 Proof.
   intros var_of. exists [], [Node R_expr (Node R_declaration [ident "forward"; sym "="; Node R_foreign_decl forward_foreign] :: forward_call)].
-  split; [ reflexivity | split; [ apply Forall_nil | ] ].
+  lazymatch goal with |- exists m, _ /\ _ /\ _ /\ ?E = _ => exists E end.
+  split; [ reflexivity | split; [ apply Forall_nil | split;
+    [ | symmetry; apply program_term_unmarked; cbn [has_try has_try_fields]; rewrite has_try_close; reflexivity ] ] ].
   apply DBo_some. apply D_expr.
   set (f := var_of "forward"). set (host := e_fvar_f (var_of (host_name "forward"))).
   set (body := e_app (e_fvar_f f) (e_num (z_of_nat 10))).
@@ -135,10 +137,10 @@ Proof.
 Qed.
 
 Example forward_denotes_lc : forall var_of,
-  exists t e, [forward_tree] = [t] /\ Den_goat var_of [] t e /\ lc_exp e /\ lc e.
+  exists t e, [forward_tree] = [t] /\ Den_goat var_of [] (fun _ => false) t e /\ lc_exp e /\ lc e /\ has_try e = false.
 Proof.
   intros var_of.
-  exact (parse_denotes_accepted var_of [] forward_toks [forward_tree] []
+  exact (parse_denotes_accepted var_of [] (fun _ => false) forward_toks [forward_tree] []
            forward_parses forward_core forward_complete forward_known forward_accepted).
 Qed.
 
@@ -259,10 +261,10 @@ Proof.
 Qed.
 
 Example image_denotes_lc : forall var_of,
-  exists t e, [image_tree] = [t] /\ Den_goat var_of [] t e /\ lc_exp e /\ lc e.
+  exists t e, [image_tree] = [t] /\ Den_goat var_of [] (fun _ => false) t e /\ lc_exp e /\ lc e /\ has_try e = false.
 Proof.
   intros var_of.
-  exact (parse_denotes_accepted var_of [] image_toks [image_tree] []
+  exact (parse_denotes_accepted var_of [] (fun _ => false) image_toks [image_tree] []
            image_parses image_core image_complete image_known image_accepted).
 Qed.
 

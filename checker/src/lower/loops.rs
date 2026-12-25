@@ -1,5 +1,6 @@
 //! Loops: `repeat`, `for`, and the recursive functions they desugar to.
 
+use super::tries;
 use super::*;
 use crate::invariant::required;
 
@@ -161,10 +162,13 @@ impl Lower {
     }
 
     pub(super) fn lower_loop_body(&mut self, span: Span, body: Option<Node>) -> Expr {
-        match body {
+        let outer = std::mem::replace(&mut self.returns, tries::Returns::Loop);
+        let lowered = match body {
             Some(body) => self.lower_expr(body),
             None => self.node(span, ExprKind::Unit),
-        }
+        };
+        self.returns = outer;
+        lowered
     }
 
     pub(super) fn var_node(&mut self, span: Span, symbol: Symbol, name: &str) -> Expr {

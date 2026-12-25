@@ -112,6 +112,7 @@ impl Analysis {
         });
         let program = user.ok().map(|user| {
             let mut facts = ProgramFacts::new(user.dot_calls, user.takes, healed.source.clone());
+            facts.known = user.known;
             facts.groups = user.groups;
             let replaced = user.replaced.keys().cloned().collect();
             facts.replaced = user.replaced;

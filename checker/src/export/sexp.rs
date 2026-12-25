@@ -43,6 +43,9 @@ pub enum Core {
     /// What the reader read a term from, which the certificate exporter needs and the
     /// differential's s-expression does not show.
     Node(Meta, Box<Core>),
+    /// An `e?` not yet rewritten, and whether its operand is a result. Only a reader that
+    /// [marks](super::read::Reader::marking) them builds it, for the differential.
+    Try(bool, Box<Core>),
 }
 
 /// The origin of a term: the HIR node it was read from, the binding it introduces, and whether
@@ -107,7 +110,7 @@ impl Core {
                 a.relabel(rank);
                 b.relabel(rank);
             }
-            Core::ToFloat(e) | Core::Abs(e) | Core::Meth(e) => e.relabel(rank),
+            Core::ToFloat(e) | Core::Abs(e) | Core::Meth(e) | Core::Try(_, e) => e.relabel(rank),
             Core::Rec(fields) => relabel_fields(fields, rank),
             Core::Letrec(fields, body) => {
                 relabel_fields(fields, rank);
@@ -250,6 +253,15 @@ impl Core {
                 out.push(')');
             }
             Core::Node(_, e) => e.sexp(out),
+            Core::Try(result, e) => {
+                out.push_str(if *result {
+                    "(try-result "
+                } else {
+                    "(try-option "
+                });
+                e.sexp(out);
+                out.push(')');
+            }
             Core::Slot(e, i) => {
                 out.push_str("(proj ");
                 e.sexp(out);

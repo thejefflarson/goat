@@ -40,7 +40,11 @@ What is proved, by theorem (the list is `proofs/assumptions.expected`):
   fold-free calculus `typing_eq`, in which a recursive type equals its unrolling, is also sound
   ([design](design/equi-recursive-conversion.md)).
 - **The syntax.** `peg_deterministic` (a token stream has at most one parse), `parse_denotes_lc`
-  (a parse tree denotes a locally closed term), `print_parse_roundtrip`, and the lexer results
+  (a parse tree lowering accepts denotes a locally closed term; `?` denotes the `match` it is
+  rewritten to, and no mark of one is left in the term,
+  [ADR 0051](adr/0051-question-mark-is-rewritten-to-match.md)), `try_at_head` with `take_success`
+  and `take_failure` (that `match` goes on with a success's payload and hands a failure back),
+  `print_parse_roundtrip`, and the lexer results
   (`lex_concat`, `step_longest`, `word_boundary`, `edits_preserve_parse`).
 - **Certificates.** `vtyping_sound`: a `vtyping` derivation gives a `typing` derivation.
 - **No completeness theorem and no model of inference.** The minimum proof structure is the
@@ -165,12 +169,14 @@ evidence.
 ## Layer 4: differential testing
 
 Differential tests run the shipped Rust and the extracted Rocq artifacts on the same inputs.
-`make -C proofs differential` (part of `make ci`) does two comparisons:
+`make -C proofs differential` (part of `make ci`) does three comparisons:
 
 - **Lexer.** The extracted lexer against `goat_parser`'s lexer (`differential/lex_driver.ml`), on
   every source the corpus `testkit/src/bin/corpus/` writes.
 - **Parser.** The extracted PEG parser against `goat_parser`
   (`differential/parse_driver.ml`).
+- **The `?` rewrite.** The extracted model of it against `checker/src/tries.rs`
+  (`differential/tries_driver.ml`), on programs that hold a `?`.
 
 The extracted Algorithm W and its row fuzzer are retired with Rocq W (ADR 0037, 2026-12-19
 amendment).

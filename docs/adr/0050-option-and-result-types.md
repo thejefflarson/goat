@@ -2,7 +2,8 @@
 
 - Status: accepted (2026-12-21); `Option`, `Result` and the must-handle rule are built, a task's
   handle answers a `Result`, and a task's failure is contained on every host but a board, which
-  still stops. `?` is not built. The brief is
+  still stops. `?` is built as
+  [ADR 0051](0051-question-mark-is-rewritten-to-match.md) records. The brief is
   [docs/ideas/option-and-result.md](../ideas/option-and-result.md).
 - Context: ADR 0016 (declared tags), ADR 0023 (`trap`), ADR 0031 (dot calls), ADR 0048 (tasks).
   Amends all but 0031 as each part lands.

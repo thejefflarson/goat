@@ -105,7 +105,10 @@ impl Inferer {
                         .params
                         .insert(param.symbol, param.name.clone());
                 }
+                self.answers.push(Vec::new());
                 let ret = self.infer(body);
+                let tries = self.answers.pop().unwrap_or_default();
+                self.answer_tries(tries, &ret);
                 for param in params {
                     self.scope.unbind(&mut self.solver.u, &param.symbol);
                     self.solver.diag.params.remove(&param.symbol);
@@ -142,6 +145,7 @@ impl Inferer {
             ExprKind::And { lhs, rhs } => self.infer_logic("and", lhs, Some(rhs)),
             ExprKind::Or { lhs, rhs } => self.infer_logic("or", lhs, Some(rhs)),
             ExprKind::Not(operand) => self.infer_logic("not", operand, None),
+            ExprKind::Try(operand) => self.infer_try(expr.span, operand),
             ExprKind::Let { .. } => self.infer_spine(expr),
             ExprKind::Bin { op, lhs, rhs } => {
                 let lhs_ty = self.infer(lhs);

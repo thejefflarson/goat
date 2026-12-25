@@ -232,9 +232,18 @@ Ltac den :=
   | |- Den_sep _ _ _ _ => apply DS_more; den
   end.
 
+(* A denoted block holds no [?]. *)
+Ltac unmarked :=
+  repeat progress (cbn [has_try has_try_fields has_try_arms orb];
+                   rewrite ?has_try_close);
+  reflexivity.
+
+Ltac unmark := rewrite program_term_unmarked by unmarked.
+
 Ltac read_program :=
   eexists _, _; split; [ lazy; reflexivity | split;
-    [ eexists [], _; split; [ reflexivity | split; [ apply Forall_nil | den ] ] | ] ].
+    [ eexists [], _, _; split; [ reflexivity | split; [ apply Forall_nil | split;
+      [ den | reflexivity ] ] ] | ] ].
 
 (* ---- computing the term ---- *)
 
@@ -506,7 +515,7 @@ Ltac compute_blocks :=
   end.
 
 Ltac evaluates Hinj names :=
-  read_program; apart_all Hinj names; compute_blocks;
+  read_program; apart_all Hinj names; compute_blocks; unmark;
   apply (iterate_to 100); vm_compute; reflexivity.
 
 (* ---- the programs ---- *)
@@ -535,7 +544,7 @@ Definition gives (toks : list tok) (v : exp) : Prop :=
   forall var_of, injective var_of ->
   exists t e,
     parse_fuel 200 toks = Some (Ok [t] []) /\
-    Den_goat var_of [] t e /\ multistep e v.
+    Den_goat var_of [] (fun _ => false) t e /\ multistep e v.
 
 (* A value shadows a later function of its name from where it is written, so [a]
    reads the value.
@@ -691,12 +700,13 @@ Example adding_to_a_later_function : forall var_of, injective var_of ->
       (bind "a" (thunk [TName "x"; TSym "+"; TNum 1]) ++
        bind "r" (call "a") ++ bind "x" (thunk [TNum 2]) ++
        pair "p" [TName "r"] "q" (call "x")) = Some (Ok [t] []) /\
-    Den_goat var_of [] t e /\ multistep e e' /\ stuck e'.
+    Den_goat var_of [] (fun _ => false) t e /\ multistep e e' /\ stuck e'.
 Proof.
   intros var_of Hinj.
   eexists _, _, _. split; [ lazy; reflexivity | split;
-    [ eexists [], _; split; [ reflexivity | split; [ apply Forall_nil | den ] ] | ] ].
-  apart_all Hinj ["x"; "a"; "r"]. compute_blocks.
+    [ eexists [], _, _; split; [ reflexivity | split; [ apply Forall_nil | split;
+      [ den | reflexivity ] ] ] | ] ].
+  apart_all Hinj ["x"; "a"; "r"]. compute_blocks. unmark.
   split; [ apply (iterate_to 100); vm_compute; reflexivity | ].
   apply stuck_adding_to_a_function.
 Qed.
@@ -709,10 +719,11 @@ Example call_before_a_read_value : forall var_of, injective var_of ->
     parse_fuel 200
       (bind "f" (thunk (call "g")) ++ bind "x" (call "f") ++ bind "m" [TNum 5] ++
        bind "g" (thunk [TName "m"]) ++ [TName "x"]) = Some (Ok [t] []) /\
-    Den_goat var_of [] t e /\ var_of "m" `in` fv_exp e.
+    Den_goat var_of [] (fun _ => false) t e /\ var_of "m" `in` fv_exp e.
 Proof.
   intros var_of Hinj.
   eexists _, _. split; [ lazy; reflexivity | split;
-    [ eexists [], _; split; [ reflexivity | split; [ apply Forall_nil | den ] ] | ] ].
-  apart_all Hinj ["f"; "x"; "m"; "g"]. compute_blocks. simpl. fsetdec.
+    [ eexists [], _, _; split; [ reflexivity | split; [ apply Forall_nil | split;
+      [ den | reflexivity ] ] ] | ] ].
+  apart_all Hinj ["f"; "x"; "m"; "g"]. compute_blocks. unmark. simpl. fsetdec.
 Qed.

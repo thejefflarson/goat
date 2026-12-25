@@ -96,12 +96,21 @@ The headline theorems are the list in `assumptions.expected`. By subject:
   `unfold`s of recursive types written in behaves as its erasure.
 - **The syntax.** `peg_deterministic` (T2): a token stream has at most one parse.
   `parse_denotes_lc` (T1): every parse of the top rule either is a tree that lowering reports as
-  a `Reject` (a spread that is not first or a second one, a `match` that mixes pattern kinds) or
-  denotes a term that is locally closed. `print_parse_roundtrip` (T3): printing a term and parsing
+  a `Reject` (a spread that is not first or a second one, a `match` that mixes pattern kinds, a
+  `?` at the top level or in a loop's body) or denotes a term that is locally closed and has no
+  mark of a `?` left in it. A `?` denotes
+  the `match` the checker rewrites it to
+  ([ADR 0051](../docs/adr/0051-question-mark-is-rewritten-to-match.md)):
+  `Denotation/Tries.v` models that rewrite, and T1 holds for every assignment of option or result
+  to each `?`, which types decide and a parse does not. `try_at_head`, `take_success` and
+  `take_failure` (`Denotation/TryStep.v`) say how the rewritten term reduces: on a success it goes
+  on with the payload, on a failure its value is that failure. They do not cover reaching a `?`
+  nested in a larger expression or after a branch. `print_parse_roundtrip` (T3): printing a term and parsing
   the result gives it back. A block's names are resolved and its functions grouped by
   `Denotation/Blocks.v` (ADR 0003); `assemble_in_order` says that a block which names nothing
   ahead except a function of the same run reads top to bottom, which is what the printer emits. The lexer's results (`lex_concat`, `step_longest`, `word_boundary`,
   `edits_preserve_tokens`, `edits_preserve_parse`) and `parse_text_denotes` connect text to terms.
+  T3's printer writes no `?`, as it writes no loop.
 - **Certificates.** `vtyping_sound`: a `vtyping` derivation, the form the certificate checker
   verifies, gives a `typing` derivation.
 

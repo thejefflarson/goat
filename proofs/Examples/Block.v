@@ -37,10 +37,10 @@ Qed.
 
 (* A program with no expression is the unit value. *)
 Example empty_program_is_unit : forall var_of,
-  Den_goat var_of [] (Node R_goat []) e_unit.
+  Den_goat var_of [] (fun _ => false) (Node R_goat []) e_unit.
 Proof.
   intros var_of. exists [], [].
-  split; [ reflexivity | split; [ apply Forall_nil | apply DBo_none ] ].
+  exists e_unit. split; [ reflexivity | split; [ apply Forall_nil | split; [ apply DBo_none | reflexivity ] ] ].
 Qed.
 
 (* `x = 1` ends in a binding: the value is bound, and the block is that value. *)

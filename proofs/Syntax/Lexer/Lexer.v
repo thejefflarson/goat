@@ -71,7 +71,7 @@ Definition operators : list (list nat) :=
            "-"; "::"].
 Definition puncts : list (list nat) :=
   map cps ["("; ")"; "{"; "}"; "["; "]"; "="; ":"; ";"; "|"; ","; "..."; ".";
-           "_"].
+           "_"; "?"].
 
 (* A name is runs of one XID_START and up to this many XID_CONTINUE
    characters. *)

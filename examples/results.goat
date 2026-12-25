@@ -7,16 +7,10 @@ price = program(thing) do
   ok_or(prices.get(thing), join_text("no price for ", thing))
 done;
 
-# Both prices have to be there. The first `Err` is the answer.
+# Both prices have to be there. `?` takes the answer out of an `Ok`, or hands
+# the `Err` straight back, so the first failure wins.
 total = program(a, b) do
-  match price(a) do
-    Err(why) then Err(why)
-    Ok(x) then
-      match price(b) do
-        Err(why) then Err(why)
-        Ok(y) then Ok(x + y)
-      done
-  done
+  Ok(price(a)? + price(b)?)
 done;
 
 show = program(answer) do

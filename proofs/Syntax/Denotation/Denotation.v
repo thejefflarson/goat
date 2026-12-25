@@ -42,6 +42,10 @@ Qed.
 
 (* ---- the denotation ---- *)
 
+(* [e?], whose kind types decide: [Tries.paint] gives it one and [Tries.untry]
+   rewrites it (ADR 0051). No rule builds [e_unfold] otherwise. *)
+Definition try_mark (e : exp) : exp := e_unfold e.
+
 Definition starts_call (ts : list tree) : Prop :=
   match ts with Node R_call _ :: _ => True | _ => False end.
 
@@ -1744,6 +1748,9 @@ Section Denotation.
     | DP_take : forall e l rest e',
         Den_posts (e_proj e (lab l)) rest e' ->
         Den_posts e (Node R_take [sym "::"; ident l] :: rest) e'
+    | DP_try : forall e rest e',
+        Den_posts (try_mark e) rest e' ->
+        Den_posts e (Node R_try_op [sym "?"] :: rest) e'
     | DP_dot_path : forall e l args es rest e',
         is_path e = true ->
         Den_args args es ->
@@ -2132,6 +2139,10 @@ Proof.
     intros e l rest e' Hrest IHrest Hlc.
     assert (Hproj : lc (e_proj e (lab tbl l))) by exact Hlc.
     exact (IHrest Hproj).
+  - (* posts, try *)
+    intros e rest e' Hrest IHrest Hlc.
+    assert (Hmark : lc (try_mark e)) by exact Hlc.
+    exact (IHrest Hmark).
   - (* posts, dot call on a path: the receiver is repeated and passed first *)
     intros e l args es rest e' Hpath Hargs IHargs Hrest IHrest Hlc.
     assert (Hrecv : Forall lc (e :: es)) by (apply Forall_cons; assumption).

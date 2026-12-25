@@ -188,18 +188,18 @@ Lemma record_param_known : Forall (goat_known []) record_param_ts. Proof. known_
 Lemma bool_known : Forall (goat_known []) bool_ts. Proof. known_all. Qed.
 
 Example record_param_denotes_lc : forall var_of,
-  exists t e, record_param_ts = [t] /\ Den_goat var_of [] t e /\ lc_exp e /\ lc e.
+  exists t e, record_param_ts = [t] /\ Den_goat var_of [] (fun _ => false) t e /\ lc_exp e /\ lc e /\ has_try e = false.
 Proof.
   intros var_of.
-  exact (parse_denotes_accepted var_of [] record_param_program record_param_ts []
+  exact (parse_denotes_accepted var_of [] (fun _ => false) record_param_program record_param_ts []
            record_param_parses record_param_core record_param_complete record_param_known
            record_param_accepted).
 Qed.
 
 Example bool_denotes_lc : forall var_of,
-  exists t e, bool_ts = [t] /\ Den_goat var_of [] t e /\ lc_exp e /\ lc e.
+  exists t e, bool_ts = [t] /\ Den_goat var_of [] (fun _ => false) t e /\ lc_exp e /\ lc e /\ has_try e = false.
 Proof.
   intros var_of.
-  exact (parse_denotes_accepted var_of [] bool_program bool_ts []
+  exact (parse_denotes_accepted var_of [] (fun _ => false) bool_program bool_ts []
            bool_parses bool_core bool_complete bool_known bool_accepted).
 Qed.

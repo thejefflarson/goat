@@ -365,7 +365,7 @@ Theorem print_parse_roundtrip_host : forall var_of D Ts e,
   InternedH (length Ts) e ->
   exists t,
     peg (E_rule R_goat) (print_host D Ts e) (Ok [t] []) /\
-    Den_goat_with var_of [] (tynames 0 Ts) t (hwrap var_of 0 Ts e) /\
+    (forall kinds, Den_goat_with var_of [] (tynames 0 Ts) kinds t (hwrap var_of 0 Ts e)) /\
     declared_groups t = D.
 Proof.
   intros var_of D Ts e Hdistinct Hap Hwft Htags Hts Hbody Hstart Hscoped Hinterned.
@@ -401,9 +401,15 @@ Proof.
                (tynames 0 Ts) (conj (fun y Hy => Hy) (fun n _ => eq_refl)) Ts 0 (length Ts)
                eq_refl Hts (fun y Hy => Hy) Hscoped).
       apply reads_outside. exact (proj1 (proj2 Hbase)). }
-  assert (Hden : Den_goat_with var_of [] (tynames 0 Ts) t (hwrap var_of 0 Ts e)).
-  { exists (print_decls D), [Node R_expr (host_block Ts e)].
-    split; [ reflexivity | split ].
+  assert (Hmarks : has_try (hwrap var_of 0 Ts e) = false).
+  { assert (Hwrap : forall Us P, has_try (hwrap var_of P Us e) = has_try e).
+    { induction Us as [| T Us IH]; intros P; [ reflexivity | ].
+      cbn [hwrap has_try]. rewrite IH. unfold hval. destruct (is_type_item T); reflexivity. }
+    rewrite Hwrap. exact (scoped_unmarked _ _ _ Hscoped). }
+  assert (Hden : forall kinds, Den_goat_with var_of [] (tynames 0 Ts) kinds t (hwrap var_of 0 Ts e)).
+  { intros kinds. exists (print_decls D), [Node R_expr (host_block Ts e)], (hwrap var_of 0 Ts e).
+    split; [ reflexivity | split; [ | split;
+      [ | symmetry; exact (program_term_unmarked [] kinds _ Hmarks) ] ] ].
     - unfold print_decls. apply Forall_forall. intros d Hd. apply List.in_map_iff in Hd.
       destruct Hd as (w & <- & _). exists (match tag_decl_tree w with Node _ c => c | _ => [] end).
       reflexivity.
@@ -420,7 +426,7 @@ Corollary print_parse_roundtrip_of_host : forall var_of D e,
   StartsApart D e -> scoped [] 0 e -> Interned e ->
   exists t,
     peg (E_rule R_goat) (print D e) (Ok [t] []) /\
-    Den_goat_with var_of [] [] t e /\
+    (forall kinds, Den_goat_with var_of [] [] kinds t e) /\
     declared_groups t = D.
 Proof.
   intros var_of D e Hd Hap Hw Ht Hs Hsc Hi.
@@ -445,7 +451,7 @@ Example call_forward_roundtrip : forall var_of,
   names_distinct var_of -> host_apart var_of ->
   exists t,
     peg (E_rule R_goat) (print_host [] forward_sig call_forward) (Ok [t] []) /\
-    Den_goat_with var_of [] [] t (hwrap var_of 0 forward_sig call_forward) /\
+    (forall kinds, Den_goat_with var_of [] [] kinds t (hwrap var_of 0 forward_sig call_forward)) /\
     declared_groups t = [].
 Proof.
   intros var_of Hd Hap.
@@ -476,7 +482,7 @@ Example load_roundtrip : forall var_of,
   names_distinct var_of -> host_apart var_of ->
   exists t,
     peg (E_rule R_goat) (print_host [] load_sig load) (Ok [t] []) /\
-    Den_goat_with var_of [] ["v0"] t (hwrap var_of 0 load_sig load) /\
+    (forall kinds, Den_goat_with var_of [] ["v0"] kinds t (hwrap var_of 0 load_sig load)) /\
     declared_groups t = [].
 Proof.
   intros var_of Hd Hap.
@@ -523,7 +529,7 @@ Example between_roundtrip : forall var_of,
   @names_distinct (host_sig_at var_of 1) var_of ->
   exists t,
     peg (E_rule R_goat) (@print (host_sig_at var_of 1) [] (between var_of)) (Ok [t] []) /\
-    Den_goat_with var_of [] [] t (between var_of).
+    (forall kinds, Den_goat_with var_of [] [] kinds t (between var_of)).
 Proof.
   intros var_of Hd.
   assert (Hs : @scoped (host_sig_at var_of 1) [] 0 (between var_of)).
@@ -546,7 +552,7 @@ Example inside_roundtrip : forall var_of,
   @names_distinct (host_sig_at var_of 1) var_of ->
   exists t,
     peg (E_rule R_goat) (@print (host_sig_at var_of 1) [] (inside var_of)) (Ok [t] []) /\
-    Den_goat_with var_of [] [] t (inside var_of).
+    (forall kinds, Den_goat_with var_of [] [] kinds t (inside var_of)).
 Proof.
   intros var_of Hd.
   assert (Hs : @scoped (host_sig_at var_of 1) [] 0 (inside var_of)).
@@ -603,7 +609,7 @@ Example image_inside_roundtrip : forall var_of,
   @names_distinct (host_sig_img var_of 1) var_of ->
   exists t,
     peg (E_rule R_goat) (@print (host_sig_img var_of 1) [] (image_inside var_of)) (Ok [t] []) /\
-    Den_goat_with var_of [] [nm 1] t (image_inside var_of).
+    (forall kinds, Den_goat_with var_of [] [nm 1] kinds t (image_inside var_of)).
 Proof.
   intros var_of Hd.
   assert (Hs : @scoped (host_sig_img var_of 1) [] 0 (image_inside var_of)).

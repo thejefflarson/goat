@@ -144,6 +144,15 @@ test("switching hosts re-sends the tags, so the same word colors by the new host
   goat.stop();
 });
 
+test("a question mark colors the same under both highlighters", async () => {
+  const goat = await highlighter();
+  await goat.ready();
+  const tokenize = createTokenizer(compiler, () => "turtle");
+  const text = "f = program(a) do Some(g(a?)?.x?) done";
+  assert.deepEqual(decorated(await goat.colors(text)), decorated(tokenize(text)));
+  goat.stop();
+});
+
 test("offsets are UTF-16 positions in text with multi-byte and astral characters", async () => {
   const goat = await highlighter();
   await goat.ready();

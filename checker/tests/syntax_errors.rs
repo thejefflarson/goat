@@ -24,10 +24,10 @@ fn several_syntax_errors_are_each_reported_at_their_own_span() {
         ]
     );
     assert_eq!(
-        messages_and_texts("x = 1 \u{1} y = 2; z = 3 ? 4; 5"),
+        messages_and_texts("x = 1 \u{1} y = 2; z = 3 $ 4; 5"),
         [
             pair("unexpected input", "\u{1} y = 2;"),
-            pair("unexpected input", "? 4;"),
+            pair("unexpected input", "$ 4;"),
         ]
     );
 }
@@ -100,8 +100,8 @@ fn other_syntax_errors_keep_their_messages() {
         [pair("unexpected input, expected `)`", "b")]
     );
     assert_eq!(
-        messages_and_texts("1 ?\n2"),
-        [pair("unexpected input", "?\n2")]
+        messages_and_texts("1 $\n2"),
+        [pair("unexpected input", "$\n2")]
     );
 }
 
