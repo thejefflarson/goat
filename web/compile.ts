@@ -51,6 +51,8 @@ export interface Diagnostic {
   message: string;
   // Other places that explain the problem, each saying what it shows there.
   labels?: DiagnosticLabel[];
+  // The problem has no place in the source, and `from` and `to` are both 0.
+  wholeProgram?: true;
 }
 
 export interface DiagnosticLabel {
@@ -101,20 +103,51 @@ export function takeRecord(exports: CompilerExports, rec: number): { ok: boolean
   return { ok: tag === OK, payload };
 }
 
+export const TOO_LARGE =
+  "This program is too big or too deeply nested for the browser to compile. The page is fine. " +
+  "Try making the program smaller, or putting fewer things inside each other. " +
+  "If it is already short, you may have found a bug in goat.";
+
+// What Chrome, Safari and Firefox say when the compiler runs out of stack: first the engine's
+// own, then the module's, which traps as an out-of-bounds access. A compiler bug can trap the
+// same way, which is why `TOO_LARGE` allows for one.
+const ENGINE_STACK = /Maximum call stack size exceeded|too much recursion/;
+const MODULE_STACK = /memory access out of bounds|index out of bounds|Out of bounds memory access/;
+
+function ranOutOfStack(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  if (error instanceof WebAssembly.RuntimeError) return MODULE_STACK.test(error.message);
+  return (error.name === "RangeError" || error.name === "InternalError") && ENGINE_STACK.test(error.message);
+}
+
+// Runs a call into the compiler, answering `tooLarge` if the program is more than it has stack
+// for. The engine's own words go to the console, for a bug report.
+export function orTooLarge<T>(call: () => T, tooLarge: T): T {
+  try {
+    return call();
+  } catch (error) {
+    if (!ranOutOfStack(error)) throw error;
+    console.warn(TOO_LARGE, error);
+    return tooLarge;
+  }
+}
+
 async function compileFor(
   compiler: WebAssembly.Module,
   source: string,
   host: number,
   target: number,
 ): Promise<CompileResult> {
-  const { ok, payload } = invoke(
-    await WebAssembly.instantiate(compiler, {}),
-    (exports, ptr, len) => exports.gw_compile(host, target, ptr, len),
-    source,
+  const instance = await WebAssembly.instantiate(compiler, {});
+  return orTooLarge<CompileResult>(
+    () => {
+      const { ok, payload } = invoke(instance, (exports, ptr, len) => exports.gw_compile(host, target, ptr, len), source);
+      return ok
+        ? { ok, module: payload as Uint8Array<ArrayBuffer> }
+        : { ok, diagnostics: new TextDecoder().decode(payload) };
+    },
+    { ok: false, diagnostics: TOO_LARGE },
   );
-  return ok
-    ? { ok, module: payload as Uint8Array<ArrayBuffer> }
-    : { ok, diagnostics: new TextDecoder().decode(payload) };
 }
 
 // How a run-once program's tasks run (ADR 0048). `threads` is for a page that is cross-origin
@@ -146,12 +179,14 @@ export const compileLive = (compiler: WebAssembly.Module, source: string, host: 
 
 // The problems `compile` would fail with, as the checker's own spans and messages.
 export async function check(compiler: WebAssembly.Module, source: string, host: Host = "turtle"): Promise<Diagnostic[]> {
-  const { ok, payload } = invoke(
-    await WebAssembly.instantiate(compiler, {}),
-    (exports, ptr, len) => exports.gw_check(CHECKED[host], ptr, len),
-    source,
+  const instance = await WebAssembly.instantiate(compiler, {});
+  return orTooLarge<Diagnostic[]>(
+    () => {
+      const { ok, payload } = invoke(instance, (exports, ptr, len) => exports.gw_check(CHECKED[host], ptr, len), source);
+      return ok ? [] : decodeDiagnostics(payload, source);
+    },
+    [{ from: 0, to: 0, message: TOO_LARGE, wholeProgram: true }],
   );
-  return ok ? [] : decodeDiagnostics(payload, source);
 }
 
 // A program over the editor vocabulary (`Edited`, `HostTags`, `Span`), like

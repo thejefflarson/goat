@@ -24,9 +24,10 @@ test("a place is a one-based line and column", () => {
 });
 
 test("the summary counts problems and says nothing for none", () => {
-  assert.equal(summary(0), "");
-  assert.equal(summary(1), "1 problem. F8 goes to it.");
-  assert.equal(summary(3), "3 problems. F8 goes to the next one.");
+  const of = (count: number) => summary(groupProblems(Array.from({ length: count }, (_, i) => error(i))));
+  assert.equal(of(0), "");
+  assert.equal(of(1), "1 problem. F8 goes to it.");
+  assert.equal(of(3), "3 problems. F8 goes to the next one.");
 });
 
 test("F8 moves to the next problem and wraps to the first", () => {
