@@ -12,9 +12,9 @@ Require Import Goat.Calculus.RecordArithmetic.
 Require Import Goat.Soundness.Meta.
 Require Import Goat.Calculus.Conversion.
 Require Import Goat.Calculus.SpreadRestrict.
-Require Import Goat.Calculus.Equi.
 Require Import Goat.Calculus.ConvEq.
 Require Import Goat.Calculus.TypingEq.
+Require Import Goat.Calculus.TypingEqRecord.
 Require Import Goat.Soundness.TypingEqMeta.
 Require Import Stdlib.Lists.List.
 
@@ -120,12 +120,15 @@ Lemma spread_step_typing_q : forall D G fs l v P T R,
   typing_eq D G (e_rec (fs_plain (fs_set l v fs))) (typ_Record (row_Ext l T R)).
 Proof.
   intros D G fs l v P T R Hty Hv.
-  destruct (rec_inv_ok_q _ _ _ _ Hty) as [Rf [Hft [_ [Hd Hteq]]]].
-  apply geq_sym in Hteq. pose proof (geq_Record_inv_q _ _ _ Hteq) as Hreq. apply req_sym in Hreq.
-  destruct (presence_invD D Rf l P T R (field_typing_eq_plain _ _ _ _ Hft) Hreq)
+  destruct (rec_inv_ok_q _ _ _ _ Hty) as [Rg [Hg [_ [Hd Hteq]]]].
+  destruct (record_retype _ _ _ _ _ Hg Hteq) as (X & Rf & Hst & Hft & Hq0).
+  inversion Hst as [ | | | l0 P0 Q T0 R1 R' _ _ Hst' ]; subst l0 P0 T0 R1 X.
+  eapply TQ_Conv; [ | apply geq_settled, st_ext; exact Hst' ].
+  rename Hq0 into Hreq.
+  destruct (presence_invD D Rf l Q T R' (field_typing_eq_plain _ _ _ _ Hft) Hreq)
     as [-> | [-> [Hr Hpi]]].
   - (* an update *)
-    assert (Hex : req (nfR D Rf) (row_Ext l (nfT D T) (nfR D R))).
+    assert (Hex : req (nfR D Rf) (row_Ext l (nfT D T) (nfR D R'))).
     { eapply req_trans; [ exact Hreq | ]. rewrite nfR_maybe. cbn [is_abs andb nfT]. cbv iota.
       apply req_pre. }
     destruct (req_surface _ _ _ _ Hex) as [T0 [rest [Hpin Hq]]].
@@ -158,9 +161,12 @@ Lemma restrict_step_typing_q : forall D G fs l R0 T R,
   typing_eq D G (e_rec (fs_plain (fs_drop l fs))) (typ_Record R).
 Proof.
   intros D G fs l R0 T R Hty Hrm.
-  destruct (rec_inv_ok_q _ _ _ _ Hty) as [Rf [Hft [_ [Hd Hteq]]]].
-  pose proof (geq_Record_inv_q _ _ _ Hteq) as Hreq.
-  destruct (rm_req _ _ (req_sym _ _ Hreq) _ _ _ (rm_nf D _ _ _ _ Hrm)) as [T' [R' [Hrm' [_ Hq]]]].
+  destruct (rec_inv_ok_q _ _ _ _ Hty) as [Rg [Hg [_ [Hd Hteq]]]].
+  destruct (record_retype _ _ _ _ _ Hg Hteq) as (X & Rf & Hst & Hft & Hq0).
+  destruct (rm_settled _ _ _ _ _ Hst Hrm) as (S & HrmS & HstS).
+  eapply TQ_Conv; [ | apply geq_settled; exact HstS ].
+  unfold reqD in Hq0.
+  destruct (rm_req _ _ (req_sym _ _ Hq0) _ _ _ (rm_nf D _ _ _ _ HrmS)) as [T' [R' [Hrm' [_ Hq]]]].
   eapply TQ_ConvD.
   - apply TQ_Record; [ | apply no_meth_plain | rewrite labels_plain; apply nodup_labels_drop; exact Hd ].
     apply field_typing_eq_fs_plain. eapply field_typing_eq_drop; [ apply field_typing_eq_nf; exact Hft | exact Hrm' ].
@@ -175,11 +181,14 @@ Lemma spread_step_typing_L_q : forall D G fs l v T R,
   typing_eq D G (e_rec (fs_plain (fs_set l v fs))) (typ_Record (row_Ext l T R)).
 Proof.
   intros D G fs l v T R Hty Hl Hv.
-  destruct (rec_inv_ok_q _ _ _ _ Hty) as [Rf [Hft [_ [Hd Hteq]]]].
-  pose proof (geq_Record_inv_q _ _ _ Hteq) as Hreq.
+  destruct (rec_inv_ok_q _ _ _ _ Hty) as [Rg [Hg [_ [Hd Hteq]]]].
+  destruct (record_retype _ _ _ _ _ Hg Hteq) as (R' & Rf & Hst & Hft & Hq0).
+  eapply TQ_Conv; [ | apply geq_settled, st_ext; exact Hst ].
+  apply (rlacksD_settled _ _ _ _ Hst) in Hl.
+  rename Hq0 into Hreq. unfold reqD in Hreq.
   assert (Hpi : pi l Rf = nil).
   { pose proof (req_pi _ _ Hreq l) as Hp.
-    rewrite (rlacksD_pi D l (nfR D R)) in Hp by (rewrite nf_rlacksD; exact Hl).
+    rewrite (rlacksD_pi D l (nfR D R')) in Hp by (rewrite nf_rlacksD; exact Hl).
     pose proof (Forall2_nil_r _ _ _ _ Hp) as H0. rewrite pi_nf in H0. exact (map_nil_inv _ _ _ _ H0). }
   assert (Hlk : lookup_first l fs = None).
   { destruct (lookup_first l fs) as [e|] eqn:E; [ | reflexivity ].

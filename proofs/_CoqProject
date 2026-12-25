@@ -124,9 +124,10 @@ Syntax/Groups/RelabelIff.v
 Syntax/Groups/RelabelDenotation.v
 Certificate/CanonicalForms.v
 Certificate/ReceiverUnroll.v
-Calculus/Equi.v
 Calculus/ConvEq.v
+Calculus/ConvEqCheck.v
 Calculus/TypingEq.v
+Calculus/TypingEqRecord.v
 Soundness/TypingEqMeta.v
 Calculus/TypingEqSpread.v
 Calculus/TypingEqSubst.v

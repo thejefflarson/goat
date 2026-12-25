@@ -88,6 +88,18 @@ certificate fail to verify, which is visible, instead of making a bad program ru
    above, "`T_Fold` and `T_Unfold` stay, no existing derivation changes", now describes
    `typing` only; `typing_eq` has neither rule.
 
+   *Amendment 2026-12-25.* The conversion of `typing_eq` is a congruence everywhere: two types
+   convert when writing both out forever gives the same tree, including under record entries, tag
+   groups and `mu`, with rows read at the row-variable kinds (`geq_conv_eq D`,
+   `proofs/Calculus/ConvEq.v`). It replaces both `ceq` and the earlier relation, which compared
+   record and group components without unrolling. The narrower relation cannot equate two
+   spellings of one recursive type that differ inside a method, and a certificate built by hand
+   must then pick spellings that agree (#1086). No other rule of the calculus changes, and the
+   safety theorems keep their statements. `checked_sound` (`proofs/Calculus/ConvEqCheck.v`)
+   proves a finite check for the equality, in place of the coinductive algorithm over
+   contractive types named above: it needs no contractiveness, only that both sides of an
+   assumed pair have a head. The certificate checker does not use this equality yet.
+
 6. **Trusted seams.** The proof leaves these on trust, and each is named so it can be shrunk:
    - **The exporter from HIR to `exp`.** It turns the checker's tree into the certificate's
      term, inserting `float` where the checker widens an `Int`, curry functions, and desugar
