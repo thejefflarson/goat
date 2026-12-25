@@ -50,7 +50,7 @@ impl Lower {
     /// `?` in either is refused.
     pub(super) fn refuse_contract_tries(&mut self, root: &mut Expr) {
         let bindings = required(
-            interactive::contract_bindings(root, &self.names.list_sources),
+            interactive::contract_bindings(root),
             "an interactive program binds the contract",
         );
         for ((name, answers), (symbol, _)) in [("update", "a model"), ("draw", "a picture")]

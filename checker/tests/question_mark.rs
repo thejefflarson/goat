@@ -135,6 +135,12 @@ fn a_question_mark_in_update_or_draw_is_refused() {
         "model?",
         &answers("draw", "a picture"),
     );
+    let destructured = program("program(model, event) do Some(model?) done", blank);
+    assert_says(
+        &format!("[a] = [1];\n{destructured}"),
+        "model?",
+        &answers("update", "a model"),
+    );
 }
 
 #[test]
