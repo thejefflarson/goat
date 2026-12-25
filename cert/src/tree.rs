@@ -1,5 +1,5 @@
-//! A certificate with its types and rows written out. The exporter and the tests build this form,
-//! and `tabulate` lists each type once. Nothing here is trusted: `check` judges the result.
+//! A certificate with its types and rows written out. The tests build this form, and `tabulate`
+//! lists each type once. Nothing here is trusted: `check` judges the result.
 
 use crate::Rule;
 use crate::cert::{ArmDeriv, Cert, CertError, Deriv};

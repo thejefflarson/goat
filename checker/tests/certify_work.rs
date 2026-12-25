@@ -41,6 +41,17 @@ fn a_recursive_type_is_spelled_once_however_often_it_is_written() {
 }
 
 #[test]
+fn a_type_is_listed_once_however_often_the_program_writes_it() {
+    let few = work_of(&methods_called(5));
+    assert!(few.listed > 0, "no type was listed");
+    assert!(
+        few.listed < 100,
+        "one object's types took {} numbers",
+        few.listed
+    );
+}
+
+#[test]
 fn an_attempt_that_would_write_the_same_certificate_again_is_not_exported() {
     let source = "a = {x: 1, both: program(self, o) do {...self, x: o.x} done}\n\
                   b = {...a, peek: program(self) do self.x done}\n\

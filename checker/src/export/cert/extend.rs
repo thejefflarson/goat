@@ -3,6 +3,7 @@
 //! variables. The type ends in a row variable, which the next spread fills with its own methods.
 
 use super::*;
+use std::collections::HashSet;
 
 /// The first of the variables made for receivers, past every variable of the checker's.
 pub(super) const FIRST_RECEIVER_VAR: Atom = 1 << 30;
@@ -22,22 +23,22 @@ struct Entry<'c> {
     label: Label,
     value: &'c Core,
     /// The method's own type, `self` first, when the field is one.
-    method: Option<(CTyp, CTyp)>,
+    method: Option<(Id, Id)>,
     /// What the object's fields say of the variables of the method's type.
     said: TypeMap,
-    ty: CTyp,
+    ty: Id,
 }
 
 pub(super) struct Extension<'c> {
     base: u32,
     /// The base's type as the checker gave it.
-    base_type: Option<CTyp>,
+    base_type: Option<Id>,
     cs: TypeMap,
     cr: RowMap,
     entries: Vec<Entry<'c>>,
-    receiver: CTyp,
+    receiver: Id,
     /// The type of the whole object.
-    pub(super) ty: CTyp,
+    pub(super) ty: Id,
 }
 
 /// The variable `value` spreads onto, and the fields it adds, first to last.
@@ -54,162 +55,79 @@ fn spread_chain(value: &Core) -> Option<(u32, Vec<(Label, &Core)>)> {
     }
 }
 
-/// `row` without its entries, and what it ends in.
-fn entries_of(row: &CRow) -> (Vec<(Label, CTyp)>, CRow) {
+/// The fields `row` starts with, and what follows them.
+fn entries_of(types: &Types, row: Id) -> (Vec<(Label, Id)>, Id) {
     let mut entries = Vec::new();
     let mut at = row;
-    while let CRow::Ext(l, t, rest) = at {
-        entries.push((*l, (**t).clone()));
+    while let Node::Ext(l, t, rest) = *types.node(at) {
+        entries.push((l, t));
         at = rest;
     }
-    (entries, at.clone())
-}
-
-fn row_of(entries: Vec<(Label, CTyp)>, tail: CRow) -> CRow {
-    entries
-        .into_iter()
-        .rev()
-        .fold(tail, |rest, (l, t)| CRow::ext(l, t, rest))
+    (entries, at)
 }
 
 /// The record a method of `body` takes, when it ends in a variable of `rq`: what a spread onto
 /// this object may add to.
-fn open_receiver(body: &CRow, rq: &BTreeSet<Atom>) -> Option<(CRow, Atom)> {
-    entries_of(body).0.iter().find_map(|(label, t)| {
-        let CTyp::Arrow(param, _) = unrolled(t)? else {
-            return None;
+fn open_receiver(types: &mut Types, body: Id, rq: &BTreeSet<Atom>) -> Option<(Id, Atom)> {
+    for (label, t) in entries_of(types, body).0 {
+        let t = types.unrolled(t);
+        let Node::Arrow(param, _) = *types.node(t) else {
+            continue;
         };
-        let CTyp::Record(row) = unrolled(&param)? else {
-            return None;
+        let param = types.unrolled(param);
+        let Some(row) = types.as_record(param) else {
+            continue;
         };
-        match entries_of(&row) {
-            (entries, CRow::Var(tail))
-                if rq.contains(&tail) && entries.iter().any(|(l, _)| l == label) =>
-            {
-                Some(((*row).clone(), tail))
-            }
-            _ => None,
+        let (entries, tail) = entries_of(types, row);
+        if let Node::RowVar(tail) = *types.node(tail)
+            && rq.contains(&tail)
+            && entries.iter().any(|(l, _)| *l == label)
+        {
+            return Some((row, tail));
         }
-    })
+    }
+    None
 }
 
 /// The variable a record type ends in.
-fn row_tail(t: &CTyp) -> Option<Atom> {
-    let CTyp::Record(row) = t else { return None };
-    let mut at = &**row;
-    loop {
-        match at {
-            CRow::Ext(_, _, rest) | CRow::Maybe(_, _, _, rest) => at = rest,
-            CRow::Var(v) => return Some(*v),
-            CRow::Empty => return None,
+fn row_tail(types: &Types, t: Id) -> Option<Atom> {
+    types.row_end(types.as_record(t)?)
+}
+
+/// Each record of `t`, outside any other, that ends in `tail`, once.
+fn records_ending_in(types: &Types, t: Id, tail: Atom) -> Vec<Id> {
+    let mut found = Vec::new();
+    let mut seen = HashSet::new();
+    let mut left = vec![t];
+    while let Some(t) = left.pop() {
+        if !seen.insert(t) {
+            continue;
+        }
+        if row_tail(types, t) == Some(tail) {
+            found.push(t);
+            continue;
+        }
+        match *types.node(t) {
+            Node::Arrow(a, b) => left.extend([b, a]),
+            Node::Mu(body) => left.push(body),
+            _ => {}
         }
     }
-}
-
-/// `t` with every `from` written `to`. A record that ends in `from`'s row variable is what a
-/// method made of `self`, and is written `to` as well.
-pub(super) fn replace(t: &CTyp, from: &CTyp, to: &CTyp) -> CTyp {
-    if t == from || row_tail(t).is_some_and(|v| row_tail(from) == Some(v)) {
-        return to.clone();
-    }
-    match t {
-        CTyp::Arrow(a, b) => CTyp::arrow(replace(a, from, to), replace(b, from, to)),
-        CTyp::Record(row) => CTyp::record(replace_row(row, from, to)),
-        CTyp::Mu(body) => CTyp::mu(replace(body, from, to)),
-        CTyp::Grp(w, spine) => CTyp::grp(w, replace(spine, from, to)),
-        _ => t.clone(),
-    }
-}
-
-fn replace_row(row: &CRow, from: &CTyp, to: &CTyp) -> CRow {
-    match row {
-        CRow::Ext(l, t, rest) => CRow::ext(*l, replace(t, from, to), replace_row(rest, from, to)),
-        CRow::Maybe(l, p, t, rest) => CRow::maybe(
-            *l,
-            replace(p, from, to),
-            replace(t, from, to),
-            replace_row(rest, from, to),
-        ),
-        CRow::Empty | CRow::Var(_) => row.clone(),
-    }
-}
-
-fn records_ending_in(t: &CTyp, tail: Atom) -> Vec<CTyp> {
-    if row_tail(t) == Some(tail) {
-        return vec![t.clone()];
-    }
-    match t {
-        CTyp::Arrow(a, b) => {
-            let mut found = records_ending_in(a, tail);
-            found.extend(records_ending_in(b, tail));
-            found
-        }
-        CTyp::Mu(body) => records_ending_in(body, tail),
-        _ => Vec::new(),
-    }
+    found
 }
 
 pub(super) fn is_receiver_var(a: Atom) -> bool {
     (FIRST_RECEIVER_VAR..FIRST_TAIL_VAR).contains(&a)
 }
 
-/// What is left of `budget` after a node for each part of `t`, or `None` when it runs out.
-fn nodes_left(t: &CTyp, budget: usize) -> Option<usize> {
-    let budget = budget.checked_sub(1)?;
-    match t {
-        CTyp::Arrow(a, b) => nodes_left(b, nodes_left(a, budget)?),
-        CTyp::Mu(body) => nodes_left(body, budget),
-        CTyp::Grp(_, spine) => nodes_left(spine, budget),
-        CTyp::Record(row) => {
-            let mut left = budget;
-            let mut at = &**row;
-            loop {
-                match at {
-                    CRow::Ext(_, t, rest) => (left, at) = (nodes_left(t, left)?, rest),
-                    CRow::Maybe(_, p, t, rest) => {
-                        (left, at) = (nodes_left(t, nodes_left(p, left)?)?, rest);
-                    }
-                    CRow::Empty | CRow::Var(_) => return Some(left),
-                }
-            }
-        }
-        _ => Some(budget),
-    }
-}
-
-/// `t` with the variable `a` bound `depth` binders out.
-pub(super) fn close(t: &CTyp, a: Atom, depth: u32) -> CTyp {
-    match t {
-        CTyp::Var(v) if *v == a => CTyp::Bvar(depth),
-        CTyp::Arrow(p, r) => CTyp::arrow(close(p, a, depth), close(r, a, depth)),
-        CTyp::Record(row) => CTyp::record(close_row(row, a, depth)),
-        CTyp::Mu(body) => CTyp::mu(close(body, a, depth + 1)),
-        CTyp::Grp(w, spine) => CTyp::grp(w, close(spine, a, depth)),
-        _ => t.clone(),
-    }
-}
-
-fn close_row(row: &CRow, a: Atom, depth: u32) -> CRow {
-    match row {
-        CRow::Ext(l, t, rest) => CRow::ext(*l, close(t, a, depth), close_row(rest, a, depth)),
-        CRow::Maybe(l, p, t, rest) => CRow::maybe(
-            *l,
-            close(p, a, depth),
-            close(t, a, depth),
-            close_row(rest, a, depth),
-        ),
-        CRow::Empty | CRow::Var(_) => row.clone(),
-    }
-}
-
 impl Exporter<'_> {
     /// Whether `t` is small enough to be written.
-    fn writes_object(&self, t: &CTyp) -> bool {
+    fn writes_object(&self, t: Id) -> bool {
         let largest = match self.writing.reach {
             Reach::Replaced => LARGEST_REPLACED_OBJECT,
             _ => LARGEST_OBJECT,
         };
-        nodes_left(t, largest).is_some()
+        self.types.fits_within(t, largest)
     }
 
     fn receiver_var(&mut self) -> Atom {
@@ -252,93 +170,93 @@ impl Exporter<'_> {
     }
 
     /// The variables of `t` that a `let` here could generalize, each with a copy of it.
-    pub(super) fn copies(&mut self, t: &CTyp) -> (TypeMap, RowMap) {
+    pub(super) fn copies(&mut self, t: Id) -> (TypeMap, RowMap) {
         let (mut vt, mut vr) = (BTreeSet::new(), BTreeSet::new());
-        free::of_type(t, &mut vt, &mut vr);
+        self.types.free(t, &mut vt, &mut vr);
         vt.retain(|a| *a != KNOT && *a != widen::SELF && !self.scope_free_t.contains_key(a));
         vr.retain(|r| !self.scope_free_r.contains_key(r));
         let cs = vt
             .into_iter()
-            .map(|a| (a, CTyp::Var(self.copy_type_var(a))))
+            .map(|a| {
+                let copy = self.copy_type_var(a);
+                (a, self.types.var(copy))
+            })
             .collect();
         let cr = vr
             .into_iter()
-            .map(|r| (r, CRow::Var(self.copy_row_var(r))))
+            .map(|r| {
+                let copy = self.copy_row_var(r);
+                (r, self.types.row_var(copy))
+            })
             .collect();
         (cs, cr)
     }
 
     /// What `held`, the object's fields, make of the variables of a method that takes
     /// `receiver` and gives `rest`: a `self` it reads, or makes a record of, has their types.
-    fn said_by(&mut self, receiver: &CTyp, rest: &CTyp, held: &[(Label, CTyp)]) -> TypeMap {
+    fn said_by(&mut self, receiver: Id, rest: Id, held: &[(Label, Id)]) -> TypeMap {
         let mut free = BTreeSet::new();
         let mut rows = BTreeSet::new();
-        free::of_type(receiver, &mut free, &mut rows);
-        free::of_type(rest, &mut free, &mut rows);
+        self.types.free(receiver, &mut free, &mut rows);
+        self.types.free(rest, &mut free, &mut rows);
         free.retain(|a| !self.scope_free_t.contains_key(a));
-        let object = CTyp::record(row_of(held.to_vec(), CRow::Empty));
-        let mut m = Matcher {
-            tq: &free,
-            rq: &BTreeSet::new(),
-            cs: TypeMap::new(),
-            cr: RowMap::new(),
-            seen: Vec::new(),
+        let row = self.types.row_of(held.to_vec(), EMPTY);
+        let object = self.types.record(row);
+        let none = BTreeSet::new();
+        let records = match row_tail(self.types, receiver) {
+            Some(tail) => records_ending_in(self.types, rest, tail),
+            None => Vec::new(),
         };
-        m.typ(receiver, &object);
-        if let Some(tail) = row_tail(receiver) {
-            for record in records_ending_in(rest, tail) {
-                m.typ(&record, &object);
-            }
+        let mut m = Matcher::new(self.types, &free, &none);
+        m.typ(receiver, object);
+        for record in records {
+            m.typ(record, object);
         }
-        m.cs.retain(|a, t| *t != CTyp::Var(*a));
+        let mut said = m.cs;
+        said.retain(|a, t| !matches!(self.types.node(*t), Node::Var(v) if v == a));
         self.quantified.extend(free.iter().copied());
         self.quantified.extend(rows);
-        m.cs
+        said
     }
 
     /// How the base of `value` is instantiated: as its node says, and where that says nothing
     /// of a variable of `receiver`, at a copy the new object can generalize.
     fn base_instance(
         &mut self,
-        scheme: &CScheme,
+        scheme: &Scheme,
         value: &Core,
-        receiver: Option<&CRow>,
-    ) -> R<(Option<CTyp>, TypeMap, RowMap)> {
+        receiver: Option<Id>,
+    ) -> R<(Option<Id>, TypeMap, RowMap)> {
         let want = match base_node(value) {
             Some(id) => self.node_typ(id)?,
             None => None,
         };
-        let mut m = Matcher {
-            tq: &scheme.tq,
-            rq: &scheme.rq,
-            cs: TypeMap::new(),
-            cr: RowMap::new(),
-            seen: Vec::new(),
-        };
-        if let Some(want) = &want {
-            m.typ(&scheme.body, want);
+        let mut m = Matcher::new(self.types, &scheme.tq, &scheme.rq);
+        if let Some(want) = want {
+            m.typ(scheme.body, want);
         }
         let (mut cs, mut cr) = (m.cs, m.cr);
         let (mut received_t, mut received_r) = (BTreeSet::new(), BTreeSet::new());
-        if let Some(record) = receiver {
-            let record = CTyp::record(record.clone());
-            free::of_type(&record, &mut received_t, &mut received_r);
+        if let Some(row) = receiver {
+            self.types.free(row, &mut received_t, &mut received_r);
         }
         for &a in &scheme.tq {
             cs.entry(a).or_insert_with(|| {
                 if received_t.contains(&a) {
-                    CTyp::Var(self.copy_type_var(a))
+                    let copy = self.copy_type_var(a);
+                    self.types.var(copy)
                 } else {
-                    self.witness(scheme, a)
+                    witness(scheme, a)
                 }
             });
         }
         for &r in &scheme.rq {
             cr.entry(r).or_insert_with(|| {
                 if received_r.contains(&r) {
-                    CRow::Var(self.copy_row_var(r))
+                    let copy = self.copy_row_var(r);
+                    self.types.row_var(copy)
                 } else {
-                    CRow::Empty
+                    EMPTY
                 }
             });
         }
@@ -350,7 +268,7 @@ impl Exporter<'_> {
     fn entries<'c>(
         &mut self,
         fields: Vec<(Label, &'c Core)>,
-        held: &[(Label, CTyp)],
+        held: &[(Label, Id)],
     ) -> R<Option<Vec<Entry<'c>>>> {
         let mut entries = Vec::new();
         for (label, value) in fields {
@@ -362,19 +280,22 @@ impl Exporter<'_> {
                 return Ok(None);
             };
             let mut said = TypeMap::new();
-            let method = match (is_method, unrolled(&ty)) {
-                (false, _) => None,
-                (true, Some(CTyp::Arrow(receiver, rest))) => {
-                    if self.writing.reach != Reach::Replaced
-                        && held.iter().any(|(l, _)| *l == label)
-                    {
-                        return Ok(None);
-                    }
-                    said = self.said_by(&receiver, &rest, held);
-                    let at = |t| ap_typ(&said, &RowMap::new(), t);
-                    Some((at(&receiver), at(&rest)))
+            let method = if is_method {
+                let unrolled = self.types.unrolled(ty);
+                let Node::Arrow(receiver, rest) = *self.types.node(unrolled) else {
+                    return Ok(None);
+                };
+                if self.writing.reach != Reach::Replaced && held.iter().any(|(l, _)| *l == label) {
+                    return Ok(None);
                 }
-                (true, _) => return Ok(None),
+                said = self.said_by(receiver, rest, held);
+                let none = RowMap::new();
+                Some((
+                    self.types.ap(&said, &none, receiver),
+                    self.types.ap(&said, &none, rest),
+                ))
+            } else {
+                None
             };
             entries.push(Entry {
                 label,
@@ -396,29 +317,30 @@ impl Exporter<'_> {
         let Some(at) = self.scope.len().checked_sub(base as usize + 1) else {
             return internal("a variable has no binder");
         };
-        let scheme = self.scope[at].scheme.clone();
-        let CTyp::Record(body) = &scheme.body else {
+        let scheme = std::rc::Rc::clone(&self.scope[at]);
+        let Some(body) = self.types.as_record(scheme.body) else {
             return Ok(None);
         };
-        let open = open_receiver(body, &scheme.rq);
+        let open = open_receiver(self.types, body, &scheme.rq);
         let adds_method = fields.iter().any(|(_, f)| matches!(f, Core::Meth(_)));
         if open.is_none() && !adds_method {
             return Ok(None);
         }
-        let receiver = open.as_ref().map(|(record, _)| record);
+        let receiver = open.map(|(record, _)| record);
         let (base_type, cs, mut cr) = self.base_instance(&scheme, value, receiver)?;
 
-        let base_row = match &open {
-            Some((record, _)) => record.clone(),
+        let base_row = match open {
+            Some((record, _)) => record,
             None => {
-                let CTyp::Record(row) = ap_typ(&cs, &cr, &scheme.body) else {
+                let at = self.types.ap(&cs, &cr, scheme.body);
+                let Some(row) = self.types.as_record(at) else {
                     return Ok(None);
                 };
-                (*row).clone()
+                row
             }
         };
-        let (held, held_tail) = entries_of(&base_row);
-        if open.is_none() && held_tail != CRow::Empty {
+        let (held, held_tail) = entries_of(self.types, base_row);
+        if open.is_none() && held_tail != EMPTY {
             return Ok(None);
         }
 
@@ -434,14 +356,15 @@ impl Exporter<'_> {
             {
                 continue;
             }
-            let t = match &entry.method {
+            let t = match entry.method {
                 Some((receiver, rest)) => {
-                    let knot = CTyp::Var(KNOT);
-                    let rest = self_written(rest, receiver, &knot);
-                    let (ts, rs) = self.copies(&rest);
-                    CTyp::arrow(knot, ap_typ(&ts, &rs, &rest))
+                    let knot = self.types.var(KNOT);
+                    let rest = self_written(self.types, rest, receiver, knot);
+                    let (ts, rs) = self.copies(rest);
+                    let rest = self.types.ap(&ts, &rs, rest);
+                    self.types.arrow(knot, rest)
                 }
-                None => entry.ty.clone(),
+                None => entry.ty,
             };
             added.push((entry.label, t));
         }
@@ -453,45 +376,50 @@ impl Exporter<'_> {
                 lacks,
             },
         );
-        let whole = match &open {
+        let tail = self.types.row_var(tail);
+        let whole = match open {
             Some((record, rho)) => {
                 let mut cr = cr.clone();
-                cr.insert(*rho, row_of(added.clone(), CRow::Var(tail)));
-                ap_typ(&cs, &cr, &CTyp::record(record.clone()))
+                cr.insert(rho, self.types.row_of(added.clone(), tail));
+                let record = self.types.record(record);
+                self.types.ap(&cs, &cr, record)
             }
             None => {
                 let mut all = held.clone();
                 all.extend(added.clone());
-                CTyp::record(row_of(all, CRow::Var(tail)))
+                let row = self.types.row_of(all, tail);
+                self.types.record(row)
             }
         };
-        let receiver = CTyp::mu(close(&whole, KNOT, 0));
+        let body = self.types.close(whole, KNOT, 0);
+        let receiver = self.types.mu(body);
         if let Some((_, rho)) = open {
-            let knot = CTyp::Var(KNOT);
-            let added = added
+            let knot = self.types.var(KNOT);
+            let added: Vec<(Label, Id)> = added
                 .into_iter()
-                .map(|(l, t)| (l, replace(&t, &knot, &receiver)))
+                .map(|(l, t)| (l, self.types.replace(t, knot, receiver)))
                 .collect();
-            cr.insert(rho, row_of(added, CRow::Var(tail)));
+            cr.insert(rho, self.types.row_of(added, tail));
         }
 
-        let CTyp::Record(row) = ap_typ(&cs, &cr, &scheme.body) else {
+        let at = self.types.ap(&cs, &cr, scheme.body);
+        let Some(mut row) = self.types.as_record(at) else {
             return Ok(None);
         };
-        let mut row = (*row).clone();
         for entry in &entries {
-            if entry_type(&row, entry.label).is_none() {
-                let t = match &entry.method {
+            if self.types.entry_type(row, entry.label).is_none() {
+                let t = match entry.method {
                     Some((self_ty, rest)) => {
-                        CTyp::arrow(receiver.clone(), self_written(rest, self_ty, &receiver))
+                        let rest = self_written(self.types, rest, self_ty, receiver);
+                        self.types.arrow(receiver, rest)
                     }
-                    None => entry.ty.clone(),
+                    None => entry.ty,
                 };
-                row = CRow::ext(entry.label, t, row);
+                row = self.types.ext(entry.label, t, row);
             }
         }
-        let ty = CTyp::record(row);
-        if !self.writes_object(&ty) {
+        let ty = self.types.record(row);
+        if !self.writes_object(ty) {
             return Ok(None);
         }
         Ok(Some(Extension {
@@ -512,7 +440,7 @@ impl Exporter<'_> {
         d: &Denv,
         f: &Core,
         a: &Core,
-        want: Option<&CTyp>,
+        want: Option<Id>,
     ) -> R<Out> {
         let (callee, arguments) = spine(f, a);
         // The applications under this one, whose nodes the flattening passes over.
@@ -539,36 +467,28 @@ impl Exporter<'_> {
                 .iter()
                 .enumerate()
                 .rev()
-                .fold(want.clone(), |t, (i, (_, _, a))| {
-                    let a = if receives && i == 0 {
-                        CTyp::Unit
-                    } else {
-                        a.clone()
-                    };
-                    CTyp::arrow(a, t)
+                .fold(want, |t, (i, (_, _, a))| {
+                    let a = if receives && i == 0 { UNIT } else { *a };
+                    self.types.arrow(a, t)
                 })
         });
-        let mut out = self.go(d, unnoded(callee), expected.as_ref())?;
-        self.same_data_at(callee, &out.2)?;
+        let mut out = self.go(d, unnoded(callee), expected)?;
+        self.same_data_at(callee, out.2)?;
         for (argument, typed) in arguments.into_iter().zip(typed) {
-            let (fe, fd, ft) = Self::unfolded(out);
-            let CTyp::Arrow(t1, t2) = ft else {
+            let (fe, fd, ft) = self.unfolded(out);
+            let Node::Arrow(t1, t2) = *self.types.node(ft) else {
                 return internal("the callee is not a function");
             };
-            let mut given = self.fit(typed, Some(&t1));
-            if !convertible(&given.2, &t1) && matches!(unnoded(argument), Core::Var(_)) {
-                let again = self.go(d, unnoded(argument), Some(&t1))?;
-                self.same_data_at(argument, &again.2)?;
-                given = self.fit(again, Some(&t1));
+            let mut given = self.fit(typed, Some(t1));
+            if !convertible(self.types, given.2, t1) && matches!(unnoded(argument), Core::Var(_)) {
+                let again = self.go(d, unnoded(argument), Some(t1))?;
+                self.same_data_at(argument, again.2)?;
+                given = self.fit(again, Some(t1));
             }
             let (ae, ad, _) = given;
-            out = (
-                Exp::App(bx(fe), bx(ae)),
-                Deriv::App(bx(fd), bx(ad)),
-                (*t2).clone(),
-            );
+            out = (Exp::App(bx(fe), bx(ae)), Deriv::App(bx(fd), bx(ad)), t2);
             if let Some(application) = applications.pop() {
-                self.same_data_at(application, &out.2)?;
+                self.same_data_at(application, out.2)?;
             }
         }
         Ok(out)
@@ -577,7 +497,7 @@ impl Exporter<'_> {
     /// What the value of a `let` should be when its body calls a method on it: a record whose
     /// method takes what that call passes. `value` is a method call's receiver, and the method's
     /// result takes its variables from this.
-    pub(super) fn called_on(&mut self, d: &Denv, body: &Core) -> R<Option<CTyp>> {
+    pub(super) fn called_on(&mut self, d: &Denv, body: &Core) -> R<Option<Id>> {
         let Core::App(f, a) = unnoded(body) else {
             return Ok(None);
         };
@@ -594,23 +514,21 @@ impl Exporter<'_> {
             if !matches!(unnoded(argument), Core::Var(i) if *i > 0) {
                 return Ok(None);
             }
-            self.enter(CScheme::mono(CTyp::Unit));
+            self.enter(Scheme::mono(UNIT));
             let typed = self.go(d, argument, None);
             self.leave();
             passed.push(typed?.2);
         }
-        if self.writing.reach == Reach::Replaced && !passed.iter().all(|t| self.writes_object(t)) {
+        if self.writing.reach == Reach::Replaced && !passed.iter().all(|t| self.writes_object(*t)) {
             return Ok(None);
         }
         let method = passed
             .into_iter()
             .rev()
-            .fold(CTyp::Unit, |t, a| CTyp::arrow(a, t));
-        Ok(Some(CTyp::record(CRow::ext(
-            *label as Label,
-            CTyp::arrow(CTyp::Unit, method),
-            CRow::Empty,
-        ))))
+            .fold(UNIT, |t, a| self.types.arrow(a, t));
+        let method = self.types.arrow(UNIT, method);
+        let row = self.types.ext(*label as Label, method, EMPTY);
+        Ok(Some(self.types.record(row)))
     }
 
     /// The derivation of `extension`, each method typed with `self` at the receiver.
@@ -627,9 +545,9 @@ impl Exporter<'_> {
         let Some(at) = self.scope.len().checked_sub(base as usize + 1) else {
             return internal("a variable has no binder");
         };
-        let t = ap_typ(&cs, &cr, &self.scope[at].scheme.body);
-        if let Some(base_type) = &base_type {
-            self.same_data(&t, base_type)?;
+        let t = self.types.ap(&cs, &cr, self.scope[at].body);
+        if let Some(base_type) = base_type {
+            self.same_data(t, base_type)?;
         }
         let deriv = Deriv::Var {
             cs: cs.into_iter().collect(),
@@ -638,23 +556,27 @@ impl Exporter<'_> {
         let mut out = (Exp::Bvar(base), deriv, t);
         for entry in entries {
             let outer = self.rewrites.len();
-            self.rewrites
-                .extend(entry.said.into_iter().map(|(a, t)| (CTyp::Var(a), t)));
+            for (a, t) in entry.said {
+                let from = self.types.var(a);
+                self.rewrites.push((from, t));
+            }
             // A method that replaces one takes what the base's takes.
-            let inherited = match &out.2 {
-                CTyp::Record(row) if self.writing.reach == Reach::Replaced => {
-                    entry_type(row, entry.label).and_then(parameter)
-                }
+            let inherited = match self.types.as_record(out.2) {
+                Some(row) if self.writing.reach == Reach::Replaced => self
+                    .types
+                    .entry_type(row, entry.label)
+                    .and_then(|t| parameter(self.types, t)),
                 _ => None,
             };
-            let receiver = inherited.as_ref().unwrap_or(&receiver);
-            let want = entry.method.as_ref().map(|(self_ty, rest)| {
-                if matches!(self_ty, CTyp::Var(_) | CTyp::Record(_) | CTyp::Mu(_)) {
-                    self.rewrites.push((self_ty.clone(), receiver.clone()));
+            let receiver = inherited.unwrap_or(receiver);
+            let want = entry.method.map(|(self_ty, rest)| {
+                if names_itself(self.types, self_ty) {
+                    self.rewrites.push((self_ty, receiver));
                 }
-                CTyp::arrow(receiver.clone(), self_written(rest, self_ty, receiver))
+                let rest = self_written(self.types, rest, self_ty, receiver);
+                self.types.arrow(receiver, rest)
             });
-            let spread = self.spread_onto(d, out, entry.label, entry.value, want.as_ref());
+            let spread = self.spread_onto(d, out, entry.label, entry.value, want);
             self.rewrites.truncate(outer);
             out = spread?;
         }
@@ -663,19 +585,29 @@ impl Exporter<'_> {
 }
 
 /// The type a method of type `t` takes.
-fn parameter(t: &CTyp) -> Option<CTyp> {
-    match unrolled(t)? {
-        CTyp::Arrow(param, _) => Some((*param).clone()),
+fn parameter(types: &mut Types, t: Id) -> Option<Id> {
+    let t = types.unrolled(t);
+    match *types.node(t) {
+        Node::Arrow(param, _) => Some(param),
         _ => None,
     }
 }
 
-/// `rest` with each mention of the method's own `self` type written `to`. A `self` the method
-/// reads nothing of has a type that says nothing of where else it occurs.
-fn self_written(rest: &CTyp, self_ty: &CTyp, to: &CTyp) -> CTyp {
-    match self_ty {
-        CTyp::Var(_) | CTyp::Record(_) | CTyp::Mu(_) => replace(rest, self_ty, to),
-        _ => rest.clone(),
+/// Whether a `self` of this type says where else it occurs, which one a method reads nothing of
+/// does not.
+fn names_itself(types: &Types, self_ty: Id) -> bool {
+    matches!(
+        types.node(self_ty),
+        Node::Var(_) | Node::Record(_) | Node::Mu(_)
+    )
+}
+
+/// `rest` with each mention of the method's own `self` type written `to`.
+fn self_written(types: &mut Types, rest: Id, self_ty: Id, to: Id) -> Id {
+    if names_itself(types, self_ty) {
+        types.replace(rest, self_ty, to)
+    } else {
+        rest
     }
 }
 
