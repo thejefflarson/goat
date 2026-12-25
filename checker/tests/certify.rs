@@ -203,11 +203,12 @@ fn three_methods_that_each_return_their_receiver_certify() {
 }
 
 #[test]
-fn a_function_over_two_recursive_types_is_left_uncertified() {
+fn a_function_over_two_recursive_types_certifies() {
     let source = format!(
         "{BALL}\nkite = {{x: 1, tail: true, moved: program(self) do {{...self, x: self.x + 2}} done}}\nstep = program(b) do b.moved().x done\nstep(ball) + step(kite)"
     );
-    assert!(matches!(certified(&source), Err(Failure::Recursive(_))));
+    assert_certifies(&[&source]);
+    assert_wrong_numbers_do_not_certify(&source);
 }
 
 #[test]
@@ -870,9 +871,11 @@ fn uncertified_test_programs() -> Vec<String> {
 }
 
 /// Each certifies only by writing every object as one recursive type.
-const ONE_TYPE_FOR_EVERY_OBJECT: [&str; 2] = [
+const ONE_TYPE_FOR_EVERY_OBJECT: [&str; 4] = [
     "a = {peek: program(self) do self.x done, x: 7}\nb = {x: 1, moved: program(self) do {...self, x: self.x + 1} done, peek: program(self) do self.x done}\nd = {...a}\nf = program(o) do o.peek() done\ng = f(b)\nh = f(d)",
     "a = {twice: program(self, k) do self.x * k done}\nb = {...a, peek: program(self) do self.x done, x: 7}\nc = {...b, me: program(self) do self done}\nc.me().peek()",
+    "a = {x: 1, both: program(self, o) do {...self, x: o.x} done, peek: program(self) do self.x done}\nb = {x: 1, peek: program(self) do self.x done}\nf = program(o) do o.peek() done\ng = f(b)\nh = f(a)",
+    "a = {x: 4, peek: program(self) do self.x done, me: program(self) do self done}\nb = {x: 4, me: program(self) do self done}\nf = program(o) do o.me().x done\nr = f(b)\ns = f(a)\nr + s",
 ];
 
 #[test]
@@ -902,7 +905,7 @@ fn refused_object_tampers(source: &str, tamper: impl Fn(&mut Row) -> bool) -> us
             inner = Arc::make_mut(body);
         }
         let Ty::Record(row) = inner else { continue };
-        if !tamper(row) {
+        if !tamper(row) || Some(&ty) == checked.typed.node_types.get(&id) {
             continue;
         }
         let mut tampered = check(source).expect("the program is accepted");
@@ -969,4 +972,26 @@ fn a_wrong_field_of_an_object_does_not_certify_as_one_type() {
             assert!(nodes > 0, "no object of {source:?} has {name}");
         }
     }
+}
+
+/// Edits `x` in the record a method of a node's type hands back, where the certificate writes
+/// the family's type itself.
+fn result_x_is_a_string(method: &mut Ty) {
+    if let Ty::Func(_, result) = method {
+        let mut result = Arc::make_mut(result);
+        while let Ty::Rec(_, body) = result {
+            result = Arc::make_mut(body);
+        }
+        if let Ty::Record(row) = result {
+            retype(row, "x", |t| *t = Ty::Str);
+        }
+    }
+}
+
+#[test]
+fn a_wrong_field_inside_a_method_does_not_certify_as_one_type() {
+    let nodes = refused_object_tampers(ONE_TYPE_FOR_EVERY_OBJECT[1], |row| {
+        retype(row, "me", result_x_is_a_string)
+    });
+    assert!(nodes > 0);
 }

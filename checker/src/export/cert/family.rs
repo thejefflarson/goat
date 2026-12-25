@@ -8,6 +8,10 @@ use std::collections::BTreeMap;
 /// Objects are numbered from here, past every variable of the checker's, so that one can stand
 /// for the row whose variables say which other fields the object has.
 const FIRST_OBJECT: TypeVar = 1 << 30;
+/// Each object's receiver has an entry for every label, so the certificate grows as labels times
+/// objects. Past this product the writing is not tried, to keep certifying within a small part of
+/// checking.
+const MOST_ENTRIES: usize = 2048;
 const NO_BINDER: TypeVar = TypeVar::MAX;
 pub(super) const FIRST_PRESENCE_VAR: Atom = 1 << 29;
 
@@ -17,15 +21,20 @@ pub(super) struct Family {
     labels: BTreeMap<Label, (bool, Ty)>,
 }
 
-fn objects<'c>(core: &'c Core, out: &mut Vec<(Label, &'c Core)>) {
+/// Each field written by a literal or a spread, and in `objects` how many of those there are.
+fn written<'c>(core: &'c Core, out: &mut Vec<(Label, &'c Core)>, objects: &mut usize) {
     match core {
         Core::Rec(fields) => {
+            *objects += 1;
             out.extend(fields.iter().map(|(l, f)| (*l as Label, f)));
         }
-        Core::Spread(_, l, f) => out.push((*l as Label, f)),
+        Core::Spread(_, l, f) => {
+            *objects += 1;
+            out.push((*l as Label, f));
+        }
         _ => {}
     }
-    core.each_child(&mut |c| objects(c, out));
+    core.each_child(&mut |c| written(c, out, objects));
 }
 
 fn is_method(core: &Core) -> bool {
@@ -96,7 +105,8 @@ pub(super) struct Object<'c> {
 impl Family {
     pub(super) fn of(typed: &Typed, core: &Core) -> Option<Family> {
         let mut fields = Vec::new();
-        objects(core, &mut fields);
+        let mut objects = 0;
+        written(core, &mut fields, &mut objects);
         let mut labels: BTreeMap<Label, (bool, Ty)> = BTreeMap::new();
         for (label, value) in fields {
             let method = is_method(value);
@@ -106,7 +116,8 @@ impl Family {
                 return None;
             }
         }
-        labels.values().any(|l| l.0).then_some(Family { labels })
+        let small = labels.len() * objects <= MOST_ENTRIES;
+        (small && labels.values().any(|l| l.0)).then_some(Family { labels })
     }
 }
 
@@ -207,7 +218,29 @@ impl Exporter<'_> {
         ) {
             return Ok(false);
         }
-        Ok(self.signature(true, ty)? == self.table_signature(label)?)
+        let table = self.table_signature(label)?;
+        if self.signature(true, ty)? == table {
+            return Ok(true);
+        }
+        // A use of the method may type what it hands back as the fields it reads of it.
+        match ty {
+            Ty::Func(params, ret)
+                if !params.is_empty() && record_row(ret).is_some() && self.hands_back(table) =>
+            {
+                self.check_nested(ret)?;
+                let whole = Ty::Func(params.clone(), Arc::new(params[0].clone()));
+                Ok(self.signature(true, &whole)? == table)
+            }
+            _ => Ok(false),
+        }
+    }
+
+    /// Whether a method of the type `signature` gives the object itself.
+    fn hands_back(&mut self, mut signature: Id) -> bool {
+        while let Node::Arrow(_, rest) = *self.types.node(signature) {
+            signature = rest;
+        }
+        signature == self.types.bvar(0)
     }
 
     /// Whether `a` says which other fields an object has, which its `let` generalizes.
@@ -274,10 +307,31 @@ impl Exporter<'_> {
             if !same {
                 return internal("a receiver's type is not the family's");
             }
-            listed.insert(label, pres);
+            listed.entry(label).or_insert(pres);
+            if method {
+                self.read_of_result(field, label, &mut listed)?;
+            }
             row = rest;
         };
         Ok((listed, tail))
+    }
+
+    /// Lists as there each field read of what `method` hands back, when that is the object.
+    fn read_of_result(&mut self, method: &Ty, label: Label, listed: &mut Listed) -> R<()> {
+        let table = self.table_signature(label)?;
+        let Ty::Func(_, result) = method else {
+            return Ok(());
+        };
+        if !self.hands_back(table) {
+            return Ok(());
+        }
+        let mut row = record_row(result);
+        while let Some(Row::Extend { label, rest, .. }) = row {
+            let label = self.label(label);
+            listed.insert(label, None);
+            row = Some(rest);
+        }
+        Ok(())
     }
 
     /// The family's type with the entries of `listed`, each other absent or there by a variable
@@ -605,9 +659,12 @@ impl Exporter<'_> {
             if at > 0 && record_row(param).is_none() {
                 continue;
             }
-            let written = self.translate(param)?;
             let given = if at == 0 { receiver } else { given };
-            if written != given {
+            let mut written = vec![self.translate(param)?];
+            if self.is_object(param) {
+                written.push(self.family_type(param)?);
+            }
+            for written in written.into_iter().filter(|w| *w != given) {
                 self.rewrites.push((written, given));
             }
         }
@@ -641,6 +698,54 @@ impl Exporter<'_> {
             wanted = Some(rest);
         }
         Ok(())
+    }
+
+    /// The call `core`, typed as the object it hands back, when the checker's type at its node
+    /// `id` is the fields that are read of that object.
+    pub(super) fn handed_back(
+        &mut self,
+        d: &Denv,
+        id: Option<ExprId>,
+        core: &Core,
+    ) -> R<Option<Out>> {
+        let typed = self.typed;
+        let Some(ty) = id.and_then(|id| typed.node_types.get(&id)) else {
+            return Ok(None);
+        };
+        if let Core::Proj(_, label) = unnoded(core)
+            && self.is_family_method(ty, *label as Label)?
+        {
+            return Ok(Some(self.go(d, core, None)?));
+        }
+        if !matches!(unnoded(core), Core::App(..)) || !self.lists_only_labels(ty) {
+            return Ok(None);
+        }
+        let out = self.go(d, core, None)?;
+        match self.types.node(out.2) {
+            Node::Mu(_) => self.check_object(out.2, ty)?,
+            _ => {
+                let node = self.typ(ty)?;
+                self.same_data(out.2, node)?;
+                return Ok(Some(self.fit(out, Some(node))));
+            }
+        }
+        Ok(Some(out))
+    }
+
+    /// Whether `ty` is a record each of whose labels an object has.
+    fn lists_only_labels(&mut self, ty: &Ty) -> bool {
+        let Some(mut row) = record_row(ty) else {
+            return false;
+        };
+        let mut any = false;
+        while let Row::Extend { label, rest, .. } = row {
+            if self.label_of(label).is_none() {
+                return false;
+            }
+            any = true;
+            row = rest;
+        }
+        any
     }
 
     /// What a function takes or gives: an object is the family's type there.

@@ -878,7 +878,7 @@ impl<'a> Exporter<'a> {
         let ts: R<Vec<Id>> = params
             .into_iter()
             .map(|p| match p {
-                Param::Of(ty) => self.translate(ty),
+                Param::Of(ty) => self.operand(ty),
                 Param::Unnamed(row_var, j) => self.unnamed_tag(row_var, j),
             })
             .collect();
@@ -1144,6 +1144,9 @@ impl<'a> Exporter<'a> {
             if let Some(object) = object {
                 let out = self.go(d, inner, want)?;
                 self.check_object(out.2, object)?;
+                return Ok(self.fit(out, want));
+            }
+            if let Some(out) = self.handed_back(d, meta.id, inner)? {
                 return Ok(self.fit(out, want));
             }
             let node = match meta.id {

@@ -151,7 +151,7 @@ a bug, is not on. The inventory of which HIR node maps to which rule is
 [`docs/design/certified-acceptance-inventory.md`](design/certified-acceptance-inventory.md).
 
 A certificate attests that the program's term is well typed. It attests less about the checker's
-own types in three cases, all in attempts that run only after every other writing has failed
+own types in four cases, all in attempts that run only after every other writing has failed
 (`checker/src/export/cert.rs`).
 
 - **One receiver over an object built by spreading** (`Reach::Receivers` and `Reach::Replaced`).
@@ -174,6 +174,17 @@ own types in three cases, all in attempts that run only after every other writin
   certificate's types of the objects in scope. The certificate therefore does not attest that the
   function accepts an object without them. Nodes are compared with the checker's types after that
   substitution, and under a receiver over the whole object as in the first case.
+- **One type for every object** (`checker/src/export/cert/family.rs`). The last attempt writes
+  every object as one recursive type with an entry for each field name of the program, there,
+  absent, or there by a variable a `let` generalizes. A method's type in it is the one its first
+  object has. A type variable in a method is read as the receiver's type or as a concrete type,
+  and a record a method takes, or an object it hands back, as that one type. Where the checker's
+  type of a node, a receiver or a signature is such a record, the exporter compares each field it
+  lists with the type for that name, and requires the object to have it. It does not compare which
+  fields the record leaves out, or what its row ends in. Each comparison is the exporter's own, so
+  the verifier does not check it. The certificate does not attest that a method is generic, or
+  that it accepts a record of fewer fields than the object it is given. The attempt is made only
+  when field names times objects written is at most 2,048, to bound what certifying costs.
 
 The other attempts convert each node to the checker's type, and the verifier refuses a wrong one.
 
