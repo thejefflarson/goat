@@ -312,3 +312,23 @@ fail it roughly doubles the time `certify` takes, from 47-50 ms to 114-122 ms fo
 Known not to certify, from variants of that program that no source in the corpus holds: a function
 applied both to an object and to one that spreads it, and an object that spreads an object that
 spreads an object with a method that hands back its receiver.
+
+### Re-measured, 2026-12-25: one writing for each program
+
+Since the verifier converts between any two types that are equal once unrolled, the attempts
+described above that fixed variables at one instance, gave a spread's entries or methods a type of
+their own, or wrote a method's result or a parameter's methods as an instance of the checker's
+types are gone, with their size limits. The exporter writes each program once: recursive types in
+one spelling when a record literal in it has a method and as inferred otherwise, with no second try
+of the other. A type under two or more `mu`s is now unrolled through all of them where its shape is
+read; without that, a method a spread adds that calls itself fails with `a projection of a
+non-record`. A program with a variable only `/`
+constrains is written a second time, with the variable in place of `Float`, when the first does not
+verify.
+
+What remains was needed by some program. Over generated programs, 19 failed without the one
+spelling (`a method does not take the shared receiver`) and 29 without the second writing of a `/`
+variable. Over 196,923 generated programs from earlier and new runs, 106,975 of them accepted,
+this exporter and the previous one certify the same 106,946. The other 29 did not certify before
+either (`V_Conv: the types are not convertible`): 15 generated functions that pass each other
+recursive values, and 14 that divide records.

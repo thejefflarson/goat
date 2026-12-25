@@ -1,6 +1,5 @@
 //! The certificate of ADR 0045: the core term typed in the calculus and checked by `goat_cert`.
 
-use super::instances::{Fixed, Instances};
 use super::read::{HostSig, Reader, label_number};
 use super::receiver::{field_of, receiver_tail};
 use super::sexp::{Core, GroupDecl};
@@ -16,7 +15,6 @@ use goat_cert::env::{CRKind, CSort, Denv, RKind, Scheme as CScheme, Sort, gen_en
 use goat_cert::syntax::{self as cx, Atom, Bop, Exp, Field, Label};
 use goat_cert::table::{Id, Node};
 use goat_cert::{ArmDeriv, Cert, CertError, Deriv};
-use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -46,16 +44,6 @@ impl std::fmt::Display for Failure {
         }
     }
 }
-
-mod agrees;
-mod convertible;
-mod extend;
-mod tie;
-mod widen;
-use agrees::agrees;
-use convertible::convertible;
-use tie::Ties;
-use widen::Widenings;
 
 type R<T> = Result<T, Failure>;
 type Out = (Exp, Deriv, Id);
@@ -158,6 +146,10 @@ struct Exporter<'a> {
     scope_free_t: HashMap<Atom, usize>,
     scope_free_r: HashMap<Atom, usize>,
     binders: Vec<TypeVar>,
+    /// The labels of each literal with methods.
+    objects: Vec<Vec<Label>>,
+    spellings: &'a mut Spellings,
+    quot: Quot,
     /// The row variable behind each type variable made by `unnamed_tag`.
     tail_vars: HashMap<Atom, TypeVar>,
     /// The variables some `let` or `letrec` generalizes, as the first pass found them.
@@ -165,33 +157,12 @@ struct Exporter<'a> {
     /// On the second pass, the variables the first pass found; every other variable is free
     /// in the program, and a free variable gets a type that satisfies its sort.
     ground: Option<BTreeSet<Atom>>,
-    writing: Writing,
     saw_mu: bool,
-    /// The labels of each literal with methods.
-    objects: Vec<Vec<Label>>,
-    spellings: &'a mut Spellings,
     /// The variables the first pass wrote as variables, which the second writes as a type unless
     /// some `let` generalizes them.
     left_open: BTreeSet<Atom>,
     /// Whether the first pass spread onto a row that only it may treat as lacking the label.
     assumed_lacks: bool,
-    fixed: &'a Fixed,
-    instances: Instances,
-    /// What [`Reach::ExtendedTypes`] would record of the same export, on an export of
-    /// [`Reach::Extended`].
-    yielding: Option<Instances>,
-    /// The method receivers being typed: each `self` type the checker gave, and what it is
-    /// written as instead.
-    rewrites: Vec<(Id, Id)>,
-    receiver_vars: u32,
-    receiver_sorts: HashMap<Atom, Sort>,
-    receiver_rows: HashMap<Atom, RKind>,
-    /// The method results written as their receiver's type (`tie`).
-    ties: Option<&'a Ties>,
-    /// The parameters that are given their arguments' methods (`widen`).
-    widenings: Option<&'a Widenings>,
-    /// The methods given to each so far.
-    added: HashMap<TypeVar, Vec<(Label, Id)>>,
 }
 
 /// How a variable only `/` constrains is written. A numeral beside it needs `Float`; a record
@@ -200,51 +171,6 @@ struct Exporter<'a> {
 enum Quot {
     Float,
     Var,
-}
-
-/// How a recursive type is written.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Recursion {
-    /// Equal types alike (`spelling`).
-    OneSpelling,
-    /// Where the checker tied the knot. A function used at two instances can need it: merging
-    /// equal types can roll up one instance and not the other.
-    AsInferred,
-}
-
-/// What a later attempt changes when no usual way of writing the types verifies: a row's blank
-/// instances yield to its others, and the entries a spread adds to an object get a `mu`.
-/// `ExtendedTypes` also lets a type variable's blank instances yield. Each of these three verifies
-/// some programs the others do not.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Reach {
-    Usual,
-    Extended,
-    ExtendedTypes,
-    /// The methods a spread adds take one recursive type over the whole object (`extend`).
-    Receivers,
-    /// [`Reach::Receivers`], where a method a spread replaces keeps the receiver it inherits,
-    /// and a call on a result the program names says what that result is.
-    Replaced,
-}
-
-impl Reach {
-    /// Whether a spread's methods take one receiver over the whole object.
-    fn receivers(self) -> bool {
-        matches!(self, Reach::Receivers | Reach::Replaced)
-    }
-}
-
-/// The choices only the verifier can judge.
-#[derive(Clone, Copy)]
-struct Writing {
-    quot: Quot,
-    recursion: Recursion,
-    reach: Reach,
-    /// Whether a method's result is written as its receiver's type (`tie`).
-    tied: bool,
-    /// Whether a function's parameter names its arguments' methods (`widen`).
-    widened: bool,
 }
 
 fn sort_of(kinds: Option<&Kinds>) -> Sort {
@@ -313,23 +239,6 @@ fn is_value(core: &Core) -> bool {
         Core::Con(_, _, slots) => slots.iter().all(is_value),
         Core::Spread(base, _, value) => is_value(base) && is_value(value),
         _ => false,
-    }
-}
-
-/// Whether `t` holds no record and no function, which both sides write alike.
-fn is_data(types: &Types, t: Id) -> bool {
-    match types.node(t) {
-        Node::Int | Node::Float | Node::Bool | Node::Unit | Node::String => true,
-        Node::Grp(_, spine) => types.unspine(*spine).iter().all(|t| is_data(types, *t)),
-        _ => false,
-    }
-}
-
-/// `core` without the origins it was read from, a trap's aside.
-fn unnoded(core: &Core) -> &Core {
-    match core {
-        Core::Node(meta, inner) if !meta.diverge => unnoded(inner),
-        _ => core,
     }
 }
 
@@ -530,9 +439,6 @@ impl<'a> Exporter<'a> {
     }
 
     fn grounded(&mut self, v: TypeVar) -> bool {
-        if self.fixed.contains(v) {
-            return false;
-        }
         match &self.ground {
             Some(quantified) => !quantified.contains(&v),
             None => {
@@ -544,9 +450,6 @@ impl<'a> Exporter<'a> {
 
     /// The sort of a type variable; one that stands for a row's unnamed tag has the row's.
     fn var_sort(&self, a: Atom) -> Sort {
-        if let Some(sort) = self.receiver_sorts.get(&a) {
-            return *sort;
-        }
         match self.tail_vars.get(&a) {
             Some(row) => sort_of(self.typed.row_var_kinds.get(row)),
             None => sort_of(self.typed.var_kinds.get(&a)),
@@ -573,7 +476,7 @@ impl<'a> Exporter<'a> {
             return self.types.bvar((self.binders.len() - 1 - pos) as u32);
         }
         let sort = sort_of(self.typed.var_kinds.get(&v));
-        if sort == Sort::Quot && self.writing.quot == Quot::Float {
+        if sort == Sort::Quot && self.quot == Quot::Float {
             return FLOAT;
         }
         if !self.grounded(v) {
@@ -612,22 +515,15 @@ impl<'a> Exporter<'a> {
         }
     }
 
+    /// The checker's type `ty` as a certificate writes it. A method takes its receiver as the
+    /// verifier's row says, which needs equal recursive types written alike (`spelling`).
     fn typ(&mut self, ty: &Ty) -> R<Id> {
         let translated = self.translate(ty)?;
-        let fixed = self.fixed.apply(self.types, translated);
-        let mut spelled = self.spell(fixed)?;
-        for &(from, to) in &self.rewrites {
-            spelled = self.types.replace(spelled, from, to);
-        }
-        Ok(spelled)
-    }
-
-    fn spell(&mut self, t: Id) -> R<Id> {
-        if self.writing.recursion == Recursion::AsInferred || !self.types.has_mu(t) {
-            return Ok(t);
+        if self.objects.is_empty() || !self.types.has_mu(translated) {
+            return Ok(translated);
         }
         self.spellings
-            .of(self.types, t, &self.objects)
+            .of(self.types, translated, &self.objects)
             .ok_or_else(|| Failure::Internal("a recursive type is too large to write".into()))
     }
 
@@ -639,11 +535,7 @@ impl<'a> Exporter<'a> {
             Ty::Str => STRING,
             Ty::Bool => BOOL,
             Ty::Unit => UNIT,
-            Ty::Var(v) => match self.ties.and_then(|ties| ties.get(v)) {
-                Some(knot) if !self.binders.contains(&knot.binder) => self.translate(&knot.ty)?,
-                Some(knot) => self.var_typ(knot.binder),
-                None => self.var_typ(*v),
-            },
+            Ty::Var(v) => self.var_typ(*v),
             Ty::Func(params, ret) => {
                 let mut t = self.translate(ret)?;
                 if params.is_empty() {
@@ -731,11 +623,8 @@ impl<'a> Exporter<'a> {
     fn row(&mut self, row: &Row) -> R<Id> {
         Ok(match row {
             Row::Empty => EMPTY,
-            Row::Var(v) if self.grounded(*v) => self.widened(*v, EMPTY)?,
-            Row::Var(v) => {
-                let rest = self.types.row_var(*v);
-                self.widened(*v, rest)?
-            }
+            Row::Var(v) if self.grounded(*v) => EMPTY,
+            Row::Var(v) => self.types.row_var(*v),
             Row::Extend {
                 label, field, rest, ..
             } => {
@@ -933,6 +822,20 @@ impl<'a> Exporter<'a> {
         (ks, rks)
     }
 
+    fn row_kind(&mut self, r: Atom) -> RKind {
+        let typed = self.typed;
+        RKind {
+            sort: sort_of(typed.row_var_kinds.get(&r)),
+            lacks: typed
+                .row_lacks
+                .get(&r)
+                .into_iter()
+                .flatten()
+                .map(|l| self.label(l))
+                .collect(),
+        }
+    }
+
     /// The instantiation under which `pattern`, a type built from the scheme's body, is
     /// `actual`.
     fn instance(&mut self, s: &Scheme, pattern: Id, actual: Option<Id>) -> (TypeMap, RowMap) {
@@ -947,31 +850,17 @@ impl<'a> Exporter<'a> {
             cs.entry(a).or_insert_with(|| witness(s, a));
         }
         for &r in &s.rq {
-            let row = cr.entry(r).or_insert(EMPTY);
-            // A receiver's tail holds what a later spread added, which no checker's row says.
-            if r >= extend::FIRST_RECEIVER_VAR
-                && matches!(self.types.node(*row), Node::RowVar(v) if *v < extend::FIRST_RECEIVER_VAR)
-            {
-                *row = EMPTY;
-            }
+            cr.entry(r).or_insert(EMPTY);
         }
         (cs, cr)
     }
 
-    /// `out` at the type `want`, by a conversion. A type equal to `want` that one conversion
-    /// does not reach is left as it is.
+    /// `out` at the type `want`, by a conversion the verifier judges.
     fn fit(&mut self, out: Out, want: Option<Id>) -> Out {
-        let Some(want) = want else { return out };
-        if out.2 == want {
-            return out;
+        match want {
+            Some(want) => Self::converted(out, want),
+            None => out,
         }
-        // A receiver's type converts to nothing the checker wrote, so it is left as it is.
-        if !convertible(self.types, out.2, want)
-            && (self.writing.reach.receivers() || self.same_type(out.2, want))
-        {
-            return out;
-        }
-        Self::converted(out, want)
     }
 
     fn converted((e, dv, t): Out, to: Id) -> Out {
@@ -982,19 +871,10 @@ impl<'a> Exporter<'a> {
         (e, deriv, to)
     }
 
-    /// Whether `a` and `b` have equal unrollings.
-    fn same_type(&mut self, a: Id, b: Id) -> bool {
-        let Some(a) = self.spellings.of(self.types, a, &self.objects) else {
-            return false;
-        };
-        let b = self.spellings.of(self.types, b, &self.objects);
-        b.is_some_and(|b| convertible(self.types, a, b))
-    }
-
-    /// A recursive type's value as its one-step unfolding; any other as it is.
+    /// A recursive type's value at the type its unrolling shows; any other as it is.
     fn unfolded(&mut self, out: Out) -> Out {
-        let unrolled = self.types.unrolled(out.2);
-        Self::converted(out, unrolled)
+        let head = self.types.head(out.2);
+        Self::converted(out, head)
     }
 
     fn var_use(&mut self, i: u32, field: Option<Label>, want: Option<Id>) -> R<Out> {
@@ -1014,24 +894,6 @@ impl<'a> Exporter<'a> {
         };
         let (cs, cr) = self.instance(&scheme, pattern, want);
         let t = self.types.ap(&cs, &cr, scheme.body);
-        // A scheme that quantifies nothing has no instance to record.
-        if let Some(want) = want.filter(|_| !(cs.is_empty() && cr.is_empty())) {
-            let used = self.types.ap(&cs, &cr, pattern);
-            let fits = self.fit((Exp::Unit, Deriv::Unit, used), Some(want)).2 == want;
-            let said = |instances: &Instances| {
-                let mut said = Cow::Borrowed(&cs);
-                if instances.yields_types() {
-                    said.to_mut().retain(|a, t| *t != witness(&scheme, *a));
-                }
-                said
-            };
-            let own = said(&self.instances);
-            let other = self.yielding.as_ref().map(said);
-            self.instances.record(self.types, &own, &cr, fits);
-            if let (Some(yielding), Some(other)) = (&mut self.yielding, other) {
-                yielding.record(self.types, &other, &cr, fits);
-            }
-        }
         let dv = Deriv::Var {
             cs: cs.into_iter().collect(),
             cr: cr.into_iter().collect(),
@@ -1051,33 +913,6 @@ impl<'a> Exporter<'a> {
         self.go_nested(d, core, want)
     }
 
-    /// Where a receiver's types replace the checker's, a node the checker typed with no record
-    /// or function is still derived at that type.
-    fn same_data(&mut self, got: Id, node: Id) -> R<()> {
-        if self.writing.reach.receivers()
-            && is_data(self.types, node)
-            && !agrees(self.types, got, node)
-        {
-            return internal("a node's type is not the checker's");
-        }
-        Ok(())
-    }
-
-    /// [`Exporter::same_data`] at each node `core` was read from, for a term typed with its
-    /// origins taken off.
-    fn same_data_at(&mut self, core: &Core, got: Id) -> R<()> {
-        let mut at = core;
-        while let Core::Node(meta, inner) = at
-            && !meta.diverge
-        {
-            if let Some(node) = meta.id.map(|id| self.node_typ(id)).transpose()?.flatten() {
-                self.same_data(got, node)?;
-            }
-            at = inner;
-        }
-        Ok(())
-    }
-
     /// Every term but a named `let`, out of the frame that a long block repeats.
     #[inline(never)]
     fn go_nested(&mut self, d: &Denv, core: &Core, want: Option<Id>) -> R<Out> {
@@ -1095,9 +930,6 @@ impl<'a> Exporter<'a> {
                 None => None,
             };
             let out = self.go(d, inner, node.or(want))?;
-            if let Some(node) = node {
-                self.same_data(out.2, node)?;
-            }
             return Ok(self.fit(out, want));
         }
         let out = self.rule(d, core, want)?;
@@ -1198,9 +1030,6 @@ impl<'a> Exporter<'a> {
                     whole,
                 ))
             }
-            Core::App(f, a) if self.writing.reach.receivers() => {
-                self.call_from_arguments(d, f, a, want)
-            }
             Core::App(f, a) => {
                 let callee = self.go(d, f, None)?;
                 let (fe, fd, ft) = self.unfolded(callee);
@@ -1240,25 +1069,9 @@ impl<'a> Exporter<'a> {
         }
     }
 
-    /// Whether the variable `i` is bound to a record written with the field `label`.
-    fn holds(&self, i: usize, label: Label) -> bool {
-        let at = self.scope.len().checked_sub(i + 1);
-        at.and_then(|at| self.types.as_record(self.scope[at].body))
-            .is_some_and(|row| self.types.entry_type(row, label).is_some())
-    }
-
     fn proj(&mut self, d: &Denv, e: &Core, label: Label, want: Option<Id>) -> R<Out> {
-        let base = e;
-        let e = match (self.writing.reach, unnoded(e)) {
-            (reach, var @ Core::Var(i)) if reach.receivers() && self.holds(*i, label) => var,
-            _ => e,
-        };
         let (ee, ed, et) = match e {
-            Core::Var(i) => {
-                let (ee, ed, et) = self.var_use(*i as u32, Some(label), want)?;
-                self.same_data_at(base, et)?;
-                (ee, ed, et)
-            }
+            Core::Var(i) => self.var_use(*i as u32, Some(label), want)?,
             _ => self.go(d, e, None)?,
         };
         let (ee, ed, et) = self.unfolded((ee, ed, et));
@@ -1280,7 +1093,7 @@ impl<'a> Exporter<'a> {
         let mut types = Vec::new();
         let mut methods = 0;
         let mut tail = EMPTY;
-        let whole = want.map(|want| self.types.unrolled(want));
+        let whole = want.map(|want| self.types.head(want));
         for (label, value) in fields {
             let method = matches!(value, Core::Meth(_));
             methods += usize::from(method);
@@ -1321,19 +1134,6 @@ impl<'a> Exporter<'a> {
 
     fn spread(&mut self, d: &Denv, base: &Core, label: Label, value: &Core) -> R<Out> {
         let base = self.go(d, base, None)?;
-        self.spread_onto(d, base, label, value, None)
-    }
-
-    /// `{...base, label: value}` over the derivation of `base`; a value the base's row lacks is
-    /// typed at `want`.
-    fn spread_onto(
-        &mut self,
-        d: &Denv,
-        base: Out,
-        label: Label,
-        value: &Core,
-        want: Option<Id>,
-    ) -> R<Out> {
         let (be, bd, bt) = self.unfolded(base);
         let Some(row) = self.types.as_record(bt) else {
             return internal("a spread of a non-record");
@@ -1344,7 +1144,7 @@ impl<'a> Exporter<'a> {
         let open = self.ground.is_none() || lacks;
         if open && self.types.entry_type(row, label).is_none() {
             self.assumed_lacks |= !lacks;
-            let (ve, vd, vt) = self.go(d, value, want)?;
+            let (ve, vd, vt) = self.go(d, value, None)?;
             let row = self.types.ext(label, vt, row);
             let t = self.types.record(row);
             return Ok((
@@ -1379,12 +1179,7 @@ impl<'a> Exporter<'a> {
         want: Option<Id>,
     ) -> R<Out> {
         let x = self.fresh();
-        let called_on = match self.writing.reach {
-            Reach::Receivers if symbol.is_none() => self.called_on(d, b)?,
-            Reach::Replaced if symbol.is_none() || !is_value(v) => self.called_on(d, b)?,
-            _ => None,
-        };
-        let mut bound = self.bound(d, symbol, v, called_on)?;
+        let mut bound = self.bound(d, symbol, v)?;
         self.enter(bound.take_scheme());
         let body = self.go(d, b, want);
         self.leave();
@@ -1393,20 +1188,9 @@ impl<'a> Exporter<'a> {
 
     /// The value of a `let`, generalized when it may be.
     #[inline(never)]
-    fn bound(
-        &mut self,
-        d: &Denv,
-        symbol: Option<Symbol>,
-        v: &Core,
-        called_on: Option<Id>,
-    ) -> R<Box<Bound>> {
-        let extension = match (symbol, self.writing.reach) {
-            (Some(_), reach) if reach.receivers() && is_value(v) => self.extension(v)?,
-            _ => None,
-        };
-        let t1 = match (symbol, is_value(v)) {
-            _ if extension.is_some() => extension.as_ref().map(|e| e.ty),
-            (Some(_), true) => self.own_type(v, None)?,
+    fn bound(&mut self, d: &Denv, symbol: Option<Symbol>, v: &Core) -> R<Box<Bound>> {
+        let t1 = match symbol {
+            Some(_) if is_value(v) => self.own_type(v, None)?,
             _ => None,
         };
         let (ve, vd, vt, generalized) = match (symbol, t1) {
@@ -1423,7 +1207,6 @@ impl<'a> Exporter<'a> {
                     .unwrap_or_default();
                 let mut pinned: BTreeSet<Atom> = free
                     .into_iter()
-                    .filter(|a| !extend::is_receiver_var(*a))
                     .filter(|a| !kept.contains(self.tail_vars.get(a).unwrap_or(a)))
                     .collect();
                 let (mut vt, vr) = self.quantify(t1, &pinned);
@@ -1439,14 +1222,7 @@ impl<'a> Exporter<'a> {
                 let tm = pin_type(self.types, t1, &pinned);
                 let (ks, rks) = self.kinds(&vt, &vr);
                 let inner = gen_env(d, &vt, &vr, &ks, &rks);
-                let (ve, vd, t1) = match extension {
-                    Some(extension) => {
-                        let out = self.extend(&inner, extension)?;
-                        self.same_data_at(v, out.2)?;
-                        out
-                    }
-                    None => self.go(&inner, v, Some(t1))?,
-                };
+                let (ve, vd, t1) = self.go(&inner, v, Some(t1))?;
                 let scheme = Scheme {
                     tq: vt,
                     rq: vr,
@@ -1466,14 +1242,7 @@ impl<'a> Exporter<'a> {
                 )
             }
             _ => {
-                let (ve, vd, vt) = match called_on {
-                    Some(want) => {
-                        let out = self.go(d, unnoded(v), Some(want))?;
-                        self.same_data_at(v, out.2)?;
-                        out
-                    }
-                    None => self.go(d, v, None)?,
-                };
+                let (ve, vd, vt) = self.go(d, v, None)?;
                 (ve, vd, vt, None)
             }
         };
@@ -1788,29 +1557,32 @@ impl Exported {
     }
 }
 
-/// One export of a program, and what it says about a better one.
+/// One export of a program.
 struct Attempt {
     cert: Exported,
     quantified: BTreeSet<Atom>,
     has_mu: bool,
-    instances: Instances,
-    yielding: Option<Instances>,
     /// Whether a second pass, grounding what this one did not quantify, would write it otherwise.
     regrounds: bool,
 }
 
-fn run(
-    program: &mut Certifying,
-    ground: Option<BTreeSet<Atom>>,
-    writing: Writing,
-    fixed: &Fixed,
-) -> R<Attempt> {
+/// One program being certified, and what is kept from one export of it to the next.
+struct Certifying<'a> {
+    checked: &'a Checked,
+    core: &'a Core,
+    reader: &'a Reader<'a>,
+    types: Types,
+    spellings: Spellings,
+    exports: usize,
+}
+
+fn run(program: &mut Certifying, ground: Option<BTreeSet<Atom>>, quot: Quot) -> R<Attempt> {
     let Certifying {
         checked,
         core,
         reader,
-        spellings,
         types,
+        spellings,
         ..
     } = program;
     let typed = &checked.typed;
@@ -1833,28 +1605,15 @@ fn run(
         scope_free_t: HashMap::new(),
         scope_free_r: HashMap::new(),
         binders: Vec::new(),
+        objects: Vec::new(),
+        spellings,
+        quot,
         tail_vars: HashMap::new(),
         quantified: BTreeSet::new(),
         ground,
-        writing,
         saw_mu: false,
-        objects: Vec::new(),
-        spellings,
         left_open: BTreeSet::new(),
         assumed_lacks: false,
-        fixed,
-        rewrites: Vec::new(),
-        receiver_vars: 0,
-        receiver_sorts: HashMap::new(),
-        receiver_rows: HashMap::new(),
-        ties: program.ties.as_ref().filter(|_| writing.tied),
-        widenings: program.widenings.as_ref().filter(|_| writing.widened),
-        added: HashMap::new(),
-        instances: match writing.reach {
-            Reach::ExtendedTypes => Instances::yielding_types(),
-            reach => Instances::new(reach == Reach::Extended),
-        },
-        yielding: (writing.reach == Reach::Extended).then(Instances::yielding_types),
     };
     for labels in &reader.objects {
         let labels = labels.iter().map(|l| ex.label(l)).collect();
@@ -1887,14 +1646,9 @@ fn run(
         ex.hosts.push((atom, Rc::new(scheme)));
         host.push((atom, written));
     }
-    let built = ex.typ(&typed.root_ty).and_then(|root| {
-        let out = ex.go(&Denv::default(), core, Some(root))?;
-        // A receiver's type replaces the checker's, so the program's own type is compared here.
-        if writing.reach.receivers() && !agrees(ex.types, out.2, root) {
-            return internal("the program's type is not the checker's");
-        }
-        Ok(out)
-    });
+    let built = ex
+        .typ(&typed.root_ty)
+        .and_then(|root| ex.go(&Denv::default(), core, Some(root)));
     match built {
         Ok((exp, deriv, ty)) => Ok(Attempt {
             cert: Exported {
@@ -1906,127 +1660,40 @@ fn run(
             regrounds: ex.assumed_lacks || !ex.left_open.is_subset(&ex.quantified),
             quantified: ex.quantified,
             has_mu: ex.saw_mu,
-            instances: ex.instances,
-            yielding: ex.yielding,
         }),
         Err(Failure::Internal(why)) if ex.saw_mu => Err(Failure::Recursive(why)),
         Err(e) => Err(e),
     }
 }
 
-/// How many times a program is exported again with more variables fixed at their one instance.
-/// Each time fixes at least one more, so this only bounds a long chain of functions that pass
-/// each other recursive types.
-const MOST_REFINEMENTS: usize = 4;
-
-/// One program being certified, and what is kept from one export of it to the next.
-struct Certifying<'a> {
-    checked: &'a Checked,
-    core: &'a Core,
-    reader: &'a Reader<'a>,
-    types: Types,
-    spellings: Spellings,
-    /// Found once the writings that tie are reached.
-    ties: Option<Ties>,
-    /// Found once the writings that widen are reached.
-    widenings: Option<Widenings>,
-    /// How many types the usual attempts spelled, once `spellings` is replaced.
-    usual_spellings: usize,
-    exports: usize,
-}
-
 impl Certifying<'_> {
-    fn run(
-        &mut self,
-        ground: Option<BTreeSet<Atom>>,
-        writing: Writing,
-        fixed: &Fixed,
-    ) -> R<Attempt> {
+    /// Exports the certificate, a second time when the first pass left something to ground.
+    fn export(&mut self, quot: Quot) -> R<Attempt> {
         self.exports += 1;
-        run(self, ground, writing, fixed)
-    }
-
-    fn export(&mut self, writing: Writing, fixed: &Fixed) -> R<Attempt> {
-        let first = self.run(None, writing, fixed)?;
+        let first = run(self, None, quot)?;
         if !first.regrounds {
             return Ok(first);
         }
-        let mut second = self.run(Some(first.quantified), writing, fixed)?;
-        second.instances.add_aliases(&first.instances);
-        if let (Some(second), Some(first)) = (&mut second.yielding, &first.yielding) {
-            second.add_aliases(first);
-        }
-        Ok(second)
+        self.exports += 1;
+        run(self, Some(first.quantified), quot)
     }
 
-    /// Exports the program as `writing` says and verifies it.
-    fn certify_as(&mut self, writing: Writing) -> Result<(), Failure> {
-        match self.certify_first(writing)? {
-            None => Ok(()),
-            Some((instances, _, failure)) => self.refine(writing, instances, failure),
-        }
-    }
-
-    /// The first export of `writing`: `None` when it verifies, else its instances, those where
-    /// blank ones yield, and why it does not.
-    fn certify_first(
-        &mut self,
-        writing: Writing,
-    ) -> Result<Option<(Instances, Option<Instances>, Failure)>, Failure> {
-        let attempt = self
-            .export(writing, &Fixed::default())
-            .map_err(|e| match e {
-                Failure::Internal(_) if self.reader.has_method() => {
-                    Failure::Gap("a method, whose receiver's type is recursive")
-                }
-                e => e,
-            })?;
-        let Err(refused) = attempt.cert.verify(&self.types) else {
-            return Ok(None);
-        };
-        let failure = if attempt.has_mu {
-            Failure::Recursive(refused.to_string())
-        } else {
-            Failure::Verify(refused)
-        };
-        Ok(Some((attempt.instances, attempt.yielding, failure)))
-    }
-
-    /// Exports `writing` again with more variables fixed at the one instance `instances` found.
-    fn refine(
-        &mut self,
-        writing: Writing,
-        mut instances: Instances,
-        failure: Failure,
-    ) -> Result<(), Failure> {
-        let mut fixed = Fixed::default();
-        for _ in 0..MOST_REFINEMENTS {
-            if !fixed.extend(&mut self.types, &instances) {
-                break;
+    /// Exports the program with its `Quot` variables written as `quot` says, and verifies it.
+    fn certify_as(&mut self, quot: Quot) -> Result<(), Failure> {
+        let attempt = self.export(quot).map_err(|e| match e {
+            Failure::Internal(_) if self.reader.has_method() => {
+                Failure::Gap("a method, whose receiver's type is recursive")
             }
-            let Ok(refined) = self.export(writing, &fixed) else {
-                break;
-            };
-            if refined.cert.verify(&self.types).is_ok() {
-                return Ok(());
+            e => e,
+        })?;
+        let has_mu = attempt.has_mu;
+        attempt.cert.verify(&self.types).map_err(|refused| {
+            if has_mu {
+                Failure::Recursive(refused.to_string())
+            } else {
+                Failure::Verify(refused)
             }
-            instances = refined.instances;
-        }
-        Err(failure)
-    }
-
-    /// [`Reach::Extended`], then [`Reach::ExtendedTypes`], whose first export is the same
-    /// certificate and so is not made or verified again.
-    fn certify_extensions(&mut self, writing: impl Fn(Reach) -> Writing) -> Result<(), Failure> {
-        let Some((instances, yielding, failure)) = self.certify_first(writing(Reach::Extended))?
-        else {
-            return Ok(());
-        };
-        self.refine(writing(Reach::Extended), instances, failure)
-            .or_else(|failure| match yielding {
-                Some(yielding) => self.refine(writing(Reach::ExtendedTypes), yielding, failure),
-                None => Err(failure),
-            })
+        })
     }
 }
 
@@ -2067,8 +1734,6 @@ pub fn certify_counting(checked: &Checked, work: &mut Work) -> Result<(), Failur
     certify_here(checked, work)
 }
 
-/// Tries each way of writing `checked`'s types until one verifies. Types as inferred cost the
-/// least to write, so they come first unless the program has a method, which needs one spelling.
 fn certify_here(checked: &Checked, work: &mut Work) -> Result<(), Failure> {
     let types = &checked.typed.node_types;
     let mut reader = Reader::new(Some(types), true);
@@ -2081,140 +1746,27 @@ fn certify_here(checked: &Checked, work: &mut Work) -> Result<(), Failure> {
         ));
     };
     reader.number_labels_by_name(&mut core);
-    let recursions = if reader.has_method() {
-        [Recursion::OneSpelling, Recursion::AsInferred]
-    } else {
-        [Recursion::AsInferred, Recursion::OneSpelling]
-    };
-    let mut kinds = checked.typed.var_kinds.values();
-    let quots: &[Quot] = if kinds.any(|k| sort_of(Some(k)) == Sort::Quot) {
-        &[Quot::Float, Quot::Var]
-    } else {
-        &[Quot::Float]
-    };
+    let quot_vars = (checked.typed.var_kinds.values()).any(|k| sort_of(Some(k)) == Sort::Quot);
     let mut program = Certifying {
         checked,
         core: &core,
         reader: &reader,
         types: Types::new(),
         spellings: Spellings::default(),
-        ties: None,
-        widenings: None,
-        usual_spellings: 0,
         exports: 0,
     };
-    let mut outcome = program.certify_any(recursions, quots);
-    if matches!(outcome, Err(Failure::Recursive(_))) && program.certify_extended().is_ok() {
-        outcome = Ok(());
-    }
+    let outcome = program.certify_as(Quot::Float).or_else(|failure| {
+        if !quot_vars || matches!(failure, Failure::Gap(_)) {
+            return Err(failure);
+        }
+        program.certify_as(Quot::Var).map_err(|_| failure)
+    });
     *work = Work {
         exports: program.exports,
-        spellings: program.usual_spellings + program.spellings.count(),
+        spellings: program.spellings.count(),
         listed: program.types.len(),
     };
     outcome
-}
-
-impl Certifying<'_> {
-    fn certify_any(&mut self, recursions: [Recursion; 2], quots: &[Quot]) -> Result<(), Failure> {
-        let mut failure = None;
-        for recursion in recursions {
-            for quot in quots {
-                let writing = Writing {
-                    quot: *quot,
-                    recursion,
-                    reach: Reach::Usual,
-                    tied: false,
-                    widened: false,
-                };
-                let Err(why) = self.certify_as(writing) else {
-                    return Ok(());
-                };
-                if matches!(why, Failure::Gap(_)) {
-                    return Err(why);
-                }
-                if recursion == Recursion::OneSpelling && *quot == Quot::Float {
-                    failure = Some(why);
-                }
-            }
-        }
-        Err(failure.unwrap_or_else(|| Failure::Internal("no way to write the types".into())))
-    }
-
-    /// The last attempts, for a recursive type that no usual writing verifies.
-    fn certify_extended(&mut self) -> Result<(), Failure> {
-        self.usual_spellings = self.spellings.count();
-        self.spellings = Spellings::binding_extensions();
-        let extended = |reach| Writing {
-            quot: Quot::Float,
-            recursion: Recursion::OneSpelling,
-            reach,
-            tied: false,
-            widened: false,
-        };
-        let spreads = self.reader.spreads_methods;
-        let mut outcome = self.certify_extensions(extended);
-        if spreads {
-            outcome = outcome
-                .or_else(|_| self.certify_as(extended(Reach::Receivers)))
-                .or_else(|_| self.certify_as(extended(Reach::Replaced)));
-        }
-        outcome
-            .or_else(|failure| self.certify_tied(extended, spreads, failure))
-            .or_else(|failure| self.certify_widened(extended, spreads, failure))
-    }
-
-    /// The writings that name arguments' methods in a parameter (`widen`), or `failure` when no
-    /// parameter can be given any.
-    fn certify_widened(
-        &mut self,
-        writing: impl Fn(Reach) -> Writing,
-        spreads: bool,
-        failure: Failure,
-    ) -> Result<(), Failure> {
-        let widenings = widen::widenings(&self.checked.typed);
-        if widenings.is_empty() {
-            return Err(failure);
-        }
-        self.widenings = Some(widenings);
-        let tied = self.ties.is_some();
-        // One spelling would roll the methods a parameter is given into its receiver.
-        let widened = |reach| Writing {
-            recursion: Recursion::AsInferred,
-            tied,
-            widened: true,
-            ..writing(reach)
-        };
-        let outcome = self.certify_as(widened(Reach::Usual));
-        if spreads {
-            return outcome.or_else(|_| self.certify_as(widened(Reach::Replaced)));
-        }
-        outcome
-    }
-
-    /// The writings that tie a method's result to its receiver (`tie`), or `failure` when the
-    /// program has none to tie.
-    fn certify_tied(
-        &mut self,
-        writing: impl Fn(Reach) -> Writing,
-        spreads: bool,
-        failure: Failure,
-    ) -> Result<(), Failure> {
-        let ties = tie::ties(&self.checked.typed);
-        if ties.is_empty() {
-            return Err(failure);
-        }
-        self.ties = Some(ties);
-        let tied = |reach| Writing {
-            tied: true,
-            ..writing(reach)
-        };
-        let outcome = self.certify_as(tied(Reach::Usual));
-        if spreads {
-            return outcome.or_else(|_| self.certify_as(tied(Reach::Replaced)));
-        }
-        outcome
-    }
 }
 
 /// Shadow mode (ADR 0045, decision 3): with `GOAT_CERT_SHADOW` set, every accepted program is

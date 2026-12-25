@@ -25,8 +25,6 @@ pub(super) type RowMap = BTreeMap<Atom, Id>;
 struct Info {
     /// One past the loosest index: how many binders it needs around it.
     bound: u32,
-    /// The types in it, written out.
-    size: u64,
     type_vars: bool,
     row_vars: bool,
     mu: bool,
@@ -88,36 +86,26 @@ impl Types {
         let of = |i: &Id| self.info[*i as usize];
         let join = |a: Info, b: Info| Info {
             bound: a.bound.max(b.bound),
-            size: a.size.saturating_add(b.size),
             type_vars: a.type_vars || b.type_vars,
             row_vars: a.row_vars || b.row_vars,
             mu: a.mu || b.mu,
         };
-        let one_more = |a: Info| Info {
-            size: a.size.saturating_add(1),
-            ..a
-        };
-        let leaf = Info {
-            size: 1,
-            ..Info::default()
-        };
         match node {
-            Node::Int | Node::Float | Node::Bool | Node::Unit | Node::String => leaf,
+            Node::Int | Node::Float | Node::Bool | Node::Unit | Node::String => Info::default(),
             Node::Var(_) => Info {
                 type_vars: true,
-                ..leaf
+                ..Info::default()
             },
             Node::Bvar(k) => Info {
                 bound: k.saturating_add(1),
-                ..leaf
+                ..Info::default()
             },
-            Node::Arrow(a, b) => one_more(join(of(a), of(b))),
-            Node::Record(r) => one_more(of(r)),
-            Node::Grp(_, a) => one_more(of(a)),
+            Node::Arrow(a, b) => join(of(a), of(b)),
+            Node::Record(r) | Node::Grp(_, r) => of(r),
             Node::Mu(b) => Info {
                 bound: of(b).bound.saturating_sub(1),
                 mu: true,
-                ..one_more(of(b))
+                ..of(b)
             },
             Node::Empty => Info::default(),
             Node::RowVar(_) => Info {
@@ -231,17 +219,6 @@ impl Types {
         }
     }
 
-    /// The variable the row `at` ends in.
-    pub(super) fn row_end(&self, mut at: Id) -> Option<Atom> {
-        loop {
-            match self.node(at) {
-                Node::Ext(_, _, rest) | Node::Maybe(_, _, _, rest) => at = *rest,
-                Node::RowVar(a) => return Some(*a),
-                _ => return None,
-            }
-        }
-    }
-
     pub(super) fn as_record(&self, t: Id) -> Option<Id> {
         match self.node(t) {
             Node::Record(row) => Some(*row),
@@ -251,11 +228,6 @@ impl Types {
 
     pub(super) fn has_mu(&self, t: Id) -> bool {
         self.info[t as usize].mu
-    }
-
-    /// Whether `t` has at most `largest` types in it, written out.
-    pub(super) fn fits_within(&self, t: Id, largest: usize) -> bool {
-        self.info[t as usize].size <= largest as u64
     }
 
     pub(super) fn has_vars(&self, t: Id) -> bool {
@@ -298,14 +270,21 @@ impl Types {
         self.intern(node)
     }
 
-    /// Whether unrolling `t`'s leading `mu`s ends, at a type that is not one of their own
-    /// variables. Only such a type may be assumed equal to another while their heads are
-    /// compared.
-    pub(super) fn has_head(&self, mut t: Id) -> bool {
-        while let Node::Mu(body) = *self.node(t) {
-            t = body;
+    /// `t` without its leading `mu`s, each unrolled. A type whose `mu`s only name each other
+    /// has nothing under them, and is left as it is.
+    pub(super) fn head(&mut self, t: Id) -> Id {
+        let mut body = t;
+        while let Node::Mu(inner) = *self.node(body) {
+            body = inner;
         }
-        !matches!(self.node(t), Node::Bvar(_))
+        if matches!(self.node(body), Node::Bvar(_)) {
+            return t;
+        }
+        let mut head = t;
+        while let Node::Mu(_) = self.node(head) {
+            head = self.unrolled(head);
+        }
+        head
     }
 
     /// `t`, unrolled once when it is recursive.
@@ -319,11 +298,6 @@ impl Types {
         let opened = self.open(body, 0, &mut (t, MixMap::default()));
         self.unrolled.insert(t, opened);
         opened
-    }
-
-    /// `open_typ 0 u t`: `t` with `u` for its loose index.
-    pub(super) fn opened(&mut self, t: Id, u: Id) -> Id {
-        self.open(t, 0, &mut (u, MixMap::default()))
     }
 
     fn open(&mut self, i: Id, k: u32, context: &mut (Id, MixMap<(Id, u32), Id>)) -> Id {
@@ -368,52 +342,6 @@ impl Types {
         }
         let replaced = self.rebuild(i, 0, context, Types::substitute);
         context.2.insert(i, replaced);
-        replaced
-    }
-
-    /// `t` with the variable `a` bound `depth` binders out.
-    pub(super) fn close(&mut self, t: Id, a: Atom, depth: u32) -> Id {
-        self.bind(t, depth, &mut (a, MixMap::default()))
-    }
-
-    fn bind(&mut self, i: Id, depth: u32, context: &mut (Atom, MixMap<(Id, u32), Id>)) -> Id {
-        if !self.info[i as usize].type_vars {
-            return i;
-        }
-        if let Node::Var(v) = *self.node(i) {
-            return if v == context.0 { self.bvar(depth) } else { i };
-        }
-        if let Some(&known) = context.1.get(&(i, depth)) {
-            return known;
-        }
-        let closed = self.rebuild(i, depth, context, Types::bind);
-        context.1.insert((i, depth), closed);
-        closed
-    }
-
-    /// `t` with every `from` written `to`. A record that ends in `from`'s row variable is what a
-    /// method made of `self`, and is written `to` as well.
-    pub(super) fn replace(&mut self, t: Id, from: Id, to: Id) -> Id {
-        let end = self.as_record(from).and_then(|row| self.row_end(row));
-        self.rewrite(t, 0, &mut (from, to, end, MixMap::default()))
-    }
-
-    fn rewrite(
-        &mut self,
-        i: Id,
-        _: u32,
-        context: &mut (Id, Id, Option<Atom>, MixMap<Id, Id>),
-    ) -> Id {
-        let (from, to, end) = (context.0, context.1, context.2);
-        if i == from || end.is_some() && self.as_record(i).and_then(|row| self.row_end(row)) == end
-        {
-            return to;
-        }
-        if let Some(&known) = context.3.get(&i) {
-            return known;
-        }
-        let replaced = self.rebuild(i, 0, context, Types::rewrite);
-        context.3.insert(i, replaced);
         replaced
     }
 
@@ -682,6 +610,20 @@ mod tests {
     }
 
     #[test]
+    fn the_head_of_a_type_is_under_all_its_leading_binders() {
+        let mut types = Types::new();
+        let outer = types.bvar(1);
+        let arrow = types.arrow(outer, INT);
+        let inner = types.mu(arrow);
+        let nested = types.mu(inner);
+        let head = types.head(nested);
+        assert!(matches!(types.node(head), Node::Arrow(..)));
+        let itself = types.bvar(0);
+        let headless = types.mu(itself);
+        assert_eq!(types.head(headless), headless);
+    }
+
+    #[test]
     fn a_part_written_many_times_is_rewritten_once() {
         let mut types = Types::new();
         let (var, itself) = (types.var(7), types.bvar(0));
@@ -690,14 +632,11 @@ mod tests {
         let whole = types.mu(body);
         let unrolled = types.unrolled(whole);
         let replaced = types.ap(&TypeMap::from([(7, BOOL)]), &RowMap::new(), unrolled);
-        let closed = types.close(replaced, 9, 0);
-        let again = types.replace(closed, BOOL, INT);
         let (mut vars, mut rows) = (BTreeSet::new(), BTreeSet::new());
         types.free(unrolled, &mut vars, &mut rows);
         assert_eq!(vars, BTreeSet::from([7]));
-        types.free(again, &mut vars, &mut rows);
+        types.free(replaced, &mut vars, &mut rows);
         assert!(rows.is_empty());
-        assert!(!types.fits_within(again, usize::MAX >> 8));
     }
 
     #[test]
