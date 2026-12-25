@@ -55,8 +55,10 @@ impl std::fmt::Display for Failure {
 
 mod agrees;
 mod extend;
+mod tie;
 use agrees::agrees;
 use extend::replace;
+use tie::Ties;
 
 type R<T> = Result<T, Failure>;
 type Out = (Exp, Deriv, CTyp);
@@ -167,6 +169,8 @@ struct Exporter<'a> {
     receiver_vars: u32,
     receiver_sorts: HashMap<Atom, Sort>,
     receiver_rows: HashMap<Atom, RKind>,
+    /// The method results written as their receiver's type (`tie`).
+    ties: Option<&'a Ties>,
 }
 
 /// How a variable only `/` constrains is written. A numeral beside it needs `Float`; a record
@@ -198,6 +202,16 @@ enum Reach {
     ExtendedTypes,
     /// The methods a spread adds take one recursive type over the whole object (`extend`).
     Receivers,
+    /// [`Reach::Receivers`], where a method a spread replaces keeps the receiver it inherits,
+    /// and a call on a result the program names says what that result is.
+    Replaced,
+}
+
+impl Reach {
+    /// Whether a spread's methods take one receiver over the whole object.
+    fn receivers(self) -> bool {
+        matches!(self, Reach::Receivers | Reach::Replaced)
+    }
 }
 
 /// The choices only the verifier can judge.
@@ -206,6 +220,8 @@ struct Writing {
     quot: Quot,
     recursion: Recursion,
     reach: Reach,
+    /// Whether a method's result is written as its receiver's type (`tie`).
+    tied: bool,
 }
 
 fn sort_of(kinds: Option<&Kinds>) -> Sort {
@@ -599,7 +615,11 @@ impl<'a> Exporter<'a> {
             Ty::Str => CTyp::String,
             Ty::Bool => CTyp::Bool,
             Ty::Unit => CTyp::Unit,
-            Ty::Var(v) => self.var_typ(*v),
+            Ty::Var(v) => match self.ties.and_then(|ties| ties.get(v)) {
+                Some(knot) if !self.binders.contains(&knot.binder) => self.translate(&knot.ty)?,
+                Some(knot) => self.var_typ(knot.binder),
+                None => self.var_typ(*v),
+            },
             Ty::Func(params, ret) => {
                 let mut t = self.translate(ret)?;
                 if params.is_empty() {
@@ -941,7 +961,7 @@ impl<'a> Exporter<'a> {
             return (Exp::Fold(bx(e)), deriv, want.clone());
         }
         // A receiver's type converts to nothing the checker wrote, so it is left as it is.
-        if self.writing.reach == Reach::Receivers || self.same_type(&out.2, want) {
+        if self.writing.reach.receivers() || self.same_type(&out.2, want) {
             return out;
         }
         Self::converted(out, want)
@@ -1028,7 +1048,7 @@ impl<'a> Exporter<'a> {
     /// Where a receiver's types replace the checker's, a node the checker typed with no record
     /// or function is still derived at that type.
     fn same_data(&self, got: &CTyp, node: &CTyp) -> R<()> {
-        if self.writing.reach == Reach::Receivers && is_data(node) && !agrees(got, node) {
+        if self.writing.reach.receivers() && is_data(node) && !agrees(got, node) {
             return internal("a node's type is not the checker's");
         }
         Ok(())
@@ -1170,7 +1190,7 @@ impl<'a> Exporter<'a> {
                     CTyp::Arrow(t1.clone(), t2.clone()),
                 ))
             }
-            Core::App(f, a) if self.writing.reach == Reach::Receivers => {
+            Core::App(f, a) if self.writing.reach.receivers() => {
                 self.call_from_arguments(d, f, a, want)
             }
             Core::App(f, a) => {
@@ -1226,7 +1246,7 @@ impl<'a> Exporter<'a> {
     fn proj(&mut self, d: &Denv, e: &Core, label: Label, want: Option<&CTyp>) -> R<Out> {
         let base = e;
         let e = match (self.writing.reach, unnoded(e)) {
-            (Reach::Receivers, var @ Core::Var(i)) if self.holds(*i, label) => var,
+            (reach, var @ Core::Var(i)) if reach.receivers() && self.holds(*i, label) => var,
             _ => e,
         };
         let (ee, ed, et) = match e {
@@ -1359,6 +1379,7 @@ impl<'a> Exporter<'a> {
         let x = self.fresh();
         let called_on = match self.writing.reach {
             Reach::Receivers if symbol.is_none() => self.called_on(d, b)?,
+            Reach::Replaced if symbol.is_none() || !is_value(v) => self.called_on(d, b)?,
             _ => None,
         };
         let bound = self.bound(d, symbol, v, called_on)?;
@@ -1378,7 +1399,7 @@ impl<'a> Exporter<'a> {
         called_on: Option<CTyp>,
     ) -> R<Box<Bound>> {
         let extension = match (symbol, self.writing.reach) {
-            (Some(_), Reach::Receivers) if is_value(v) => self.extension(v)?,
+            (Some(_), reach) if reach.receivers() && is_value(v) => self.extension(v)?,
             _ => None,
         };
         let t1 = match (symbol, is_value(v)) {
@@ -1790,6 +1811,7 @@ fn run(
         receiver_vars: 0,
         receiver_sorts: HashMap::new(),
         receiver_rows: HashMap::new(),
+        ties: program.ties.as_ref().filter(|_| writing.tied),
         instances: match writing.reach {
             Reach::ExtendedTypes => Instances::yielding_types(),
             reach => Instances::new(reach == Reach::Extended),
@@ -1821,7 +1843,7 @@ fn run(
     let built = ex.typ(&typed.root_ty).and_then(|root| {
         let out = ex.go(&Denv::default(), core, Some(&root))?;
         // A receiver's type replaces the checker's, so the program's own type is compared here.
-        if writing.reach == Reach::Receivers && !agrees(&out.2, &root) {
+        if writing.reach.receivers() && !agrees(&out.2, &root) {
             return internal("the program's type is not the checker's");
         }
         Ok(out)
@@ -1855,6 +1877,8 @@ struct Certifying<'a> {
     core: &'a Core,
     reader: &'a Reader<'a>,
     spellings: Spellings,
+    /// Found once the writings that tie are reached.
+    ties: Option<Ties>,
     /// How many types the usual attempts spelled, once `spellings` is replaced.
     usual_spellings: usize,
     exports: usize,
@@ -1979,6 +2003,7 @@ fn certify_here(checked: &Checked, work: &mut Work) -> Result<(), Failure> {
         core: &core,
         reader: &reader,
         spellings: Spellings::default(),
+        ties: None,
         usual_spellings: 0,
         exports: 0,
     };
@@ -2002,6 +2027,7 @@ impl Certifying<'_> {
                     quot: *quot,
                     recursion,
                     reach: Reach::Usual,
+                    tied: false,
                 };
                 let Err(why) = self.certify_as(writing) else {
                     return Ok(());
@@ -2025,12 +2051,40 @@ impl Certifying<'_> {
             quot: Quot::Float,
             recursion: Recursion::OneSpelling,
             reach,
+            tied: false,
         };
-        let outcome = self
+        let spreads = self.reader.spreads_methods;
+        let mut outcome = self
             .certify_as(extended(Reach::Extended))
             .or_else(|_| self.certify_as(extended(Reach::ExtendedTypes)));
-        if outcome.is_err() && self.reader.spreads_methods {
-            return self.certify_as(extended(Reach::Receivers));
+        if spreads {
+            outcome = outcome
+                .or_else(|_| self.certify_as(extended(Reach::Receivers)))
+                .or_else(|_| self.certify_as(extended(Reach::Replaced)));
+        }
+        outcome.or_else(|failure| self.certify_tied(extended, spreads, failure))
+    }
+
+    /// The writings that tie a method's result to its receiver (`tie`), or `failure` when the
+    /// program has none to tie.
+    fn certify_tied(
+        &mut self,
+        writing: impl Fn(Reach) -> Writing,
+        spreads: bool,
+        failure: Failure,
+    ) -> Result<(), Failure> {
+        let ties = tie::ties(&self.checked.typed);
+        if ties.is_empty() {
+            return Err(failure);
+        }
+        self.ties = Some(ties);
+        let tied = |reach| Writing {
+            tied: true,
+            ..writing(reach)
+        };
+        let outcome = self.certify_as(tied(Reach::Usual));
+        if spreads {
+            return outcome.or_else(|_| self.certify_as(tied(Reach::Replaced)));
         }
         outcome
     }

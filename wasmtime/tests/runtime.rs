@@ -672,3 +672,49 @@ fn a_frame_outside_the_guests_memory_or_malformed_traps_the_guest_without_a_pani
         assert!(!error.is_empty(), "({ptr}, {len})");
     }
 }
+
+/// A window program that reads its width from the list `widths`.
+fn apart(widths: &str, step: i32) -> String {
+    format!(
+        r#"
+xs = {widths}
+[width] = xs
+init = {{x: width}}
+update = program(model, event) do
+  match event do
+    Tick(dt) then {{x: model.x + {step} * width}}
+  done
+done
+draw = program(model) do
+  [Line({{x1: 0, y1: 0, x2: model.x, y2: width, color: "red"}})]
+done
+"#
+    )
+}
+
+#[test]
+fn a_reload_whose_list_no_longer_fits_the_pattern_keeps_the_old_program() {
+    let mut program = live(&apart("[2]", 1));
+    tick(&mut program, 1);
+
+    let error = program.reload(&reloadable(&apart(
+        "keep([2], program(n) do n > 5 done)",
+        1,
+    )));
+    assert!(
+        error
+            .unwrap_err()
+            .contains("this list is empty but the pattern takes 1"),
+    );
+    tick(&mut program, 1);
+    assert_eq!(
+        program.reload(&reloadable(&apart("[2]", 10))),
+        Ok(Reloaded::Refreshed)
+    );
+    tick(&mut program, 1);
+    program.draw().unwrap();
+
+    let (frames, live) = program.finish().expect("tears down");
+    assert_eq!(live, 0, "leaked");
+    assert_eq!(frames.lines, [((0.0, 0.0), (26.0, 2.0), "red".to_string())]);
+}

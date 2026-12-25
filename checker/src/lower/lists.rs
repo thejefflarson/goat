@@ -567,12 +567,13 @@ impl Lower {
     /// cell is checked and read in turn, and `rest` follows the names rather
     /// than sitting inside a `match` arm. Inference types one chain at a time,
     /// so a function named above the pattern needs this to be typed with its
-    /// definition below.
+    /// definition below, and the `init`/`update`/`draw` contract is read off
+    /// the chain.
     pub(super) fn chain_list_pattern(
         &mut self,
         source: Symbol,
         pattern: ListPattern,
-        rest: Node,
+        rest: Option<Node>,
     ) -> Expr {
         let span = pattern.span;
         let takes = pattern.items.len();
@@ -604,7 +605,7 @@ impl Lower {
                 links.push((self.fresh_symbol(), DISCARD_NAME.to_string(), span, value));
             }
         }
-        let body = self.lower_expr(rest);
+        let body = self.lower_then(Then::Rest(rest), span);
         self.names.scopes.pop();
         self.budget.depth -= extra;
         links

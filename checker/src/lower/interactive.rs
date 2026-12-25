@@ -11,13 +11,8 @@ const DECODER_PREFIX: &str = "@";
 
 /// The value span and symbol of each of `INTERACTIVE_NAMES` the root chain
 /// binds exactly once; `None` when one is missing or rebound (a rebinding
-/// shadows the first, ADR 0003, and the program runs once). The search ends at
-/// a list destructuring, whose source is one of `list_sources`: what follows
-/// one is not part of the contract.
-pub(super) fn contract_bindings(
-    root: &Expr,
-    list_sources: &HashSet<Symbol>,
-) -> Option<[(Symbol, Span); 3]> {
+/// shadows the first, ADR 0003, and the program runs once).
+pub(super) fn contract_bindings(root: &Expr) -> Option<[(Symbol, Span); 3]> {
     let mut found: [Vec<(Symbol, Span)>; 3] = Default::default();
     let mut next = Some(root);
     while let Some(Expr {
@@ -31,13 +26,64 @@ pub(super) fn contract_bindings(
         ..
     }) = next
     {
-        if let Some(i) = INTERACTIVE_NAMES.iter().position(|n| n == name) {
+        if let Some(i) = contract_index(name) {
             found[i].push((*symbol, value.span));
         }
-        next = rest.as_deref().filter(|_| !list_sources.contains(symbol));
+        next = rest.as_deref();
     }
     let [init, update, draw] = found.map(|f| <[_; 1]>::try_from(f).ok().map(|[b]| b));
     Some([init?, update?, draw?])
+}
+
+/// The list destructurings of `block` that must join its chain for
+/// [`contract_bindings`] to see them, each by its start: in a block that binds
+/// all of `INTERACTIVE_NAMES`, those that bind one or have one bound below them.
+pub(super) fn contract_chains(block: Node, start_of: impl Fn(&Node) -> usize) -> HashSet<usize> {
+    let mut links = Vec::new();
+    let mut next = Some(block);
+    while let Some(chain) = next.take() {
+        for link in chain.children() {
+            if link.is_rule(Rule::Destructure) {
+                next = link.children().nth(2);
+            }
+            links.push(link);
+        }
+    }
+    let mut bound = HashSet::new();
+    let mut chains = HashSet::new();
+    for link in links.into_iter().rev() {
+        let mut parts = link.children();
+        match link.rule() {
+            Some(Rule::Declaration) => {
+                let head = required(parts.next(), "a declaration starts with a name");
+                bound.extend(contract_index(head.text()));
+            }
+            Some(Rule::Destructure) => {
+                let pattern = required(parts.next(), "destructuring begins with a pattern");
+                for item in pattern.children() {
+                    let name = match item.rule() {
+                        Some(Rule::RestBinding) => {
+                            required(item.first_child(), "`...` is followed by a name")
+                        }
+                        _ => item,
+                    };
+                    bound.extend(contract_index(name.text()));
+                }
+                if pattern.is_rule(Rule::ListPattern) && !bound.is_empty() {
+                    chains.insert(start_of(&link));
+                }
+            }
+            _ => {}
+        }
+    }
+    if bound.len() < INTERACTIVE_NAMES.len() {
+        chains.clear();
+    }
+    chains
+}
+
+fn contract_index(name: &str) -> Option<usize> {
+    INTERACTIVE_NAMES.iter().position(|n| *n == name)
 }
 
 /// The functions the chain of `Let`s at `root` imports from a `run_once` module.
@@ -101,7 +147,7 @@ impl Lower {
         root: &mut Expr,
         vocab: &Vocab,
     ) -> Option<Interactive> {
-        let [init, update, draw] = contract_bindings(root, &self.names.list_sources)?;
+        let [init, update, draw] = contract_bindings(root)?;
         let end = Span::in_file(root.span.end, root.span.end, FileId::User);
         let mut uses = Vec::new();
         let mut fields = Vec::new();

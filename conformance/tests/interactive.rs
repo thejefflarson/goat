@@ -891,4 +891,60 @@ fn a_computed_trap_in_update_or_draw_reports_that_text(runtime: Runtime) {
     assert!(error.contains("no draw"), "{error}");
 }
 
-conformance::suite!(Wasmtime Native; the_model_and_the_scene_agree_on_both_backends_and_nothing_leaks arrow_keys_reach_the_branch_that_matches_them a_polyline_grows_with_the_pointer_path_on_both_backends circle_rect_and_text_stream_the_same_scene_on_both_backends text_carries_any_string_across_the_boundary setup_hands_the_host_a_model_with_count_one goat_sets_no_cap_on_the_points_in_a_picture a_color_outside_the_allowlist_traps arrow_draw_accumulates_a_trail_on_both_backends_and_nothing_leaks ordinary_updates_run_many_times_with_no_bound update_reuses_the_models_cell_on_both_backends_and_nothing_leaks each_draw_hands_the_host_one_frame_and_both_backends_encode_the_same_bytes a_picture_past_the_frame_size_limit_traps_on_both_backends a_picture_under_the_limit_that_outgrows_the_buffer_draws_whole a_computed_trap_in_update_or_draw_reports_that_text);
+/// A pointer program whose contract is bound past lines that take lists apart,
+/// with their names read by all three functions.
+const APART: &str = r##"
+colors = ["#0a0", "black"]
+[ink, ...others] = colors
+init = {down: false, path: [{x: 0, y: 0}]}
+starts = [1, 2]
+[left, top] = starts
+
+update = program(model, event) do
+  match event do
+    PointerDown(p) then {down: true, path: [{x: p.x + left, y: p.y + top}]}
+    PointerMove(p) then if model.down then {down: true, path: Link(p, model.path)} else model done
+    PointerUp(p) then {down: false, path: model.path}
+  done
+done
+[paper] = others
+
+draw = program(model) do
+  [Polyline({points: model.path, color: ink}), Line({x1: left, y1: top, x2: 1, y2: 1, color: paper})]
+done
+[last, ...none] = others
+"##;
+
+fn a_contract_past_list_destructurings_draws_the_same_on_both_backends(runtime: Runtime) {
+    let program = program(APART);
+    let script = sketch_script();
+    let interp = interpreted(&program, &script, 0);
+    let wasm = compiled(runtime, &program, &script, 0);
+    assert_eq!(wasm, interp);
+    assert!(!interp.scene.is_empty());
+    assert_eq!(interp.live, 0, "leaked");
+}
+
+/// The list is emptied by a call, so its length is known only when it runs.
+fn a_list_that_does_not_fit_stops_setup_before_any_frame(runtime: Runtime) {
+    let source = APART.replace(
+        "starts = [1, 2]",
+        "starts = keep([1, 2], program(n) do n > 5 done)",
+    );
+    let program = program(&source);
+    let message = "this list is empty but the pattern takes 2";
+
+    let mut host = SceneHost::default();
+    let error = Session::setup(&program, &mut host)
+        .map(|_| ())
+        .expect_err("setup stops");
+    assert!(format!("{error:?}").contains(message), "{error:?}");
+    assert!(host.commands.is_empty());
+
+    let mut driver = Driver::new(runtime, &program, SceneHost::default());
+    let error = driver.setup().unwrap_err();
+    assert!(error.contains(message), "{error}");
+    assert!(driver.into_host().commands.is_empty());
+}
+
+conformance::suite!(Wasmtime Native; a_contract_past_list_destructurings_draws_the_same_on_both_backends a_list_that_does_not_fit_stops_setup_before_any_frame the_model_and_the_scene_agree_on_both_backends_and_nothing_leaks arrow_keys_reach_the_branch_that_matches_them a_polyline_grows_with_the_pointer_path_on_both_backends circle_rect_and_text_stream_the_same_scene_on_both_backends text_carries_any_string_across_the_boundary setup_hands_the_host_a_model_with_count_one goat_sets_no_cap_on_the_points_in_a_picture a_color_outside_the_allowlist_traps arrow_draw_accumulates_a_trail_on_both_backends_and_nothing_leaks ordinary_updates_run_many_times_with_no_bound update_reuses_the_models_cell_on_both_backends_and_nothing_leaks each_draw_hands_the_host_one_frame_and_both_backends_encode_the_same_bytes a_picture_past_the_frame_size_limit_traps_on_both_backends a_picture_under_the_limit_that_outgrows_the_buffer_draws_whole a_computed_trap_in_update_or_draw_reports_that_text);

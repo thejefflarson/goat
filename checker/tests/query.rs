@@ -702,3 +702,32 @@ fn completing_never_panics_on_any_prefix_of_a_program_with_fields() {
         let _ = complete(PRELUDE, lowered(), source, end);
     }
 }
+
+/// A window program whose names are bound past a line that takes a list apart.
+const APART: &str = "xs = [3]\n[k] = xs\ninit = {x: k};\n\
+    update = program(m, e) do m done;\ndraw = program(model) do [] done;\n";
+
+#[test]
+fn a_window_program_past_a_list_destructuring_is_analyzed_as_one() {
+    assert_eq!(labels(&format!("{APART}fo|")), ["for"]);
+    let inside = "xs = [3]\n[k] = xs\ninit = {x: k};\n\
+        update = program(model, e) do model done;\ndraw = program(model) do init.| done;\n";
+    assert_eq!(labels(inside), ["x"]);
+    let own = own(&format!("{APART}q = k|"));
+    let names: Vec<&str> = own.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["draw", "update", "init", "k", "xs"]);
+    assert_eq!(
+        own[2..4],
+        [pair("init", "{x: Number}"), pair("k", "Number")]
+    );
+}
+
+#[test]
+fn a_mistake_in_a_function_past_a_list_destructuring_leaves_the_rest_typed() {
+    let marked = "xs = [3]\n[k] = xs\ninit = {x: k};\n\
+        update = program(m, e) do join_text(m.x, 1) done;\ndraw = program(m) do [] done;\nq = k|";
+    let (analysis, source, _) = analyze(marked);
+    let at = source.rfind('k').unwrap();
+    let found = analysis.type_of_span(at..at + 1);
+    assert_eq!(analysis.show(&found.unwrap()), "Number");
+}
