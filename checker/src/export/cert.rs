@@ -20,6 +20,7 @@ use goat_cert::env::{
 use goat_cert::syntax::{self as cx, Atom, Bop, Exp, Field, Label, open_typ};
 use goat_cert::{CertError, check};
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -57,10 +58,14 @@ mod agrees;
 mod convertible;
 mod extend;
 mod tie;
+mod weigh;
+mod widen;
 use agrees::agrees;
 use convertible::convertible;
 use extend::replace;
 use tie::Ties;
+use weigh::weigh;
+use widen::Widenings;
 
 type R<T> = Result<T, Failure>;
 type Out = (Exp, Deriv, CTyp);
@@ -176,6 +181,12 @@ struct Exporter<'a> {
     receiver_rows: HashMap<Atom, RKind>,
     /// The method results written as their receiver's type (`tie`).
     ties: Option<&'a Ties>,
+    /// The parameters that are given their arguments' methods (`widen`).
+    widenings: Option<&'a Widenings>,
+    /// The methods given to each so far.
+    added: HashMap<TypeVar, Vec<(Label, CTyp)>>,
+    /// Set when an object's type is too large to be written.
+    too_large: &'a Cell<bool>,
 }
 
 /// How a variable only `/` constrains is written. A numeral beside it needs `Float`; a record
@@ -227,6 +238,10 @@ struct Writing {
     reach: Reach,
     /// Whether a method's result is written as its receiver's type (`tie`).
     tied: bool,
+    /// Whether a function's parameter names its arguments' methods (`widen`).
+    widened: bool,
+    /// Whether [`Reach::Replaced`] writes objects past its usual bound (`extend`).
+    large: bool,
 }
 
 fn sort_of(kinds: Option<&Kinds>) -> Sort {
@@ -702,8 +717,8 @@ impl<'a> Exporter<'a> {
     fn row(&mut self, row: &Row) -> R<CRow> {
         Ok(match row {
             Row::Empty => CRow::Empty,
-            Row::Var(v) if self.grounded(*v) => CRow::Empty,
-            Row::Var(v) => CRow::Var(*v),
+            Row::Var(v) if self.grounded(*v) => self.widened(*v, CRow::Empty)?,
+            Row::Var(v) => self.widened(*v, CRow::Var(*v))?,
             Row::Extend {
                 label, field, rest, ..
             } => {
@@ -1821,6 +1836,9 @@ fn run(
         receiver_sorts: HashMap::new(),
         receiver_rows: HashMap::new(),
         ties: program.ties.as_ref().filter(|_| writing.tied),
+        widenings: program.widenings.as_ref().filter(|_| writing.widened),
+        added: HashMap::new(),
+        too_large: &program.too_large,
         instances: match writing.reach {
             Reach::ExtendedTypes => Instances::yielding_types(),
             reach => Instances::new(reach == Reach::Extended),
@@ -1877,6 +1895,14 @@ fn run(
     }
 }
 
+/// The most nodes a certificate of the last writing may hold, each copy counted, so that
+/// verifying it takes about a quarter of a second at most.
+const LARGEST_LAST_CERTIFICATE: u64 = 10_000_000;
+
+fn too_large_to_verify(writing: Writing, cert: &Cert) -> bool {
+    writing.large && weigh(&cert.deriv) > LARGEST_LAST_CERTIFICATE
+}
+
 /// How many times a program is exported again with more variables fixed at their one instance.
 /// Each time fixes at least one more, so this only bounds a long chain of functions that pass
 /// each other recursive types.
@@ -1890,6 +1916,10 @@ struct Certifying<'a> {
     spellings: Spellings,
     /// Found once the writings that tie are reached.
     ties: Option<Ties>,
+    /// Found once the writings that widen are reached.
+    widenings: Option<Widenings>,
+    /// Whether some export left an object unwritten for its size.
+    too_large: Cell<bool>,
     /// How many types the usual attempts spelled, once `spellings` is replaced.
     usual_spellings: usize,
     exports: usize,
@@ -1937,6 +1967,9 @@ impl Certifying<'_> {
                 }
                 e => e,
             })?;
+        if too_large_to_verify(writing, &attempt.cert) {
+            return Err(Failure::Gap("a certificate too large to verify"));
+        }
         let Err(refused) = check(&attempt.cert) else {
             return Ok(None);
         };
@@ -1963,6 +1996,9 @@ impl Certifying<'_> {
             let Ok(refined) = self.export(writing, &fixed) else {
                 break;
             };
+            if too_large_to_verify(writing, &refined.cert) {
+                break;
+            }
             if check(&refined.cert).is_ok() {
                 return Ok(());
             }
@@ -2052,6 +2088,8 @@ fn certify_here(checked: &Checked, work: &mut Work) -> Result<(), Failure> {
         reader: &reader,
         spellings: Spellings::default(),
         ties: None,
+        widenings: None,
+        too_large: Cell::new(false),
         usual_spellings: 0,
         exports: 0,
     };
@@ -2076,6 +2114,8 @@ impl Certifying<'_> {
                     recursion,
                     reach: Reach::Usual,
                     tied: false,
+                    widened: false,
+                    large: false,
                 };
                 let Err(why) = self.certify_as(writing) else {
                     return Ok(());
@@ -2100,6 +2140,8 @@ impl Certifying<'_> {
             recursion: Recursion::OneSpelling,
             reach,
             tied: false,
+            widened: false,
+            large: false,
         };
         let spreads = self.reader.spreads_methods;
         let mut outcome = self.certify_extensions(extended);
@@ -2108,7 +2150,55 @@ impl Certifying<'_> {
                 .or_else(|_| self.certify_as(extended(Reach::Receivers)))
                 .or_else(|_| self.certify_as(extended(Reach::Replaced)));
         }
-        outcome.or_else(|failure| self.certify_tied(extended, spreads, failure))
+        outcome
+            .or_else(|failure| self.certify_tied(extended, spreads, failure))
+            .or_else(|failure| self.certify_widened(extended, spreads, failure))
+            .or_else(|failure| self.certify_large(extended, failure))
+    }
+
+    /// The writings that name arguments' methods in a parameter (`widen`), or `failure` when no
+    /// parameter can be given any.
+    fn certify_widened(
+        &mut self,
+        writing: impl Fn(Reach) -> Writing,
+        spreads: bool,
+        failure: Failure,
+    ) -> Result<(), Failure> {
+        let widenings = widen::widenings(&self.checked.typed);
+        if widenings.is_empty() {
+            return Err(failure);
+        }
+        self.widenings = Some(widenings);
+        let tied = self.ties.is_some();
+        // One spelling would roll the methods a parameter is given into its receiver.
+        let widened = |reach| Writing {
+            recursion: Recursion::AsInferred,
+            tied,
+            widened: true,
+            ..writing(reach)
+        };
+        let outcome = self.certify_as(widened(Reach::Usual));
+        if spreads {
+            return outcome.or_else(|_| self.certify_as(widened(Reach::Replaced)));
+        }
+        outcome
+    }
+
+    /// [`Reach::Replaced`] past its usual bound, when some object was left unwritten for its
+    /// size, or `failure`.
+    fn certify_large(
+        &mut self,
+        writing: impl Fn(Reach) -> Writing,
+        failure: Failure,
+    ) -> Result<(), Failure> {
+        if !self.too_large.get() {
+            return Err(failure);
+        }
+        self.certify_as(Writing {
+            tied: self.ties.is_some(),
+            large: true,
+            ..writing(Reach::Replaced)
+        })
     }
 
     /// The writings that tie a method's result to its receiver (`tie`), or `failure` when the
