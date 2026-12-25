@@ -1,4 +1,4 @@
-//! A certificate type as a key: hashed by walking it, which allocates nothing.
+//! Keys over the types this compiler wrote, under a hash cheaper than the default's.
 
 use goat_cert::syntax as cx;
 use std::collections::HashMap;
@@ -11,7 +11,7 @@ type CRow = cx::Row;
 #[derive(PartialEq, Eq)]
 pub(super) struct Written(pub(super) CTyp);
 
-pub(super) type WrittenMap<V> = HashMap<Written, V, BuildHasherDefault<Mix>>;
+pub(super) type MixMap<K, V> = HashMap<K, V, BuildHasherDefault<Mix>>;
 
 impl Hash for Written {
     fn hash<H: Hasher>(&self, state: &mut H) {
@@ -62,13 +62,16 @@ fn rows<H: Hasher>(row: &CRow, state: &mut H) {
 pub(super) struct Mix(u64);
 
 impl Hasher for Mix {
+    /// The table picks a bucket by the low bits, which multiplying leaves the weakest.
     fn finish(&self) -> u64 {
-        self.0
+        self.0.rotate_left(26)
     }
 
     fn write(&mut self, bytes: &[u8]) {
-        for byte in bytes {
-            self.write_u64(u64::from(*byte));
+        for chunk in bytes.chunks(8) {
+            let mut word = [0; 8];
+            word[..chunk.len()].copy_from_slice(chunk);
+            self.write_u64(u64::from_le_bytes(word));
         }
     }
 

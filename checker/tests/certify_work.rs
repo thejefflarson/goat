@@ -39,3 +39,12 @@ fn a_recursive_type_is_spelled_once_however_often_it_is_written() {
     assert!(few.spellings > 0, "no type was spelled");
     assert_eq!(few, many);
 }
+
+#[test]
+fn an_attempt_that_would_write_the_same_certificate_again_is_not_exported() {
+    let source = "a = {x: 1, both: program(self, o) do {...self, x: o.x} done}\n\
+                  b = {...a, peek: program(self) do self.x done}\n\
+                  c = {...b, me: program(self) do self done}\n\
+                  c.both(c).peek() + a.both(c).x";
+    assert_eq!(work_of(source).exports, 17);
+}

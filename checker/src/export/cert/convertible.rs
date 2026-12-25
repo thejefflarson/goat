@@ -132,11 +132,11 @@ mod tests {
                 ]
             };
             let choices: Vec<_> = entries(1).into_iter().chain(entries(2)).collect();
-            let add = |(label, presence): &(Label, Option<CTyp>), t: &CTyp, rest: CRow| match presence
-            {
-                None => CRow::ext(*label, t.clone(), rest),
-                Some(p) => CRow::maybe(*label, p.clone(), t.clone(), rest),
-            };
+            let add =
+                |(label, presence): &(Label, Option<CTyp>), t: &CTyp, rest: CRow| match presence {
+                    None => CRow::ext(*label, t.clone(), rest),
+                    Some(p) => CRow::maybe(*label, p.clone(), t.clone(), rest),
+                };
             all.push(CTyp::record(tail.clone()));
             for a in &choices {
                 all.push(CTyp::record(add(a, second, tail.clone())));
