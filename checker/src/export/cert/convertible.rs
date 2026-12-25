@@ -1,78 +1,57 @@
 //! `teq_d` under no kinds, decided without writing the normal forms it compares. The exporter
 //! asks it at most nodes, of types that can have tens of thousands of parts.
 
-use super::{CRow, CTyp};
+use super::{BOOL, EMPTY, Id, Node, Types, UNIT};
 use goat_cert::syntax::Label;
-use std::sync::Arc;
 
 /// Whether one conversion relates `a` and `b`, whatever the kinds of their row variables.
-pub(super) fn convertible(a: &CTyp, b: &CTyp) -> bool {
-    types(a, b, true)
-}
-
-fn shared(a: &Arc<CTyp>, b: &Arc<CTyp>, normal: bool) -> bool {
-    Arc::ptr_eq(a, b) || types(a, b, normal)
+pub(super) fn convertible(types: &Types, a: Id, b: Id) -> bool {
+    related(types, a, b, true)
 }
 
 /// `normal`: outside every `mu`, where the normal form drops a closed row's absent entries.
-fn types(a: &CTyp, b: &CTyp, normal: bool) -> bool {
-    match (a, b) {
-        (CTyp::Arrow(a, b), CTyp::Arrow(c, d)) => shared(a, c, normal) && shared(b, d, normal),
-        (CTyp::Record(r), CTyp::Record(s)) => Arc::ptr_eq(r, s) || rows(r, s, normal),
-        (CTyp::Mu(a), CTyp::Mu(b)) => shared(a, b, false),
-        (CTyp::Grp(w, a), CTyp::Grp(v, b)) => w == v && shared(a, b, normal),
-        (CTyp::Var(a), CTyp::Var(b)) => a == b,
-        (CTyp::Bvar(a), CTyp::Bvar(b)) => a == b,
-        (CTyp::Int, CTyp::Int)
-        | (CTyp::Float, CTyp::Float)
-        | (CTyp::Bool, CTyp::Bool)
-        | (CTyp::Unit, CTyp::Unit)
-        | (CTyp::String, CTyp::String) => true,
+fn related(types: &Types, a: Id, b: Id, normal: bool) -> bool {
+    if a == b {
+        return true;
+    }
+    let both = |a, b| related(types, a, b, normal);
+    match (types.node(a), types.node(b)) {
+        (Node::Arrow(a, b), Node::Arrow(c, d)) => both(*a, *c) && both(*b, *d),
+        (Node::Record(r), Node::Record(s)) => rows(types, *r, *s, normal),
+        (Node::Mu(a), Node::Mu(b)) => related(types, *a, *b, false),
+        (Node::Grp(w, a), Node::Grp(v, b)) => w == v && both(*a, *b),
         _ => false,
     }
 }
 
-struct Entry<'t> {
+struct Entry {
     label: Label,
     /// `None` for a field, which a present entry is.
-    presence: Option<&'t CTyp>,
-    ty: &'t Arc<CTyp>,
+    presence: Option<Id>,
+    ty: Id,
 }
 
 /// The entries of `row` in the order of the canonical form, and its tail.
-fn entries(row: &CRow, normal: bool) -> (Vec<Entry<'_>>, &CRow) {
-    let mut entries = Vec::new();
-    let mut at = row;
-    loop {
-        match at {
-            CRow::Ext(label, ty, rest) => {
-                entries.push(Entry {
-                    label: *label,
-                    presence: None,
-                    ty,
-                });
-                at = rest;
-            }
-            CRow::Maybe(label, presence, ty, rest) => {
-                entries.push(Entry {
-                    label: *label,
-                    presence: Some(&**presence).filter(|p| **p != CTyp::Unit),
-                    ty,
-                });
-                at = rest;
-            }
-            CRow::Empty | CRow::Var(_) => break,
-        }
-    }
+fn entries(types: &Types, row: Id, normal: bool) -> (Vec<Entry>, Id) {
+    let read = types.entries(row);
+    let mut entries: Vec<Entry> = read
+        .entries
+        .into_iter()
+        .map(|(label, presence, ty)| Entry {
+            label,
+            presence: presence.filter(|p| *p != UNIT),
+            ty,
+        })
+        .collect();
     entries.sort_by_key(|e| e.label);
-    if normal && *at == CRow::Empty {
+    if normal && read.tail == EMPTY {
         drop_absent(&mut entries);
     }
-    (entries, at)
+    (entries, read.tail)
 }
 
 /// Removes each absent entry that no present one of its label follows.
-fn drop_absent(entries: &mut Vec<Entry<'_>>) {
+fn drop_absent(entries: &mut Vec<Entry>) {
     let mut lacking = None;
     let mut keep = vec![true; entries.len()];
     for (at, entry) in entries.iter().enumerate().rev() {
@@ -80,7 +59,7 @@ fn drop_absent(entries: &mut Vec<Entry<'_>>) {
         if !followed {
             lacking = Some(entry.label);
         }
-        if entry.presence != Some(&CTyp::Bool) {
+        if entry.presence != Some(BOOL) {
             lacking = None;
         } else if lacking == Some(entry.label) {
             keep[at] = false;
@@ -90,19 +69,19 @@ fn drop_absent(entries: &mut Vec<Entry<'_>>) {
     entries.retain(|_| keep.next() == Some(true));
 }
 
-fn rows(r: &CRow, s: &CRow, normal: bool) -> bool {
-    let (r, r_tail) = entries(r, normal);
-    let (s, s_tail) = entries(s, normal);
+fn rows(types: &Types, r: Id, s: Id, normal: bool) -> bool {
+    let (r, r_tail) = entries(types, r, normal);
+    let (s, s_tail) = entries(types, s, normal);
     r_tail == s_tail
         && r.len() == s.len()
         && r.iter().zip(&s).all(|(a, b)| {
             a.label == b.label
                 && match (a.presence, b.presence) {
                     (None, None) => true,
-                    (Some(p), Some(q)) => types(p, q, normal),
+                    (Some(p), Some(q)) => related(types, p, q, normal),
                     _ => false,
                 }
-                && shared(a.ty, b.ty, normal)
+                && related(types, a.ty, b.ty, normal)
         })
 }
 
@@ -110,6 +89,7 @@ fn rows(r: &CRow, s: &CRow, normal: bool) -> bool {
 mod tests {
     use super::*;
     use goat_cert::env::{Denv, teq_d};
+    use goat_cert::syntax::{Row as CRow, Typ as CTyp};
 
     fn types_of_depth(depth: usize) -> Vec<CTyp> {
         let mut all = vec![CTyp::Int, CTyp::Unit, CTyp::Bool, CTyp::Var(1)];
@@ -153,12 +133,14 @@ mod tests {
     #[test]
     fn it_decides_what_the_verifiers_conversion_decides() {
         let all = types_of_depth(1);
+        let mut types = Types::new();
+        let numbers: Vec<Id> = all.iter().map(|t| types.of(t)).collect();
         let mut related = 0;
-        for a in &all {
-            for b in &all {
+        for (a, x) in all.iter().zip(&numbers) {
+            for (b, y) in all.iter().zip(&numbers) {
                 let verifier = teq_d(&Denv::default(), a, b);
                 related += usize::from(verifier);
-                assert_eq!(convertible(a, b), verifier, "{a:?} and {b:?}");
+                assert_eq!(convertible(&types, *x, *y), verifier, "{a:?} and {b:?}");
             }
         }
         assert!(related > all.len(), "no two different types were related");

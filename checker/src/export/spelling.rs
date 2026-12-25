@@ -3,14 +3,11 @@
 //! and a spelling unrolls to exactly its head over the spellings of its parts. A fold or an unfold
 //! at the root of a type is then the only conversion between two readings of it.
 
-use super::written::Written;
+use super::types::{BOOL, EMPTY, FLOAT, INT, STRING, Types, UNIT};
 use goat_cert::MixMap;
 use goat_cert::syntax::{self as cx, Atom, Label};
-use std::cell::{Cell, RefCell};
+use goat_cert::table::{Id, Node as Listed};
 use std::collections::{BTreeMap, BTreeSet};
-
-type CTyp = cx::Typ;
-type CRow = cx::Row;
 
 /// The most nodes a spelling may have. Types that recur through each other can need a spelling
 /// that grows with every order of them.
@@ -63,9 +60,9 @@ type Graph = (Vec<Node>, usize);
 pub(super) struct Spellings {
     /// Whether each entry a spread adds to an object gets a `mu`.
     binds_extensions: bool,
-    known: RefCell<MixMap<Graph, Option<CTyp>>>,
-    /// `known` again, by the type as written, so that one seen before is not read into a graph.
-    written: RefCell<MixMap<Written, Option<CTyp>>>,
+    known: MixMap<Graph, Option<Id>>,
+    /// `known` again, by the type's number, so that one seen before is not read into a graph.
+    numbered: MixMap<Id, Option<Id>>,
 }
 
 impl Spellings {
@@ -80,32 +77,33 @@ impl Spellings {
     /// `objects` holds the labels of each literal with methods, and is the same at every call.
     /// Such a record gets a `mu` before any other type does: every method's parameter is that
     /// record, so one `mu` there keeps the spelling small, and `V_Obj` unfolds it.
-    pub(super) fn of(&self, t: &CTyp, objects: &[Vec<Label>]) -> Option<CTyp> {
-        let key = Written::new(t);
-        if let Some(known) = self.written.borrow().get(&key) {
-            return known.clone();
+    pub(super) fn of(&mut self, types: &mut Types, t: Id, objects: &[Vec<Label>]) -> Option<Id> {
+        if let Some(known) = self.numbered.get(&t) {
+            return *known;
         }
-        let spelled = self.of_graph(t, objects);
-        self.written.borrow_mut().insert(key, spelled.clone());
+        let spelled = self.of_graph(types, t, objects);
+        self.numbered.insert(t, spelled);
         spelled
     }
 
-    fn of_graph(&self, t: &CTyp, objects: &[Vec<Label>]) -> Option<CTyp> {
+    fn of_graph(&mut self, types: &mut Types, t: Id, objects: &[Vec<Label>]) -> Option<Id> {
         let mut reading = Reading::default();
-        let root = reading.read(t, None)?;
+        let root = reading.read(types, t, None)?;
         let graph = (reading.nodes.into_iter().collect::<Option<Vec<_>>>()?, root);
-        if let Some(known) = self.known.borrow().get(&graph) {
-            return known.clone();
+        if let Some(known) = self.known.get(&graph) {
+            return *known;
         }
         let (merged, root) = merge_equal(graph.0.clone(), root);
-        let spelled = Speller::new(merged, objects, self.binds_extensions).spell(root, &[]);
-        self.known.borrow_mut().insert(graph, spelled.clone());
+        let spelled = Speller::new(merged, objects, self.binds_extensions)
+            .spell(types, root, &[])
+            .map(|(id, _)| id);
+        self.known.insert(graph, spelled);
         spelled
     }
 
     /// How many types have been spelled rather than recalled.
     pub(super) fn count(&self) -> usize {
-        self.known.borrow().len()
+        self.known.len()
     }
 }
 
@@ -118,41 +116,54 @@ struct Reading {
     /// The nodes no `mu` claimed a slot for, so that a part written again is not a node again.
     /// A type can write one part thousands of times.
     known: MixMap<Node, usize>,
+    /// The slot of each closed type already read, which is read the same wherever it is.
+    read: MixMap<Id, usize>,
 }
 
 impl Reading {
     /// The node of `t`, at the slot `at` when a `mu` has already claimed one for it.
-    fn read(&mut self, t: &CTyp, at: Option<usize>) -> Option<usize> {
+    fn read(&mut self, types: &Types, t: Id, at: Option<usize>) -> Option<usize> {
+        if at.is_none()
+            && let Some(&slot) = self.read.get(&t)
+        {
+            return Some(slot);
+        }
+        let slot = self.read_new(types, t, at)?;
+        if types.closed(t) {
+            self.read.insert(t, slot);
+        }
+        Some(slot)
+    }
+
+    fn read_new(&mut self, types: &Types, t: Id, at: Option<usize>) -> Option<usize> {
         let mut group = None;
-        let (head, parts) = match t {
-            CTyp::Bvar(i) => {
+        let (head, parts) = match types.node(t) {
+            Listed::Bvar(i) => {
                 let outer = self.binders.len().checked_sub(1 + *i as usize)?;
                 return self.binders.get(outer).copied();
             }
-            CTyp::Mu(body) => {
+            Listed::Mu(body) => {
                 let id = at.unwrap_or_else(|| self.claim());
                 self.binders.push(id);
-                let read = self.read(body, Some(id));
+                let read = self.read(types, *body, Some(id));
                 self.binders.pop();
                 return read;
             }
-            CTyp::Int => (Head::Int, vec![]),
-            CTyp::Float => (Head::Float, vec![]),
-            CTyp::Bool => (Head::Bool, vec![]),
-            CTyp::Unit => (Head::Unit, vec![]),
-            CTyp::String => (Head::Text, vec![]),
-            CTyp::Var(a) => (Head::Var(*a), vec![]),
-            CTyp::Arrow(a, b) => {
-                let parts = vec![self.read(a, None)?, self.read(b, None)?];
+            Listed::Int => (Head::Int, vec![]),
+            Listed::Float => (Head::Float, vec![]),
+            Listed::Bool => (Head::Bool, vec![]),
+            Listed::Unit => (Head::Unit, vec![]),
+            Listed::String => (Head::Text, vec![]),
+            Listed::Var(a) => (Head::Var(*a), vec![]),
+            Listed::Arrow(a, b) => {
+                let parts = vec![self.read(types, *a, None)?, self.read(types, *b, None)?];
                 (Head::Arrow, parts)
             }
-            CTyp::Grp(w, spine) => {
+            Listed::Grp(w, spine) => {
                 group = Some(w.clone());
                 let mut parts = Vec::new();
-                let mut at = &**spine;
-                while let CTyp::Arrow(param, rest) = at {
-                    parts.push(self.read(param, None)?);
-                    at = rest;
+                for param in types.unspine(*spine) {
+                    parts.push(self.read(types, param, None)?);
                 }
                 let head = Head::Group {
                     name: w.name,
@@ -160,7 +171,8 @@ impl Reading {
                 };
                 (head, parts)
             }
-            CTyp::Record(row) => self.read_record(row)?,
+            Listed::Record(row) => self.read_record(types, *row)?,
+            Listed::Empty | Listed::RowVar(_) | Listed::Ext(..) | Listed::Maybe(..) => return None,
         };
         let node = Node { head, parts, group };
         if let Some(id) = at {
@@ -182,38 +194,31 @@ impl Reading {
     }
 
     /// The entries of `row` in label order, without those that are absent.
-    fn read_record(&mut self, row: &CRow) -> Option<(Head, Vec<usize>)> {
-        let mut entries: Vec<(Label, Option<&CTyp>, &CTyp)> = Vec::new();
-        let mut at = row;
-        let tail = loop {
-            match at {
-                CRow::Empty => break None,
-                CRow::Var(v) => break Some(*v),
-                CRow::Ext(l, t, rest) => {
-                    entries.push((*l, None, t));
-                    at = rest;
-                }
-                CRow::Maybe(l, p, t, rest) => {
-                    entries.push((*l, Some(&**p).filter(|p| **p != CTyp::Unit), t));
-                    at = rest;
-                }
-            }
+    fn read_record(&mut self, types: &Types, row: Id) -> Option<(Head, Vec<usize>)> {
+        let read = types.entries(row);
+        let tail = match types.node(read.tail) {
+            Listed::RowVar(v) => Some(*v),
+            _ => None,
         };
+        let mut entries = read.entries;
+        for (_, presence, _) in &mut entries {
+            *presence = presence.filter(|p| *p != UNIT);
+        }
         entries.sort_by_key(|(l, ..)| *l);
         let labels: Vec<Label> = entries.iter().map(|(l, ..)| *l).collect();
         let once = |l: Label| labels.iter().filter(|other| **other == l).count() == 1;
-        entries.retain(|(l, p, _)| tail.is_some() || *p != Some(&CTyp::Bool) || !once(*l));
+        entries.retain(|(l, p, _)| tail.is_some() || *p != Some(BOOL) || !once(*l));
         let mut parts = Vec::new();
         let mut shape = Vec::new();
         for (label, presence, t) in entries {
             shape.push(match presence {
                 Some(p) => {
-                    parts.push(self.read(p, None)?);
+                    parts.push(self.read(types, p, None)?);
                     (label, Presence::Maybe)
                 }
                 None => (label, Presence::Field),
             });
-            parts.push(self.read(t, None)?);
+            parts.push(self.read(types, t, None)?);
         }
         let head = Head::Record {
             entries: shape,
@@ -407,11 +412,16 @@ struct Binder {
     rank: usize,
 }
 
+/// The `mu`s around a spelling, outermost first, `None` for one it may not name.
+type Scope = Vec<Option<usize>>;
+
 struct Speller {
     graph: Vec<Node>,
     binders: BTreeMap<usize, Binder>,
-    size: Cell<usize>,
+    size: usize,
     largest: usize,
+    /// Each node's spelling under each scope it was spelled in, with its size written out.
+    spelled: MixMap<(usize, Scope), (Id, usize)>,
 }
 
 impl Speller {
@@ -442,7 +452,8 @@ impl Speller {
         Speller {
             graph,
             binders,
-            size: Cell::new(0),
+            size: 0,
+            spelled: MixMap::default(),
             largest: if binds_extensions {
                 LARGEST_EXTENDED_SPELLING
             } else {
@@ -451,58 +462,87 @@ impl Speller {
         }
     }
 
-    /// The spelling of `node` under the `mu`s of `scope`, `None` for one it may not name. A type
-    /// names only the binders before it in its knot (Bekić's solution), which is what makes each
-    /// spelling unroll to the spellings of its parts exactly.
-    fn spell(&self, node: usize, scope: &[Option<usize>]) -> Option<CTyp> {
-        self.size.set(self.size.get() + 1);
-        if self.size.get() > self.largest {
+    /// The spelling of `node` under the `mu`s of `scope`, `None` for one it may not name, and
+    /// how many types it has written out. A type names only the binders before it in its knot
+    /// (Bekić's solution), which is what makes each spelling unroll to the spellings of its parts
+    /// exactly.
+    fn spell(
+        &mut self,
+        types: &mut Types,
+        node: usize,
+        scope: &[Option<usize>],
+    ) -> Option<(Id, usize)> {
+        let key = (node, scope.to_vec());
+        let before = self.size;
+        if let Some(&(id, size)) = self.spelled.get(&key) {
+            self.size += size;
+            return (self.size <= self.largest).then_some((id, size));
+        }
+        self.size += 1;
+        if self.size > self.largest {
             return None;
         }
-        let Some(own) = self.binders.get(&node) else {
-            return self.spell_head(node, scope);
+        let id = self.spell_new(types, node, scope)?;
+        let size = self.size - before;
+        self.spelled.insert(key, (id, size));
+        Some((id, size))
+    }
+
+    fn spell_new(&mut self, types: &mut Types, node: usize, scope: &[Option<usize>]) -> Option<Id> {
+        let Some(own) = self.binders.get(&node).copied() else {
+            return self.spell_head(types, node, scope);
         };
         if let Some(depth) = scope.iter().rev().position(|m| *m == Some(node)) {
-            return Some(CTyp::Bvar(depth as u32));
+            return Some(types.bvar(depth as u32));
         }
         let before = |m: &usize| {
             let other = self.binders[m];
             other.knot == own.knot && other.rank < own.rank
         };
-        let mut inner: Vec<Option<usize>> = scope.iter().map(|m| m.filter(before)).collect();
+        let mut inner: Scope = scope.iter().map(|m| m.filter(before)).collect();
         inner.push(Some(node));
-        Some(CTyp::mu(self.spell_head(node, &inner)?))
+        let body = self.spell_head(types, node, &inner)?;
+        Some(types.mu(body))
     }
 
-    fn spell_head(&self, node: usize, scope: &[Option<usize>]) -> Option<CTyp> {
-        let Node { head, parts, group } = &self.graph[node];
-        let parts: Vec<CTyp> = parts
+    fn spell_head(
+        &mut self,
+        types: &mut Types,
+        node: usize,
+        scope: &[Option<usize>],
+    ) -> Option<Id> {
+        let Node { head, parts, group } = self.graph[node].clone();
+        let parts: Vec<Id> = parts
             .iter()
-            .map(|p| self.spell(*p, scope))
+            .map(|p| self.spell(types, *p, scope).map(|(id, _)| id))
             .collect::<Option<_>>()?;
         Some(match head {
-            Head::Int => CTyp::Int,
-            Head::Float => CTyp::Float,
-            Head::Bool => CTyp::Bool,
-            Head::Unit => CTyp::Unit,
-            Head::Text => CTyp::String,
-            Head::Var(a) => CTyp::Var(*a),
+            Head::Int => INT,
+            Head::Float => FLOAT,
+            Head::Bool => BOOL,
+            Head::Unit => UNIT,
+            Head::Text => STRING,
+            Head::Var(a) => types.var(a),
             Head::Arrow => {
-                let [param, result] = <[CTyp; 2]>::try_from(parts).ok()?;
-                CTyp::arrow(param, result)
+                let [param, result] = <[Id; 2]>::try_from(parts).ok()?;
+                types.arrow(param, result)
             }
-            Head::Group { .. } => CTyp::grp(group.as_ref()?, cx::spine(&parts)),
+            Head::Group { .. } => {
+                let spine = types.spine(&parts);
+                types.grp(group.as_ref()?, spine)
+            }
             Head::Record { entries, tail } => {
                 let mut parts = parts.into_iter().rev();
-                let mut row = tail.map_or(CRow::Empty, CRow::Var);
+                let mut row = tail.map_or(EMPTY, |a| types.row_var(a));
                 for (label, presence) in entries.iter().rev() {
                     let field = parts.next()?;
-                    row = match presence {
-                        Presence::Field => CRow::ext(*label, field, row),
-                        Presence::Maybe => CRow::maybe(*label, parts.next()?, field, row),
+                    let presence = match presence {
+                        Presence::Field => None,
+                        Presence::Maybe => Some(parts.next()?),
                     };
+                    row = types.entry(*label, presence, field, row);
                 }
-                CTyp::record(row)
+                types.record(row)
             }
         })
     }
@@ -511,88 +551,87 @@ impl Speller {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use goat_cert::syntax::open_typ;
 
-    fn spelling(t: &CTyp, objects: &[Vec<Label>]) -> Option<CTyp> {
-        Spellings::default().of(t, objects)
+    fn spelling(types: &mut Types, t: Id, objects: &[Vec<Label>]) -> Option<Id> {
+        Spellings::default().of(types, t, objects)
     }
 
-    fn record(fields: &[(Label, CTyp)]) -> CTyp {
-        CTyp::record(
-            fields
-                .iter()
-                .rev()
-                .fold(CRow::Empty, |rest, (l, t)| CRow::ext(*l, t.clone(), rest)),
-        )
-    }
-
-    fn unrolled(t: &CTyp) -> CTyp {
-        match t {
-            CTyp::Mu(body) => open_typ(0, t, body).expect("a shallow type"),
-            _ => t.clone(),
-        }
+    fn record(types: &mut Types, fields: &[(Label, Id)]) -> Id {
+        let row = types.row_of(fields.to_vec(), EMPTY);
+        types.record(row)
     }
 
     /// `mu x. {1: x -> Int, 2: x -> x}`
-    fn counter() -> CTyp {
-        let receiver = || CTyp::Bvar(0);
-        CTyp::mu(record(&[
-            (1, CTyp::arrow(receiver(), CTyp::Int)),
-            (2, CTyp::arrow(receiver(), receiver())),
-        ]))
+    fn counter(types: &mut Types) -> Id {
+        let receiver = types.bvar(0);
+        let fields = [
+            (1, types.arrow(receiver, INT)),
+            (2, types.arrow(receiver, receiver)),
+        ];
+        let body = record(types, &fields);
+        types.mu(body)
+    }
+
+    fn first_field(types: &mut Types, t: Id) -> Id {
+        let whole = types.unrolled(t);
+        let row = types
+            .as_record(whole)
+            .expect("a record unrolls to a record");
+        types.entries(row).entries[0].2
     }
 
     #[test]
     fn a_part_written_many_times_is_read_into_one_node() {
-        let mut t = CTyp::Int;
+        let mut types = Types::new();
+        let mut t = INT;
         for _ in 0..16 {
-            t = CTyp::arrow(t.clone(), t);
+            t = types.arrow(t, t);
         }
         let mut reading = Reading::default();
-        reading.read(&t, None).expect("a closed type");
+        reading.read(&types, t, None).expect("a closed type");
         assert_eq!(reading.nodes.len(), 17);
     }
 
     #[test]
     fn a_type_and_its_unrolling_have_one_spelling() {
         for objects in [vec![], vec![vec![1, 2]]] {
-            let once = spelling(&counter(), &objects);
+            let mut types = Types::new();
+            let counter = counter(&mut types);
+            let unrolled = types.unrolled(counter);
+            let once = spelling(&mut types, counter, &objects);
             assert!(once.is_some());
-            assert!(once == spelling(&unrolled(&counter()), &objects));
+            assert_eq!(once, spelling(&mut types, unrolled, &objects));
         }
     }
 
     #[test]
     fn a_spelling_unrolls_to_the_spellings_of_its_parts() {
         for objects in [vec![], vec![vec![1, 2]]] {
-            let whole = unrolled(&spelling(&counter(), &objects).expect("a small type"));
-            let CTyp::Record(row) = &whole else {
-                panic!("a record unrolls to a record");
-            };
-            let CRow::Ext(_, first, _) = &**row else {
-                panic!("the record has a field");
-            };
-            let source = unrolled(&counter());
-            let CTyp::Record(row) = &source else {
-                panic!("a record unrolls to a record");
-            };
-            let CRow::Ext(_, part, _) = &**row else {
-                panic!("the record has a field");
-            };
-            assert!(Some((**first).clone()) == spelling(part, &objects));
+            let mut types = Types::new();
+            let counter = counter(&mut types);
+            let spelled = spelling(&mut types, counter, &objects).expect("a small type");
+            let first = first_field(&mut types, spelled);
+            let part = first_field(&mut types, counter);
+            assert_eq!(Some(first), spelling(&mut types, part, &objects));
         }
     }
 
     #[test]
     fn an_object_gets_the_mu() {
-        let result = |l| record(&[(l, CTyp::Int), (50, CTyp::Bvar(0))]);
+        let mut types = Types::new();
+        let receiver = types.bvar(0);
         let labels: Vec<Label> = (101..110).collect();
-        let methods: Vec<(Label, CTyp)> = labels
+        let methods: Vec<(Label, Id)> = labels
             .iter()
-            .map(|l| (*l, CTyp::arrow(CTyp::Int, result(*l - 100))))
+            .map(|l| {
+                let result = record(&mut types, &[(*l - 100, INT), (50, receiver)]);
+                (*l, types.arrow(INT, result))
+            })
             .collect();
-        let object = CTyp::mu(record(&methods));
-        assert!(matches!(spelling(&object, &[labels]), Some(CTyp::Mu(_))));
-        assert!(spelling(&object, &[]).is_none());
+        let body = record(&mut types, &methods);
+        let object = types.mu(body);
+        let spelled = spelling(&mut types, object, &[labels]).expect("a small type");
+        assert!(matches!(types.node(spelled), Listed::Mu(_)));
+        assert_eq!(spelling(&mut types, object, &[]), None);
     }
 }

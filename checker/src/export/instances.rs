@@ -2,42 +2,42 @@
 //! through a variable can have an instance no fold reaches; when every use agrees on the instance,
 //! the function is typed at it instead.
 
-use super::free;
-use super::subst::{RowMap, TypeMap, ap_row, ap_typ};
-use goat_cert::syntax::{Atom, Row, Typ};
+use super::types::{EMPTY, RowMap, TypeMap, Types};
+use goat_cert::syntax::Atom;
+use goat_cert::table::{Id, Node};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What the uses of one generalized variable stand for.
-enum Uses<T> {
-    One(T),
+enum Uses {
+    One(Id),
     Several,
 }
 
-impl<T: PartialEq + Clone> Uses<T> {
-    fn record(uses: &mut BTreeMap<Atom, Uses<T>>, a: Atom, instance: &T) {
-        let known = uses.entry(a).or_insert_with(|| Uses::One(instance.clone()));
-        if !matches!(known, Uses::One(t) if t == instance) {
+impl Uses {
+    fn record(uses: &mut BTreeMap<Atom, Uses>, a: Atom, instance: Id) {
+        let known = uses.entry(a).or_insert(Uses::One(instance));
+        if !matches!(known, Uses::One(t) if *t == instance) {
             *known = Uses::Several;
         }
     }
 
-    fn only(&self) -> Option<&T> {
+    fn only(&self) -> Option<Id> {
         match self {
-            Uses::One(t) => Some(t),
+            Uses::One(t) => Some(*t),
             Uses::Several => None,
         }
     }
 }
 
 /// Whether an instance says nothing of the row: a use that reads none of those entries.
-fn says_nothing(r: &Row) -> bool {
-    matches!(r, Row::Var(_) | Row::Empty)
+fn says_nothing(types: &Types, r: Id) -> bool {
+    r == EMPTY || matches!(types.node(r), Node::RowVar(_))
 }
 
 #[derive(Default)]
 pub(super) struct Instances {
-    types: BTreeMap<Atom, Uses<Typ>>,
-    rows: BTreeMap<Atom, Uses<Row>>,
+    types: BTreeMap<Atom, Uses>,
+    rows: BTreeMap<Atom, Uses>,
     /// Whether an instance that says nothing of a row yields to the others, rather than being
     /// one more instance of it.
     blanks_yield: bool,
@@ -45,7 +45,7 @@ pub(super) struct Instances {
     /// of it, and is written as whatever it is fixed at.
     types_yield: bool,
     /// The instances that say nothing, which count only for a row with no other.
-    blank_rows: BTreeMap<Atom, Uses<Row>>,
+    blank_rows: BTreeMap<Atom, Uses>,
     /// Each variable with a variable it was instantiated to.
     aliases: BTreeSet<(Atom, Atom)>,
     /// The variables of each scheme with a use its instance could not be spelled for.
@@ -72,27 +72,27 @@ impl Instances {
         self.types_yield
     }
 
-    pub(super) fn record(&mut self, cs: &TypeMap, cr: &RowMap, fits: bool) {
+    pub(super) fn record(&mut self, types: &Types, cs: &TypeMap, cr: &RowMap, fits: bool) {
         for (a, t) in cs {
-            match t {
-                Typ::Var(v) if self.types_yield => {
+            match types.node(*t) {
+                Node::Var(v) if self.types_yield => {
                     self.aliases.insert((*a, *v));
                 }
-                _ => Uses::record(&mut self.types, *a, t),
+                _ => Uses::record(&mut self.types, *a, *t),
             }
         }
         for (a, r) in cr {
-            if let Row::Var(v) = r
+            if let Node::RowVar(v) = types.node(*r)
                 && self.blanks_yield
             {
                 self.aliases.insert((*a, *v));
             }
-            let rows = if self.blanks_yield && says_nothing(r) {
+            let rows = if self.blanks_yield && says_nothing(types, *r) {
                 &mut self.blank_rows
             } else {
                 &mut self.rows
             };
-            Uses::record(rows, *a, r);
+            Uses::record(rows, *a, *r);
         }
         if !fits {
             self.unfit.extend(cs.keys());
@@ -113,7 +113,7 @@ impl Instances {
             .map(|(_, v)| *v)
     }
 
-    fn only_row(&self, a: Atom) -> Option<&Row> {
+    fn only_row(&self, a: Atom) -> Option<Id> {
         self.rows
             .get(&a)
             .or_else(|| self.blank_rows.get(&a))
@@ -122,7 +122,7 @@ impl Instances {
 
     /// The unfit variables and those their instances mention: an instance pins what it mentions
     /// in the context, so an outer function can no longer generalize it.
-    fn wanted(&self) -> BTreeSet<Atom> {
+    fn wanted(&self, types: &Types) -> BTreeSet<Atom> {
         let mut wanted = BTreeSet::new();
         let mut left = self.unfit.clone();
         while let Some(a) = left.pop_first() {
@@ -130,14 +130,10 @@ impl Instances {
                 continue;
             }
             let mut mentioned = BTreeSet::new();
-            if let Some(t) = self.types.get(&a).and_then(Uses::only) {
+            let instances = [self.types.get(&a).and_then(Uses::only), self.only_row(a)];
+            for instance in instances.into_iter().flatten() {
                 let mut rows = BTreeSet::new();
-                free::of_type(t, &mut mentioned, &mut rows);
-                mentioned.extend(rows);
-            }
-            if let Some(r) = self.only_row(a) {
-                let mut rows = BTreeSet::new();
-                free::of_row(r, &mut mentioned, &mut rows);
+                types.free(instance, &mut mentioned, &mut rows);
                 mentioned.extend(rows);
             }
             left.extend(mentioned.difference(&wanted));
@@ -159,70 +155,67 @@ impl Fixed {
         self.types.contains_key(&a) || self.rows.contains_key(&a)
     }
 
-    pub(super) fn apply(&self, t: Typ) -> Typ {
-        ap_typ(&self.types, &self.rows, &t)
+    pub(super) fn apply(&self, types: &mut Types, t: Id) -> Id {
+        types.ap(&self.types, &self.rows, t)
     }
 
     /// Fixes each variable of `instances` that keeps a use from fitting and has one instance.
     /// Whether it fixed any.
-    pub(super) fn extend(&mut self, instances: &Instances) -> bool {
+    pub(super) fn extend(&mut self, types: &mut Types, instances: &Instances) -> bool {
         let mut grew = false;
-        for a in instances.wanted() {
+        for a in instances.wanted(types) {
             if self.contains(a) {
                 continue;
             }
             if let Some(t) = instances.types.get(&a).and_then(Uses::only) {
-                grew |= self.fix_type(a, t);
+                grew |= self.fix_type(types, a, t);
                 if instances.types_yield {
                     for v in instances.aliases_of(a) {
-                        grew |= !self.contains(v) && self.fix_type(v, t);
+                        grew |= !self.contains(v) && self.fix_type(types, v, t);
                     }
                 }
             } else if let Some(r) = instances.only_row(a) {
-                grew |= self.fix_row(a, r);
-                if says_nothing(r) {
+                grew |= self.fix_row(types, a, r);
+                if says_nothing(types, r) {
                     continue;
                 }
                 for v in instances.aliases_of(a) {
-                    grew |= !self.contains(v) && self.fix_row(v, r);
+                    grew |= !self.contains(v) && self.fix_row(types, v, r);
                 }
             }
         }
         grew
     }
 
-    fn fix_type(&mut self, a: Atom, t: &Typ) -> bool {
-        let t = ap_typ(&self.types, &self.rows, t);
+    fn fix_type(&mut self, types: &mut Types, a: Atom, t: Id) -> bool {
+        let t = self.apply(types, t);
         let mut free = BTreeSet::new();
         let mut rows = BTreeSet::new();
-        free::of_type(&t, &mut free, &mut rows);
+        types.free(t, &mut free, &mut rows);
         if free.contains(&a) {
             return false;
         }
-        self.substitute(&TypeMap::from([(a, t.clone())]), &RowMap::new());
+        self.substitute(types, &TypeMap::from([(a, t)]), &RowMap::new());
         self.types.insert(a, t);
         true
     }
 
-    fn fix_row(&mut self, a: Atom, r: &Row) -> bool {
-        let r = ap_row(&self.types, &self.rows, r);
+    fn fix_row(&mut self, types: &mut Types, a: Atom, r: Id) -> bool {
+        let r = self.apply(types, r);
         let mut free = BTreeSet::new();
-        let mut types = BTreeSet::new();
-        free::of_row(&r, &mut types, &mut free);
+        let mut type_vars = BTreeSet::new();
+        types.free(r, &mut type_vars, &mut free);
         if free.contains(&a) {
             return false;
         }
-        self.substitute(&TypeMap::new(), &RowMap::from([(a, r.clone())]));
+        self.substitute(types, &TypeMap::new(), &RowMap::from([(a, r)]));
         self.rows.insert(a, r);
         true
     }
 
-    fn substitute(&mut self, cs: &TypeMap, cr: &RowMap) {
-        for t in self.types.values_mut() {
-            *t = ap_typ(cs, cr, t);
-        }
-        for r in self.rows.values_mut() {
-            *r = ap_row(cs, cr, r);
+    fn substitute(&mut self, types: &mut Types, cs: &TypeMap, cr: &RowMap) {
+        for t in self.types.values_mut().chain(self.rows.values_mut()) {
+            *t = types.ap(cs, cr, *t);
         }
     }
 }
@@ -230,63 +223,74 @@ impl Fixed {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::export::types::{BOOL, INT};
 
-    fn seen(uses: &[(Atom, Typ)], fits: bool) -> Instances {
+    fn seen(types: &Types, uses: &[(Atom, Id)], fits: bool) -> Instances {
         let mut instances = Instances::default();
         for (a, t) in uses {
-            instances.record(&TypeMap::from([(*a, t.clone())]), &RowMap::new(), fits);
+            instances.record(types, &TypeMap::from([(*a, *t)]), &RowMap::new(), fits);
         }
         instances
     }
 
     #[test]
     fn a_variable_of_one_instance_is_fixed_at_it() {
-        let mut fixed = Fixed::default();
-        assert!(fixed.extend(&seen(&[(1, Typ::Int), (1, Typ::Int)], false)));
-        assert!(fixed.apply(Typ::Var(1)) == Typ::Int);
+        let mut types = Types::new();
+        let (mut fixed, var) = (Fixed::default(), types.var(1));
+        let instances = seen(&types, &[(1, INT), (1, INT)], false);
+        assert!(fixed.extend(&mut types, &instances));
+        assert_eq!(fixed.apply(&mut types, var), INT);
     }
 
     #[test]
     fn a_variable_is_left_alone_when_it_fits_or_has_two_instances() {
+        let mut types = Types::new();
         let mut fixed = Fixed::default();
-        assert!(!fixed.extend(&seen(&[(1, Typ::Int)], true)));
-        assert!(!fixed.extend(&seen(&[(1, Typ::Int), (1, Typ::Bool)], false)));
+        let fits = seen(&types, &[(1, INT)], true);
+        assert!(!fixed.extend(&mut types, &fits));
+        let two = seen(&types, &[(1, INT), (1, BOOL)], false);
+        assert!(!fixed.extend(&mut types, &two));
     }
 
     #[test]
     fn a_use_that_says_nothing_of_a_row_takes_the_instance_of_the_others() {
-        let entries = Row::ext(3, Typ::Int, Row::Empty);
+        let mut types = Types::new();
+        let entries = types.ext(3, INT, EMPTY);
         let mut instances = Instances::new(true);
-        for row in [Row::Var(2), entries.clone()] {
-            instances.record(&TypeMap::new(), &RowMap::from([(1, row)]), false);
+        for row in [types.row_var(2), entries] {
+            instances.record(&types, &TypeMap::new(), &RowMap::from([(1, row)]), false);
         }
         let mut fixed = Fixed::default();
-        assert!(fixed.extend(&instances));
+        assert!(fixed.extend(&mut types, &instances));
         for row in [1, 2] {
-            let fixed = fixed.apply(Typ::record(Row::Var(row)));
-            assert!(fixed == Typ::record(entries.clone()));
+            let var = types.row_var(row);
+            assert_eq!(fixed.apply(&mut types, var), entries);
         }
     }
 
     #[test]
     fn a_variable_instance_of_a_type_takes_the_instance_of_the_others() {
+        let mut types = Types::new();
         let mut instances = Instances::yielding_types();
-        for t in [Typ::Var(2), Typ::Int] {
-            instances.record(&TypeMap::from([(1, t)]), &RowMap::new(), false);
+        for t in [types.var(2), INT] {
+            instances.record(&types, &TypeMap::from([(1, t)]), &RowMap::new(), false);
         }
         let mut fixed = Fixed::default();
-        assert!(fixed.extend(&instances));
+        assert!(fixed.extend(&mut types, &instances));
         for var in [1, 2] {
-            assert!(fixed.apply(Typ::Var(var)) == Typ::Int);
+            let var = types.var(var);
+            assert_eq!(fixed.apply(&mut types, var), INT);
         }
     }
 
     #[test]
     fn instances_that_mention_each_other_are_fixed_once() {
+        let mut types = Types::new();
         let mut fixed = Fixed::default();
-        let instances = seen(&[(1, Typ::Var(2)), (2, Typ::Var(1))], false);
-        assert!(fixed.extend(&instances));
-        assert!(!fixed.extend(&instances));
-        assert!(fixed.apply(Typ::Var(1)) == fixed.apply(Typ::Var(2)));
+        let (one, two) = (types.var(1), types.var(2));
+        let instances = seen(&types, &[(1, two), (2, one)], false);
+        assert!(fixed.extend(&mut types, &instances));
+        assert!(!fixed.extend(&mut types, &instances));
+        assert_eq!(fixed.apply(&mut types, one), fixed.apply(&mut types, two));
     }
 }

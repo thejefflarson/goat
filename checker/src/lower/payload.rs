@@ -32,12 +32,11 @@ pub fn positional_fields(row: &Row) -> Option<Vec<&Ty>> {
     if fields.len() < 2 {
         return None;
     }
-    (0..fields.len())
-        .map(|i| {
-            let wanted = label(i);
-            fields.iter().find(|(l, _)| *l == wanted).map(|(_, ty)| *ty)
-        })
-        .collect()
+    let mut slots = vec![None; fields.len()];
+    for (l, ty) in fields {
+        *slots.get_mut(index_of(l)?)? = Some(ty);
+    }
+    slots.into_iter().collect()
 }
 
 /// The slot types of a tag's payload: none for a bare tag, one for a single

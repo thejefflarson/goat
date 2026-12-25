@@ -5,7 +5,6 @@
 //! writing names them in the parameter, `mu s. {peek: s -> r, pair: s -> t | q}`: the checker's
 //! type at that instance of `q`.
 
-use super::extend::close;
 use super::tie::each_receiver;
 use super::*;
 
@@ -49,28 +48,30 @@ pub(super) fn widenings(typed: &Typed) -> Widenings {
     found
 }
 
-/// The entries of the record `method`'s receiver is, when they include the method itself.
-fn receiver_of(object: &CRow, method: Label) -> Option<CRow> {
-    let CTyp::Arrow(param, _) = unrolled(entry_type(object, method)?)? else {
+/// The row of the record `method`'s receiver is, when its entries include the method itself.
+fn receiver_of(types: &mut Types, object: Id, method: Label) -> Option<Id> {
+    let found = types.entry_type(object, method)?;
+    let found = types.unrolled(found);
+    let Node::Arrow(param, _) = *types.node(found) else {
         return None;
     };
-    let CTyp::Mu(body) = &*param else {
+    let Node::Mu(body) = *types.node(param) else {
         return None;
     };
-    let CTyp::Record(row) = &**body else {
-        return None;
-    };
-    entry_type(row, method)?;
-    Some((**row).clone())
+    let row = types.as_record(body)?;
+    types.entry_type(row, method)?;
+    Some(row)
 }
 
 /// The entries of `row` that mention the record they are in, with [`SELF`] for it.
-fn dependent(row: &CRow) -> Vec<(Label, CTyp)> {
+fn dependent(types: &mut Types, row: Id) -> Vec<(Label, Id)> {
+    let itself = types.var(SELF);
     let mut found = Vec::new();
     let mut at = row;
-    while let CRow::Ext(label, t, rest) = at {
-        if let Some(opened) = open_typ(0, &CTyp::Var(SELF), t).filter(|opened| *opened != **t) {
-            found.push((*label, opened));
+    while let Node::Ext(label, t, rest) = *types.node(at) {
+        let opened = types.opened(t, itself);
+        if opened != t {
+            found.push((label, opened));
         }
         at = rest;
     }
@@ -80,38 +81,44 @@ fn dependent(row: &CRow) -> Vec<(Label, CTyp)> {
 impl Exporter<'_> {
     /// The methods the parameter `open` is given: those that every object in scope with its
     /// methods takes itself for, each taking [`SELF`].
-    fn added_methods(&mut self, tail: TypeVar, open: &Open) -> Vec<(Label, CTyp)> {
+    fn added_methods(&mut self, tail: TypeVar, open: &Open) -> Vec<(Label, Id)> {
         if let Some(added) = self.added.get(&tail) {
             return added.clone();
         }
         let named: Vec<Label> = open.methods.iter().map(|m| self.label(m)).collect();
-        let receivers: Vec<CRow> = self
-            .scope
-            .iter()
-            .filter_map(|entry| {
-                let CTyp::Record(object) = &entry.scheme.body else {
-                    return None;
-                };
-                let receiver = receiver_of(object, named[0])?;
-                named
-                    .iter()
-                    .all(|l| entry_type(&receiver, *l).is_some())
-                    .then_some(receiver)
-            })
-            .collect();
+        let mut receivers = Vec::new();
+        for scheme in &self.scope {
+            let Some(object) = self.types.as_record(scheme.body) else {
+                continue;
+            };
+            let Some(receiver) = receiver_of(self.types, object, named[0]) else {
+                continue;
+            };
+            if named
+                .iter()
+                .all(|l| self.types.entry_type(receiver, *l).is_some())
+            {
+                receivers.push(receiver);
+            }
+        }
         let Some((first, others)) = receivers.split_first() else {
             return Vec::new();
         };
         let shared: Vec<BTreeSet<Label>> = others
             .iter()
-            .map(|r| dependent(r).into_iter().map(|(l, _)| l).collect())
+            .map(|r| {
+                dependent(self.types, *r)
+                    .into_iter()
+                    .map(|(l, _)| l)
+                    .collect()
+            })
             .collect();
-        let added: Vec<(Label, CTyp)> = dependent(first)
+        let added: Vec<(Label, Id)> = dependent(self.types, *first)
             .into_iter()
             .filter(|(l, _)| !named.contains(l) && shared.iter().all(|s| s.contains(l)))
             .map(|(label, t)| {
-                let (ts, rs) = self.copies(&t);
-                (label, ap_typ(&ts, &rs, &t))
+                let (ts, rs) = self.copies(t);
+                (label, self.types.ap(&ts, &rs, t))
             })
             .collect();
         self.added.insert(tail, added.clone());
@@ -120,7 +127,7 @@ impl Exporter<'_> {
 
     /// `rest`, the row variable `tail` or what it is grounded to, after the methods its parameter
     /// is given.
-    pub(super) fn widened(&mut self, tail: TypeVar, rest: CRow) -> R<CRow> {
+    pub(super) fn widened(&mut self, tail: TypeVar, rest: Id) -> R<Id> {
         let widenings = self.widenings;
         let Some(open) = widenings.and_then(|w| w.get(&tail)) else {
             return Ok(rest);
@@ -130,22 +137,20 @@ impl Exporter<'_> {
             return Ok(rest);
         }
         let depth = self.binders.iter().rev().position(|b| *b == open.binder);
-        let written: Vec<(Label, CTyp)> = match depth {
+        let written: Vec<(Label, Id)> = match depth {
             Some(depth) => added
                 .into_iter()
-                .map(|(label, t)| (label, close(&t, SELF, depth as u32)))
+                .map(|(label, t)| (label, self.types.close(t, SELF, depth as u32)))
                 .collect(),
             None => {
                 let receiver = self.translate(&open.receiver)?;
+                let itself = self.types.var(SELF);
                 added
                     .into_iter()
-                    .map(|(label, t)| (label, replace(&t, &CTyp::Var(SELF), &receiver)))
+                    .map(|(label, t)| (label, self.types.replace(t, itself, receiver)))
                     .collect()
             }
         };
-        Ok(written
-            .into_iter()
-            .rev()
-            .fold(rest, |rest, (label, t)| CRow::ext(label, t, rest)))
+        Ok(self.types.row_of(written, rest))
     }
 }
