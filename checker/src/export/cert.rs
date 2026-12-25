@@ -1,8 +1,9 @@
 //! The certificate of ADR 0045: the core term typed in the calculus and checked by `goat_cert`.
 
+use super::free;
 use super::instances::{Fixed, Instances};
 use super::read::{HostSig, Reader, label_number};
-use super::receiver::{field_of, receiver_tail, unrolled};
+use super::receiver::{field_of, forget_unrollings, receiver_tail, unrolled};
 use super::sexp::{Core, GroupDecl};
 use super::slots::{group_slots, read_params, tags_before_tail, uncoded_slots};
 use super::spelling::Spellings;
@@ -12,15 +13,13 @@ use crate::hir::{BinOp, Boundary, Builtin, ExprId, Symbol};
 use crate::infer::Typed;
 use crate::kinds::{Kind, Kinds};
 use crate::ty::{Group, Row, Ty, TypeVar};
-use goat_cert::cert::{ArmDeriv, Cert, Deriv};
 use goat_cert::env::{
     CRKind, CSort, Denv, RKind, Scheme as CScheme, Sort, gen_env, generalize, rlacks_d, rm,
     tag_payload,
 };
 use goat_cert::syntax::{self as cx, Atom, Bop, Exp, Field, Label, open_typ};
-use goat_cert::{CertError, check};
+use goat_cert::{CertError, TreeArm as ArmDeriv, TreeCert as Cert, TreeDeriv as Deriv};
 use std::borrow::Cow;
-use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -58,13 +57,11 @@ mod agrees;
 mod convertible;
 mod extend;
 mod tie;
-mod weigh;
 mod widen;
 use agrees::agrees;
 use convertible::convertible;
 use extend::replace;
 use tie::Ties;
-use weigh::weigh;
 use widen::Widenings;
 
 type R<T> = Result<T, Failure>;
@@ -185,8 +182,6 @@ struct Exporter<'a> {
     widenings: Option<&'a Widenings>,
     /// The methods given to each so far.
     added: HashMap<TypeVar, Vec<(Label, CTyp)>>,
-    /// Set when an object's type is too large to be written.
-    too_large: &'a Cell<bool>,
 }
 
 /// How a variable only `/` constrains is written. A numeral beside it needs `Float`; a record
@@ -240,8 +235,6 @@ struct Writing {
     tied: bool,
     /// Whether a function's parameter names its arguments' methods (`widen`).
     widened: bool,
-    /// Whether [`Reach::Replaced`] writes objects past its usual bound (`extend`).
-    large: bool,
 }
 
 fn sort_of(kinds: Option<&Kinds>) -> Sort {
@@ -866,8 +859,9 @@ impl<'a> Exporter<'a> {
 
     fn count_free(&mut self, scheme: &CScheme, entering: bool) {
         let (mut vt, mut vr) = (BTreeSet::new(), BTreeSet::new());
-        scheme.ftv(&mut vt);
-        scheme.frv(&mut vr);
+        free::of_type(&scheme.body, &mut vt, &mut vr);
+        vt.retain(|a| !scheme.tq.contains(a));
+        vr.retain(|a| !scheme.rq.contains(a));
         for (vars, counts) in [(vt, &mut self.scope_free_t), (vr, &mut self.scope_free_r)] {
             for a in vars {
                 if entering {
@@ -885,8 +879,7 @@ impl<'a> Exporter<'a> {
     /// The variables of `t` free in neither the context nor `pinned`.
     fn quantify(&self, t: &CTyp, pinned: &BTreeSet<Atom>) -> (BTreeSet<Atom>, BTreeSet<Atom>) {
         let (mut vt, mut vr) = (BTreeSet::new(), BTreeSet::new());
-        cx::ftv_typ(t, &mut vt);
-        cx::frv_typ(t, &mut vr);
+        free::of_type(t, &mut vt, &mut vr);
         vt.retain(|a| !self.scope_free_t.contains_key(a) && !pinned.contains(a));
         vr.retain(|a| !self.scope_free_r.contains_key(a) && !pinned.contains(a));
         (vt, vr)
@@ -1433,8 +1426,9 @@ impl<'a> Exporter<'a> {
         let (ve, vd, vt, generalized) = match (symbol, t1) {
             (Some(symbol), Some(t1)) => {
                 let mut free = BTreeSet::new();
-                cx::ftv_typ(&t1, &mut free);
-                cx::frv_typ(&t1, &mut free);
+                let mut rows = BTreeSet::new();
+                free::of_type(&t1, &mut free, &mut rows);
+                free.extend(rows);
                 let kept: BTreeSet<Atom> = self
                     .typed
                     .schemes
@@ -1751,8 +1745,7 @@ impl<'a> Exporter<'a> {
 /// open on it.
 fn pin_type(t: &CTyp, pinned: &BTreeSet<Atom>) -> CTyp {
     let (mut tvs, mut rvs) = (BTreeSet::new(), BTreeSet::new());
-    cx::ftv_typ(t, &mut tvs);
-    cx::frv_typ(t, &mut rvs);
+    free::of_type(t, &mut tvs, &mut rvs);
     let mut fields: Vec<CTyp> = Vec::new();
     for a in tvs.iter().filter(|a| pinned.contains(a)) {
         fields.push(CTyp::Var(*a));
@@ -1838,7 +1831,6 @@ fn run(
         ties: program.ties.as_ref().filter(|_| writing.tied),
         widenings: program.widenings.as_ref().filter(|_| writing.widened),
         added: HashMap::new(),
-        too_large: &program.too_large,
         instances: match writing.reach {
             Reach::ExtendedTypes => Instances::yielding_types(),
             reach => Instances::new(reach == Reach::Extended),
@@ -1895,14 +1887,6 @@ fn run(
     }
 }
 
-/// The most nodes a certificate of the last writing may hold, each copy counted, so that
-/// verifying it takes about a quarter of a second at most.
-const LARGEST_LAST_CERTIFICATE: u64 = 10_000_000;
-
-fn too_large_to_verify(writing: Writing, cert: &Cert) -> bool {
-    writing.large && weigh(&cert.deriv) > LARGEST_LAST_CERTIFICATE
-}
-
 /// How many times a program is exported again with more variables fixed at their one instance.
 /// Each time fixes at least one more, so this only bounds a long chain of functions that pass
 /// each other recursive types.
@@ -1918,8 +1902,6 @@ struct Certifying<'a> {
     ties: Option<Ties>,
     /// Found once the writings that widen are reached.
     widenings: Option<Widenings>,
-    /// Whether some export left an object unwritten for its size.
-    too_large: Cell<bool>,
     /// How many types the usual attempts spelled, once `spellings` is replaced.
     usual_spellings: usize,
     exports: usize,
@@ -1953,12 +1935,16 @@ impl Certifying<'_> {
     fn certify_as(&mut self, writing: Writing) -> Result<(), Failure> {
         match self.certify_first(writing)? {
             None => Ok(()),
-            Some((first, failure)) => self.refine(writing, first.instances, failure),
+            Some((instances, _, failure)) => self.refine(writing, instances, failure),
         }
     }
 
-    /// The first export of `writing`: `None` when it verifies, else it and why it does not.
-    fn certify_first(&mut self, writing: Writing) -> Result<Option<(Attempt, Failure)>, Failure> {
+    /// The first export of `writing`: `None` when it verifies, else its instances, those where
+    /// blank ones yield, and why it does not.
+    fn certify_first(
+        &mut self,
+        writing: Writing,
+    ) -> Result<Option<(Instances, Option<Instances>, Failure)>, Failure> {
         let attempt = self
             .export(writing, &Fixed::default())
             .map_err(|e| match e {
@@ -1967,10 +1953,7 @@ impl Certifying<'_> {
                 }
                 e => e,
             })?;
-        if too_large_to_verify(writing, &attempt.cert) {
-            return Err(Failure::Gap("a certificate too large to verify"));
-        }
-        let Err(refused) = check(&attempt.cert) else {
+        let Err(refused) = attempt.cert.verify() else {
             return Ok(None);
         };
         let failure = if attempt.has_mu {
@@ -1978,7 +1961,7 @@ impl Certifying<'_> {
         } else {
             Failure::Verify(refused)
         };
-        Ok(Some((attempt, failure)))
+        Ok(Some((attempt.instances, attempt.yielding, failure)))
     }
 
     /// Exports `writing` again with more variables fixed at the one instance `instances` found.
@@ -1996,10 +1979,7 @@ impl Certifying<'_> {
             let Ok(refined) = self.export(writing, &fixed) else {
                 break;
             };
-            if too_large_to_verify(writing, &refined.cert) {
-                break;
-            }
-            if check(&refined.cert).is_ok() {
+            if refined.cert.verify().is_ok() {
                 return Ok(());
             }
             instances = refined.instances;
@@ -2010,11 +1990,11 @@ impl Certifying<'_> {
     /// [`Reach::Extended`], then [`Reach::ExtendedTypes`], whose first export is the same
     /// certificate and so is not made or verified again.
     fn certify_extensions(&mut self, writing: impl Fn(Reach) -> Writing) -> Result<(), Failure> {
-        let Some((first, failure)) = self.certify_first(writing(Reach::Extended))? else {
+        let Some((instances, yielding, failure)) = self.certify_first(writing(Reach::Extended))?
+        else {
             return Ok(());
         };
-        let yielding = first.yielding;
-        self.refine(writing(Reach::Extended), first.instances, failure)
+        self.refine(writing(Reach::Extended), instances, failure)
             .or_else(|failure| match yielding {
                 Some(yielding) => self.refine(writing(Reach::ExtendedTypes), yielding, failure),
                 None => Err(failure),
@@ -2060,6 +2040,12 @@ pub fn certify_counting(checked: &Checked, work: &mut Work) -> Result<(), Failur
 /// Tries each way of writing `checked`'s types until one verifies. Types as inferred cost the
 /// least to write, so they come first unless the program has a method, which needs one spelling.
 fn certify_here(checked: &Checked, work: &mut Work) -> Result<(), Failure> {
+    let out = attempt_writings(checked, work);
+    forget_unrollings();
+    out
+}
+
+fn attempt_writings(checked: &Checked, work: &mut Work) -> Result<(), Failure> {
     let types = &checked.typed.node_types;
     let mut reader = Reader::new(Some(types), true);
     reader.declare_host_group(&checked.root);
@@ -2089,7 +2075,6 @@ fn certify_here(checked: &Checked, work: &mut Work) -> Result<(), Failure> {
         spellings: Spellings::default(),
         ties: None,
         widenings: None,
-        too_large: Cell::new(false),
         usual_spellings: 0,
         exports: 0,
     };
@@ -2115,7 +2100,6 @@ impl Certifying<'_> {
                     reach: Reach::Usual,
                     tied: false,
                     widened: false,
-                    large: false,
                 };
                 let Err(why) = self.certify_as(writing) else {
                     return Ok(());
@@ -2141,7 +2125,6 @@ impl Certifying<'_> {
             reach,
             tied: false,
             widened: false,
-            large: false,
         };
         let spreads = self.reader.spreads_methods;
         let mut outcome = self.certify_extensions(extended);
@@ -2153,7 +2136,6 @@ impl Certifying<'_> {
         outcome
             .or_else(|failure| self.certify_tied(extended, spreads, failure))
             .or_else(|failure| self.certify_widened(extended, spreads, failure))
-            .or_else(|failure| self.certify_large(extended, failure))
     }
 
     /// The writings that name arguments' methods in a parameter (`widen`), or `failure` when no
@@ -2182,23 +2164,6 @@ impl Certifying<'_> {
             return outcome.or_else(|_| self.certify_as(widened(Reach::Replaced)));
         }
         outcome
-    }
-
-    /// [`Reach::Replaced`] past its usual bound, when some object was left unwritten for its
-    /// size, or `failure`.
-    fn certify_large(
-        &mut self,
-        writing: impl Fn(Reach) -> Writing,
-        failure: Failure,
-    ) -> Result<(), Failure> {
-        if !self.too_large.get() {
-            return Err(failure);
-        }
-        self.certify_as(Writing {
-            tied: self.ties.is_some(),
-            large: true,
-            ..writing(Reach::Replaced)
-        })
     }
 
     /// The writings that tie a method's result to its receiver (`tie`), or `failure` when the

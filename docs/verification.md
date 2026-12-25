@@ -96,7 +96,8 @@ specifications mean, and the registry of trusted items.
 - **`cert/`** ([ADR 0045](adr/0045-certified-acceptance.md)). The certificate checker `check`
   implements the Verus specification `vtyping` in `cert/src/spec/`, rule for rule. The audit table
   that maps each Rocq constructor to its Verus variant is
-  [`docs/design/vtyping-audit.md`](design/vtyping-audit.md).
+  [`docs/design/vtyping-audit.md`](design/vtyping-audit.md). A certificate lists each type once, so
+  verifying it costs what the table holds and not what its types come to written out.
 
 Run them with `proofs/verus/install.sh` once, then `proofs/verus/run.sh unify` or
 `proofs/verus/run.sh cert`. A change to `unify/**` or `cert/**` needs the `verus` check green; the
@@ -173,13 +174,9 @@ own types in three cases, all in attempts that run only after every other writin
 
 The other attempts convert each node to the checker's type, and the verifier refuses a wrong one.
 
-One more attempt writes objects up to a larger size (`LARGEST_LAST_OBJECT`) and gives up on a
-certificate too large to verify quickly (`LARGEST_LAST_CERTIFICATE`). It attests what the first
-case does.
-
 Some accepted programs have no certificate. In each diagnosed one, either two types of the
 certificate have equal unrollings and differ under a method's arrow, where `V_Conv` does not
-reach, or the types are too large to write or to verify.
+reach, or the types are too large to write.
 
 What it does not cover: a program the checker rejects but `typing` accepts. Completeness of the
 checker is not scheduled; the differential tests, the fuzzers and the Verus unifier proof are the

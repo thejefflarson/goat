@@ -1,22 +1,28 @@
 //! Variants: `V_Con` and `V_Match`, with the arm walks and the well-formedness of a match.
 
 use super::*;
+use std::sync::Arc;
 
 verus! {
 
 impl Checker {
     /// `V_Con`, `V_Match`.
-    pub(super) fn infer_tags(&mut self, d: &Denv, e: &Exp, dv: &Deriv) -> (r: Res<Typ>)
+    pub(super) fn infer_tags(&mut self, d: &Denv, e: &Exp, dv: &Deriv) -> (r: Res<Id>)
         requires
             old(self).inv(),
             closed(e@, old(self).scope.len() as nat, old(self).hosts@),
         ensures
-            final(self).hosts == old(self).hosts,
-            final(self).ctx@ == old(self).ctx@,
-            final(self).scope@ == old(self).scope@,
-            r is Ok ==> derivable(d@, final(self).ctx@, op(e@, 0, final(self).sc()), r->Ok_0@),
+            final(self).after(old(self)),
+            r is Ok ==> final(self).tab.is_typ(r->Ok_0) && derivable(
+                d@,
+                final(self).g(),
+                op(e@, 0, final(self).sc()),
+                final(self).typ(r->Ok_0),
+            ),
         decreases e, dv, 2nat, 0nat,
     {
+        broadcast use group_table;
+
         match (e, dv) {
             (Exp::Con(w, tg, e1), Deriv::Con { ts, inner }) => {
                 ensure(
@@ -25,32 +31,69 @@ impl Checker {
                     "the tag is not the group's",
                 )?;
                 ensure(tag_fits_chk(w, *tg), Rule::Con, "the tag has too many slots")?;
+                self.listed_typs(Rule::Con, ts)?;
+                let ghost n = self.tab.nodes@;
                 let t = self.infer(d, e1, inner)?;
-                let payload = tag_payload(w, ts.as_slice(), *tg);
-                ensure(t.same(&payload), Rule::Con, "the payload has the wrong type")?;
+                proof {
+                    lemma_typs_extends(n, self.tab.nodes@, ts@);
+                }
+                let ghost tv = self.typ(t);
+                let ghost mid = *self;
+                let payload = self.tab.tag_payload(w, ts, *tg);
+                proof {
+                    self.lemma_table_grew(&mid);
+                    lemma_typs_extends(mid.tab.nodes@, self.tab.nodes@, ts@);
+                    assert(self.tab.nodes@[t as int] == mid.tab.nodes@[t as int]);
+                }
+                let payload = payload?;
+                ensure(self.tab.same(t, payload), Rule::Con, "the payload has the wrong type")?;
+                let ghost mid2 = *self;
+                let spine = self.tab.spine(ts);
+                proof {
+                    self.lemma_table_grew(&mid2);
+                }
+                let spine = spine?;
+                let out = self.make(Node::Grp(Arc::clone(w), spine))?;
                 proof {
                     lemma_con(
                         d@,
-                        self.ctx@,
+                        self.g(),
                         (**w)@,
                         *tg as nat,
                         op(exp_view(**e1), 0, self.sc()),
-                        typs_view(ts@),
+                        typs(n, ts@),
                     );
                 }
-                Ok(Typ::grp(w, spine(ts.as_slice())))
+                Ok(out)
             },
             (
                 Exp::Match(w, e1, ars),
                 Deriv::Match { ts, result, scrutinee, arms: ads, default },
             ) => {
+                self.listed_typs(Rule::Match, ts)?;
+                let result = *result;
+                self.listed_typ(Rule::Match, result)?;
+                let ghost n = self.tab.nodes@;
+                let ghost resultv = self.typ(result);
                 let t = self.infer(d, e1, scrutinee)?;
-                let group = Typ::grp(w, spine(ts.as_slice()));
-                ensure(t.same(&group), Rule::Match, "the scrutinee is not the group")?;
+                proof {
+                    lemma_typs_extends(n, self.tab.nodes@, ts@);
+                }
+                let ghost mid = *self;
+                let spine = self.tab.spine(ts);
+                proof {
+                    self.lemma_table_grew(&mid);
+                    assert(self.tab.nodes@[t as int] == mid.tab.nodes@[t as int]);
+                }
+                let spine = spine?;
+                let group = self.make(Node::Grp(Arc::clone(w), spine))?;
+                ensure(self.tab.same(t, group), Rule::Match, "the scrutinee is not the group")?;
                 ensure(arms_wf_from(e, ars, w), Rule::Match, "the arms are not well formed")?;
                 proof {
                     assert(self.sc() == old(self).sc());
                     assert(self.inv());
+                    lemma_typs_extends(n, self.tab.nodes@, ts@);
+                    assert(self.tab.nodes@[result as int] == n[result as int]);
                 }
                 self.infer_arms_from(d, e, dv, w, ts, result, ars, ads, default, 0)?;
                 proof {
@@ -59,15 +102,15 @@ impl Checker {
                     lemma_op_arms_shape(av, 0, sc);
                     lemma_match(
                         d@,
-                        self.ctx@,
+                        self.g(),
                         (**w)@,
                         op(exp_view(**e1), 0, sc),
                         op_arms(av, 0, sc),
-                        typs_view(ts@),
-                        result@,
+                        typs(n, ts@),
+                        resultv,
                     );
                 }
-                Ok(result.clone())
+                Ok(result)
             },
             _ => fail(Rule::Vtyping, "the derivation does not fit the term"),
         }
@@ -81,8 +124,8 @@ impl Checker {
         owner: &Exp,
         dvo: &Deriv,
         w: &Group,
-        ts: &Vec<Typ>,
-        result: &Typ,
+        ts: &Vec<Id>,
+        result: Id,
         ars: &Arms,
         ads: &Vec<ArmDeriv>,
         default: &Option<Box<Deriv>>,
@@ -90,6 +133,8 @@ impl Checker {
     ) -> (r: Res<()>)
         requires
             old(self).inv(),
+            typs_ok(old(self).tab.nodes@, ts@),
+            old(self).tab.is_typ(result),
             decreases_to!(*owner => *ars),
             decreases_to!(*dvo => *ads),
             decreases_to!(*dvo => *default),
@@ -100,25 +145,28 @@ impl Checker {
                 old(self).hosts@,
             ),
         ensures
-            final(self).hosts == old(self).hosts,
-            final(self).ctx@ == old(self).ctx@,
-            final(self).scope@ == old(self).scope@,
+            final(self).after(old(self)),
             r is Ok ==> derivable_arms(
                 d@,
-                final(self).ctx@,
+                final(self).g(),
                 (**w)@,
-                typs_view(ts@),
-                result@,
+                typs(old(self).tab.nodes@, ts@),
+                old(self).typ(result),
                 op_arms(arms_view(*owner, *ars, i as nat), 0, final(self).sc()),
             ),
         decreases *owner, *dvo, 1nat, ars.cases.len() - i,
     {
+        broadcast use group_table;
+
+        let ghost n = self.tab.nodes@;
+        let ghost tsv = typs(n, ts@);
+        let ghost resultv = self.typ(result);
         if i == ars.cases.len() {
             ensure(ads.len() == i, Rule::Match, "an arm has no derivation")?;
             return match (&ars.default, default) {
                 (None, None) => {
                     proof {
-                        lemma_arms_nil(d@, self.ctx@, (**w)@, typs_view(ts@), result@);
+                        lemma_arms_nil(d@, self.g(), (**w)@, tsv, resultv);
                     }
                     Ok(())
                 },
@@ -128,18 +176,21 @@ impl Checker {
                         assert(decreases_to!(*dvo => **edv));
                     }
                     let t = self.infer(d, e, edv)?;
+                    proof {
+                        assert(self.tab.nodes@[result as int] == n[result as int]);
+                    }
                     ensure(
-                        t.same(result),
+                        self.tab.same(t, result),
                         Rule::ArmElse,
                         "the else's type is not the match's",
                     )?;
                     proof {
                         lemma_arms_else(
                             d@,
-                            self.ctx@,
+                            self.g(),
                             (**w)@,
-                            typs_view(ts@),
-                            result@,
+                            tsv,
+                            resultv,
                             op(exp_view(**e), 0, self.sc()),
                         );
                     }
@@ -156,30 +207,44 @@ impl Checker {
             assert(decreases_to!(*dvo => ads[i as int].body));
         }
         ensure(tag_fits_chk(w, tg), Rule::ArmCons, "the tag has too many slots")?;
-        let payload = tag_payload(w, ts.as_slice(), tg);
-        let ghost pv = payload@;
-        let ghost g = self.ctx@;
+        let ghost mid = *self;
+        let payload = self.tab.tag_payload(w, ts, tg);
+        proof {
+            self.lemma_table_grew(&mid);
+            lemma_typs_extends(n, self.tab.nodes@, ts@);
+            assert(self.tab.nodes@[result as int] == n[result as int]);
+        }
+        let payload = payload?;
+        let ghost pv = self.typ(payload);
+        let ghost g = self.g();
         let ghost sc = self.sc();
         let ghost scv = self.scope@;
         let ghost hosts = self.hosts@;
+        let ghost n1 = self.tab.nodes@;
         let x = ads[i].x;
-        let t = self.infer_under(Rule::ArmCons, d, owner, dvo, x, Scheme::mono(payload), body, &ads[i].body)?;
-        ensure(t.same(result), Rule::ArmCons, "the arm's type is not the match's")?;
+        let t = self.infer_under(Rule::ArmCons, d, owner, dvo, x, Poly::mono(payload), body, &ads[i].body)?;
+        proof {
+            assert(self.tab.nodes@[result as int] == n1[result as int]);
+            lemma_typs_extends(n, self.tab.nodes@, ts@);
+        }
+        ensure(self.tab.same(t, result), Rule::ArmCons, "the arm's type is not the match's")?;
         proof {
             assert(self.sc() == old(self).sc());
             assert(self.inv());
         }
+        let ghost n2 = self.tab.nodes@;
         self.infer_arms_from(d, owner, dvo, w, ts, result, ars, ads, default, i + 1)?;
         proof {
             let b = exp_view(*body);
+            assert(self.tab.nodes@[result as int] == n2[result as int]);
             lemma_open_op(b, 0, sc, x as nat);
             lemma_fresh_binder(b, 1, g, sc, hosts, x as nat);
             lemma_arms_cons(
                 d@,
                 g,
                 (**w)@,
-                typs_view(ts@),
-                result@,
+                tsv,
+                resultv,
                 tg as nat,
                 op(b, 1, sc),
                 op_arms(arms_view(*owner, *ars, i as nat + 1), 0, sc),

@@ -1,93 +1,106 @@
 //! Keys over the types this compiler wrote, under a hash cheaper than the default's.
 
 use goat_cert::syntax as cx;
-use std::collections::HashMap;
-use std::hash::{BuildHasherDefault, Hash, Hasher};
+use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
 type CTyp = cx::Typ;
 type CRow = cx::Row;
 
+use goat_cert::{Mix, MixMap};
+
 /// A type as it is written: two spellings of one type are two keys.
 #[derive(PartialEq, Eq)]
-pub(super) struct Written(pub(super) CTyp);
+pub(super) struct Written {
+    hash: u64,
+    typ: CTyp,
+}
 
-pub(super) type MixMap<K, V> = HashMap<K, V, BuildHasherDefault<Mix>>;
+impl Written {
+    pub(super) fn new(t: &CTyp) -> Self {
+        Written {
+            hash: Hashes::default().typ(t),
+            typ: t.clone(),
+        }
+    }
+}
 
 impl Hash for Written {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        types(&self.0, state);
+        self.hash.hash(state);
     }
 }
 
-fn types<H: Hasher>(t: &CTyp, state: &mut H) {
-    std::mem::discriminant(t).hash(state);
-    match t {
-        CTyp::Arrow(a, b) => {
-            types(a, state);
-            types(b, state);
-        }
-        CTyp::Record(row) => rows(row, state),
-        CTyp::Mu(body) => types(body, state),
-        CTyp::Grp(w, spine) => {
-            w.name.hash(state);
-            types(spine, state);
-        }
-        CTyp::Var(a) | CTyp::Bvar(a) => a.hash(state),
-        CTyp::Int | CTyp::Float | CTyp::Bool | CTyp::Unit | CTyp::String => {}
-    }
-}
-
-fn rows<H: Hasher>(row: &CRow, state: &mut H) {
-    std::mem::discriminant(row).hash(state);
-    match row {
-        CRow::Ext(label, t, rest) => {
-            label.hash(state);
-            types(t, state);
-            rows(rest, state);
-        }
-        CRow::Maybe(label, presence, t, rest) => {
-            label.hash(state);
-            types(presence, state);
-            types(t, state);
-            rows(rest, state);
-        }
-        CRow::Var(v) => v.hash(state),
-        CRow::Empty => {}
-    }
-}
-
-/// Multiply and rotate, a word at a time: the keys are types this compiler wrote, so nothing
-/// chooses them to collide.
+/// The hash of each type from the hashes of its parts, a shared part's computed once.
 #[derive(Default)]
-pub(super) struct Mix(u64);
+struct Hashes {
+    types: MixMap<*const CTyp, u64>,
+    rows: MixMap<*const CRow, u64>,
+}
 
-impl Hasher for Mix {
-    /// The table picks a bucket by the low bits, which multiplying leaves the weakest.
-    fn finish(&self) -> u64 {
-        self.0.rotate_left(26)
-    }
-
-    fn write(&mut self, bytes: &[u8]) {
-        for chunk in bytes.chunks(8) {
-            let mut word = [0; 8];
-            word[..chunk.len()].copy_from_slice(chunk);
-            self.write_u64(u64::from_le_bytes(word));
+impl Hashes {
+    fn shared_typ(&mut self, t: &Arc<CTyp>) -> u64 {
+        if Arc::strong_count(t) == 1 {
+            return self.typ(t);
         }
+        if let Some(&hash) = self.types.get(&Arc::as_ptr(t)) {
+            return hash;
+        }
+        let hash = self.typ(t);
+        self.types.insert(Arc::as_ptr(t), hash);
+        hash
     }
 
-    fn write_u32(&mut self, word: u32) {
-        self.write_u64(u64::from(word));
+    fn shared_row(&mut self, r: &Arc<CRow>) -> u64 {
+        if Arc::strong_count(r) == 1 {
+            return self.row(r);
+        }
+        if let Some(&hash) = self.rows.get(&Arc::as_ptr(r)) {
+            return hash;
+        }
+        let hash = self.row(r);
+        self.rows.insert(Arc::as_ptr(r), hash);
+        hash
     }
 
-    fn write_usize(&mut self, word: usize) {
-        self.write_u64(word as u64);
+    fn typ(&mut self, t: &CTyp) -> u64 {
+        let mut state = Mix::default();
+        std::mem::discriminant(t).hash(&mut state);
+        match t {
+            CTyp::Arrow(a, b) => {
+                state.write_u64(self.shared_typ(a));
+                state.write_u64(self.shared_typ(b));
+            }
+            CTyp::Record(row) => state.write_u64(self.shared_row(row)),
+            CTyp::Mu(body) => state.write_u64(self.shared_typ(body)),
+            CTyp::Grp(w, spine) => {
+                w.name.hash(&mut state);
+                state.write_u64(self.shared_typ(spine));
+            }
+            CTyp::Var(a) | CTyp::Bvar(a) => a.hash(&mut state),
+            CTyp::Int | CTyp::Float | CTyp::Bool | CTyp::Unit | CTyp::String => {}
+        }
+        state.finish()
     }
 
-    fn write_isize(&mut self, word: isize) {
-        self.write_u64(word as u64);
-    }
-
-    fn write_u64(&mut self, word: u64) {
-        self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(0x517c_c1b7_2722_0a95);
+    fn row(&mut self, row: &CRow) -> u64 {
+        let mut state = Mix::default();
+        std::mem::discriminant(row).hash(&mut state);
+        match row {
+            CRow::Ext(label, t, rest) => {
+                label.hash(&mut state);
+                state.write_u64(self.shared_typ(t));
+                state.write_u64(self.shared_row(rest));
+            }
+            CRow::Maybe(label, presence, t, rest) => {
+                label.hash(&mut state);
+                state.write_u64(self.shared_typ(presence));
+                state.write_u64(self.shared_typ(t));
+                state.write_u64(self.shared_row(rest));
+            }
+            CRow::Var(v) => v.hash(&mut state),
+            CRow::Empty => {}
+        }
+        state.finish()
     }
 }

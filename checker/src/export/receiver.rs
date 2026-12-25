@@ -1,48 +1,115 @@
 //! The receiver of an object literal's methods, read back off a method's type.
 
-use super::subst::shared;
+use super::subst::kept;
+use goat_cert::MixMap;
 use goat_cert::syntax::{self as cx, Label};
+use std::cell::RefCell;
+use std::sync::Arc;
 
 type CTyp = cx::Typ;
 type CRow = cx::Row;
 
+/// Each unrolling under the body it is of, which is held so that no other type takes its address.
+type Unrollings = MixMap<*const CTyp, (Arc<CTyp>, CTyp)>;
+
+thread_local! {
+    static UNROLLED: RefCell<Unrollings> =
+        RefCell::default();
+}
+
+/// Lets go of the unrollings kept while certifying a program.
+pub(super) fn forget_unrollings() {
+    UNROLLED.take();
+}
+
 /// `t`, unrolled once when it is recursive.
 pub(super) fn unrolled(t: &CTyp) -> Option<CTyp> {
-    Some(match t {
-        CTyp::Mu(body) => open(0, t, body).unwrap_or_else(|| (**body).clone()),
-        other => other.clone(),
-    })
-}
-
-/// `open_typ`, sharing every part of `t` the opening leaves as it was: `None` when that is all
-/// of them.
-fn open(k: u32, u: &CTyp, t: &CTyp) -> Option<CTyp> {
-    match t {
-        CTyp::Bvar(n) if *n == k => Some(u.clone()),
-        CTyp::Bvar(n) if *n > k => Some(CTyp::Bvar(*n - 1)),
-        CTyp::Arrow(a, b) => {
-            let (x, y) = (open(k, u, a), open(k, u, b));
-            (x.is_some() || y.is_some()).then(|| CTyp::Arrow(shared(x, a), shared(y, b)))
-        }
-        CTyp::Record(r) => open_in_row(k, u, r).map(CTyp::record),
-        CTyp::Mu(b) => open(k + 1, u, b).map(CTyp::mu),
-        CTyp::Grp(w, a) => open(k, u, a).map(|a| CTyp::grp(w, a)),
-        _ => None,
+    let CTyp::Mu(body) = t else {
+        return Some(t.clone());
+    };
+    let key = Arc::as_ptr(body);
+    if let Some(known) = UNROLLED.with_borrow(|kept| kept.get(&key).map(|(_, u)| u.clone())) {
+        return Some(known);
     }
+    let opened = Opening::new(t)
+        .typ(0, body)
+        .unwrap_or_else(|| (**body).clone());
+    UNROLLED.with_borrow_mut(|kept| kept.insert(key, (Arc::clone(body), opened.clone())));
+    Some(opened)
 }
 
-fn open_in_row(k: u32, u: &CTyp, r: &CRow) -> Option<CRow> {
-    match r {
-        CRow::Empty | CRow::Var(_) => None,
-        CRow::Ext(l, t, rest) => {
-            let (x, y) = (open(k, u, t), open_in_row(k, u, rest));
-            (x.is_some() || y.is_some()).then(|| CRow::Ext(*l, shared(x, t), shared(y, rest)))
+/// `open_typ`, sharing every part the opening leaves as it was: `None` when that is all of them.
+/// Each shared part is opened once at each depth, so the cost follows the memory a type takes
+/// and not its size written out.
+struct Opening<'u> {
+    u: &'u CTyp,
+    types: MixMap<(*const CTyp, u32), Option<Arc<CTyp>>>,
+    rows: MixMap<(*const CRow, u32), Option<Arc<CRow>>>,
+}
+
+impl<'u> Opening<'u> {
+    fn new(u: &'u CTyp) -> Self {
+        Opening {
+            u,
+            types: MixMap::default(),
+            rows: MixMap::default(),
         }
-        CRow::Maybe(l, p, t, rest) => {
-            let q = open(k, u, p);
-            let (x, y) = (open(k, u, t), open_in_row(k, u, rest));
-            (q.is_some() || x.is_some() || y.is_some())
-                .then(|| CRow::Maybe(*l, shared(q, p), shared(x, t), shared(y, rest)))
+    }
+
+    fn shared_typ(&mut self, k: u32, t: &Arc<CTyp>) -> Option<Arc<CTyp>> {
+        if Arc::strong_count(t) == 1 {
+            return self.typ(k, t).map(Arc::new);
+        }
+        let key = (Arc::as_ptr(t), k);
+        if let Some(opened) = self.types.get(&key) {
+            return opened.clone();
+        }
+        let opened = self.typ(k, t).map(Arc::new);
+        self.types.insert(key, opened.clone());
+        opened
+    }
+
+    fn shared_row(&mut self, k: u32, r: &Arc<CRow>) -> Option<Arc<CRow>> {
+        if Arc::strong_count(r) == 1 {
+            return self.row(k, r).map(Arc::new);
+        }
+        let key = (Arc::as_ptr(r), k);
+        if let Some(opened) = self.rows.get(&key) {
+            return opened.clone();
+        }
+        let opened = self.row(k, r).map(Arc::new);
+        self.rows.insert(key, opened.clone());
+        opened
+    }
+
+    fn typ(&mut self, k: u32, t: &CTyp) -> Option<CTyp> {
+        match t {
+            CTyp::Bvar(n) if *n == k => Some(self.u.clone()),
+            CTyp::Bvar(n) if *n > k => Some(CTyp::Bvar(*n - 1)),
+            CTyp::Arrow(a, b) => {
+                let (x, y) = (self.shared_typ(k, a), self.shared_typ(k, b));
+                (x.is_some() || y.is_some()).then(|| CTyp::Arrow(kept(x, a), kept(y, b)))
+            }
+            CTyp::Record(r) => self.shared_row(k, r).map(CTyp::Record),
+            CTyp::Mu(b) => self.shared_typ(k + 1, b).map(CTyp::Mu),
+            CTyp::Grp(w, a) => self.shared_typ(k, a).map(|a| CTyp::Grp(Arc::clone(w), a)),
+            _ => None,
+        }
+    }
+
+    fn row(&mut self, k: u32, r: &CRow) -> Option<CRow> {
+        match r {
+            CRow::Empty | CRow::Var(_) => None,
+            CRow::Ext(l, t, rest) => {
+                let (x, y) = (self.shared_typ(k, t), self.shared_row(k, rest));
+                (x.is_some() || y.is_some()).then(|| CRow::Ext(*l, kept(x, t), kept(y, rest)))
+            }
+            CRow::Maybe(l, p, t, rest) => {
+                let q = self.shared_typ(k, p);
+                let (x, y) = (self.shared_typ(k, t), self.shared_row(k, rest));
+                (q.is_some() || x.is_some() || y.is_some())
+                    .then(|| CRow::Maybe(*l, kept(q, p), kept(x, t), kept(y, rest)))
+            }
         }
     }
 }
@@ -82,9 +149,11 @@ pub(super) fn field_of(row: &CRow, label: Label) -> Option<&CTyp> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::free;
+    use super::super::written::Written;
     use super::*;
     use goat_cert::syntax::open_typ;
-    use std::sync::Arc;
+    use std::collections::BTreeSet;
 
     fn parts(t: &CTyp) -> (&Arc<CTyp>, &Arc<CTyp>) {
         match t {
@@ -108,5 +177,23 @@ mod tests {
         let got = unrolled(&CTyp::mu(body.clone())).expect("a recursive type");
         assert!(Some(got.clone()) == open_typ(0, &CTyp::mu(body.clone()), &body));
         assert!(Arc::ptr_eq(parts(&got).0, parts(&body).0));
+    }
+
+    /// `T_n = (T_{n-1}) -> T_{n-1}` over the `mu`'s own variable: written out, it doubles with
+    /// each step, so walking it once for each copy would not finish.
+    #[test]
+    fn a_shared_part_is_unrolled_once_however_often_it_is_written() {
+        let body = (0..60).fold(CTyp::arrow(CTyp::Bvar(0), CTyp::Var(7)), |part, _| {
+            let part = Arc::new(part);
+            CTyp::Arrow(Arc::clone(&part), part)
+        });
+        let got = unrolled(&CTyp::mu(body)).expect("a recursive type");
+        let (left, right) = parts(&got);
+        assert!(Arc::ptr_eq(left, right));
+
+        let (mut types, mut rows) = (BTreeSet::new(), BTreeSet::new());
+        free::of_type(&got, &mut types, &mut rows);
+        assert!(types == BTreeSet::from([7]));
+        assert!(Written::new(&got) == Written::new(&got.clone()));
     }
 }

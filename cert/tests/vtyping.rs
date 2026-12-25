@@ -8,7 +8,7 @@ mod common;
 use common::{L0, L1, TA, XA, app, bx, field, no_host, rejected, var};
 use goat_cert::env::{RKind, Scheme, Sort};
 use goat_cert::syntax::*;
-use goat_cert::{ArmDeriv, Cert, Deriv, check};
+use goat_cert::{TreeArm as ArmDeriv, TreeCert as Cert, TreeDeriv as Deriv};
 use std::sync::Arc;
 
 const XI: Atom = 3;
@@ -55,7 +55,7 @@ fn id_cert(at_true: (Atom, Typ), at_unit: (Atom, Typ)) -> Cert {
 
 #[test]
 fn let_polymorphism() {
-    assert_eq!(check(&id_cert((TA, Typ::Bool), (TA, Typ::Unit))), Ok(()));
+    assert_eq!(id_cert((TA, Typ::Bool), (TA, Typ::Unit)).check(), Ok(()));
 }
 
 #[test]
@@ -113,7 +113,7 @@ fn spread_cert() -> Cert {
 
 #[test]
 fn a_spread_converts_by_reordering_its_row() {
-    assert_eq!(check(&spread_cert()), Ok(()));
+    assert_eq!(spread_cert().check(), Ok(()));
 }
 
 #[test]
@@ -169,7 +169,7 @@ fn lack_cert(lacks: Vec<Label>) -> Cert {
 
 #[test]
 fn a_spread_adds_a_field_to_a_row_that_lacks_it() {
-    assert_eq!(check(&lack_cert(vec![L0])), Ok(()));
+    assert_eq!(lack_cert(vec![L0]).check(), Ok(()));
 }
 
 #[test]
@@ -190,7 +190,7 @@ fn presence_cert(presence: Typ) -> Cert {
 
 #[test]
 fn an_absent_entry_is_no_field() {
-    assert_eq!(check(&presence_cert(Typ::Bool)), Ok(()));
+    assert_eq!(presence_cert(Typ::Bool).check(), Ok(()));
 }
 
 #[test]
@@ -227,14 +227,10 @@ fn trap_cert(t: Typ) -> Cert {
 
 #[test]
 fn a_trap_has_every_type() {
-    assert_eq!(check(&trap_cert(Typ::Int)), Ok(()));
-    assert_eq!(check(&trap_cert(Typ::Var(5))), Ok(()));
+    assert_eq!(trap_cert(Typ::Int).check(), Ok(()));
+    assert_eq!(trap_cert(Typ::Var(5)).check(), Ok(()));
     assert_eq!(
-        check(&trap_cert(Typ::record(Row::ext(
-            L0,
-            Typ::Bool,
-            Row::Var(6)
-        )))),
+        trap_cert(Typ::record(Row::ext(L0, Typ::Bool, Row::Var(6)))).check(),
         Ok(())
     );
 }
@@ -258,7 +254,7 @@ fn host_cert(host_ty: Typ) -> Cert {
 #[test]
 fn a_write_builtin_is_a_host_name() {
     assert_eq!(
-        check(&host_cert(Typ::arrow(Typ::String, Typ::Unit))),
+        host_cert(Typ::arrow(Typ::String, Typ::Unit)).check(),
         Ok(())
     );
 }
@@ -327,7 +323,7 @@ fn match_cert(arm_for_none: bool) -> Cert {
 
 #[test]
 fn a_match_over_a_declared_group() {
-    assert_eq!(check(&match_cert(true)), Ok(()));
+    assert_eq!(match_cert(true).check(), Ok(()));
 }
 
 #[test]
@@ -366,7 +362,7 @@ fn obj_cert(fuel: u32) -> Cert {
 
 #[test]
 fn a_method_literal_shares_one_receiver() {
-    assert_eq!(check(&obj_cert(1)), Ok(()));
+    assert_eq!(obj_cert(1).check(), Ok(()));
 }
 
 #[test]
@@ -417,9 +413,9 @@ fn mu_receiver_cert(params: &[Typ]) -> Cert {
 #[test]
 fn a_method_parameter_may_be_the_receiver_folded() {
     let one = object(&[Typ::Int]);
-    assert_eq!(check(&mu_receiver_cert(std::slice::from_ref(&one))), Ok(()));
+    assert_eq!(mu_receiver_cert(std::slice::from_ref(&one)).check(), Ok(()));
     let two = object(&[Typ::Int, Typ::Int]);
-    assert_eq!(check(&mu_receiver_cert(&[two.clone(), two])), Ok(()));
+    assert_eq!(mu_receiver_cert(&[two.clone(), two]).check(), Ok(()));
 }
 
 #[test]
@@ -527,7 +523,7 @@ fn a_fold_unfolds_back() {
             inner: bx(folded),
         },
     );
-    assert_eq!(check(&cert), Ok(()));
+    assert_eq!(cert.check(), Ok(()));
 }
 
 fn unit_record() -> Exp {
@@ -542,7 +538,7 @@ fn unit_record_deriv() -> Deriv {
 fn a_projection_reads_the_first_field_of_a_row() {
     let exp = Exp::Proj(bx(unit_record()), L0);
     let deriv = Deriv::Proj(bx(unit_record_deriv()));
-    assert_eq!(check(&no_host(exp, Typ::Unit, deriv)), Ok(()));
+    assert_eq!(no_host(exp, Typ::Unit, deriv).check(), Ok(()));
 }
 
 #[test]
@@ -566,7 +562,7 @@ fn a_restriction_drops_a_field_wherever_it_sits() {
     let exp = Exp::Restrict(bx(unit_record()), L1);
     let ty = Typ::record(Row::ext(L0, Typ::Unit, Row::Empty));
     let deriv = Deriv::Restrict(bx(unit_record_deriv()));
-    assert_eq!(check(&no_host(exp, ty, deriv)), Ok(()));
+    assert_eq!(no_host(exp, ty, deriv).check(), Ok(()));
 }
 
 #[test]
@@ -597,7 +593,7 @@ fn maybe_spread_cert(entry: Typ, value: Exp, value_deriv: Deriv) -> Cert {
 #[test]
 fn a_spread_fills_a_maybe_entry() {
     let cert = maybe_spread_cert(Typ::Int, Exp::Num(1), Deriv::Num(Typ::Int));
-    assert_eq!(check(&cert), Ok(()));
+    assert_eq!(cert.check(), Ok(()));
 }
 
 #[test]
@@ -686,12 +682,12 @@ fn some_cert(payload: Exp, payload_deriv: Deriv, tag: u32) -> Cert {
 fn a_constructor_applied_to_its_payload() {
     let payload = Exp::Rec(vec![field(0, Exp::Num(1))]);
     let deriv = Deriv::Record(vec![Deriv::Num(Typ::Int)]);
-    assert_eq!(check(&some_cert(payload, deriv, 1)), Ok(()));
+    assert_eq!(some_cert(payload, deriv, 1).check(), Ok(()));
 }
 
 #[test]
 fn a_bare_constructor_has_the_unit_payload() {
-    assert_eq!(check(&some_cert(Exp::Unit, Deriv::Unit, 0)), Ok(()));
+    assert_eq!(some_cert(Exp::Unit, Deriv::Unit, 0).check(), Ok(()));
 }
 
 #[test]
@@ -734,7 +730,7 @@ fn a_constructor_reads_a_group_parameter_from_its_type_arguments() {
         ts: ts.clone(),
         inner: bx(Deriv::Record(vec![Deriv::True])),
     };
-    assert_eq!(check(&no_host(exp.clone(), ty, ok)), Ok(()));
+    assert_eq!(no_host(exp.clone(), ty, ok).check(), Ok(()));
     let wrong = Deriv::Con {
         ts: vec![Typ::Int],
         inner: bx(Deriv::Record(vec![Deriv::True])),
@@ -798,7 +794,7 @@ impl OptionMatch {
 
 #[test]
 fn a_match_accepts_the_arms_of_its_group() {
-    assert_eq!(check(&OptionMatch::new().cert()), Ok(()));
+    assert_eq!(OptionMatch::new().cert().check(), Ok(()));
 }
 
 #[test]
@@ -808,7 +804,7 @@ fn a_match_with_an_else_may_omit_a_tag() {
     m.arms.truncate(1);
     m.default = Some(bx(Exp::Num(9)));
     m.default_deriv = Some(bx(Deriv::Num(Typ::Int)));
-    assert_eq!(check(&m.cert()), Ok(()));
+    assert_eq!(m.cert().check(), Ok(()));
 }
 
 #[test]
@@ -818,7 +814,7 @@ fn a_match_of_only_an_else_is_accepted() {
     m.arms.clear();
     m.default = Some(bx(Exp::Num(9)));
     m.default_deriv = Some(bx(Deriv::Num(Typ::Int)));
-    assert_eq!(check(&m.cert()), Ok(()));
+    assert_eq!(m.cert().check(), Ok(()));
 }
 
 #[test]
@@ -895,7 +891,7 @@ fn sibling_match_arms_may_open_at_the_same_atom() {
     let mut m = OptionMatch::new();
     m.cases[1].1 = Exp::Num(1);
     m.arms[1] = arm(XA, Deriv::Num(Typ::Int));
-    assert_eq!(check(&m.cert()), Ok(()));
+    assert_eq!(m.cert().check(), Ok(()));
 }
 
 #[test]
@@ -953,7 +949,7 @@ fn an_object_of_plain_fields_needs_no_fuel() {
         Typ::record(Row::ext(L0, Typ::Unit, Row::Empty)),
         obj(Row::Empty, vec![], vec![Deriv::Unit]),
     );
-    assert_eq!(check(&cert), Ok(()));
+    assert_eq!(cert.check(), Ok(()));
 }
 
 #[test]
@@ -1008,7 +1004,7 @@ fn a_surplus_fuel_entry_is_rejected() {
 
 #[test]
 fn a_receiver_unrolls_with_fuel_to_spare() {
-    assert_eq!(check(&obj_cert(5)), Ok(()));
+    assert_eq!(obj_cert(5).check(), Ok(()));
 }
 
 fn fold_body() -> Typ {

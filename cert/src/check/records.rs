@@ -6,23 +6,30 @@ verus! {
 
 impl Checker {
     /// `V_Letrec`, `V_Record`, `V_Proj`, `V_Spread`, `V_SpreadL`, `V_Restrict`.
-    pub(super) fn infer_records(&mut self, d: &Denv, e: &Exp, dv: &Deriv) -> (r: Res<Typ>)
+    #[verifier::spinoff_prover]
+    #[verifier::rlimit(60)]
+    pub(super) fn infer_records(&mut self, d: &Denv, e: &Exp, dv: &Deriv) -> (r: Res<Id>)
         requires
             old(self).inv(),
             closed(e@, old(self).scope.len() as nat, old(self).hosts@),
         ensures
-            final(self).hosts == old(self).hosts,
-            final(self).ctx@ == old(self).ctx@,
-            final(self).scope@ == old(self).scope@,
-            r is Ok ==> derivable(d@, final(self).ctx@, op(e@, 0, final(self).sc()), r->Ok_0@),
+            final(self).after(old(self)),
+            r is Ok ==> final(self).tab.is_typ(r->Ok_0) && derivable(
+                d@,
+                final(self).g(),
+                op(e@, 0, final(self).sc()),
+                final(self).typ(r->Ok_0),
+            ),
         decreases e, dv, 2nat, 0nat,
     {
+        broadcast use group_table;
+
         match (e, dv) {
             (
                 Exp::Letrec(fs, e2),
                 Deriv::Letrec { row, ks, rks, p, q, fields, body },
             ) => {
-                let ghost g = self.ctx@;
+                let ghost g = self.g();
                 let ghost sc = self.sc();
                 let ghost scv = self.scope@;
                 let ghost hosts = self.hosts@;
@@ -31,24 +38,36 @@ impl Checker {
                     Rule::Letrec,
                     "the group is not a run of functions",
                 )?;
-                let group = Typ::record(row.clone());
-                let (vt, vr) = self.quantified(&group, None);
+                let row = *row;
+                self.listed_row(Rule::Letrec, row)?;
+                let ghost rowv = self.row(row);
+                let group = self.make(Node::Record(row))?;
+                let ghost groupv = self.typ(group);
+                let (vt, vr) = self.quantified(group, None);
                 let inner = gen_env(d, &vt, &vr, ks, rks);
-                self.enter(Rule::Letrec, *p, Scheme::mono(group.clone()))?;
+                let ghost outside = *self;
+                self.enter(Rule::Letrec, *p, Poly::mono(group))?;
+                let ghost inside = *self;
                 let got = self.infer_fields_from(Rule::Letrec, &inner, e, dv, fs, fields, 0);
+                let ghost done = *self;
                 self.leave();
                 proof {
-                    assert(spec::cons_ctx(*p as nat, spec::sch_mono(group@), g).drop_first() =~= g);
+                    assert(spec::cons_ctx(*p as nat, spec::sch_mono(groupv), g).drop_first() =~= g);
                     assert(scv.push(*p).drop_last() =~= scv);
+                    outside.ctx.lemma_grown(outside.tab.nodes@, self.tab.nodes@);
+                    assert(self.sc() == outside.sc());
+                    assert(self.after(&outside));
+                    assert(self.tab.nodes@[row as int] == outside.tab.nodes@[row as int]);
+                    assert(self.tab.nodes@[group as int] == outside.tab.nodes@[group as int]);
                 }
                 let got = got?;
                 ensure(
-                    got.same(row),
+                    self.tab.same_row(got, row),
                     Rule::Letrec,
                     "the fields' row is not the group's",
                 )?;
-                let scheme = generalize(vt, vr, group, ks, rks);
-                let ghost sch = scheme@;
+                let scheme = Poly { tq: vt, rq: vr, body: group, sk: clone_csort(ks), rk: clone_crkind(rks) };
+                let ghost sch = scheme.read(self.tab.nodes@);
                 let t = self.infer_under(Rule::Letrec, d, e, dv, *q, scheme, e2, body)?;
                 proof {
                     let fsv = fields_view(*e, *fs, 0);
@@ -63,8 +82,8 @@ impl Checker {
                         g,
                         op_fields(fsv, 1, sc),
                         op(b, 1, sc),
-                        t@,
-                        row@,
+                        self.typ(t),
+                        rowv,
                         sch.tq,
                         sch.rq,
                         sch.sk,
@@ -83,128 +102,143 @@ impl Checker {
                 )?;
                 ensure(labels_distinct_from(e, fs, 0), Rule::Record, "a label repeats")?;
                 let row = self.infer_fields_from(Rule::Record, d, e, dv, fs, fields, 0)?;
+                let ghost rowv = self.row(row);
+                let t = self.make(Node::Record(row))?;
                 proof {
                     let fsv = fields_view(*e, *fs, 0);
                     lemma_op_fields_shape(fsv, 0, self.sc());
-                    lemma_record(d@, self.ctx@, op_fields(fsv, 0, self.sc()), row@);
+                    lemma_record(d@, self.g(), op_fields(fsv, 0, self.sc()), rowv);
                 }
-                Ok(Typ::record(row))
+                Ok(t)
             },
             (Exp::Proj(e1, l), Deriv::Proj(d1)) => {
                 let t1 = self.infer(d, e1, d1)?;
-                let ghost tv = t1@;
-                let Typ::Record(r) = t1 else {
+                let &Node::Record(r) = self.tab.node(t1) else {
                     return fail(Rule::Proj, "not a record");
                 };
-                match &*r {
-                    Row::Ext(l2, t, rest) if *l2 == *l => {
+                match self.tab.node(r) {
+                    &Node::Ext(l2, t, _rest) if l2 == *l => {
                         proof {
-                            assert(tv == spec::STyp::Record(Box::new((*r)@)));
-                            assert((*r)@ == spec::SRow::Ext(*l as nat, Box::new((**t)@), Box::new((**rest)@)));
                             lemma_proj(
                                 d@,
-                                self.ctx@,
+                                self.g(),
                                 op(exp_view(**e1), 0, self.sc()),
                                 *l as nat,
-                                (**t)@,
-                                (**rest)@,
+                                self.typ(t),
+                                self.row(_rest),
                             );
                         }
-                        Ok((**t).clone())
+                        Ok(t)
                     },
                     _ => fail(Rule::Proj, "the field is not the row's first entry"),
                 }
             },
             (Exp::Spread(e1, l, e2), Deriv::Spread(d1, d2)) => {
                 let t1 = self.infer(d, e1, d1)?;
-                let ghost tv = t1@;
-                let Typ::Record(r) = t1 else {
+                let &Node::Record(r) = self.tab.node(t1) else {
                     return fail(Rule::Spread, "the base is not a record");
                 };
-                let Row::Maybe(l2, _pp, t, rest) = &*r else {
+                let &Node::Maybe(l2, _pp, t, rest) = self.tab.node(r) else {
                     return fail(Rule::Spread, "the base's row has no Maybe entry first");
                 };
-                ensure(*l2 == *l, Rule::Spread, "the entry is another label")?;
+                ensure(l2 == *l, Rule::Spread, "the entry is another label")?;
+                let ghost tv = self.typ(t1);
+                let ghost ppv = self.typ(_pp);
+                let ghost fv = self.typ(t);
+                let ghost restv = self.row(rest);
+                let ghost mid = self.tab.nodes@;
                 proof {
                     assert(self.sc() == old(self).sc());
                     assert(self.inv());
                 }
                 let v = self.infer(d, e2, d2)?;
-                ensure(v.same(t), Rule::Spread, "the value's type is not the entry's")?;
+                proof {
+                    assert(self.tab.nodes@[t as int] == mid[t as int]);
+                    assert(self.tab.nodes@[rest as int] == mid[rest as int]);
+                }
+                ensure(self.tab.same(v, t), Rule::Spread, "the value's type is not the entry's")?;
+                let row = self.make(Node::Ext(*l, t, rest))?;
+                let out = self.make(Node::Record(row))?;
                 proof {
                     let sc = self.sc();
-                    assert(tv == spec::STyp::Record(Box::new((*r)@)));
-                    assert((*r)@ == spec::SRow::Maybe(
-                        *l as nat,
-                        Box::new((**_pp)@),
-                        Box::new((**t)@),
-                        Box::new((**rest)@),
-                    ));
                     lemma_spread(
                         d@,
-                        self.ctx@,
+                        self.g(),
                         op(exp_view(**e1), 0, sc),
                         *l as nat,
                         op(exp_view(**e2), 0, sc),
-                        (**_pp)@,
-                        (**t)@,
-                        (**rest)@,
+                        ppv,
+                        fv,
+                        restv,
                     );
                 }
-                Ok(Typ::record(Row::ext(*l, (**t).clone(), (**rest).clone())))
+                Ok(out)
             },
             (Exp::Spread(e1, l, e2), Deriv::SpreadL(d1, d2)) => {
                 let t1 = self.infer(d, e1, d1)?;
-                let ghost tv = t1@;
-                let Typ::Record(r) = t1 else {
+                let &Node::Record(r) = self.tab.node(t1) else {
                     return fail(Rule::SpreadL, "the base is not a record");
                 };
                 ensure(
-                    rlacks_d(d, *l, &r),
+                    self.tab.rlacks_d(d, *l, r),
                     Rule::SpreadL,
                     "the base's row may have the label",
                 )?;
+                let ghost rv = self.row(r);
+                let ghost mid = self.tab.nodes@;
                 proof {
                     assert(self.sc() == old(self).sc());
                     assert(self.inv());
                 }
                 let v = self.infer(d, e2, d2)?;
                 proof {
+                    assert(self.tab.nodes@[r as int] == mid[r as int]);
+                }
+                let ghost vv = self.typ(v);
+                let row = self.make(Node::Ext(*l, v, r))?;
+                let out = self.make(Node::Record(row))?;
+                proof {
                     let sc = self.sc();
-                    assert(tv == spec::STyp::Record(Box::new((*r)@)));
                     lemma_spread_l(
                         d@,
-                        self.ctx@,
+                        self.g(),
                         op(exp_view(**e1), 0, sc),
                         *l as nat,
                         op(exp_view(**e2), 0, sc),
-                        (*r)@,
-                        v@,
+                        rv,
+                        vv,
                     );
                 }
-                Ok(Typ::record(Row::ext(*l, v, (*r).clone())))
+                Ok(out)
             },
             (Exp::Restrict(e1, l), Deriv::Restrict(d1)) => {
                 let t1 = self.infer(d, e1, d1)?;
-                let ghost tv = t1@;
-                let Typ::Record(r) = t1 else {
+                let &Node::Record(r) = self.tab.node(t1) else {
                     return fail(Rule::Restrict, "not a record");
                 };
-                match rm(*l, &r) {
-                    Some((_t, rest)) => {
+                let ghost rv = self.row(r);
+                let ghost mid = *self;
+                let got = self.tab.rm(*l, r);
+                proof {
+                    self.lemma_table_grew(&mid);
+                }
+                match got? {
+                    Some((_found, rest)) => {
+                        let ghost fv = self.typ(_found);
+                        let ghost restv = self.row(rest);
+                        let out = self.make(Node::Record(rest))?;
                         proof {
-                            assert(tv == spec::STyp::Record(Box::new((*r)@)));
                             lemma_restrict(
                                 d@,
-                                self.ctx@,
+                                self.g(),
                                 op(exp_view(**e1), 0, self.sc()),
                                 *l as nat,
-                                (*r)@,
-                                _t@,
-                                rest@,
+                                rv,
+                                fv,
+                                restv,
                             );
                         }
-                        Ok(Typ::record(rest))
+                        Ok(out)
                     },
                     None => fail(Rule::Restrict, "the row has no such field"),
                 }
@@ -224,7 +258,7 @@ impl Checker {
         fs: &Vec<Field>,
         ders: &Vec<Deriv>,
         i: usize,
-    ) -> (r: Res<Row>)
+    ) -> (r: Res<Id>)
         requires
             old(self).inv(),
             decreases_to!(*owner => *fs),
@@ -236,23 +270,24 @@ impl Checker {
                 old(self).hosts@,
             ),
         ensures
-            final(self).hosts == old(self).hosts,
-            final(self).ctx@ == old(self).ctx@,
-            final(self).scope@ == old(self).scope@,
-            r is Ok ==> derivable_fields(
+            final(self).after(old(self)),
+            r is Ok ==> final(self).tab.is_row(r->Ok_0) && derivable_fields(
                 d@,
-                final(self).ctx@,
+                final(self).g(),
                 op_fields(fields_view(*owner, *fs, i as nat), 0, final(self).sc()),
-                r->Ok_0@,
+                final(self).row(r->Ok_0),
             ),
         decreases *owner, *dvo, 1nat, fs.len() - i,
     {
+        broadcast use group_table;
+
         if i == fs.len() {
             ensure(ders.len() == i, rule, "a field has no derivation")?;
+            let empty = self.make(Node::Empty)?;
             proof {
-                lemma_fields_nil(d@, self.ctx@);
+                lemma_fields_nil(d@, self.g());
             }
-            return Ok(Row::Empty);
+            return Ok(empty);
         }
         ensure(i < ders.len(), rule, "a field has no derivation")?;
         proof {
@@ -260,94 +295,148 @@ impl Checker {
             assert(decreases_to!(*dvo => ders[i as int]));
         }
         let t = self.infer(d, &fs[i].value, &ders[i])?;
+        let ghost tv = self.typ(t);
+        let ghost mid = self.tab.nodes@;
         proof {
-            assert(self.ctx@ == old(self).ctx@);
+            assert(self.g() == old(self).g());
             assert(self.scope@ == old(self).scope@);
             assert(self.hosts == old(self).hosts);
             assert(self.sc() == old(self).sc());
             assert(self.inv());
         }
         let rest = self.infer_fields_from(rule, d, owner, dvo, fs, ders, i + 1)?;
+        let ghost restv = self.row(rest);
+        proof {
+            assert(self.tab.nodes@[t as int] == mid[t as int]);
+        }
+        let row = self.make(Node::Ext(fs[i].label, t, rest))?;
         proof {
             let sc = self.sc();
             let ev = op(exp_view(fs[i as int].value), 0, sc);
             let tail = op_fields(fields_view(*owner, *fs, i as nat + 1), 0, sc);
             if fs[i as int].method {
-                lemma_fields_meth(d@, self.ctx@, fs[i as int].label as nat, ev, tail, t@, rest@);
+                lemma_fields_meth(d@, self.g(), fs[i as int].label as nat, ev, tail, tv, restv);
             } else {
-                lemma_fields_cons(d@, self.ctx@, fs[i as int].label as nat, ev, tail, t@, rest@);
+                lemma_fields_cons(d@, self.g(), fs[i as int].label as nat, ev, tail, tv, restv);
             }
         }
-        Ok(Row::ext(fs[i].label, t, rest))
+        Ok(row)
     }
 
     /// `V_Obj`, `V_Fold`, `V_Unfold`.
-    pub(super) fn infer_objects(&mut self, d: &Denv, e: &Exp, dv: &Deriv) -> (r: Res<Typ>)
+    pub(super) fn infer_objects(&mut self, d: &Denv, e: &Exp, dv: &Deriv) -> (r: Res<Id>)
         requires
             old(self).inv(),
             closed(e@, old(self).scope.len() as nat, old(self).hosts@),
         ensures
-            final(self).hosts == old(self).hosts,
-            final(self).ctx@ == old(self).ctx@,
-            final(self).scope@ == old(self).scope@,
-            r is Ok ==> derivable(d@, final(self).ctx@, op(e@, 0, final(self).sc()), r->Ok_0@),
+            final(self).after(old(self)),
+            r is Ok ==> final(self).tab.is_typ(r->Ok_0) && derivable(
+                d@,
+                final(self).g(),
+                op(e@, 0, final(self).sc()),
+                final(self).typ(r->Ok_0),
+            ),
         decreases e, dv, 2nat, 0nat,
     {
+        broadcast use group_table;
+
         match (e, dv) {
             (Exp::Rec(fs), Deriv::Obj { rt, fuel, fields }) => {
                 ensure(labels_distinct_from(e, fs, 0), Rule::Obj, "a label repeats")?;
+                let rt = *rt;
+                self.listed_row(Rule::Obj, rt)?;
+                let ghost rtv = self.row(rt);
+                let ghost start = self.tab.nodes@;
                 let row = self.infer_fields_from(Rule::Obj, d, e, dv, fs, fields, 0)?;
-                let shared = row_tail_with(&row, rt);
+                proof {
+                    assert(self.tab.nodes@[rt as int] == start[rt as int]);
+                }
+                let ghost rowv = self.row(row);
+                let ghost mid = *self;
+                let shared = self.tab.row_tail_with(row, rt);
+                proof {
+                    self.lemma_table_grew(&mid);
+                    assert(self.tab.nodes@[row as int] == mid.tab.nodes@[row as int]);
+                }
+                let shared = shared?;
                 ensure(
                     methods_from(fs, 0) == fuel.len(),
                     Rule::Obj,
                     "a method has no fuel",
                 )?;
-                ensure(
-                    meths_from(e, fs, 0, &row, &shared, fuel, 0),
-                    Rule::Obj,
-                    "a method does not take the shared receiver",
-                )?;
+                let ghost sharedv = self.row(shared);
+                let ghost mid2 = *self;
+                let got = meths_from(&mut self.tab, e, fs, 0, row, shared, fuel, 0);
+                proof {
+                    self.lemma_table_grew(&mid2);
+                    assert(self.tab.nodes@[row as int] == mid2.tab.nodes@[row as int]);
+                }
+                ensure(got?, Rule::Obj, "a method does not take the shared receiver")?;
+                let out = self.make(Node::Record(row))?;
                 proof {
                     let fsv = fields_view(*e, *fs, 0);
                     let sc = self.sc();
                     lemma_op_fields_shape(fsv, 0, sc);
-                    lemma_meths_op(shared@, fsv, 0, sc, row@);
-                    lemma_obj(d@, self.ctx@, op_fields(fsv, 0, sc), row@, rt@);
+                    lemma_meths_op(sharedv, fsv, 0, sc, rowv);
+                    lemma_obj(d@, self.g(), op_fields(fsv, 0, sc), rowv, rtv);
                 }
-                Ok(Typ::record(row))
+                Ok(out)
             },
             (Exp::Fold(e1), Deriv::Fold { mu_body: body, inner }) => {
-                let mu = Typ::mu(body.clone());
+                let body = *body;
+                self.listed_typ(Rule::Fold, body)?;
+                let ghost bv = self.typ(body);
+                let mu = self.make(Node::Mu(body))?;
                 ensure(
-                    lct(0, &mu) && guarded(body),
+                    self.tab.meta(mu).bound == 0 && self.tab.guarded(body),
                     Rule::Fold,
                     "the recursive type is not guarded",
                 )?;
+                let ghost muv = self.typ(mu);
+                let ghost start = self.tab.nodes@;
                 let t = self.infer(d, e1, inner)?;
-                let Some(unrolled) = open_typ(0, &mu, body) else {
-                    return fail(Rule::Fold, "the recursive type is nested too deeply");
-                };
-                ensure(t.same(&unrolled), Rule::Fold, "the operand is not the unrolling")?;
                 proof {
-                    lemma_fold(d@, self.ctx@, op(exp_view(**e1), 0, self.sc()), body@);
+                    assert(self.tab.nodes@[mu as int] == start[mu as int]);
+                }
+                let ghost mid = *self;
+                let unrolled = self.tab.unroll(mu);
+                proof {
+                    self.lemma_table_grew(&mid);
+                    assert(self.tab.nodes@[t as int] == mid.tab.nodes@[t as int]);
+                    assert(self.tab.nodes@[mu as int] == mid.tab.nodes@[mu as int]);
+                }
+                let unrolled = unrolled?;
+                ensure(self.tab.same(t, unrolled), Rule::Fold, "the operand is not the unrolling")?;
+                proof {
+                    lemma_fold(d@, self.g(), op(exp_view(**e1), 0, self.sc()), bv);
                 }
                 Ok(mu)
             },
             (Exp::Unfold(e1), Deriv::Unfold { mu_body: body, inner }) => {
-                let mu = Typ::mu(body.clone());
+                let body = *body;
+                self.listed_typ(Rule::Unfold, body)?;
+                let ghost bv = self.typ(body);
+                let mu = self.make(Node::Mu(body))?;
                 ensure(
-                    lct(0, &mu) && guarded(body),
+                    self.tab.meta(mu).bound == 0 && self.tab.guarded(body),
                     Rule::Unfold,
                     "the recursive type is not guarded",
                 )?;
+                let ghost muv = self.typ(mu);
+                let ghost start = self.tab.nodes@;
                 let t = self.infer(d, e1, inner)?;
-                ensure(t.same(&mu), Rule::Unfold, "the operand is not the recursive type")?;
-                let Some(unrolled) = open_typ(0, &mu, body) else {
-                    return fail(Rule::Unfold, "the recursive type is nested too deeply");
-                };
                 proof {
-                    lemma_unfold(d@, self.ctx@, op(exp_view(**e1), 0, self.sc()), body@);
+                    assert(self.tab.nodes@[mu as int] == start[mu as int]);
+                }
+                ensure(self.tab.same(t, mu), Rule::Unfold, "the operand is not the recursive type")?;
+                let ghost mid = *self;
+                let unrolled = self.tab.unroll(mu);
+                proof {
+                    self.lemma_table_grew(&mid);
+                }
+                let unrolled = unrolled?;
+                proof {
+                    lemma_unfold(d@, self.g(), op(exp_view(**e1), 0, self.sc()), bv);
                 }
                 Ok(unrolled)
             },
@@ -449,49 +538,67 @@ pub(super) fn methods_from(fs: &Vec<Field>, i: usize) -> (n: usize)
 
 /// `meths_shared` from the `i`th field on, the `j`th fuel entry going to the next method.
 pub(super) fn meths_from(
+    tab: &mut Table,
     owner: &Exp,
     fs: &Vec<Field>,
     i: usize,
-    at: &Row,
-    shared: &Row,
+    at: Id,
+    shared: Id,
     fuel: &Vec<u32>,
     j: usize,
-) -> (r: bool)
+) -> (r: Res<bool>)
     requires
+        old(tab).wf(),
+        old(tab).is_row(at),
+        old(tab).is_row(shared),
         decreases_to!(*owner => *fs),
         i <= fs.len(),
         j <= i,
     ensures
-        r ==> spec::meths_shared(shared@, fields_view(*owner, *fs, i as nat), at@),
+        final(tab).wf(),
+        final(tab).grows(old(tab)),
+        r == Ok::<bool, CertError>(true) ==> spec::meths_shared(
+            old(tab).row(shared),
+            fields_view(*owner, *fs, i as nat),
+            old(tab).row(at),
+        ),
     decreases fs.len() - i,
 {
+    broadcast use group_table;
+
     if i == fs.len() {
-        return matches!(at, Row::Empty);
+        return Ok(matches!(tab.node(at), Node::Empty));
     }
-    let Row::Ext(l, t, rest) = at else {
-        return false;
+    let &Node::Ext(l, t, rest) = tab.node(at) else {
+        return Ok(false);
     };
-    if *l != fs[i].label {
-        return false;
+    if l != fs[i].label {
+        return Ok(false);
     }
+    let ghost start = tab.nodes@;
+    let ghost tv = tab.typ(t);
+    let ghost restv = tab.row(rest);
+    let ghost sharedv = tab.row(shared);
     if fs[i].method {
         let n = if j < fuel.len() {
             fuel[j]
         } else {
             0
         };
-        if !meth_receiver(n, t, shared) {
-            return false;
+        if !tab.meth_receiver(n, t, shared)? {
+            return Ok(false);
         }
-        if !meths_from(owner, fs, i + 1, rest, shared, fuel, j + 1) {
-            return false;
+        assert(tab.nodes@[rest as int] == start[rest as int]);
+        assert(tab.nodes@[shared as int] == start[shared as int]);
+        if !meths_from(tab, owner, fs, i + 1, rest, shared, fuel, j + 1)? {
+            return Ok(false);
         }
         proof {
-            assert(spec::unroll_receiver(n as nat, (**t)@, shared@));
+            assert(spec::unroll_receiver(n as nat, tv, sharedv));
         }
-        true
+        Ok(true)
     } else {
-        meths_from(owner, fs, i + 1, rest, shared, fuel, j)
+        meths_from(tab, owner, fs, i + 1, rest, shared, fuel, j)
     }
 }
 

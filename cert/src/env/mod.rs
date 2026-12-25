@@ -2,19 +2,18 @@
 //! (`proofs/Calculus/Defs.v`): `sat`, `rlacksD`, `rkok`, `bin_sig`, `rm`, conversion, tag payloads.
 //!
 //! The types sit inside `verus!` so the verified checker can name them; `view.rs` gives each its
-//! twin in `spec/`. The decision procedures are plain Rust until their rules are verified.
+//! twin in `spec/`.
 
 use crate::syntax::*;
+use crate::table::Table;
 use crate::trusted::*;
 #[cfg(verus_keep_ghost)]
 use crate::{spec, view::*};
 use std::collections::BTreeSet;
 use vstd::prelude::*;
 
-mod conv;
 mod tags;
 
-pub use conv::*;
 pub use tags::*;
 
 verus! {
@@ -321,111 +320,6 @@ impl Denv {
     }
 }
 
-/// `sat D k T`: `T` may stand where a variable of sort `k` stands.
-pub fn sat(d: &Denv, k: Sort, t: &Typ) -> (r: bool)
-    ensures
-        r ==> spec::sat(d@, k@, t@),
-    decreases t,
-{
-    match t {
-        Typ::Int => !k.is(Sort::Quot),
-        Typ::Float => true,
-        Typ::Var(a) => finer(d.sort(*a), k),
-        Typ::Record(r) => match k {
-            Sort::Any => true,
-            Sort::Eq | Sort::Numeric | Sort::Quot => rsat(d, k, r),
-            Sort::Literal => false,
-        },
-        Typ::String | Typ::Bool | Typ::Unit | Typ::Bvar(_) => k.is(Sort::Any) || k.is(Sort::Eq),
-        Typ::Mu(b) => match k {
-            Sort::Any => true,
-            Sort::Eq => sat(d, Sort::Eq, b),
-            _ => false,
-        },
-        Typ::Grp(w, a) => match k {
-            Sort::Any => true,
-            Sort::Eq => spine_sat(d, w, 0, a),
-            _ => false,
-        },
-        Typ::Arrow(..) => k.is(Sort::Any),
-    }
-}
-
-pub fn rsat(d: &Denv, k: Sort, r: &Row) -> (x: bool)
-    ensures
-        x ==> spec::rsat(d@, k@, r@),
-    decreases r,
-{
-    match r {
-        Row::Empty => true,
-        Row::Ext(_, t, rest) => sat(d, k, t) && rsat(d, k, rest),
-        Row::Var(v) => finer(d.rk_sort(*v), k),
-        Row::Maybe(_, p, t, rest) => (is_abs(p) || sat(d, k, t)) && rsat(d, k, rest),
-    }
-}
-
-/// Does some tag of the group use the slot code `code`?
-fn tags_use(tags: &Vec<Vec<u32>>, code: u32) -> (r: bool)
-    ensures
-        r == exists|i: int| 0 <= i < tags@.len() && #[trigger] slots_view(tags@[i]@).contains(code as nat),
-{
-    let mut i = 0;
-    while i < tags.len()
-        invariant
-            i <= tags.len(),
-            forall|j: int| 0 <= j < i ==> !slots_view(#[trigger] tags@[j]@).contains(code as nat),
-        decreases tags.len() - i,
-    {
-        let mut m = 0;
-        while m < tags[i].len()
-            invariant
-                i < tags.len(),
-                m <= tags@[i as int]@.len(),
-                forall|n: int| 0 <= n < m ==> tags@[i as int]@[n] != code,
-            decreases tags@[i as int]@.len() - m,
-        {
-            if tags[i][m] == code {
-                proof {
-                    let sv = slots_view(tags@[i as int]@);
-                    assert(sv[m as int] == code as nat);
-                    assert(sv.contains(code as nat));
-                    assert(0 <= i < tags@.len() && slots_view(tags@[i as int]@).contains(code as nat));
-                }
-                return true;
-            }
-            m += 1;
-        }
-        proof {
-            assert(!slots_view(tags@[i as int]@).contains(code as nat)) by {
-                if slots_view(tags@[i as int]@).contains(code as nat) {
-                    let n = choose|n: int| 0 <= n < slots_view(tags@[i as int]@).len() && slots_view(tags@[i as int]@)[n] == code as nat;
-                    assert(tags@[i as int]@[n] == code);
-                }
-            }
-        }
-        i += 1;
-    }
-    false
-}
-
-fn spine_sat(d: &Denv, w: &Gdecl, j: u32, a: &Typ) -> (r: bool)
-    ensures
-        r ==> spec::spine_sat(d@, w@, j as nat, a@),
-    decreases a,
-{
-    match a {
-        Typ::Arrow(t, rest) => {
-            if j > u32::MAX - 7 {
-                return false;
-            }
-            let used = tags_use(&w.tags, 6 + j);
-            (!used || sat(d, Sort::Eq, t)) && spine_sat(d, w, j + 1, rest)
-        },
-        Typ::Unit => true,
-        _ => false,
-    }
-}
-
 /// `rlacksD D l R`: the row has no field labeled `l`; a row variable lacks what `D` says, and an
 /// absent entry is no field.
 pub fn rlacks_d(d: &Denv, l: Label, r: &Row) -> (x: bool)
@@ -445,78 +339,6 @@ pub fn rlacks_d(d: &Denv, l: Label, r: &Row) -> (x: bool)
             }
         },
     }
-}
-
-/// A row has a kind in `D`: it satisfies the sort and lacks the labels.
-pub fn rkok(d: &Denv, k: &RKind, r: &Row) -> (x: bool)
-    ensures
-        x ==> spec::rkok(d@, k@, r@),
-{
-    if !rsat(d, k.sort, r) {
-        return false;
-    }
-    let mut i = 0;
-    while i < k.lacks.len()
-        invariant
-            i <= k.lacks.len(),
-            forall|m: int| 0 <= m < i ==> spec::rlacks_d(d@, k.lacks@[m] as nat, r@),
-        decreases k.lacks.len() - i,
-    {
-        if !rlacks_d(d, k.lacks[i], r) {
-            return false;
-        }
-        i += 1;
-    }
-    proof {
-        assert forall|l: nat| #[trigger] spec::rk_lacks(k@, l) implies spec::rlacks_d(d@, l, r@) by {
-            let m = choose|m: int| 0 <= m < slots_view(k.lacks@).len() && slots_view(k.lacks@)[m] == l;
-            assert(k.lacks@[m] as nat == l);
-        }
-    }
-    true
-}
-
-/// `bin_sig D o A B R`: the operator's signature at these operand types.
-pub fn bin_sig(d: &Denv, o: Bop, a: &Typ, b: &Typ) -> (r: Option<Typ>)
-    ensures
-        match r {
-            Some(t) => spec::bin_sig(d@, o@, a@, b@, t@),
-            None => true,
-        },
-{
-    match o {
-        Bop::Add | Bop::Sub | Bop::Mul | Bop::FDiv | Bop::Rem => if a.same(b) && sat(
-            d,
-            Sort::Numeric,
-            a,
-        ) {
-            Some(a.clone())
-        } else {
-            None
-        },
-        Bop::Div => if a.same(b) && sat(d, Sort::Quot, a) {
-            Some(a.clone())
-        } else {
-            None
-        },
-        Bop::Lt | Bop::Lte | Bop::Gt | Bop::Gte | Bop::Eq | Bop::Ne => if a.same(b) && sat(
-            d,
-            Sort::Eq,
-            b,
-        ) {
-            Some(Typ::Bool)
-        } else {
-            None
-        },
-    }
-}
-
-pub fn rkok_list(d: &Denv, rk: &CRKind, r: Atom, row: &Row) -> (x: bool)
-    ensures
-        x ==> spec::rkok(d@, spec::rkfn_of(crkind_view(rk@), r as nat), row@),
-{
-    let k = rkfn(rk, r);
-    rkok(d, &k, row)
 }
 
 pub fn clone_csort(ks: &CSort) -> (r: CSort)
@@ -748,39 +570,6 @@ pub fn gen_env(
     out
 }
 
-impl Scheme {
-    pub fn ftv(&self, out: &mut BTreeSet<Atom>)
-        ensures
-            nat_set(final(out)@) == nat_set(old(out)@).union(spec::ftv_sch(self@)),
-    {
-        let mut vars = set_new();
-        ftv_typ(&self.body, &mut vars);
-        set_add_minus(out, &vars, &self.tq);
-        proof {
-            lemma_nat_set_empty();
-            lemma_nat_set_union(old(out)@, vars@.difference(self.tq@));
-            lemma_nat_set_difference(vars@, self.tq@);
-            assert(nat_set(vars@) =~= spec::ftv_typ(self.body@));
-            assert(nat_set(final(out)@) =~= nat_set(old(out)@).union(spec::ftv_sch(self@)));
-        }
-    }
-
-    pub fn frv(&self, out: &mut BTreeSet<Atom>)
-        ensures
-            nat_set(final(out)@) == nat_set(old(out)@).union(spec::frv_sch(self@)),
-    {
-        let mut vars = set_new();
-        frv_typ(&self.body, &mut vars);
-        set_add_minus(out, &vars, &self.rq);
-        proof {
-            lemma_nat_set_empty();
-            lemma_nat_set_union(old(out)@, vars@.difference(self.rq@));
-            lemma_nat_set_difference(vars@, self.rq@);
-            assert(nat_set(vars@) =~= spec::frv_typ(self.body@));
-            assert(nat_set(final(out)@) =~= nat_set(old(out)@).union(spec::frv_sch(self@)));
-        }
-    }
-}
 } // verus!
 
 impl Denv {
@@ -791,4 +580,29 @@ impl Denv {
             .find(|(b, _)| *b == r)
             .map_or_else(RKind::any, |(_, k)| k.clone())
     }
+}
+
+/// `rm l R T R'`: the first field `l` of `R` is `T`, and `R'` is `R` without it. A `Maybe` entry
+/// is a present `l` only when its presence is `Unit`.
+pub fn rm(l: Label, r: &Row) -> Option<(Typ, Row)> {
+    match r {
+        Row::Empty | Row::Var(_) => None,
+        Row::Ext(l2, t, rest) if l == *l2 => Some(((**t).clone(), (**rest).clone())),
+        Row::Ext(l2, t, rest) => rm(l, rest).map(|(t0, r0)| (t0, Row::ext(*l2, (**t).clone(), r0))),
+        Row::Maybe(l2, p, t, rest) if l == *l2 => {
+            matches!(**p, Typ::Unit).then(|| ((**t).clone(), (**rest).clone()))
+        }
+        Row::Maybe(l2, p, t, rest) => {
+            rm(l, rest).map(|(t0, r0)| (t0, Row::maybe(*l2, (**p).clone(), (**t).clone(), r0)))
+        }
+    }
+}
+
+/// Whether the checker converts `a` to `b` in `d`.
+pub fn teq_d(d: &Denv, a: &Typ, b: &Typ) -> bool {
+    let mut table = Table::new();
+    let (Ok(a), Ok(b)) = (table.of_typ(a), table.of_typ(b)) else {
+        return false;
+    };
+    matches!(table.teq_d(d, a, b), Ok(true))
 }
