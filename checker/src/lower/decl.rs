@@ -493,12 +493,11 @@ impl Lower {
                     .errors
                     .push(GoatError::new(pattern.span, leftover.too_short(len)));
             }
-            let unpacked = match rest_pair {
-                Some(rest) if self.declares_a_used_function(rest) => {
-                    self.names.list_sources.insert(source);
-                    self.chain_list_pattern(source, pattern, rest)
-                }
-                _ => self.bind_list_pattern(source, pattern, Then::Rest(rest_pair)),
+            let chained = self.names.contract_chains.contains(&span.start)
+                || rest_pair.is_some_and(|rest| self.declares_a_used_function(rest));
+            let unpacked = match chained {
+                true => self.chain_list_pattern(source, pattern, rest_pair),
+                false => self.bind_list_pattern(source, pattern, Then::Rest(rest_pair)),
             };
             return self.node(
                 span,
