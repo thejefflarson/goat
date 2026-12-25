@@ -15,7 +15,7 @@ use crate::ty::{Group, Row, Ty, TypeVar};
 use goat_cert::cert::{ArmDeriv, Cert, Deriv};
 use goat_cert::env::{
     CRKind, CSort, Denv, RKind, Scheme as CScheme, Sort, gen_env, generalize, rlacks_d, rm,
-    tag_payload, teq_d,
+    tag_payload,
 };
 use goat_cert::syntax::{self as cx, Atom, Bop, Exp, Field, Label, open_typ};
 use goat_cert::{CertError, check};
@@ -54,9 +54,11 @@ impl std::fmt::Display for Failure {
 }
 
 mod agrees;
+mod convertible;
 mod extend;
 mod tie;
 use agrees::agrees;
+use convertible::convertible;
 use extend::replace;
 use tie::Ties;
 
@@ -163,6 +165,9 @@ struct Exporter<'a> {
     assumed_lacks: bool,
     fixed: &'a Fixed,
     instances: Instances,
+    /// What [`Reach::ExtendedTypes`] would record of the same export, on an export of
+    /// [`Reach::Extended`].
+    yielding: Option<Instances>,
     /// The method receivers being typed: each `self` type the checker gave, and what it is
     /// written as instead.
     rewrites: Vec<(CTyp, CTyp)>,
@@ -336,11 +341,6 @@ fn slot_ty(w: &cx::Gdecl, ts: &[CTyp], code: u32) -> CTyp {
         5 => CTyp::String,
         _ => ts.get((code - 6) as usize).cloned().unwrap_or(CTyp::Unit),
     }
-}
-
-/// Whether one conversion relates `a` and `b`, whatever the kinds of their row variables.
-fn convertible(a: &CTyp, b: &CTyp) -> bool {
-    teq_d(&Denv::default(), a, b)
 }
 
 fn has_mu(t: &CTyp) -> bool {
@@ -1019,12 +1019,20 @@ impl<'a> Exporter<'a> {
             .map(|want| (ap_typ(&cs, &cr, pattern), want));
         if let Some((used, want)) = used {
             let fits = self.fit((Exp::Unit, Deriv::Unit, used), Some(want)).2 == *want;
-            let mut said = Cow::Borrowed(&cs);
-            if self.instances.yields_types() {
-                let scheme = &self.scope[at].scheme;
-                said.to_mut().retain(|a, t| *t != self.witness(scheme, *a));
+            let said = |instances: &Instances| {
+                let mut said = Cow::Borrowed(&cs);
+                if instances.yields_types() {
+                    let scheme = &self.scope[at].scheme;
+                    said.to_mut().retain(|a, t| *t != self.witness(scheme, *a));
+                }
+                said
+            };
+            let own = said(&self.instances);
+            let other = self.yielding.as_ref().map(said);
+            self.instances.record(&own, &cr, fits);
+            if let (Some(yielding), Some(other)) = (&mut self.yielding, other) {
+                yielding.record(&other, &cr, fits);
             }
-            self.instances.record(&said, &cr, fits);
         }
         let dv = Deriv::Var {
             cs: cs.into_iter().collect(),
@@ -1761,6 +1769,7 @@ struct Attempt {
     quantified: BTreeSet<Atom>,
     has_mu: bool,
     instances: Instances,
+    yielding: Option<Instances>,
     /// Whether a second pass, grounding what this one did not quantify, would write it otherwise.
     regrounds: bool,
 }
@@ -1816,6 +1825,7 @@ fn run(
             Reach::ExtendedTypes => Instances::yielding_types(),
             reach => Instances::new(reach == Reach::Extended),
         },
+        yielding: (writing.reach == Reach::Extended).then(Instances::yielding_types),
     };
     for labels in &reader.objects {
         let labels = labels.iter().map(|l| ex.label(l)).collect();
@@ -1860,6 +1870,7 @@ fn run(
             quantified: ex.quantified,
             has_mu: ex.saw_mu,
             instances: ex.instances,
+            yielding: ex.yielding,
         }),
         Err(Failure::Internal(why)) if ex.saw_mu => Err(Failure::Recursive(why)),
         Err(e) => Err(e),
@@ -1902,28 +1913,51 @@ impl Certifying<'_> {
         }
         let mut second = self.run(Some(first.quantified), writing, fixed)?;
         second.instances.add_aliases(&first.instances);
+        if let (Some(second), Some(first)) = (&mut second.yielding, &first.yielding) {
+            second.add_aliases(first);
+        }
         Ok(second)
     }
 
     /// Exports the program as `writing` says and verifies it.
     fn certify_as(&mut self, writing: Writing) -> Result<(), Failure> {
-        let mut fixed = Fixed::default();
-        let mut attempt = self.export(writing, &fixed).map_err(|e| match e {
-            Failure::Internal(_) if self.reader.has_method() => {
-                Failure::Gap("a method, whose receiver's type is recursive")
-            }
-            e => e,
-        })?;
+        match self.certify_first(writing)? {
+            None => Ok(()),
+            Some((first, failure)) => self.refine(writing, first.instances, failure),
+        }
+    }
+
+    /// The first export of `writing`: `None` when it verifies, else it and why it does not.
+    fn certify_first(&mut self, writing: Writing) -> Result<Option<(Attempt, Failure)>, Failure> {
+        let attempt = self
+            .export(writing, &Fixed::default())
+            .map_err(|e| match e {
+                Failure::Internal(_) if self.reader.has_method() => {
+                    Failure::Gap("a method, whose receiver's type is recursive")
+                }
+                e => e,
+            })?;
         let Err(refused) = check(&attempt.cert) else {
-            return Ok(());
+            return Ok(None);
         };
         let failure = if attempt.has_mu {
             Failure::Recursive(refused.to_string())
         } else {
             Failure::Verify(refused)
         };
+        Ok(Some((attempt, failure)))
+    }
+
+    /// Exports `writing` again with more variables fixed at the one instance `instances` found.
+    fn refine(
+        &mut self,
+        writing: Writing,
+        mut instances: Instances,
+        failure: Failure,
+    ) -> Result<(), Failure> {
+        let mut fixed = Fixed::default();
         for _ in 0..MOST_REFINEMENTS {
-            if !fixed.extend(&attempt.instances) {
+            if !fixed.extend(&instances) {
                 break;
             }
             let Ok(refined) = self.export(writing, &fixed) else {
@@ -1932,9 +1966,23 @@ impl Certifying<'_> {
             if check(&refined.cert).is_ok() {
                 return Ok(());
             }
-            attempt = refined;
+            instances = refined.instances;
         }
         Err(failure)
+    }
+
+    /// [`Reach::Extended`], then [`Reach::ExtendedTypes`], whose first export is the same
+    /// certificate and so is not made or verified again.
+    fn certify_extensions(&mut self, writing: impl Fn(Reach) -> Writing) -> Result<(), Failure> {
+        let Some((first, failure)) = self.certify_first(writing(Reach::Extended))? else {
+            return Ok(());
+        };
+        let yielding = first.yielding;
+        self.refine(writing(Reach::Extended), first.instances, failure)
+            .or_else(|failure| match yielding {
+                Some(yielding) => self.refine(writing(Reach::ExtendedTypes), yielding, failure),
+                None => Err(failure),
+            })
     }
 }
 
@@ -2054,9 +2102,7 @@ impl Certifying<'_> {
             tied: false,
         };
         let spreads = self.reader.spreads_methods;
-        let mut outcome = self
-            .certify_as(extended(Reach::Extended))
-            .or_else(|_| self.certify_as(extended(Reach::ExtendedTypes)));
+        let mut outcome = self.certify_extensions(extended);
         if spreads {
             outcome = outcome
                 .or_else(|_| self.certify_as(extended(Reach::Receivers)))

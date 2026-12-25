@@ -3,9 +3,10 @@
 //! and a spelling unrolls to exactly its head over the spellings of its parts. A fold or an unfold
 //! at the root of a type is then the only conversion between two readings of it.
 
+use super::written::{MixMap, Written};
 use goat_cert::syntax::{self as cx, Atom, Label};
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 type CTyp = cx::Typ;
 type CRow = cx::Row;
@@ -61,7 +62,9 @@ type Graph = (Vec<Node>, usize);
 pub(super) struct Spellings {
     /// Whether each entry a spread adds to an object gets a `mu`.
     binds_extensions: bool,
-    known: RefCell<HashMap<Graph, Option<CTyp>>>,
+    known: RefCell<MixMap<Graph, Option<CTyp>>>,
+    /// `known` again, by the type as written, so that one seen before is not read into a graph.
+    written: RefCell<MixMap<Written, Option<CTyp>>>,
 }
 
 impl Spellings {
@@ -77,9 +80,19 @@ impl Spellings {
     /// Such a record gets a `mu` before any other type does: every method's parameter is that
     /// record, so one `mu` there keeps the spelling small, and `V_Obj` unfolds it.
     pub(super) fn of(&self, t: &CTyp, objects: &[Vec<Label>]) -> Option<CTyp> {
-        let mut nodes = Vec::new();
-        let root = read(t, &mut nodes, &mut Vec::new(), None)?;
-        let graph = (nodes.into_iter().collect::<Option<Vec<_>>>()?, root);
+        let key = Written(t.clone());
+        if let Some(known) = self.written.borrow().get(&key) {
+            return known.clone();
+        }
+        let spelled = self.of_graph(t, objects);
+        self.written.borrow_mut().insert(key, spelled.clone());
+        spelled
+    }
+
+    fn of_graph(&self, t: &CTyp, objects: &[Vec<Label>]) -> Option<CTyp> {
+        let mut reading = Reading::default();
+        let root = reading.read(t, None)?;
+        let graph = (reading.nodes.into_iter().collect::<Option<Vec<_>>>()?, root);
         if let Some(known) = self.known.borrow().get(&graph) {
             return known.clone();
         }
@@ -95,107 +108,118 @@ impl Spellings {
     }
 }
 
-/// Adds `t` to `nodes`, at the slot `at` when a `mu` has already claimed one for it. `binders`
-/// holds the slot of each enclosing `mu`.
-fn read(
-    t: &CTyp,
-    nodes: &mut Vec<Option<Node>>,
-    binders: &mut Vec<usize>,
-    at: Option<usize>,
-) -> Option<usize> {
-    if let CTyp::Bvar(i) = t {
-        let outer = binders.len().checked_sub(1 + *i as usize)?;
-        return binders.get(outer).copied();
-    }
-    let id = at.unwrap_or_else(|| {
-        nodes.push(None);
-        nodes.len() - 1
-    });
-    let mut group = None;
-    let (head, parts) = match t {
-        CTyp::Mu(body) => {
-            binders.push(id);
-            let read = read(body, nodes, binders, Some(id));
-            binders.pop();
-            return read;
-        }
-        CTyp::Bvar(_) => return None,
-        CTyp::Int => (Head::Int, vec![]),
-        CTyp::Float => (Head::Float, vec![]),
-        CTyp::Bool => (Head::Bool, vec![]),
-        CTyp::Unit => (Head::Unit, vec![]),
-        CTyp::String => (Head::Text, vec![]),
-        CTyp::Var(a) => (Head::Var(*a), vec![]),
-        CTyp::Arrow(a, b) => {
-            let parts = vec![
-                read(a, nodes, binders, None)?,
-                read(b, nodes, binders, None)?,
-            ];
-            (Head::Arrow, parts)
-        }
-        CTyp::Grp(w, spine) => {
-            group = Some(w.clone());
-            let mut parts = Vec::new();
-            let mut at = &**spine;
-            while let CTyp::Arrow(param, rest) = at {
-                parts.push(read(param, nodes, binders, None)?);
-                at = rest;
-            }
-            let head = Head::Group {
-                name: w.name,
-                tags: w.tags.clone(),
-            };
-            (head, parts)
-        }
-        CTyp::Record(row) => read_record(row, nodes, binders)?,
-    };
-    nodes[id] = Some(Node { head, parts, group });
-    Some(id)
+/// A type being read into a graph.
+#[derive(Default)]
+struct Reading {
+    nodes: Vec<Option<Node>>,
+    /// The slot of each enclosing `mu`.
+    binders: Vec<usize>,
+    /// The nodes no `mu` claimed a slot for, so that a part written again is not a node again.
+    /// A type can write one part thousands of times.
+    known: MixMap<Node, usize>,
 }
 
-/// The entries of `row` in label order, without those that are absent.
-fn read_record(
-    row: &CRow,
-    nodes: &mut Vec<Option<Node>>,
-    binders: &mut Vec<usize>,
-) -> Option<(Head, Vec<usize>)> {
-    let mut entries: Vec<(Label, Option<&CTyp>, &CTyp)> = Vec::new();
-    let mut at = row;
-    let tail = loop {
-        match at {
-            CRow::Empty => break None,
-            CRow::Var(v) => break Some(*v),
-            CRow::Ext(l, t, rest) => {
-                entries.push((*l, None, t));
-                at = rest;
+impl Reading {
+    /// The node of `t`, at the slot `at` when a `mu` has already claimed one for it.
+    fn read(&mut self, t: &CTyp, at: Option<usize>) -> Option<usize> {
+        let mut group = None;
+        let (head, parts) = match t {
+            CTyp::Bvar(i) => {
+                let outer = self.binders.len().checked_sub(1 + *i as usize)?;
+                return self.binders.get(outer).copied();
             }
-            CRow::Maybe(l, p, t, rest) => {
-                entries.push((*l, Some(&**p).filter(|p| **p != CTyp::Unit), t));
-                at = rest;
+            CTyp::Mu(body) => {
+                let id = at.unwrap_or_else(|| self.claim());
+                self.binders.push(id);
+                let read = self.read(body, Some(id));
+                self.binders.pop();
+                return read;
             }
+            CTyp::Int => (Head::Int, vec![]),
+            CTyp::Float => (Head::Float, vec![]),
+            CTyp::Bool => (Head::Bool, vec![]),
+            CTyp::Unit => (Head::Unit, vec![]),
+            CTyp::String => (Head::Text, vec![]),
+            CTyp::Var(a) => (Head::Var(*a), vec![]),
+            CTyp::Arrow(a, b) => {
+                let parts = vec![self.read(a, None)?, self.read(b, None)?];
+                (Head::Arrow, parts)
+            }
+            CTyp::Grp(w, spine) => {
+                group = Some(w.clone());
+                let mut parts = Vec::new();
+                let mut at = &**spine;
+                while let CTyp::Arrow(param, rest) = at {
+                    parts.push(self.read(param, None)?);
+                    at = rest;
+                }
+                let head = Head::Group {
+                    name: w.name,
+                    tags: w.tags.clone(),
+                };
+                (head, parts)
+            }
+            CTyp::Record(row) => self.read_record(row)?,
+        };
+        let node = Node { head, parts, group };
+        if let Some(id) = at {
+            self.nodes[id] = Some(node);
+            return Some(id);
         }
-    };
-    entries.sort_by_key(|(l, ..)| *l);
-    let labels: Vec<Label> = entries.iter().map(|(l, ..)| *l).collect();
-    let once = |l: Label| labels.iter().filter(|other| **other == l).count() == 1;
-    entries.retain(|(l, p, _)| tail.is_some() || *p != Some(&CTyp::Bool) || !once(*l));
-    let mut parts = Vec::new();
-    let mut shape = Vec::new();
-    for (label, presence, t) in entries {
-        shape.push(match presence {
-            Some(p) => {
-                parts.push(read(p, nodes, binders, None)?);
-                (label, Presence::Maybe)
-            }
-            None => (label, Presence::Field),
-        });
-        parts.push(read(t, nodes, binders, None)?);
+        if let Some(id) = self.known.get(&node) {
+            return Some(*id);
+        }
+        let id = self.claim();
+        self.known.insert(node.clone(), id);
+        self.nodes[id] = Some(node);
+        Some(id)
     }
-    let head = Head::Record {
-        entries: shape,
-        tail,
-    };
-    Some((head, parts))
+
+    fn claim(&mut self) -> usize {
+        self.nodes.push(None);
+        self.nodes.len() - 1
+    }
+
+    /// The entries of `row` in label order, without those that are absent.
+    fn read_record(&mut self, row: &CRow) -> Option<(Head, Vec<usize>)> {
+        let mut entries: Vec<(Label, Option<&CTyp>, &CTyp)> = Vec::new();
+        let mut at = row;
+        let tail = loop {
+            match at {
+                CRow::Empty => break None,
+                CRow::Var(v) => break Some(*v),
+                CRow::Ext(l, t, rest) => {
+                    entries.push((*l, None, t));
+                    at = rest;
+                }
+                CRow::Maybe(l, p, t, rest) => {
+                    entries.push((*l, Some(&**p).filter(|p| **p != CTyp::Unit), t));
+                    at = rest;
+                }
+            }
+        };
+        entries.sort_by_key(|(l, ..)| *l);
+        let labels: Vec<Label> = entries.iter().map(|(l, ..)| *l).collect();
+        let once = |l: Label| labels.iter().filter(|other| **other == l).count() == 1;
+        entries.retain(|(l, p, _)| tail.is_some() || *p != Some(&CTyp::Bool) || !once(*l));
+        let mut parts = Vec::new();
+        let mut shape = Vec::new();
+        for (label, presence, t) in entries {
+            shape.push(match presence {
+                Some(p) => {
+                    parts.push(self.read(p, None)?);
+                    (label, Presence::Maybe)
+                }
+                None => (label, Presence::Field),
+            });
+            parts.push(self.read(t, None)?);
+        }
+        let head = Head::Record {
+            entries: shape,
+            tail,
+        };
+        Some((head, parts))
+    }
 }
 
 /// The graph with one node for all nodes of equal unrolling, and where `root` went in it.
@@ -203,7 +227,7 @@ fn merge_equal(nodes: Vec<Node>, root: usize) -> (Vec<Node>, usize) {
     let mut class = vec![0; nodes.len()];
     let mut count = 0;
     loop {
-        let mut numbers: HashMap<(usize, &Head, Vec<usize>), usize> = HashMap::new();
+        let mut numbers: MixMap<(usize, &Head, Vec<usize>), usize> = MixMap::default();
         let mut finer = Vec::with_capacity(nodes.len());
         for (at, node) in nodes.iter().enumerate() {
             let parts = node.parts.iter().map(|p| class[*p]).collect();
@@ -234,7 +258,8 @@ fn merge_equal(nodes: Vec<Node>, root: usize) -> (Vec<Node>, usize) {
 /// A description of the type at `node` that does not depend on the graph's numbering.
 fn description(graph: &[Node], node: usize) -> Vec<(Head, Vec<usize>)> {
     let mut found = vec![node];
-    let mut numbers = HashMap::from([(node, 0)]);
+    let mut numbers = MixMap::default();
+    numbers.insert(node, 0);
     let mut out = Vec::new();
     while let Some(at) = found.get(out.len()).copied() {
         let mut parts = Vec::new();
@@ -514,6 +539,17 @@ mod tests {
             (1, CTyp::arrow(receiver(), CTyp::Int)),
             (2, CTyp::arrow(receiver(), receiver())),
         ]))
+    }
+
+    #[test]
+    fn a_part_written_many_times_is_read_into_one_node() {
+        let mut t = CTyp::Int;
+        for _ in 0..16 {
+            t = CTyp::arrow(t.clone(), t);
+        }
+        let mut reading = Reading::default();
+        reading.read(&t, None).expect("a closed type");
+        assert_eq!(reading.nodes.len(), 17);
     }
 
     #[test]
