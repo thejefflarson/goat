@@ -8,7 +8,7 @@ mod common;
 use common::{app, bx, rejected};
 use goat_cert::env::{RKind, Scheme, Sort};
 use goat_cert::syntax::*;
-use goat_cert::{Cert, Deriv, check};
+use goat_cert::{TreeCert as Cert, TreeDeriv as Deriv};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -169,38 +169,38 @@ fn subst_row(r: &Row) -> Row {
 #[test]
 fn channel_is_a_host_scheme_and_instantiates() {
     let cert = instantiated(channel(Typ::Unit), Exp::Unit, Deriv::Unit);
-    assert_eq!(check(&cert), Ok(()));
+    assert_eq!(cert.check(), Ok(()));
 }
 
 #[test]
 fn bounded_channel_is_a_host_scheme_and_instantiates() {
     let cert = instantiated(channel(Typ::Int), Exp::Num(2), Deriv::Num(Typ::Int));
-    assert_eq!(check(&cert), Ok(()));
+    assert_eq!(cert.check(), Ok(()));
 }
 
 #[test]
 fn spawn_is_a_host_scheme_and_instantiates() {
-    assert_eq!(check(&with_host(spawn())), Ok(()));
+    assert_eq!(with_host(spawn()).check(), Ok(()));
     let task = Exp::Abs(bx(Exp::Num(1)));
     let typed = Deriv::Abs {
         x: 30,
         t1: Typ::Unit,
         body: bx(Deriv::Num(Typ::Int)),
     };
-    assert_eq!(check(&instantiated(spawn(), task, typed)), Ok(()));
+    assert_eq!(instantiated(spawn(), task, typed).check(), Ok(()));
 }
 
 #[test]
 fn the_type_arguments_may_come_in_either_order() {
     let mut s = spawn();
     s.tq = BTreeSet::from([H, A]);
-    assert_eq!(check(&with_host(s)), Ok(()));
+    assert_eq!(with_host(s).check(), Ok(()));
 }
 
 #[test]
 fn a_mono_host_entry_still_works() {
     let mono = Scheme::mono(arrow(Typ::String, Typ::Unit));
-    assert_eq!(check(&with_host(mono)), Ok(()));
+    assert_eq!(with_host(mono).check(), Ok(()));
 }
 
 #[test]

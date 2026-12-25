@@ -159,9 +159,9 @@ dependencies = [
 
 [[package]]
 name = "cc"
-version = "1.14.0"
+version = "1.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e2c83b047f9bcb5587644e37662f4d130495e397921920a78a9f7508bb9f9fc9"
+checksum = "6bcc41d6ea6a5a81790848dd0b869637a838ca83a3947105d9d9e415cb25f915"
 dependencies = [
  "find-msvc-tools",
  "shlex",
@@ -874,9 +874,9 @@ checksum = "09edd9e8b54e49e587e4f6295a7d29c3ea94d469cb40ab8ca70b288248a81db2"
 
 [[package]]
 name = "libc"
-version = "0.2.191"
+version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
+checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 
 [[package]]
 name = "libloading"
@@ -1340,9 +1340,9 @@ checksum = "5d8caed637b4eab7cfa50bd80efb336a77b867f76ccd2ac733c6597e49c2bc46"
 
 [[package]]
 name = "verus_builtin_macros"
-version = "0.0.0-2026-12-13-1030"
+version = "0.0.0-2026-12-20-0236"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "83218c60f867d71850c7c425ad6e401354c8c9a56c93603bb428767a634a88cb"
+checksum = "d94684cb0f478410dfedf25d37a10df51bdfb0190372cec7d3d274be4468d29b"
 dependencies = [
  "convert_case",
  "proc-macro2",
@@ -1388,9 +1388,9 @@ dependencies = [
 
 [[package]]
 name = "vstd"
-version = "0.0.0-2026-12-13-1030"
+version = "0.0.0-2026-12-20-0236"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "02c4e556607e543f9078e98d8bbac646b2bfb7944fda9228e6f845917c75b9b1"
+checksum = "8f3f32873a6db26c12bb925984201e467e27c4cb08477681b07f896e50532cd3"
 dependencies = [
  "verus_builtin",
  "verus_builtin_macros",

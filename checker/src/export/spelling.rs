@@ -3,7 +3,8 @@
 //! and a spelling unrolls to exactly its head over the spellings of its parts. A fold or an unfold
 //! at the root of a type is then the only conversion between two readings of it.
 
-use super::written::{MixMap, Written};
+use super::written::Written;
+use goat_cert::MixMap;
 use goat_cert::syntax::{self as cx, Atom, Label};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
@@ -80,7 +81,7 @@ impl Spellings {
     /// Such a record gets a `mu` before any other type does: every method's parameter is that
     /// record, so one `mu` there keeps the spelling small, and `V_Obj` unfolds it.
     pub(super) fn of(&self, t: &CTyp, objects: &[Vec<Label>]) -> Option<CTyp> {
-        let key = Written(t.clone());
+        let key = Written::new(t);
         if let Some(known) = self.written.borrow().get(&key) {
             return known.clone();
         }

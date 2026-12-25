@@ -2,8 +2,9 @@
 //! through a variable can have an instance no fold reaches; when every use agrees on the instance,
 //! the function is typed at it instead.
 
+use super::free;
 use super::subst::{RowMap, TypeMap, ap_row, ap_typ};
-use goat_cert::syntax::{self as cx, Atom, Row, Typ};
+use goat_cert::syntax::{Atom, Row, Typ};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What the uses of one generalized variable stand for.
@@ -130,12 +131,14 @@ impl Instances {
             }
             let mut mentioned = BTreeSet::new();
             if let Some(t) = self.types.get(&a).and_then(Uses::only) {
-                cx::ftv_typ(t, &mut mentioned);
-                cx::frv_typ(t, &mut mentioned);
+                let mut rows = BTreeSet::new();
+                free::of_type(t, &mut mentioned, &mut rows);
+                mentioned.extend(rows);
             }
             if let Some(r) = self.only_row(a) {
-                cx::ftv_row(r, &mut mentioned);
-                cx::frv_row(r, &mut mentioned);
+                let mut rows = BTreeSet::new();
+                free::of_row(r, &mut mentioned, &mut rows);
+                mentioned.extend(rows);
             }
             left.extend(mentioned.difference(&wanted));
         }
@@ -191,7 +194,8 @@ impl Fixed {
     fn fix_type(&mut self, a: Atom, t: &Typ) -> bool {
         let t = ap_typ(&self.types, &self.rows, t);
         let mut free = BTreeSet::new();
-        cx::ftv_typ(&t, &mut free);
+        let mut rows = BTreeSet::new();
+        free::of_type(&t, &mut free, &mut rows);
         if free.contains(&a) {
             return false;
         }
@@ -203,7 +207,8 @@ impl Fixed {
     fn fix_row(&mut self, a: Atom, r: &Row) -> bool {
         let r = ap_row(&self.types, &self.rows, r);
         let mut free = BTreeSet::new();
-        cx::frv_row(&r, &mut free);
+        let mut types = BTreeSet::new();
+        free::of_row(&r, &mut types, &mut free);
         if free.contains(&a) {
             return false;
         }

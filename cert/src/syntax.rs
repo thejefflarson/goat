@@ -3,13 +3,10 @@
 //! binder (`mu`) is an index too, and type and row variables are atoms.
 //!
 //! The types and the functions the verified checker calls sit inside `verus!`, and `view.rs`
-//! gives each type its twin in `spec/`. The rest is plain Rust that only the rules not yet
-//! verified call.
+//! gives each type its twin in `spec/`.
 
-use crate::trusted::*;
 #[cfg(verus_keep_ghost)]
 use crate::{bridge::*, spec, view::*};
-use std::collections::BTreeSet;
 use std::sync::Arc;
 use vstd::prelude::*;
 
@@ -244,158 +241,6 @@ impl Row {
     }
 }
 
-pub fn ftv_typ(t: &Typ, out: &mut BTreeSet<Atom>)
-    ensures
-        nat_set(final(out)@) == nat_set(old(out)@).union(spec::ftv_typ(t@)),
-    decreases t,
-{
-    match t {
-        Typ::Var(a) => {
-            set_insert(out, *a);
-            proof {
-                lemma_nat_set_insert(old(out)@, *a);
-                assert(nat_set(out@) =~= nat_set(old(out)@).union(spec::ftv_typ(t@)));
-            }
-        },
-        Typ::Arrow(a, b) => {
-            let ghost start = out@;
-            ftv_typ(a, out);
-            ftv_typ(b, out);
-            proof {
-                assert(nat_set(out@) =~= nat_set(start).union(spec::ftv_typ(t@)));
-            }
-        },
-        Typ::Record(r) => ftv_row(r, out),
-        Typ::Mu(b) | Typ::Grp(_, b) => ftv_typ(b, out),
-        Typ::Int | Typ::Float | Typ::Bool | Typ::Unit | Typ::String | Typ::Bvar(_) => {
-            proof {
-                assert(nat_set(out@) =~= nat_set(old(out)@).union(spec::ftv_typ(t@)));
-            }
-        },
-    }
-}
-
-pub fn ftv_row(r: &Row, out: &mut BTreeSet<Atom>)
-    ensures
-        nat_set(final(out)@) == nat_set(old(out)@).union(spec::ftv_row(r@)),
-    decreases r,
-{
-    match r {
-        Row::Empty | Row::Var(_) => {
-            proof {
-                assert(nat_set(out@) =~= nat_set(old(out)@).union(spec::ftv_row(r@)));
-            }
-        },
-        Row::Ext(_, t, rest) => {
-            let ghost start = out@;
-            ftv_typ(t, out);
-            ftv_row(rest, out);
-            proof {
-                assert(nat_set(out@) =~= nat_set(start).union(spec::ftv_row(r@)));
-            }
-        },
-        Row::Maybe(_, p, t, rest) => {
-            let ghost start = out@;
-            ftv_typ(p, out);
-            ftv_typ(t, out);
-            ftv_row(rest, out);
-            proof {
-                assert(nat_set(out@) =~= nat_set(start).union(spec::ftv_row(r@)));
-            }
-        },
-    }
-}
-
-pub fn frv_typ(t: &Typ, out: &mut BTreeSet<Atom>)
-    ensures
-        nat_set(final(out)@) == nat_set(old(out)@).union(spec::frv_typ(t@)),
-    decreases t,
-{
-    match t {
-        Typ::Arrow(a, b) => {
-            let ghost start = out@;
-            frv_typ(a, out);
-            frv_typ(b, out);
-            proof {
-                assert(nat_set(out@) =~= nat_set(start).union(spec::frv_typ(t@)));
-            }
-        },
-        Typ::Record(r) => frv_row(r, out),
-        Typ::Mu(b) | Typ::Grp(_, b) => frv_typ(b, out),
-        Typ::Int | Typ::Float | Typ::Bool | Typ::Unit | Typ::String | Typ::Var(_) | Typ::Bvar(_) => {
-            proof {
-                assert(nat_set(out@) =~= nat_set(old(out)@).union(spec::frv_typ(t@)));
-            }
-        },
-    }
-}
-
-pub fn frv_row(r: &Row, out: &mut BTreeSet<Atom>)
-    ensures
-        nat_set(final(out)@) == nat_set(old(out)@).union(spec::frv_row(r@)),
-    decreases r,
-{
-    match r {
-        Row::Empty => {
-            proof {
-                assert(nat_set(out@) =~= nat_set(old(out)@).union(spec::frv_row(r@)));
-            }
-        },
-        Row::Var(s) => {
-            set_insert(out, *s);
-            proof {
-                lemma_nat_set_insert(old(out)@, *s);
-                assert(nat_set(out@) =~= nat_set(old(out)@).union(spec::frv_row(r@)));
-            }
-        },
-        Row::Ext(_, t, rest) => {
-            let ghost start = out@;
-            frv_typ(t, out);
-            frv_row(rest, out);
-            proof {
-                assert(nat_set(out@) =~= nat_set(start).union(spec::frv_row(r@)));
-            }
-        },
-        Row::Maybe(_, p, t, rest) => {
-            let ghost start = out@;
-            frv_typ(p, out);
-            frv_typ(t, out);
-            frv_row(rest, out);
-            proof {
-                assert(nat_set(out@) =~= nat_set(start).union(spec::frv_row(r@)));
-            }
-        },
-    }
-}
-
-/// Every index of `t` is bound by one of `k` enclosing mus.
-pub fn lct(k: u32, t: &Typ) -> (r: bool)
-    ensures
-        r ==> spec::lct(k as nat, t@),
-    decreases t,
-{
-    match t {
-        Typ::Arrow(a, b) => lct(k, a) && lct(k, b),
-        Typ::Record(r) => lcr(k, r),
-        Typ::Bvar(n) => *n < k,
-        Typ::Mu(b) => k < u32::MAX && lct(k + 1, b),
-        Typ::Grp(_, a) => lct(k, a),
-        Typ::Int | Typ::Float | Typ::Bool | Typ::Unit | Typ::String | Typ::Var(_) => true,
-    }
-}
-
-pub fn lcr(k: u32, r: &Row) -> (x: bool)
-    ensures
-        x ==> spec::lcr(k as nat, r@),
-    decreases r,
-{
-    match r {
-        Row::Empty | Row::Var(_) => true,
-        Row::Ext(_, t, rest) => lct(k, t) && lcr(k, rest),
-        Row::Maybe(_, p, t, rest) => lct(k, p) && lct(k, t) && lcr(k, rest),
-    }
-}
-
 /// The binary operators, in the order of `proofs/goat_ln.ott`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Bop {
@@ -460,13 +305,6 @@ pub enum Exp {
     Restrict(Box<Exp>, Label),
     Fold(Box<Exp>),
     Unfold(Box<Exp>),
-}
-
-pub fn is_unit(t: &Typ) -> (r: bool)
-    ensures
-        r == spec::is_unit(t@),
-{
-    matches!(t, Typ::Unit)
 }
 
 pub fn is_abs(t: &Typ) -> (r: bool)
@@ -729,44 +567,6 @@ pub fn open_row(k: u32, u: &Typ, r: &Row) -> (x: Option<Row>)
             Some(Row::maybe(*l, p2, t2, rest2))
         },
     }
-}
-
-/// Every mention of the index `k` sits under a record field and under a function type (ADR 0032);
-/// `r` and `f` record whether the traversal has passed one of each.
-fn gd(r: bool, f: bool, k: u32, t: &Typ) -> (out: bool)
-    ensures
-        out ==> spec::gd(r, f, k as nat, t@),
-    decreases t,
-{
-    match t {
-        Typ::Arrow(a, b) => gd(r, true, k, a) && gd(r, true, k, b),
-        Typ::Record(row) => gdr(true, f, k, row),
-        Typ::Bvar(n) => *n != k || (r && f),
-        Typ::Mu(b) => k < u32::MAX && gd(r, f, k + 1, b),
-        Typ::Grp(_, a) => gd(true, true, k, a),
-        Typ::Int | Typ::Float | Typ::Bool | Typ::Unit | Typ::String | Typ::Var(_) => true,
-    }
-}
-
-fn gdr(r: bool, f: bool, k: u32, row: &Row) -> (out: bool)
-    ensures
-        out ==> spec::gdr(r, f, k as nat, row@),
-    decreases row,
-{
-    match row {
-        Row::Empty | Row::Var(_) => true,
-        Row::Ext(_, t, rest) => gd(r, f, k, t) && gdr(r, f, k, rest),
-        Row::Maybe(_, p, t, rest) => {
-            gd(r, f, k, p) && (is_abs(p) || gd(r, f, k, t)) && gdr(r, f, k, rest)
-        },
-    }
-}
-
-pub fn guarded(b: &Typ) -> (r: bool)
-    ensures
-        r ==> spec::guarded(b@),
-{
-    gd(false, false, 0, b)
 }
 
 } // verus!
