@@ -11,6 +11,11 @@ pub(super) const FIRST_RECEIVER_VAR: Atom = 1 << 30;
 /// the row variable at every place it occurs, so a chain of them grows with each link.
 const LARGEST_OBJECT: usize = 20_000;
 
+/// The bound for [`Reach::Replaced`], on an object's type and on each argument a call says the
+/// receiver takes. It is smaller because verifying some programs with types near
+/// [`LARGEST_OBJECT`] takes tens of seconds.
+const LARGEST_REPLACED_OBJECT: usize = 4_000;
+
 /// Stands for the receiver's type while it is being built.
 const KNOT: Atom = FIRST_TAIL_VAR - 1;
 
@@ -199,6 +204,15 @@ fn close_row(row: &CRow, a: Atom, depth: u32) -> CRow {
 }
 
 impl Exporter<'_> {
+    /// Whether `t` is small enough to be written.
+    fn writes_object(&self, t: &CTyp) -> bool {
+        let largest = match self.writing.reach {
+            Reach::Replaced => LARGEST_REPLACED_OBJECT,
+            _ => LARGEST_OBJECT,
+        };
+        nodes_left(t, largest).is_some()
+    }
+
     fn receiver_var(&mut self) -> Atom {
         self.receiver_vars += 1;
         FIRST_RECEIVER_VAR + self.receiver_vars - 1
@@ -350,7 +364,9 @@ impl Exporter<'_> {
             let method = match (is_method, unrolled(&ty)) {
                 (false, _) => None,
                 (true, Some(CTyp::Arrow(receiver, rest))) => {
-                    if held.iter().any(|(l, _)| *l == label) {
+                    if self.writing.reach != Reach::Replaced
+                        && held.iter().any(|(l, _)| *l == label)
+                    {
                         return Ok(None);
                     }
                     said = self.said_by(&receiver, &rest, held);
@@ -474,7 +490,7 @@ impl Exporter<'_> {
             }
         }
         let ty = CTyp::record(row);
-        if nodes_left(&ty, LARGEST_OBJECT).is_none() {
+        if !self.writes_object(&ty) {
             return Ok(None);
         }
         Ok(Some(Extension {
@@ -582,6 +598,9 @@ impl Exporter<'_> {
             self.leave();
             passed.push(typed?.2);
         }
+        if self.writing.reach == Reach::Replaced && !passed.iter().all(|t| self.writes_object(t)) {
+            return Ok(None);
+        }
         let method = passed
             .into_iter()
             .rev()
@@ -620,17 +639,33 @@ impl Exporter<'_> {
             let outer = self.rewrites.len();
             self.rewrites
                 .extend(entry.said.into_iter().map(|(a, t)| (CTyp::Var(a), t)));
+            // A method that replaces one takes what the base's takes.
+            let inherited = match &out.2 {
+                CTyp::Record(row) if self.writing.reach == Reach::Replaced => {
+                    entry_type(row, entry.label).and_then(parameter)
+                }
+                _ => None,
+            };
+            let receiver = inherited.as_ref().unwrap_or(&receiver);
             let want = entry.method.as_ref().map(|(self_ty, rest)| {
                 if matches!(self_ty, CTyp::Var(_) | CTyp::Record(_) | CTyp::Mu(_)) {
                     self.rewrites.push((self_ty.clone(), receiver.clone()));
                 }
-                CTyp::arrow(receiver.clone(), self_written(rest, self_ty, &receiver))
+                CTyp::arrow(receiver.clone(), self_written(rest, self_ty, receiver))
             });
             let spread = self.spread_onto(d, out, entry.label, entry.value, want.as_ref());
             self.rewrites.truncate(outer);
             out = spread?;
         }
         Ok(out)
+    }
+}
+
+/// The type a method of type `t` takes.
+fn parameter(t: &CTyp) -> Option<CTyp> {
+    match unrolled(t)? {
+        CTyp::Arrow(param, _) => Some((*param).clone()),
+        _ => None,
     }
 }
 
