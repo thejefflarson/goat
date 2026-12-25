@@ -15,7 +15,7 @@ use crate::ty::{Group, Row, Ty, TypeVar};
 use goat_cert::cert::{ArmDeriv, Cert, Deriv};
 use goat_cert::env::{
     CRKind, CSort, Denv, RKind, Scheme as CScheme, Sort, gen_env, generalize, rlacks_d, rm,
-    tag_payload, teq_d,
+    tag_payload,
 };
 use goat_cert::syntax::{self as cx, Atom, Bop, Exp, Field, Label, open_typ};
 use goat_cert::{CertError, check};
@@ -54,8 +54,10 @@ impl std::fmt::Display for Failure {
 }
 
 mod agrees;
+mod convertible;
 mod extend;
 use agrees::agrees;
+use convertible::convertible;
 use extend::replace;
 
 type R<T> = Result<T, Failure>;
@@ -320,11 +322,6 @@ fn slot_ty(w: &cx::Gdecl, ts: &[CTyp], code: u32) -> CTyp {
         5 => CTyp::String,
         _ => ts.get((code - 6) as usize).cloned().unwrap_or(CTyp::Unit),
     }
-}
-
-/// Whether one conversion relates `a` and `b`, whatever the kinds of their row variables.
-fn convertible(a: &CTyp, b: &CTyp) -> bool {
-    teq_d(&Denv::default(), a, b)
 }
 
 fn has_mu(t: &CTyp) -> bool {

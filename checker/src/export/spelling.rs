@@ -3,6 +3,7 @@
 //! and a spelling unrolls to exactly its head over the spellings of its parts. A fold or an unfold
 //! at the root of a type is then the only conversion between two readings of it.
 
+use super::written::{Written, WrittenMap};
 use goat_cert::syntax::{self as cx, Atom, Label};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -62,6 +63,8 @@ pub(super) struct Spellings {
     /// Whether each entry a spread adds to an object gets a `mu`.
     binds_extensions: bool,
     known: RefCell<HashMap<Graph, Option<CTyp>>>,
+    /// `known` again, by the type as written, so that one seen before is not read into a graph.
+    written: RefCell<WrittenMap<Option<CTyp>>>,
 }
 
 impl Spellings {
@@ -77,6 +80,16 @@ impl Spellings {
     /// Such a record gets a `mu` before any other type does: every method's parameter is that
     /// record, so one `mu` there keeps the spelling small, and `V_Obj` unfolds it.
     pub(super) fn of(&self, t: &CTyp, objects: &[Vec<Label>]) -> Option<CTyp> {
+        let key = Written(t.clone());
+        if let Some(known) = self.written.borrow().get(&key) {
+            return known.clone();
+        }
+        let spelled = self.of_graph(t, objects);
+        self.written.borrow_mut().insert(key, spelled.clone());
+        spelled
+    }
+
+    fn of_graph(&self, t: &CTyp, objects: &[Vec<Label>]) -> Option<CTyp> {
         let mut nodes = Vec::new();
         let root = read(t, &mut nodes, &mut Vec::new(), None)?;
         let graph = (nodes.into_iter().collect::<Option<Vec<_>>>()?, root);

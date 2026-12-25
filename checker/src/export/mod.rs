@@ -10,6 +10,7 @@ mod sexp;
 mod slots;
 mod spelling;
 mod subst;
+mod written;
 
 pub(crate) use cert::shadow;
 pub use cert::{Failure, Work, certify, certify_counting, shadow_counts};
