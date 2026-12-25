@@ -92,3 +92,13 @@ the names, with the term lowering made. `chain_driver.ml` builds `chain_form` fo
 and requires that term. The one difference it allows is the label inside the trap, which the
 calculus leaves free. `checker/tests/list_pattern_shape.rs` pins the lowered shape, and
 `conformance/tests/list_destructure.rs` runs both lowerings of one program on the backends.
+
+## The list matches
+
+A `match` on list patterns is lowered to a tree of matches on `Empty` and `Link`, and the
+denotation reads it as `lmatch`. `corpus --trees` writes every `match` of up to three patterns of
+up to three items each, on a list literal and on a name, with and without an `else`, whose arms
+agree on a type, with the term lowering made. `tree_driver.ml` builds `lmatch` for the same arms
+and requires that term, again allowing the label inside a trap. This covers the form where an arm
+several lengths reach runs after the tree.
+

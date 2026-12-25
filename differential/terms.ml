@@ -75,6 +75,35 @@ and arms = function
   | L [tag; body] :: rest -> Arms_cons (num tag, term body, arms rest)
   | _ -> failwith "not an arm"
 
+(* The label of the one function a trap declares is free, and the checker's
+   differs from the model's [diverge]. *)
+let rec traps_as_diverge = function
+  | E_letrec
+      ( Fs_cons (l, E_abs (E_app (E_proj (E_fvar_b 1, a), E_fvar_b 0)), Fs_nil),
+        E_app (E_proj (E_fvar_b 0, b), E_unit) )
+    when a = l && b = l ->
+      diverge
+  | E_let (v, b) -> E_let (traps_as_diverge v, traps_as_diverge b)
+  | E_ite (c, a, b) -> E_ite (c, traps_as_diverge a, traps_as_diverge b)
+  | E_match (g, s, ars) -> E_match (g, traps_as_diverge s, arms_as_diverge ars)
+  | e -> e
+
+and arms_as_diverge = function
+  | Arms_nil -> Arms_nil
+  | Arms_else e -> Arms_else (traps_as_diverge e)
+  | Arms_cons (tag, body, rest) -> Arms_cons (tag, traps_as_diverge body, arms_as_diverge rest)
+
+let list_tags s =
+  match parse s with
+  | L [A "list"; g; empty; link] -> (group g, num empty, num link)
+  | _ -> failwith "not the list tags"
+
+let rec atoms avoiding count =
+  if count = 0 then []
+  else
+    let a = Atom.fresh avoiding in
+    a :: atoms (a :: avoiding) (count - 1)
+
 let read_lines path =
   let channel = open_in path in
   let rec from acc =

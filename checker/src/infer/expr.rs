@@ -335,6 +335,8 @@ impl Inferer {
         else_branch: Option<&Expr>,
     ) -> Ty {
         let scrut_ty = self.infer(scrutinee);
+        let reread = self.dots.known.rereads.contains(&scrutinee.id);
+        let before = self.solver.diag.errors.len();
         let listed = self.explain_list_match(scrutinee, &scrut_ty, arms);
         let is_variant = match self.solver.resolve_head(&scrut_ty) {
             Ty::Variant(_) => true,
@@ -390,6 +392,9 @@ impl Inferer {
                     payload_ty,
                     &mut handled,
                 );
+            }
+            if reread {
+                self.solver.diag.errors.truncate(before);
             }
             let body_ty = self.infer(&arm.body);
             for binder in pattern.payload.binders() {

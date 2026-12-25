@@ -4,34 +4,6 @@
 open Goat_terms
 open Terms
 
-(* The label of the one function a trap declares is free, and the checker's
-   differs from the model's [diverge]. *)
-let rec traps_as_diverge = function
-  | E_letrec
-      ( Fs_cons (l, E_abs (E_app (E_proj (E_fvar_b 1, a), E_fvar_b 0)), Fs_nil),
-        E_app (E_proj (E_fvar_b 0, b), E_unit) )
-    when a = l && b = l ->
-      diverge
-  | E_let (v, b) -> E_let (traps_as_diverge v, traps_as_diverge b)
-  | E_match (g, s, ars) -> E_match (g, traps_as_diverge s, arms_of ars)
-  | e -> e
-
-and arms_of = function
-  | Arms_nil -> Arms_nil
-  | Arms_else e -> Arms_else (traps_as_diverge e)
-  | Arms_cons (tag, body, rest) -> Arms_cons (tag, traps_as_diverge body, arms_of rest)
-
-let list_tags s =
-  match parse s with
-  | L [A "list"; g; empty; link] -> (group g, num empty, num link)
-  | _ -> failwith "not the list tags"
-
-let rec atoms avoiding count =
-  if count = 0 then []
-  else
-    let a = Atom.fresh avoiding in
-    a :: atoms (a :: avoiding) (count - 1)
-
 (* The model's chain for a pattern of [leading] names, and a rest name when
    [rest], in a program that ends in the [result]th of them. *)
 let model (w, tge, tgl) leading rest result source =

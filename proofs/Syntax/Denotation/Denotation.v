@@ -578,9 +578,10 @@ Definition last_name (xs : list string) (ro : option string) : string :=
    what follows them if there is one, and what runs once it has matched. *)
 Record lrow := { lr_items : list string; lr_rest : option string; lr_body : exp }.
 
-(* How far an arm has matched on the way down the tree: the variables its
-   leading items were read from, and the variable the list after them is. *)
-Record lprog := { lp_row : lrow; lp_bound : list termvar; lp_from : termvar }.
+(* How far an arm has matched on the way down the tree: which arm it is, the
+   variables its leading items were read from, and the variable the list after
+   them is. *)
+Record lprog := { lp_index : nat; lp_row : lrow; lp_bound : list termvar; lp_from : termvar }.
 
 (* A parameter of a function: a name, or a list or record pattern unpacked from a
    fresh variable. *)
@@ -749,7 +750,8 @@ Section ListTree.
   Definition lp_deeper (h t : termvar) (p : lprog) : list lprog :=
     if lp_done p then
       (if has_rest (lr_rest (lp_row p)) then [p] else [])
-    else [{| lp_row := lp_row p; lp_bound := (lp_bound p ++ [h])%list; lp_from := t |}].
+    else [{| lp_index := lp_index p; lp_row := lp_row p;
+           lp_bound := (lp_bound p ++ [h])%list; lp_from := t |}].
 
   Definition tail_arms (other : option exp) : arms :=
     match other with Some o => arms_else o | None => arms_nil end.
@@ -757,39 +759,216 @@ Section ListTree.
   (* The match on [scr] for the arms in [live], tried in order, as nested
      matches on [Empty] and [Link]; [fs] holds three fresh names for each [Link]
      level (the payload, the item, the rest). A match with fewer than two arms
-     takes [other] as its [else]. *)
-  Fixpoint ltree (w : gdecl) (tge tgl : nat) (other : option exp) (fs : list termvar)
+     takes [other] as its [else]. [leaf] is what runs where an arm fits, and
+     [stop] counts the levels above the one that [here] writes instead. *)
+  Fixpoint gtree (leaf : lprog -> exp) (here : list termvar -> exp -> list lprog -> option exp)
+    (w : gdecl) (tge tgl : nat) (other : option exp) (fs : list termvar) (stop : option nat)
     (scr : exp) (live : list lprog) {struct fs} : option exp :=
-    match live with
-    | [] => None
-    | first :: _ =>
-        if lp_catch_all first then Some (lp_leaf first)
-        else
-          let empty := match find lp_done live with Some p => Some (lp_leaf p) | None => None end in
-          let link :=
-            match fs with
-            | sp :: h :: t :: fs' =>
-                match ltree w tge tgl other fs' (e_fvar_f t) (flat_map (lp_deeper h t) live) with
-                | Some body => Some (link_bind sp h t body)
-                | None => None
-                end
-            | _ => None
-            end in
-          match empty, link with
-          | Some eb, Some lb =>
-              Some (e_match w scr (arms_cons tge eb (arms_cons tgl lb arms_nil)))
-          | Some eb, None => Some (e_match w scr (arms_cons tge eb (tail_arms other)))
-          | None, Some lb => Some (e_match w scr (arms_cons tgl lb (tail_arms other)))
-          | None, None => None
-          end
+    match stop with
+    | Some 0 => here fs scr live
+    | _ =>
+        match live with
+        | [] => None
+        | first :: _ =>
+            if lp_catch_all first then Some (leaf first)
+            else
+              let empty := match find lp_done live with Some p => Some (leaf p) | None => None end in
+              let link :=
+                match fs with
+                | sp :: h :: t :: fs' =>
+                    match gtree leaf here w tge tgl other fs' (option_map pred stop) (e_fvar_f t)
+                            (flat_map (lp_deeper h t) live) with
+                    | Some body => Some (link_bind sp h t body)
+                    | None => None
+                    end
+                | _ => None
+                end in
+              match empty, link with
+              | Some eb, Some lb =>
+                  Some (e_match w scr (arms_cons tge eb (arms_cons tgl lb arms_nil)))
+              | Some eb, None => Some (e_match w scr (arms_cons tge eb (tail_arms other)))
+              | None, Some lb => Some (e_match w scr (arms_cons tgl lb (tail_arms other)))
+              | None, None => None
+              end
+        end
     end.
+
+  Definition nowhere (_ : list termvar) (_ : exp) (_ : list lprog) : option exp := None.
+
+  (* The tree with each arm where the tree reaches it. *)
+  Definition ltree (w : gdecl) (tge tgl : nat) (other : option exp) (fs : list termvar)
+    (scr : exp) (live : list lprog) : option exp :=
+    gtree lp_leaf nowhere w tge tgl other fs None scr live.
+
+  Definition lstart (rows : list lrow) (src : termvar) : list lprog :=
+    List.map (fun ir => {| lp_index := fst ir; lp_row := snd ir; lp_bound := []; lp_from := src |})
+      (List.combine (List.seq 0 (length rows)) rows).
 
   Definition ltree_or_unit (w : gdecl) (tge tgl : nat) (other : option exp) (fs : list termvar)
     (scr : exp) (rows : list lrow) (src : termvar) : exp :=
-    match ltree w tge tgl other fs scr
-            (List.map (fun r => {| lp_row := r; lp_bound := []; lp_from := src |}) rows) with
+    match ltree w tge tgl other fs scr (lstart rows src) with
     | Some e => e
     | None => e_unit
+    end.
+
+  (* ---- an arm the tree reaches twice ---- *)
+
+  (* A leaf is an arm by its index, or [None] for the [else]; a place is a leaf
+     with the number of items matched where the tree runs it. *)
+  Definition lplace : Type := (option nat * nat)%type.
+
+  Definition same_leaf (a b : option nat) : bool :=
+    match a, b with
+    | Some i, Some j => Nat.eqb i j
+    | None, None => true
+    | _, _ => false
+    end.
+
+  Definition nonempty {A : Type} (l : list A) : bool :=
+    match l with [] => false | _ => true end.
+
+  (* The places [gtree] runs a leaf: the arms from the top down, then the
+     [else]s from the bottom up. *)
+  Fixpoint lplaces (other : bool) (fs : list termvar) (depth : nat) (live : list lprog)
+    {struct fs} : list lplace * list lplace :=
+    match live with
+    | [] => ([], [])
+    | first :: _ =>
+        if lp_catch_all first then ([(Some (lp_index first), depth)], [])
+        else
+          let empty := match find lp_done live with
+                       | Some p => [(Some (lp_index p), depth)]
+                       | None => []
+                       end in
+          match fs with
+          | _ :: h :: t :: fs' =>
+              let deeper := flat_map (lp_deeper h t) live in
+              let (arms, elses) := lplaces other fs' (S depth) deeper in
+              let one_arm := xorb (nonempty empty) (nonempty deeper) in
+              ((empty ++ arms)%list,
+               (elses ++ if other && one_arm then [(None, depth)] else [])%list)
+          | _ => (empty, [])
+          end
+    end.
+
+  Definition times (x : option nat) (places : list lplace) : nat :=
+    length (filter (fun p => same_leaf x (fst p)) places).
+
+  (* The first depth at which the tree runs a leaf it runs more than once. *)
+  Definition choice_depth (places : list lplace) : option nat :=
+    match List.map snd (filter (fun p => Nat.ltb 1 (times (fst p) places)) places) with
+    | [] => None
+    | d :: ds => Some (fold_right Nat.min d ds)
+    end.
+
+  (* Each leaf once, where it comes last. *)
+  Fixpoint last_of (leaves : list (option nat)) : list (option nat) :=
+    match leaves with
+    | [] => []
+    | x :: rest => if existsb (same_leaf x) rest then last_of rest else x :: last_of rest
+    end.
+
+  Fixpoint leaf_number (x : option nat) (order : list (option nat)) : nat :=
+    match order with
+    | [] => 0
+    | y :: rest => if same_leaf x y then 0 else S (leaf_number x rest)
+    end.
+
+  (* Where the tree stops running leaves, and the leaves below, numbered. *)
+  Definition lchoice (other : option exp) (fs : list termvar) (rows : list lrow) (src : termvar)
+    : option (nat * list (option nat)) :=
+    let (arms, elses) :=
+      lplaces (match other with Some _ => true | None => false end) fs 0 (lstart rows src) in
+    let places := (arms ++ elses)%list in
+    match choice_depth places with
+    | Some depth =>
+        Some (depth, last_of (List.map fst (filter (fun p => Nat.leb depth (snd p)) places)))
+    | None => None
+    end.
+
+  (* The names each [Link] level binds: the payload, the item, the rest. *)
+  Fixpoint level_names (fs : list termvar) : list (termvar * termvar * termvar) :=
+    match fs with
+    | sp :: h :: t :: fs' => (sp, h, t) :: level_names fs'
+    | _ => []
+    end.
+
+  (* The body of the arm [r] run after the tree: the first [depth] cells are
+     still bound above, and the rest are taken apart again from where they
+     end. *)
+  Definition reread (w : gdecl) (tgl : nat) (cells : list (termvar * termvar * termvar))
+    (depth : nat) (src : termvar) (i : nat) (r : lrow) : exp :=
+    let taken := firstn (length (lr_items r)) cells in
+    let tails := List.map snd taken in
+    fold_right
+      (fun from_cell body =>
+         let '(from, (sp, h, t)) := from_cell in
+         e_match w (e_fvar_f from)
+           (arms_cons tgl (link_bind sp h t body) (arms_else diverge)))
+      (lp_leaf {| lp_index := i; lp_row := r;
+                  lp_bound := List.map (fun c => snd (fst c)) taken;
+                  lp_from := List.last tails src |})
+      (skipn depth (List.combine (src :: tails) taken)).
+
+  Definition leaf_term (w : gdecl) (tgl : nat) (cells : list (termvar * termvar * termvar))
+    (depth : nat) (src : termvar) (rows : list lrow) (other : option exp) (x : option nat) : exp :=
+    match x with
+    | Some i =>
+        match nth_error rows i with
+        | Some r => reread w tgl cells depth src i r
+        | None => e_unit
+        end
+    | None => match other with Some o => o | None => e_unit end
+    end.
+
+  (* The body numbered [subject], counting from [n]; the last needs no test. *)
+  Fixpoint number_chain (subject : exp) (n : nat) (bodies : list exp) {struct bodies} : exp :=
+    match bodies with
+    | [] => e_unit
+    | b :: rest =>
+        match rest with
+        | [] => b
+        | _ => e_ite (e_bin subject bop_eq (e_num (z_of_nat n))) b (number_chain subject (S n) rest)
+        end
+    end.
+
+  (* The leaf numbered [subject]. An [else] is numbered last and is joined with
+     all the arms together, as the tree joins it. *)
+  Definition dispatch (subject : exp) (order : list (option nat)) (bodies : list exp) : exp :=
+    match List.last order (Some 0), List.removelast bodies with
+    | None, arm :: arms =>
+        e_ite (e_bin subject bop_lt (e_num (z_of_nat (length (arm :: arms)))))
+          (number_chain subject 0 (arm :: arms)) (List.last bodies e_unit)
+    | _, _ => number_chain subject 0 bodies
+    end.
+
+  (* From [depth] down the tree answers each leaf's number, and the leaf of
+     that number runs after it, bound to [g]. *)
+  Definition lchosen (w : gdecl) (tge tgl : nat) (other : option exp) (rows : list lrow)
+    (cells : list (termvar * termvar * termvar)) (src g : termvar) (depth : nat)
+    (order : list (option nat)) (fs : list termvar) (scr : exp) (live : list lprog) : option exp :=
+    let number x := e_num (z_of_nat (leaf_number x order)) in
+    match gtree (fun p => number (Some (lp_index p))) nowhere w tge tgl
+            (match other with Some _ => Some (number None) | None => None end)
+            fs None scr live with
+    | Some tree =>
+        Some (e_let tree (close_exp g
+          (dispatch (e_fvar_f g) order
+             (List.map (leaf_term w tgl cells depth src rows other) order))))
+    | None => None
+    end.
+
+  Definition lbody (w : gdecl) (tge tgl : nat) (other : option exp) (fs : list termvar)
+    (rows : list lrow) (scr : exp) (src g : termvar) : exp :=
+    match lchoice other fs rows src with
+    | None => ltree_or_unit w tge tgl other fs scr rows src
+    | Some (depth, order) =>
+        match gtree lp_leaf
+                (lchosen w tge tgl other rows (level_names fs) src g depth order)
+                w tge tgl other fs (Some depth) scr (lstart rows src) with
+        | Some e => e
+        | None => e_unit
+        end
     end.
 
   (* A [...rest] with no items before it names the scrutinee itself, so a
@@ -797,14 +976,22 @@ Section ListTree.
   Definition needs_name (rows : list lrow) : bool :=
     existsb (fun r => match lr_items r, lr_rest r with [], Some _ => true | _, _ => false end) rows.
 
+  (* An arm that runs before any item is matched reads the list by its name. *)
+  Definition chooses_first (other : option exp) (fs : list termvar) (rows : list lrow)
+    (src : termvar) : bool :=
+    match lchoice other fs rows src with
+    | Some (0, _) => true
+    | _ => false
+    end.
+
   Definition lmatch (w : gdecl) (tge tgl : nat) (other : option exp) (fs : list termvar)
-    (rows : list lrow) (scr : exp) (s : termvar) : exp :=
+    (rows : list lrow) (scr : exp) (s g : termvar) : exp :=
     match scr with
-    | e_fvar_f x => ltree_or_unit w tge tgl other fs scr rows x
+    | e_fvar_f x => lbody w tge tgl other fs rows scr x g
     | _ =>
-        if needs_name rows
-        then e_let scr (close_exp s (ltree_or_unit w tge tgl other fs (e_fvar_f s) rows s))
-        else ltree_or_unit w tge tgl other fs scr rows s
+        if needs_name rows || chooses_first other fs rows s
+        then e_let scr (close_exp s (lbody w tge tgl other fs rows (e_fvar_f s) s g))
+        else lbody w tge tgl other fs rows scr s g
     end.
 
   Lemma lc_lp_leaf : forall p, lc (lr_body (lp_row p)) -> lc (lp_leaf p).
@@ -865,70 +1052,124 @@ Section ListTree.
     end.
   Proof. intros. destruct fs as [| a [| b [| c fs']]]; reflexivity. Qed.
 
-  Lemma lc_ltree : forall n w tge tgl other fs scr live e,
-    length fs <= n ->
-    lc scr -> Forall (fun p => lc (lr_body (lp_row p))) live ->
-    (forall o, other = Some o -> lc o) ->
-    ltree w tge tgl other fs scr live = Some e -> lc e.
+  Lemma gtree_eq : forall leaf here w tge tgl other fs stop scr live,
+    gtree leaf here w tge tgl other fs stop scr live =
+    match stop with
+    | Some 0 => here fs scr live
+    | _ =>
+        match live with
+        | [] => None
+        | first :: _ =>
+            if lp_catch_all first then Some (leaf first)
+            else
+              let empty := match find lp_done live with Some p => Some (leaf p) | None => None end in
+              let link :=
+                match fs with
+                | sp :: h :: t :: fs' =>
+                    match gtree leaf here w tge tgl other fs' (option_map pred stop) (e_fvar_f t)
+                            (flat_map (lp_deeper h t) live) with
+                    | Some body => Some (link_bind sp h t body)
+                    | None => None
+                    end
+                | _ => None
+                end in
+              match empty, link with
+              | Some eb, Some lb =>
+                  Some (e_match w scr (arms_cons tge eb (arms_cons tgl lb arms_nil)))
+              | Some eb, None => Some (e_match w scr (arms_cons tge eb (tail_arms other)))
+              | None, Some lb => Some (e_match w scr (arms_cons tgl lb (tail_arms other)))
+              | None, None => None
+              end
+        end
+    end.
+  Proof. intros. destruct fs as [| a [| b [| c fs']]]; reflexivity. Qed.
+
+  Definition lc_prog (p : lprog) : Prop := lc (lr_body (lp_row p)).
+
+  Lemma lc_deeper : forall h t live,
+    Forall lc_prog live -> Forall lc_prog (flat_map (lp_deeper h t) live).
   Proof.
-    induction n as [| n IH]; intros w tge tgl other fs scr live e Hlen Hscr Hlive Hother H.
-    - destruct fs as [| a fs]; [ | simpl in Hlen; lia ].
-      rewrite ltree_eq in H. destruct live as [| first rest]; [ discriminate H | ].
-      destruct (lp_catch_all first).
-      + injection H as <-. inversion Hlive; subst. apply lc_lp_leaf. assumption.
-      + destruct (find lp_done (first :: rest)) as [p | ] eqn:Hfind;
-          cbn in H; [ | discriminate H ].
-        injection H as <-. apply find_some in Hfind as [Hin _].
-        rewrite Forall_forall in Hlive. specialize (Hlive p Hin).
-        exact (conj Hscr (conj (lc_at_mono _ 0 1 (Nat.le_0_l 1) (lc_lp_leaf p Hlive)) (lc_tail_arms other Hother))).
-    - rewrite ltree_eq in H. destruct live as [| first rest]; [ discriminate H | ].
-      destruct (lp_catch_all first) eqn:Hcatch.
-      + injection H as <-. inversion Hlive; subst. apply lc_lp_leaf. assumption.
-      + set (live := first :: rest) in *.
-        assert (Hempty : forall eb,
-                  (match find lp_done live with Some p => Some (lp_leaf p) | None => None end)
-                    = Some eb -> lc_at 1 eb).
-        { intros eb He. destruct (find lp_done live) as [p | ] eqn:Hfind; [ | discriminate He ].
-          injection He as <-. apply find_some in Hfind as [Hin _].
-          rewrite Forall_forall in Hlive.
-          exact (lc_at_mono _ 0 1 (Nat.le_0_l 1) (lc_lp_leaf p (Hlive p Hin))). }
-        assert (Hlink : forall lb,
-                  (match fs with
+    intros h t live Hlive. rewrite Forall_forall in *. intros q Hq.
+    apply in_flat_map in Hq as (p & Hp & Hq). specialize (Hlive p Hp).
+    unfold lp_deeper in Hq. destruct (lp_done p).
+    - destruct (has_rest (lr_rest (lp_row p))); simpl in Hq;
+        [ destruct Hq as [<- | []]; exact Hlive | destruct Hq ].
+    - simpl in Hq. destruct Hq as [<- | []]. exact Hlive.
+  Qed.
+
+  Lemma lc_gtree : forall (leaf : lprog -> exp) here w tge tgl other,
+    (forall p, lc_prog p -> lc (leaf p)) ->
+    (forall fs scr live e, lc scr -> Forall lc_prog live -> here fs scr live = Some e -> lc e) ->
+    (forall o, other = Some o -> lc o) ->
+    forall n fs stop scr live e,
+    length fs <= n ->
+    lc scr -> Forall lc_prog live ->
+    gtree leaf here w tge tgl other fs stop scr live = Some e -> lc e.
+  Proof.
+    intros leaf here w tge tgl other Hleaf Hhere Hother.
+    induction n as [n IH] using lt_wf_ind.
+    intros fs stop scr live e Hlen Hscr Hlive H.
+    rewrite gtree_eq in H.
+    destruct stop as [[| k] |]; [ exact (Hhere _ _ _ _ Hscr Hlive H) | | ].
+    all: destruct live as [| first rest]; [ discriminate H | ].
+    all: destruct (lp_catch_all first);
+      [ injection H as <-; inversion Hlive; subst; apply Hleaf; assumption | ].
+    all: set (live := first :: rest) in *.
+    all: assert (Hempty : forall eb,
+                   match find lp_done live with Some p => Some (leaf p) | None => None end = Some eb ->
+                   lc_at 1 eb)
+      by (intros eb He; destruct (find lp_done live) as [p | ] eqn:Hfind; [ | discriminate He ];
+          injection He as <-; apply find_some in Hfind as [Hin _];
+          rewrite Forall_forall in Hlive;
+          exact (lc_at_mono _ 0 1 (Nat.le_0_l 1) (Hleaf p (Hlive p Hin)))).
+    all: match type of H with
+         | context [option_map pred ?st] => set (below := option_map pred st) in *
+         end.
+    all: assert (Hlink : forall lb,
+                   match fs with
                    | sp :: h :: t :: fs' =>
-                       match ltree w tge tgl other fs' (e_fvar_f t) (flat_map (lp_deeper h t) live) with
+                       match gtree leaf here w tge tgl other fs' below (e_fvar_f t)
+                               (flat_map (lp_deeper h t) live) with
                        | Some body => Some (link_bind sp h t body)
                        | None => None
                        end
                    | _ => None
-                   end) = Some lb -> lc_at 1 lb).
-        { intros lb Hl. destruct fs as [| sp [| h [| t fs']]]; try discriminate Hl.
-          destruct (ltree w tge tgl other fs' (e_fvar_f t) (flat_map (lp_deeper h t) live))
-            as [body | ] eqn:Hbody; [ | discriminate Hl ].
-          injection Hl as <-. apply lc_link_bind.
-          refine (IH w tge tgl other fs' (e_fvar_f t) _ body _ I _ Hother Hbody).
-          - simpl in Hlen. lia.
-          - rewrite Forall_forall. intros q Hq. apply in_flat_map in Hq as (p & Hp & Hq).
-            rewrite Forall_forall in Hlive. specialize (Hlive p Hp).
-            unfold lp_deeper in Hq. destruct (lp_done p).
-            + destruct (has_rest (lr_rest (lp_row p))); simpl in Hq;
-                [ destruct Hq as [<- | []]; exact Hlive | destruct Hq ].
-            + simpl in Hq. destruct Hq as [<- | []]. exact Hlive. }
-        revert H.
-        destruct (match find lp_done live with Some p => Some (lp_leaf p) | None => None end)
-          as [eb | ] eqn:He;
-        destruct (match fs with
-                  | sp :: h :: t :: fs' =>
-                      match ltree w tge tgl other fs' (e_fvar_f t) (flat_map (lp_deeper h t) live) with
-                      | Some body => Some (link_bind sp h t body)
-                      | None => None
-                      end
-                  | _ => None
-                  end) as [lb | ] eqn:Hl; intros H; try discriminate H;
-        injection H as <-;
-        pose proof (lc_tail_arms other Hother) as Hta.
-        * exact (conj Hscr (conj (Hempty eb eq_refl) (conj (Hlink lb eq_refl) I))).
-        * exact (conj Hscr (conj (Hempty eb eq_refl) Hta)).
-        * exact (conj Hscr (conj (Hlink lb eq_refl) Hta)).
+                   end = Some lb -> lc_at 1 lb).
+    1, 3: intros lb Hl; destruct fs as [| sp [| h [| t fs']]]; try discriminate Hl;
+      destruct (gtree leaf here w tge tgl other fs' below (e_fvar_f t)
+                  (flat_map (lp_deeper h t) live)) as [body | ] eqn:Hbody; [ | discriminate Hl ];
+      assert (Elb : lb = link_bind sp h t body) by congruence;
+      rewrite Elb; apply lc_link_bind; cbn [length] in Hlen;
+      refine (IH (length fs') _ fs' below (e_fvar_f t) _ body (le_n _) I
+                (lc_deeper h t live Hlive) Hbody); lia.
+    all: revert H.
+    all: destruct (match find lp_done live with Some p => Some (leaf p) | None => None end)
+      as [eb | ] eqn:He.
+    all: destruct (match fs with
+                   | sp :: h :: t :: fs' =>
+                       match gtree leaf here w tge tgl other fs' below (e_fvar_f t)
+                               (flat_map (lp_deeper h t) live) with
+                       | Some body => Some (link_bind sp h t body)
+                       | None => None
+                       end
+                   | _ => None
+                   end) as [lb | ] eqn:Hl; intros H; try discriminate H;
+      injection H as <-; pose proof (lc_tail_arms other Hother) as Hta.
+    all: first
+      [ exact (conj Hscr (conj (Hempty _ eq_refl) (conj (Hlink _ eq_refl) I)))
+      | exact (conj Hscr (conj (Hempty _ eq_refl) Hta))
+      | exact (conj Hscr (conj (Hlink _ eq_refl) Hta)) ].
+  Qed.
+
+  Lemma lc_nowhere : forall fs scr live e,
+    lc scr -> Forall lc_prog live -> nowhere fs scr live = Some e -> lc e.
+  Proof. intros fs scr live e _ _ H. discriminate H. Qed.
+
+  Lemma lc_lstart : forall rows src,
+    Forall (fun r => lc (lr_body r)) rows -> Forall lc_prog (lstart rows src).
+  Proof.
+    intros rows src Hrows. rewrite Forall_forall in *. intros p Hp.
+    apply in_map_iff in Hp as ([i r] & <- & Hr). exact (Hrows r (in_combine_r _ _ _ _ Hr)).
   Qed.
 
   Lemma lc_ltree_or_unit : forall w tge tgl other fs scr rows src,
@@ -936,26 +1177,115 @@ Section ListTree.
     (forall o, other = Some o -> lc o) ->
     lc (ltree_or_unit w tge tgl other fs scr rows src).
   Proof.
-    intros w tge tgl other fs scr rows src Hscr Hrows Hother. unfold ltree_or_unit.
-    destruct (ltree w tge tgl other fs scr _) as [e | ] eqn:H; [ | exact I ].
-    refine (lc_ltree (length fs) w tge tgl other fs scr _ e (le_n _) Hscr _ Hother H).
-    rewrite Forall_forall in *. intros p Hp. apply in_map_iff in Hp as (r & <- & Hr).
-    exact (Hrows r Hr).
+    intros w tge tgl other fs scr rows src Hscr Hrows Hother. unfold ltree_or_unit, ltree.
+    destruct (gtree _ _ w tge tgl other fs None scr _) as [e | ] eqn:H; [ | exact I ].
+    exact (lc_gtree lp_leaf nowhere w tge tgl other lc_lp_leaf lc_nowhere Hother
+             (length fs) fs None scr _ e (le_n _) Hscr (lc_lstart rows src Hrows) H).
   Qed.
 
-  Lemma lc_lmatch : forall w tge tgl other fs rows scr s,
+  Lemma lc_reread : forall w tgl cells depth src i r,
+    lc (lr_body r) -> lc (reread w tgl cells depth src i r).
+  Proof.
+    intros w tgl cells depth src i r Hr. unfold reread.
+    generalize (skipn depth
+                  (List.combine (src :: List.map snd (firstn (length (lr_items r)) cells))
+                     (firstn (length (lr_items r)) cells))) as l.
+    intros l. induction l as [| [from [[sp h] t]] l IH]; simpl; [ apply lc_lp_leaf; exact Hr | ].
+    exact (conj I (conj (lc_link_bind sp h t _ IH) lc_diverge)).
+  Qed.
+
+  Lemma lc_number_chain : forall subject bodies n,
+    lc subject -> Forall lc bodies -> lc (number_chain subject n bodies).
+  Proof.
+    intros subject bodies n Hs Hbodies. revert n.
+    induction Hbodies as [| b rest Hb Hrest IH]; intros n; [ exact I | ].
+    destruct rest as [| c rest]; [ exact Hb | ].
+    exact (conj (conj Hs I) (conj Hb (IH (S n)))).
+  Qed.
+
+  Lemma Forall_removelast : forall (P : exp -> Prop) l, Forall P l -> Forall P (List.removelast l).
+  Proof.
+    intros P l H. induction H as [| x l Hx Hl IH]; [ constructor | ].
+    destruct l as [| y l]; [ constructor | exact (Forall_cons x Hx IH) ].
+  Qed.
+
+  Lemma lc_last : forall l, Forall lc l -> lc (List.last l e_unit).
+  Proof.
+    intros l H. induction H as [| x l Hx Hl IH]; [ exact I | ].
+    destruct l as [| y l]; [ exact Hx | exact IH ].
+  Qed.
+
+  Lemma lc_dispatch : forall subject order bodies,
+    lc subject -> Forall lc bodies -> lc (dispatch subject order bodies).
+  Proof.
+    intros subject order bodies Hs Hbodies. unfold dispatch.
+    pose proof (lc_number_chain subject bodies 0 Hs Hbodies) as Hall.
+    destruct (List.last order (Some 0)); [ exact Hall | ].
+    destruct (List.removelast bodies) as [| arm arms] eqn:Harms; [ exact Hall | ].
+    assert (H : Forall lc (arm :: arms)) by (rewrite <- Harms; apply Forall_removelast; exact Hbodies).
+    exact (conj (conj Hs I) (conj (lc_number_chain subject _ 0 Hs H) (lc_last _ Hbodies))).
+  Qed.
+
+  Lemma lc_lchosen : forall w tge tgl other rows cells src g depth order fs scr live e,
+    Forall (fun r => lc (lr_body r)) rows -> (forall o, other = Some o -> lc o) ->
+    lc scr -> Forall lc_prog live ->
+    lchosen w tge tgl other rows cells src g depth order fs scr live = Some e -> lc e.
+  Proof.
+    intros w tge tgl other rows cells src g depth order fs scr live e Hrows Hother Hscr Hlive H.
+    unfold lchosen in H.
+    match type of H with
+    | context [gtree ?leaf ?here w tge tgl ?els fs None scr live] =>
+        destruct (gtree leaf here w tge tgl els fs None scr live) as [tree | ] eqn:Htree;
+          [ | discriminate H ];
+        assert (Hlc : lc tree)
+          by (refine (lc_gtree leaf here w tge tgl els _ lc_nowhere _
+                        (length fs) fs None scr live tree (le_n _) Hscr Hlive Htree);
+              [ intros p _; exact I
+              | intros o Ho; destruct other; [ injection Ho as <-; exact I | discriminate Ho ] ])
+    end.
+    injection H as <-. split; [ exact Hlc | ].
+    apply (proj1 lc_close_mut). apply lc_dispatch; [ exact I | ].
+    rewrite Forall_forall. intros b Hb. apply in_map_iff in Hb as (x & <- & _).
+    destruct x as [i |]; simpl.
+    - destruct (nth_error rows i) as [r |] eqn:Hnth; [ | exact I ].
+      apply lc_reread. rewrite Forall_forall in Hrows. exact (Hrows r (nth_error_In _ _ Hnth)).
+    - destruct other as [o |]; [ exact (Hother o eq_refl) | exact I ].
+  Qed.
+
+  Lemma lc_lbody : forall w tge tgl other fs rows scr src g,
     lc scr -> Forall (fun r => lc (lr_body r)) rows ->
     (forall o, other = Some o -> lc o) ->
-    lc (lmatch w tge tgl other fs rows scr s).
+    lc (lbody w tge tgl other fs rows scr src g).
   Proof.
-    intros w tge tgl other fs rows scr s Hscr Hrows Hother. unfold lmatch.
-    assert (Hdir : forall src, lc (ltree_or_unit w tge tgl other fs scr rows src))
-      by (intros src; exact (lc_ltree_or_unit _ _ _ _ _ _ _ _ Hscr Hrows Hother)).
-    assert (Hlet : lc (e_let scr (close_exp s (ltree_or_unit w tge tgl other fs (e_fvar_f s) rows s)))).
-    { assert (Hin : lc_at 1 (close_exp s (ltree_or_unit w tge tgl other fs (e_fvar_f s) rows s)))
-        by (apply (proj1 lc_close_mut); exact (lc_ltree_or_unit w tge tgl other fs (e_fvar_f s) rows s I Hrows Hother)).
+    intros w tge tgl other fs rows scr src g Hscr Hrows Hother. unfold lbody.
+    destruct (lchoice other fs rows src) as [[depth order] |];
+      [ | apply lc_ltree_or_unit; assumption ].
+    match goal with
+    | |- lc (match gtree ?leaf ?here w tge tgl other fs ?stop scr ?live with _ => _ end) =>
+        destruct (gtree leaf here w tge tgl other fs stop scr live) as [e |] eqn:H;
+          [ | exact I ];
+        refine (lc_gtree leaf here w tge tgl other lc_lp_leaf _ Hother
+                  (length fs) fs stop scr live e (le_n _) Hscr (lc_lstart rows src Hrows) H)
+    end.
+    intros fs' scr' live' e' Hscr' Hlive' H'.
+    exact (lc_lchosen _ _ _ _ _ _ _ _ _ _ _ _ _ _ Hrows Hother Hscr' Hlive' H').
+  Qed.
+
+  Lemma lc_lmatch : forall w tge tgl other fs rows scr s g,
+    lc scr -> Forall (fun r => lc (lr_body r)) rows ->
+    (forall o, other = Some o -> lc o) ->
+    lc (lmatch w tge tgl other fs rows scr s g).
+  Proof.
+    intros w tge tgl other fs rows scr s g Hscr Hrows Hother. unfold lmatch.
+    assert (Hdir : forall src, lc (lbody w tge tgl other fs rows scr src g))
+      by (intros src; apply lc_lbody; assumption).
+    assert (Hlet : lc (e_let scr (close_exp s (lbody w tge tgl other fs rows (e_fvar_f s) s g)))).
+    { assert (Hin : lc_at 1 (close_exp s (lbody w tge tgl other fs rows (e_fvar_f s) s g)))
+        by (apply (proj1 lc_close_mut); apply lc_lbody; [ exact I | assumption | assumption ]).
       exact (conj Hscr Hin). }
-    destruct scr; try (destruct (needs_name rows); [ exact Hlet | exact (Hdir s) ]).
+    destruct scr;
+      try (destruct (needs_name rows || chooses_first other fs rows s);
+           [ exact Hlet | exact (Hdir s) ]).
     exact (Hdir _).
   Qed.
 
@@ -1656,17 +1986,17 @@ Section Denotation.
                ([Node R_for_kw [sym "for"]; ident x; Node R_in_kw [Leaf ki];
                  Node R_expr cl; sym "do"] ++ bs ++ [sym "done"]))
             (each_term w tge tgl g r sp tp (var_of x) xs b)
-    | D_match_list : forall cs1 e a rest rows other w tge tgl fs s,
+    | D_match_list : forall cs1 e a rest rows other w tge tgl fs s g,
         Den (Node R_expr cs1) e ->
         Den_larms (a :: rest) rows other ->
         tag_lookup ltags "Empty" = Some (w, tge) ->
         tag_lookup ltags "Link" = Some (w, tgl) ->
         fresh_apart (fv_exp e `union` lr_fv rows `union` opt_fv other
-                       `union` atoms_of (List.map var_of (lr_names rows))) (s :: fs) ->
+                       `union` atoms_of (List.map var_of (lr_names rows))) (s :: g :: fs) ->
         length fs = 3 * S (lr_longest rows) ->
         Den (Node R_match_expr
                ([sym "match"; Node R_expr cs1; sym "do"] ++ a :: rest ++ [sym "done"]))
-            (lmatch var_of w tge tgl other fs rows e s)
+            (lmatch var_of w tge tgl other fs rows e s g)
     | D_destr_list : forall ps xs ro vs semi bs v body w tge tgl s fs,
         Den_lpat ps xs ro ->
         (semi = [] \/ semi = [sym ";"]) ->
@@ -2180,9 +2510,9 @@ Proof.
     intros x ki cl xs bs b w tge tgl g r sp tp Hi He Hl Hx IHx Hb IHb Happ.
     exact (lc_each_term w tge tgl g r sp tp (var_of x) xs b IHx IHb).
   - (* a match on list patterns: the decision tree *)
-    intros cs1 e a rest rows other w tge tgl fs s He IHe Harms IHarms Hl1 Hl2 Hfresh Hlen.
+    intros cs1 e a rest rows other w tge tgl fs s g He IHe Harms IHarms Hl1 Hl2 Hfresh Hlen.
     destruct IHarms as [IHrows IHother].
-    exact (lc_lmatch var_of w tge tgl other fs rows e s IHe IHrows IHother).
+    exact (lc_lmatch var_of w tge tgl other fs rows e s g IHe IHrows IHother).
   - (* a list pattern destructured from a value that is not a literal that fits *)
     intros ps xs ro vs semi bs v body w tge tgl s fs Hpat Hsemi Hv IHv Hb IHb Hl1 Hl2 Hlit Hfresh Hlen.
     assert (Htree : lc_at 1 (close_exp s

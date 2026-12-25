@@ -69,6 +69,19 @@ fn sexp(e: &Expr, scope: &mut Vec<Symbol>) -> String {
             out.push(')');
             out
         }
+        ExprKind::Bin { op, lhs, rhs } => {
+            format!("({op:?} {} {})", sexp(lhs, scope), sexp(rhs, scope))
+        }
+        ExprKind::If {
+            cond,
+            then_branch,
+            else_branch: Some(other),
+        } => format!(
+            "(if {} {} {})",
+            sexp(cond, scope),
+            sexp(then_branch, scope),
+            sexp(other, scope)
+        ),
         ExprKind::Field { record, label } => format!("{}.{label}", sexp(record, scope)),
         ExprKind::Record { fields } => {
             let items: Vec<_> = fields.iter().map(|(_, v)| sexp(v, scope)).collect();
@@ -93,14 +106,27 @@ fn two_arms_are_one_match_whose_link_arm_names_the_item_and_the_rest() {
     );
 }
 
+/// An arm the tree reaches twice is not copied: from that depth down the tree
+/// answers which arm fits, and the arm runs after it, reading again only the
+/// items matched below that depth.
 #[test]
 fn arms_that_share_a_prefix_share_the_matches_that_read_it() {
     assert_eq!(
         lowered(
             "f = program(xs) do match xs do [a, b] then a [a, ...r] then a [] then 0 done done"
         ),
-        "(let (fn 1 (match #0 (Empty 0 0) (Link 2 (match #0 (Empty 0 (let #1 (let #1 #1))) \
-         (Link 2 (match #0 (Empty 0 (let #3 (let #2 #1))) (Link 2 (let #5 (let #5 #1))))))))) ())"
+        "(let (fn 1 (match #0 (Empty 0 0) (Link 2 (let (match #0 (Empty 0 1) \
+         (Link 2 (match #0 (Empty 0 0) (Link 2 1)))) (if (Eq #0 0) \
+         (match #1 (Link 2 (let #4 (let #2 #1))) else trap) (let #2 (let #2 #1))))))) ())"
+    );
+}
+
+#[test]
+fn a_match_no_arm_is_reached_twice_in_stays_one_tree() {
+    assert_eq!(
+        lowered("f = program(xs) do match xs do [a, b] then a [a] then a [] then 0 done done"),
+        "(let (fn 1 (match #0 (Empty 0 0) (Link 2 (match #0 (Empty 0 (let #1 #0)) \
+         (Link 2 (match #0 (Empty 0 (let #3 (let #2 #1))))))))) ())"
     );
 }
 
@@ -108,7 +134,8 @@ fn arms_that_share_a_prefix_share_the_matches_that_read_it() {
 fn an_else_stands_in_for_each_missing_arm_of_a_one_arm_match() {
     assert_eq!(
         lowered("f = program(xs) do match xs do [a] then a else 0 done done"),
-        "(let (fn 1 (match #0 (Link 2 (match #0 (Empty 0 (let #1 #0)) else 0)) else 0)) ())"
+        "(let (fn 1 (let (match #0 (Link 2 (match #0 (Empty 0 0) else 1)) else 1) \
+         (if (Lt #0 1) (match #1 (Link 2 (let #1 #0)) else trap) 0))) ())"
     );
 }
 

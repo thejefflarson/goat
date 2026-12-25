@@ -68,7 +68,8 @@
 //! proofs' model of the rewrite (`differential/README.md`).
 //!
 //! With `--chain` it writes list destructurings lowered as a chain, for the differential of the
-//! proofs' `chain_links` (`differential/README.md`).
+//! proofs' `chain_links` (`differential/README.md`). With `--trees` it writes `match`es on list
+//! patterns, for the differential of the proofs' `lmatch`.
 //!
 //! With `--sources` it writes every source it collected, whether or not it is
 //! in the fragment, one per line as decimal code points: the programs the
@@ -80,6 +81,7 @@ mod coverage;
 mod emit;
 mod generate;
 mod known;
+mod tree;
 mod tries;
 mod walk;
 
@@ -97,6 +99,8 @@ fn main() {
         certify::report(&sources, flag("--samples"));
     } else if flag("--chain") {
         chain::write();
+    } else if flag("--trees") {
+        tree::write();
     } else if flag("--tries") {
         tries::write(&sources);
     } else if flag("--sources") {

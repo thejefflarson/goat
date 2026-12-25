@@ -3228,7 +3228,9 @@ Section Steps.
       destruct Hfirst as [(w & tge & tgl & HE & HL) _].
       destruct (fresh_s_fs (fv_exp e `union` lr_fv rows `union` opt_fv o
                               `union` atoms_of (List.map var_of (lr_names rows)))
-                  (3 * S (lr_longest rows))) as (s & fs & Hlen & Hf).
+                  (S (3 * S (lr_longest rows)))) as (s & [| g fs] & Hlen & Hf);
+        [ discriminate Hlen | ].
+      apply eq_add_S in Hlen.
       rewrite app_shape. simpl.
       eexists. eapply D_match_list; eassumption.
   Qed.

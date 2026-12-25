@@ -9,13 +9,14 @@
 
 use std::sync::Arc;
 
+use goat_checker::Checked;
 use goat_checker::export::Reader;
 use goat_checker::hir::ExprKind;
 use goat_checker::hir::walk::for_each_node;
 use goat_checker::ty::Group;
 use goat_testkit::turtle::{check_with_prelude, lower_with_prelude};
 
-const PRELUDE: &str = "tag List = Empty | Link(_, List)\n";
+pub(crate) const PRELUDE: &str = "tag List = Empty | Link(_, List)\n";
 
 const NAMES: [&str; 3] = ["a", "b", "c"];
 
@@ -26,7 +27,7 @@ const LIST: &str = "[1, 2, 3, 4]";
 /// A pattern that always tests the list's tags, so that lowering attaches their group.
 const TESTS_A_TAG: &str = "f = program(xs) do [] = xs\n0 done";
 
-fn list_group() -> Arc<Group> {
+pub(crate) fn list_group() -> Arc<Group> {
     let lowered = lower_with_prelude(PRELUDE, TESTS_A_TAG).expect("a sample parses");
     let mut group = None;
     for_each_node(&lowered.root, &mut |e| {
@@ -47,6 +48,14 @@ fn line(group: &Arc<Group>, leading: usize, rest: bool, result: usize) -> String
     let last = names.get(result).copied().unwrap_or("0");
     let source = format!("[{pattern}] = g()\ng = program() do {LIST} done\n{last}");
     let checked = check_with_prelude(PRELUDE, &source).expect("a sample checks");
+    let (group, term) = terms(group, &checked);
+    let source = source.replace('\n', "\\n");
+    let rest = u8::from(rest);
+    format!("{leading}\t{rest}\t{result}\t{group}\t{term}\t{source}")
+}
+
+/// The list group and the whole of `checked`, as calculus terms.
+pub(crate) fn terms(group: &Arc<Group>, checked: &Checked) -> (String, String) {
     let mut reader = Reader::new(Some(&checked.typed.node_types), true);
     let (name, tags) = reader
         .group_decl(group)
@@ -72,9 +81,7 @@ fn line(group: &Arc<Group>, leading: usize, rest: bool, result: usize) -> String
     reader.number_labels_by_name(&mut core);
     let mut term = String::new();
     core.sexp(&mut term);
-    let source = source.replace('\n', "\\n");
-    let rest = u8::from(rest);
-    format!("{leading}\t{rest}\t{result}\t{group}\t{term}\t{source}")
+    (group, term)
 }
 
 pub fn write() {

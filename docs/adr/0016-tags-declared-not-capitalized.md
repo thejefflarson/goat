@@ -212,3 +212,28 @@ program loses.
 The typing calculus identifies a tag by its group and position, so no typing rule
 changes. The proved parser semantics resolves a written tag with the program's
 declarations first, and list syntax with the prelude's first.
+
+## Amendment (2026-12-24): an arm of a list `match` is lowered once
+
+A `match` on list patterns is a tree of matches on `Empty` and `Link`, one level for each item a
+pattern reads. An arm that fits lists of several lengths sits at several leaves of that tree.
+Copying its body into each leaf multiplies the program's size at every level of nesting, which
+took a program-wide limit on leaves to bound. Each body is instead lowered once:
+
+1. **An arm the tree reaches once stays in the tree.** A `match` where that is every arm lowers as
+   a plain tree.
+2. **Otherwise the tree chooses, and the arm runs after it.** From the first level that reaches a
+   repeated arm downward, each leaf answers its arm's number, and `@arm = tree` is followed by the
+   one body of that number. Above that level the tree is unchanged.
+3. **The arm reads its names again.** It takes apart once more the cells below that level. The tree
+   has already shown that the list fits, so the other branch of each of those reads is a trap that
+   never runs.
+
+The calculus needs nothing new: the result is `let`, `if`, `==`, numbers and `match`, and the
+denotation (`lmatch`) builds the same term. There is no tag, closure or allocation. The cost is one
+number and test, plus a second read of the cells below the choice, for the arms of a `match` that
+has a repeated one. There is no limit on list patterns; only the nesting limit counts them.
+
+Two other forms were weighed. A generated local function for each shared arm changes what a `?` in
+the arm returns from and how the arm's names generalize. A join point needs a new construct in
+every stage and in the calculus.
