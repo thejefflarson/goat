@@ -1,5 +1,6 @@
 //! The certificate of ADR 0045: the core term typed in the calculus and checked by `goat_cert`.
 
+use super::quotients::Quotients;
 use super::read::{HostSig, Reader, label_number};
 use super::receiver::{field_of, receiver_tail};
 use super::sexp::{Core, GroupDecl};
@@ -7,7 +8,8 @@ use super::slots::{group_slots, read_params, tags_before_tail, uncoded_slots};
 use super::spelling::Spellings;
 use super::types::{BOOL, EMPTY, FLOAT, INT, RowMap, STRING, TypeMap, Types, UNIT};
 use crate::Checked;
-use crate::hir::{BinOp, Boundary, Builtin, ExprId, Symbol};
+use crate::hir::walk::for_each_node;
+use crate::hir::{BinOp, Boundary, Builtin, ExprId, ExprKind, Symbol};
 use crate::infer::Typed;
 use crate::kinds::{Kind, Kinds};
 use crate::ty::{Group, Row, Ty, TypeVar};
@@ -149,7 +151,7 @@ struct Exporter<'a> {
     /// The labels of each literal with methods.
     objects: Vec<Vec<Label>>,
     spellings: &'a mut Spellings,
-    quot: Quot,
+    quot: Quot<'a>,
     /// The row variable behind each type variable made by `unnamed_tag`.
     tail_vars: HashMap<Atom, TypeVar>,
     /// The variables some `let` or `letrec` generalizes, as the first pass found them.
@@ -165,12 +167,14 @@ struct Exporter<'a> {
     assumed_lacks: bool,
 }
 
-/// How a variable only `/` constrains is written. A numeral beside it needs `Float`; a record
-/// divided through it needs the variable. Only the verifier says which, so both are tried.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Quot {
-    Float,
+/// How a variable only `/` constrains is written.
+#[derive(Clone, Copy)]
+enum Quot<'a> {
+    /// As the variable, each of them: to read what every use instantiates it at.
     Var,
+    /// As `Float`, which a numeral beside it needs, unless it is one of these, which some use
+    /// gives a type that is not a number, as when a record is divided through it.
+    FloatExcept(&'a BTreeSet<TypeVar>),
 }
 
 fn sort_of(kinds: Option<&Kinds>) -> Sort {
@@ -476,7 +480,10 @@ impl<'a> Exporter<'a> {
             return self.types.bvar((self.binders.len() - 1 - pos) as u32);
         }
         let sort = sort_of(self.typed.var_kinds.get(&v));
-        if sort == Sort::Quot && self.quot == Quot::Float {
+        if sort == Sort::Quot
+            && let Quot::FloatExcept(kept) = self.quot
+            && !kept.contains(&v)
+        {
             return FLOAT;
         }
         if !self.grounded(v) {
@@ -1576,16 +1583,14 @@ struct Certifying<'a> {
     exports: usize,
 }
 
-fn run(program: &mut Certifying, ground: Option<BTreeSet<Atom>>, quot: Quot) -> R<Attempt> {
-    let Certifying {
-        checked,
-        core,
-        reader,
-        types,
-        spellings,
-        ..
-    } = program;
-    let typed = &checked.typed;
+fn exporter<'a>(
+    typed: &'a Typed,
+    reader: &Reader,
+    types: &'a mut Types,
+    spellings: &'a mut Spellings,
+    quot: Quot<'a>,
+    ground: Option<BTreeSet<Atom>>,
+) -> Exporter<'a> {
     let mut ex = Exporter {
         typed,
         types,
@@ -1619,6 +1624,25 @@ fn run(program: &mut Certifying, ground: Option<BTreeSet<Atom>>, quot: Quot) -> 
         let labels = labels.iter().map(|l| ex.label(l)).collect();
         ex.objects.push(labels);
     }
+    ex
+}
+
+fn run(
+    program: &mut Certifying,
+    ground: Option<BTreeSet<Atom>>,
+    records: &BTreeSet<TypeVar>,
+) -> R<Attempt> {
+    let Certifying {
+        checked,
+        core,
+        reader,
+        types,
+        spellings,
+        ..
+    } = program;
+    let typed = &checked.typed;
+    let quot = Quot::FloatExcept(records);
+    let mut ex = exporter(typed, reader, types, spellings, quot, ground);
     let mut host = Vec::new();
     for sig in &reader.host_sigs {
         let scheme = match sig {
@@ -1668,19 +1692,20 @@ fn run(program: &mut Certifying, ground: Option<BTreeSet<Atom>>, quot: Quot) -> 
 
 impl Certifying<'_> {
     /// Exports the certificate, a second time when the first pass left something to ground.
-    fn export(&mut self, quot: Quot) -> R<Attempt> {
+    fn export(&mut self, records: &BTreeSet<TypeVar>) -> R<Attempt> {
         self.exports += 1;
-        let first = run(self, None, quot)?;
+        let first = run(self, None, records)?;
         if !first.regrounds {
             return Ok(first);
         }
         self.exports += 1;
-        run(self, Some(first.quantified), quot)
+        run(self, Some(first.quantified), records)
     }
 
-    /// Exports the program with its `Quot` variables written as `quot` says, and verifies it.
-    fn certify_as(&mut self, quot: Quot) -> Result<(), Failure> {
-        let attempt = self.export(quot).map_err(|e| match e {
+    /// Exports the program and verifies it.
+    fn certify(&mut self) -> Result<(), Failure> {
+        let records = self.record_quotients();
+        let attempt = self.export(&records).map_err(|e| match e {
             Failure::Internal(_) if self.reader.has_method() => {
                 Failure::Gap("a method, whose receiver's type is recursive")
             }
@@ -1694,6 +1719,44 @@ impl Certifying<'_> {
                 Failure::Verify(refused)
             }
         })
+    }
+
+    /// The variables only `/` constrains that some use, directly or through other such
+    /// variables, instantiates at a type that is not a number.
+    fn record_quotients(&mut self) -> BTreeSet<TypeVar> {
+        let typed = &self.checked.typed;
+        let quot = |v: &TypeVar| sort_of(typed.var_kinds.get(v)) == Sort::Quot;
+        if !typed.var_kinds.keys().any(quot) {
+            return BTreeSet::new();
+        }
+        let mut quotients = Quotients::default();
+        let mut uses = Vec::new();
+        for_each_node(&self.checked.root, &mut |e| {
+            if let ExprKind::Var { symbol, .. } = e.kind
+                && let Some(scheme) = typed.schemes.get(&symbol)
+                && let Some(used) = typed.node_types.get(&e.id)
+                && scheme.vars.iter().any(&quot)
+            {
+                uses.push((scheme, used));
+            }
+        });
+        let (types, spellings) = (&mut self.types, &mut self.spellings);
+        let mut ex = exporter(typed, self.reader, types, spellings, Quot::Var, None);
+        for (scheme, used) in uses {
+            // A type the calculus cannot write is the export's to report.
+            let (Ok(general), Ok(used)) = (ex.translate(&scheme.ty), ex.translate(used)) else {
+                continue;
+            };
+            let vars = scheme.vars.iter().copied().filter(&quot).collect();
+            let rows = BTreeSet::new();
+            let mut matcher = Matcher::new(ex.types, &vars, &rows);
+            matcher.typ(general, used);
+            for (var, image) in matcher.cs {
+                let image = ex.types.head(image);
+                quotients.instantiated(var, ex.types.node(image));
+            }
+        }
+        quotients.records()
     }
 }
 
@@ -1746,7 +1809,6 @@ fn certify_here(checked: &Checked, work: &mut Work) -> Result<(), Failure> {
         ));
     };
     reader.number_labels_by_name(&mut core);
-    let quot_vars = (checked.typed.var_kinds.values()).any(|k| sort_of(Some(k)) == Sort::Quot);
     let mut program = Certifying {
         checked,
         core: &core,
@@ -1755,12 +1817,7 @@ fn certify_here(checked: &Checked, work: &mut Work) -> Result<(), Failure> {
         spellings: Spellings::default(),
         exports: 0,
     };
-    let outcome = program.certify_as(Quot::Float).or_else(|failure| {
-        if !quot_vars || matches!(failure, Failure::Gap(_)) {
-            return Err(failure);
-        }
-        program.certify_as(Quot::Var).map_err(|_| failure)
-    });
+    let outcome = program.certify();
     *work = Work {
         exports: program.exports,
         spellings: program.spellings.count(),

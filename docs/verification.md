@@ -161,9 +161,16 @@ time, and each is refused). "The checker's type" is its type as the exporter wri
 - Recursive types that unroll alike may be written one way, in a program with a method in a record literal
   (`checker/src/export/spelling.rs`). They are equal types.
 - A variable that only `/` constrains is written `Float`, and the certificate then attests the
-  program at `Float`. When that does not verify, as when a record is divided through it, it is
-  written as the variable.
+  program at `Float`. One that some use gives a type that is not a number, directly or through
+  other such variables, as when a record is divided through it, is written as the variable
+  (`checker/src/export/quotients.rs`). The choice is made per variable, from the checker's types,
+  and the program is written once.
 - A variable no `let` generalizes is written as a type of its sort: `Unit`, `Int` or `Float`.
+
+The term differs from the program in one way a `let` needs. A function of a recursive group is
+read as a field of the group, which the calculus's `let` does not generalize. Where a `let`'s value
+holds one, as in `g = f` or `{v: f}`, the term holds `program(x) do f(x) done`, which does what `f`
+does (`checker/src/export/read.rs`).
 
 Some nodes' types are not read at all: a `let` block's (its last value's is), a trap's, a `foreign`
 declaration's (the certificate takes the declared signature), and that of the record of a tag's

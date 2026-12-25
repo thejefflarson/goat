@@ -65,11 +65,30 @@ fn a_program_that_does_not_certify_is_not_written_another_way() {
     assert_eq!(work.exports, 2);
 }
 
+/// `count` functions that divide records and as many that divide by a number's variable.
+fn divisions(count: usize) -> String {
+    let functions = (0..count).map(|i| {
+        format!("half{i} = program(a, b) do a / b done\nlit{i} = program(a) do 1 / a done")
+    });
+    let uses = (0..count).map(|i| format!("p{i} = half{i}({{x: 1}}, {{x: 2}})\nq{i} = lit{i}(2)"));
+    functions
+        .chain(uses)
+        .chain(["q0".into()])
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 #[test]
-fn a_program_with_a_variable_only_division_constrains_is_written_both_ways() {
-    let source = "half = program(a, b) do a / b done\nhalf({x: 1.5}, {x: 2.5})";
-    let checked = check(source).expect("the program is accepted");
+fn a_division_is_typed_no_more_often_however_many_functions_divide() {
+    assert_eq!(work_of(&divisions(1)).exports, 1);
+    assert_eq!(work_of(&divisions(40)).exports, 1);
+}
+
+#[test]
+fn a_refused_program_that_divides_is_not_written_another_way() {
+    let mut checked = check(&divisions(10)).expect("the program is accepted");
+    checked.typed.root_ty = Ty::Str;
     let mut work = Work::default();
-    certify_counting(&checked, &mut work).expect("the program certifies");
-    assert_eq!(work.exports, 2);
+    certify_counting(&checked, &mut work).expect_err("the program has no such type");
+    assert_eq!(work.exports, 1);
 }

@@ -474,6 +474,96 @@ fn a_function_that_only_divides_takes_two_records() {
     ]);
 }
 
+#[test]
+fn records_and_numbers_divided_in_different_functions_certify() {
+    assert_certifies(&[
+        "half = program(a, b) do a / b done\n\
+         lit = program(a) do 1 / a done\n\
+         p = half({x: 1}, {x: 2})\n\
+         lit(2)",
+        "lit = program(a) do 1 / a done\n\
+         half = program(a, b) do a / b done\n\
+         both = program(a, b) do half(a, b) done\n\
+         p = both({x: {a: 1}}, {x: {a: 2}})\n\
+         lit(2.5)",
+        "half = program(a, b) do a / b done\n\
+         lit = program(a) do 1 / a done\n\
+         box = {h: half}\n\
+         p = box::h({x: 1}, {x: 2})\n\
+         q = lit(2);\n\
+         q",
+        "half = program(a, b) do a / b done\n\
+         app = program(f, a, b) do f(a, b) done\n\
+         each = program(r) do {x: r.x / 2, y: r.y / r.x} done\n\
+         p = app(half, {x: 1}, {x: 2})\n\
+         each({x: 1, y: 2})",
+    ]);
+}
+
+#[test]
+fn a_record_of_texts_typed_as_divided_beside_a_number_division_does_not_certify() {
+    let source = |field: &str| {
+        format!(
+            "half = program(a, b) do a / b done\n\
+             lit = program(a) do 1 / a done\n\
+             n = lit(2)\n\
+             half({{x: {field}}}, {{x: {field}}})"
+        )
+    };
+    let mut numbers = check(&source("1.0")).expect("the program is accepted");
+    let texts = check("{x: \"a\"}").expect("the program is accepted");
+    numbers.typed.root_ty = texts.typed.root_ty;
+    assert_rejected(&numbers, "a quotient of numbers typed as a record of texts");
+}
+
+/// A name for a member of a group of functions, which the checker generalizes.
+const ALIASED_MEMBERS: [&str; 6] = [
+    "f = program(a) do h(1) done\nh = program(b) do 2 done\ng = f\ng(1)",
+    "f = program(a, b) do h(a, true) done\nh = program(a, b) do b done\ng = f\ng(1, 2)",
+    "f = program(a) do h(a) done\nh = program(b) do b done\ng = f\nk = g\np = k(1)\nk(\"s\")",
+    "f = program() do h() done\nh = program() do 1 done\ng = f\ng()",
+    "tag T = Pair(_, _)\n\
+     f = program(a) do h(a) done\n\
+     h = program(a) do a done\n\
+     s = Some({v: f, w: h})\n\
+     r = {...{z: 1}, w: f}\n\
+     p = r::w(1)\n\
+     match s do Some(v) then v::v(\"s\") None then \"\" done",
+    "f = program(a) do h(a) done\n\
+     h = program(a) do a done\n\
+     o = {v: f, m: program(self, x) do self::v(x) done}\n\
+     p = o.m(\"s\")\n\
+     o.m(1)",
+];
+
+#[test]
+fn a_second_name_for_a_function_that_calls_a_later_one_certifies() {
+    assert_certifies(&ALIASED_MEMBERS);
+}
+
+#[test]
+fn a_second_name_for_a_group_member_used_at_a_wrong_type_does_not_certify() {
+    for (source, wrong) in ALIASED_MEMBERS.iter().zip([Ty::Str, Ty::Str, Ty::Int]) {
+        let mut checked = check(source).expect("the program is accepted");
+        checked.typed.root_ty = wrong;
+        assert_rejected(&checked, source);
+    }
+}
+
+#[test]
+fn a_use_of_a_second_name_typed_as_a_number_does_not_certify() {
+    let mut checked = check(ALIASED_MEMBERS[0]).expect("the program is accepted");
+    let mut uses = Vec::new();
+    for_each_node(&checked.root, &mut |e| {
+        if matches!(&e.kind, ExprKind::Var { name, .. } if name == "g") {
+            uses.push(e.id);
+        }
+    });
+    assert_eq!(uses.len(), 1);
+    checked.typed.node_types.insert(uses[0], Ty::Int);
+    assert!(certify(&checked).is_err(), "a function typed as a number");
+}
+
 /// The method a spread adds takes a type with two binders around its record, both of which a
 /// projection unrolls.
 #[test]
