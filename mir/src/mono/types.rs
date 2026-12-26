@@ -1,10 +1,10 @@
 use super::{Assumed, Family, FnCx, Imports, Layouts, Source, Subst, intern_index};
-use crate::canon::{canonical, ground_fields, has_structural_rec};
+use crate::canon::{Shape, TypeId, canonical, ground_fields, has_structural_rec};
 use crate::mir::{DataId, HeapKind, Layout, LayoutId, MTy, Sig, SigId};
 use goat_checker::hir::ExprId;
 use goat_checker::lower::payload;
 use goat_checker::ty::{ABSENT, PLAIN, PRESENT, Row, Scheme, Ty, TypePairs, TypeVar};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 /// The walk of [`Source::ground`].
@@ -146,13 +146,9 @@ impl Layouts {
                 MTy::Ptr(HeapKind::Record(LayoutId(id as u32)))
             }
             Ty::Str => MTy::Ptr(HeapKind::Str),
-            Ty::Variant(_) => MTy::Ptr(HeapKind::Variant(
-                self.variant_layout(imports, canonical(ty)),
-            )),
+            Ty::Variant(_) => MTy::Ptr(HeapKind::Variant(self.variant_layout(imports, ty))),
             Ty::Rec(..) => match ty.unfold_head() {
-                Ty::Variant(_) => MTy::Ptr(HeapKind::Variant(
-                    self.variant_layout(imports, canonical(ty)),
-                )),
+                Ty::Variant(_) => MTy::Ptr(HeapKind::Variant(self.variant_layout(imports, ty))),
                 Ty::Rec(..) => MTy::Unit,
                 head if has_structural_rec(ty) => self.lower_rec(imports, ty, head),
                 head => self.lower_ty(imports, &head),
@@ -201,18 +197,19 @@ impl Layouts {
         }
     }
 
-    /// The layout of the variant type `key` (canonical): that of the first
-    /// family whose tags it agrees with, else a new one. Registered before its
-    /// payloads are lowered, so a payload that mentions `key` again resolves to
-    /// this id; every cycle in a type crosses a variant, so lowering ends.
-    fn variant_layout(&mut self, imports: &Imports, key: Ty) -> LayoutId {
+    /// The layout of the variant type `ty`: that of the first family whose
+    /// tags it agrees with, else a new one. Registered before its payloads are
+    /// lowered, so a payload that mentions `ty` again resolves to this id; every
+    /// cycle in a type crosses a variant, so lowering ends.
+    fn variant_layout(&mut self, imports: &Imports, ty: &Ty) -> LayoutId {
+        let key = self.types.intern(ty);
         if let Some(&id) = self.variants.get(&key) {
             return id;
         }
         let mut joined = None;
         for family in &self.families {
-            let mut assumed = vec![(key.clone(), family.layout)];
-            if self.agrees(&key, family, &mut assumed) {
+            let mut assumed = vec![(key, family.layout)];
+            if self.agrees(key, family, &mut assumed) {
                 joined = Some(assumed);
                 break;
             }
@@ -224,25 +221,24 @@ impl Layouts {
                 layout: id,
                 payloads: HashMap::new(),
             });
-            vec![(key.clone(), id)]
+            vec![(key, id)]
         });
-        self.variants.extend(members.iter().cloned());
-        for (member, id) in &members {
-            let row = variant_row(member);
+        self.variants.extend(members.iter().copied());
+        for &(member, id) in &members {
             let family = self
                 .families
                 .iter_mut()
-                .find(|f| f.layout == *id)
+                .find(|f| f.layout == id)
                 .expect("layout belongs to a family");
-            for (label, payload) in ground_fields(&row) {
-                family
-                    .payloads
-                    .entry(label.clone())
-                    .or_insert_with(|| payload.clone());
+            let Shape::Variant(labels) = self.types.shape(member) else {
+                unreachable!("a family's member is a variant");
+            };
+            for (label, &payload) in labels.iter().zip(self.types.kids(member)) {
+                family.payloads.entry(label.clone()).or_insert(payload);
             }
         }
-        for (member, id) in &members {
-            let row = variant_row(member);
+        for &(member, id) in &members {
+            let row = variant_row(&self.types.ty(member));
             for (label, payload) in ground_fields(&row) {
                 let fields = payload_fields(payload)
                     .iter()
@@ -262,11 +258,14 @@ impl Layouts {
     /// of one value always share the value's own tag, so types with nothing in
     /// common stay apart. Nested variant types that must join a family for that
     /// to hold are added to `assumed`.
-    fn agrees(&self, key: &Ty, family: &Family, assumed: &mut Assumed) -> bool {
-        let row = variant_row(key);
+    fn agrees(&self, key: TypeId, family: &Family, assumed: &mut Assumed) -> bool {
+        let Shape::Variant(labels) = self.types.shape(key) else {
+            unreachable!("only a variant joins a family");
+        };
         let mut shared = false;
-        let agree = ground_fields(&row).all(|(label, payload)| {
-            family.payloads.get(label).is_none_or(|have| {
+        let mut payloads = labels.iter().zip(self.types.kids(key));
+        let agree = payloads.all(|(label, &payload)| {
+            family.payloads.get(label).is_none_or(|&have| {
                 shared = true;
                 self.compatible(payload, have, assumed)
             })
@@ -277,60 +276,57 @@ impl Layouts {
     /// Whether two payload types lower to the same slots once the variants
     /// inside them are compared by family instead of by width. A variant not
     /// yet lowered is assumed to join the family of the one it is compared to.
-    fn compatible(&self, a: &Ty, b: &Ty, assumed: &mut Assumed) -> bool {
-        self.compatible_in(a, b, assumed, &mut TypePairs::default())
+    fn compatible(&self, a: TypeId, b: TypeId, assumed: &mut Assumed) -> bool {
+        self.compatible_in(a, b, assumed, &mut HashSet::new())
     }
 
-    /// `seen` holds the pairs of `μ` types already being compared: a function or
-    /// record cycle (a task handle's methods take the handle) unfolds back to
-    /// the same pair, which is compatible coinductively. A cycle through a
-    /// variant ends in `assumed` instead.
-    fn compatible_in(&self, a: &Ty, b: &Ty, assumed: &mut Assumed, seen: &mut TypePairs) -> bool {
+    /// `seen` holds the pairs of function and record types already being
+    /// compared: a cycle of them (a task handle's methods take the handle) comes
+    /// back to the same pair, which is compatible coinductively. A cycle through
+    /// a variant ends in `assumed` instead.
+    fn compatible_in(
+        &self,
+        a: TypeId,
+        b: TypeId,
+        assumed: &mut Assumed,
+        seen: &mut HashSet<(TypeId, TypeId)>,
+    ) -> bool {
+        #[cfg(test)]
+        crate::canon::count_work(1);
         if a == b {
             return true;
         }
-        if matches!((a, b), (Ty::Rec(..), _) | (_, Ty::Rec(..))) && !seen.insert(a, b) {
-            return true;
-        }
-        match (a.unfold_head(), b.unfold_head()) {
-            (a @ Ty::Variant(_), b @ Ty::Variant(_)) => {
-                let (a, b) = (canonical(&a), canonical(&b));
-                let family_of = |ty: &Ty, assumed: &Assumed| {
+        match (self.types.shape(a), self.types.shape(b)) {
+            (Shape::Variant(_), Shape::Variant(_)) => {
+                let family_of = |ty: TypeId, assumed: &Assumed| {
                     assumed
                         .iter()
-                        .find(|(t, _)| t == ty)
+                        .find(|(t, _)| *t == ty)
                         .map(|(_, id)| *id)
-                        .or_else(|| self.variants.get(ty).copied())
+                        .or_else(|| self.variants.get(&ty).copied())
                 };
-                match (family_of(&a, assumed), family_of(&b, assumed)) {
+                match (family_of(a, assumed), family_of(b, assumed)) {
                     (Some(x), Some(y)) => x == y,
                     (None, Some(y)) => {
-                        assumed.push((a.clone(), y));
+                        assumed.push((a, y));
                         self.families
                             .iter()
                             .find(|f| f.layout == y)
-                            .is_some_and(|f| self.agrees(&a, f, assumed))
+                            .is_some_and(|f| self.agrees(a, f, assumed))
                     }
                     _ => false,
                 }
             }
-            (Ty::Record(a), Ty::Record(b)) => {
-                let a: Vec<_> = ground_fields(&a).collect();
-                let b: Vec<_> = ground_fields(&b).collect();
-                a.len() == b.len()
-                    && a.iter().zip(&b).all(|((la, ta), (lb, tb))| {
-                        la == lb && self.compatible_in(ta, tb, assumed, seen)
-                    })
-            }
-            (Ty::Func(pa, ra), Ty::Func(pb, rb)) => {
-                pa.len() == pb.len()
-                    && pa
+            (left @ (Shape::Record(_) | Shape::Func(_)), right) if left == right => {
+                !seen.insert((a, b))
+                    || self
+                        .types
+                        .kids(a)
                         .iter()
-                        .zip(&pb)
-                        .all(|(a, b)| self.compatible_in(a, b, assumed, seen))
-                    && self.compatible_in(&ra, &rb, assumed, seen)
+                        .zip(self.types.kids(b))
+                        .all(|(&a, &b)| self.compatible_in(a, b, assumed, seen))
             }
-            (a, b) => a == b,
+            _ => false,
         }
     }
 }

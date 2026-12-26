@@ -1,6 +1,7 @@
 //! Monomorphization: checked HIR to ground-typed MIR, one `Func` per
 //! `(binding, ground type)` specialization.
 
+use crate::canon::{TypeId, Types};
 use crate::mir::*;
 use crate::rc::insert_rc;
 use goat_checker::hir::walk::{for_each_node, push_children};
@@ -604,11 +605,13 @@ struct Layouts {
     sigs: Vec<Sig>,
     shapes: Vec<Layout>,
     data: Vec<Vec<u8>>,
-    /// The layout of each variant type, keyed by its canonical form. Types in
-    /// one `Family` share an id. A recursive layout names itself, so a type is
-    /// registered here before its payloads are lowered: reaching it again finds
-    /// the id instead of lowering it forever.
-    variants: HashMap<Ty, LayoutId>,
+    /// The variant types lowered and the types they are made of.
+    types: Types,
+    /// The layout of each variant type. Types in one `Family` share an id. A
+    /// recursive layout names itself, so a type is registered here before its
+    /// payloads are lowered: reaching it again finds the id instead of lowering
+    /// it forever.
+    variants: HashMap<TypeId, LayoutId>,
     /// The lowering of each `μ` over a function or record, keyed by canonical
     /// form. Registered before the body is lowered, so a back edge finds it.
     rec_tys: HashMap<Ty, MTy>,
@@ -623,6 +626,7 @@ impl Layouts {
             sigs: Vec::new(),
             shapes: Vec::new(),
             data: Vec::new(),
+            types: Types::default(),
             variants: HashMap::new(),
             rec_tys: HashMap::new(),
             families: Vec::new(),
@@ -704,12 +708,12 @@ struct Worklist {
 struct Family {
     layout: LayoutId,
     /// The payload type of each tag some member has, from its first provider.
-    payloads: HashMap<String, Ty>,
+    payloads: HashMap<String, TypeId>,
 }
 
 /// Variant types assumed to join a family while `Mono::agrees` checks them: a
 /// recursive type is compared against a family with itself assumed in it.
-type Assumed = Vec<(Ty, LayoutId)>;
+type Assumed = Vec<(TypeId, LayoutId)>;
 
 struct FnCx {
     subst: Subst,
@@ -779,5 +783,41 @@ mod tests {
         assert_eq!(error.message, "program too complex");
         assert!(!error.span.in_prelude());
         assert_eq!(&src[error.span.start..error.span.end], "double");
+    }
+}
+
+#[cfg(test)]
+mod nesting_growth {
+    use super::*;
+
+    const HEADER: &str = "tag P = A([_]) | B([{v: _}]) | E(_)\n";
+
+    /// The steps taken over types while lowering a value nested `depth` levels, wrapped in
+    /// each of `wraps` in turn.
+    fn work(wraps: &[(&str, &str)], depth: usize) -> usize {
+        let value = wraps
+            .iter()
+            .cycle()
+            .take(depth)
+            .fold("1".to_string(), |inner, (open, close)| {
+                format!("{open}{inner}{close}")
+            });
+        let checked = goat_testkit::turtle::check(&format!("{HEADER}x = {value}\nprint(1)"))
+            .expect("type-checks");
+        let before = crate::canon::work();
+        mono(&checked).expect("monomorphizes");
+        crate::canon::work() - before
+    }
+
+    /// Twice the depth is at most about four times the steps.
+    #[test]
+    fn the_steps_over_a_nested_values_types_grow_no_faster_than_its_depth_squared() {
+        let list = ("A([", "])");
+        let record = ("B([{v: ", "}])");
+        let bare = ("E(", ")");
+        for wraps in [&[list][..], &[record], &[bare], &[list, bare, record]] {
+            let (half, full) = (work(wraps, 15), work(wraps, 30));
+            assert!(full <= 5 * half, "{wraps:?}: {half} steps, then {full}");
+        }
     }
 }
