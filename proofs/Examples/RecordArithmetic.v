@@ -6,6 +6,9 @@
      {p: {x: 2, y: 3}, x: 4} * {x: 5, p: {y: 7, x: 11}}
                                                = {p: {x: 22, y: 21}, x: 20}
      {x: 1, y: true} + {x: 2, y: false}        has no derivation
+     r / r, r : {x: Float | rest}              has a derivation when rest is
+                                               [Quot] and none when it is only
+                                               [Numeric]
 
    The second sum lists its fields in another order at both levels, and each
    field finds its partner by label.  The accepted examples fail to compile if
@@ -25,6 +28,9 @@ Require Import Goat.Soundness.Meta.
 Require Import Goat.Calculus.Conversion.
 Require Import Goat.Examples.Operators.
 Require Import Goat.Soundness.Sound.
+Require Import Goat.Calculus.Types.
+Require Import Goat.Calculus.SatTeq.
+Require Import Goat.Calculus.Subst.
 Require Import Stdlib.Lists.List.
 Import ListNotations.
 
@@ -174,4 +180,44 @@ Proof.
     assert (Hbt : teq typ_Bool T') by (eapply teq_trans; [ exact Ht | exact Hteq ]) end.
   apply teq_Bool_inv in Hbt. subst T'.
   sig_absurd Hb.
+Qed.
+
+(* ---- a quotient of records with fields the row does not name ---- *)
+
+(* The rest of the row is a row variable.  [/] needs it [Quot]: a [Numeric]
+   rest may be filled with an [Int] field, which [/] does not take. *)
+Definition row_open (rest : rowvar) : row := row_Ext lx typ_Float (row_Var rest).
+
+Definition rest_of (k : sort) : denv :=
+  DEnv (fun _ => k_Any) (fun _ => RK k (fun l => Nat.eqb l lx)).
+
+Definition self_quotient (x : atom) : exp := e_bin (e_fvar_f x) bop_div (e_fvar_f x).
+
+Example open_record_quotient_types : forall x rest,
+  typing (rest_of k_Quot) (x ~ sch_mono (typ_Record (row_open rest))) (self_quotient x)
+    (typ_Record (row_open rest)).
+Proof.
+  intros x rest.
+  assert (Hx : typing (rest_of k_Quot) (x ~ sch_mono (typ_Record (row_open rest))) (e_fvar_f x)
+                 (typ_Record (row_open rest))).
+  { apply T_Var with (s := sch_mono (typ_Record (row_open rest)));
+      [ solve_uniq | apply binds_one_3; reflexivity | apply inst_mono_self ]. }
+  eapply T_Bin; [ exact Hx | exact Hx | apply sig_quot ].
+  simpl. split; [ exact I | apply finer_refl ].
+Qed.
+
+Example open_record_quotient_rejected : forall x rest T,
+  ~ typing (rest_of k_Numeric) (x ~ sch_mono (typ_Record (row_open rest))) (self_quotient x) T.
+Proof.
+  intros x rest T H. unfold self_quotient in H.
+  destruct (bin_inv _ _ _ _ _ _ H) as [A [B [R [H1 [_ [Hs _]]]]]].
+  destruct (var_inv _ _ _ _ H1) as [s [Tv [Hb [Hi Ht]]]].
+  apply binds_one_iff in Hb as [_ ->].
+  apply inst_mono_eq in Hi. subst Tv.
+  inversion Hs; subst; try (simpl in *; discriminate).
+  destruct (teqD_Record_inv _ _ _ Ht) as [R' [-> Hr]].
+  match goal with Hq : sat _ k_Quot _ |- _ => cbn [sat] in Hq; apply rsat_nf in Hq; rename Hq into Hquot end.
+  apply (rsat_req _ _ _ _ (req_sym _ _ Hr)) in Hquot.
+  apply rsat_nf in Hquot. destruct Hquot as [_ Hrest]. simpl in Hrest.
+  inversion Hrest; subst; congruence.
 Qed.
