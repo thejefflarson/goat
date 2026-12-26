@@ -11,6 +11,14 @@ fn work_of(source: &str) -> Work {
     work
 }
 
+/// [`work_of`] without the reading of each binding's own type, which grows with the program.
+fn types_of(source: &str) -> Work {
+    Work {
+        bodies: 0,
+        ..work_of(source)
+    }
+}
+
 #[test]
 fn a_program_with_nothing_to_ground_is_typed_once() {
     let source = "double = fn(x) do x * 2 done\nid = fn(x) do x done\nid(double(3))";
@@ -35,8 +43,8 @@ fn methods_called(times: usize) -> String {
 
 #[test]
 fn a_recursive_type_is_spelled_once_however_often_it_is_written() {
-    let few = work_of(&methods_called(5));
-    let many = work_of(&methods_called(40));
+    let few = types_of(&methods_called(5));
+    let many = types_of(&methods_called(40));
     assert!(few.spellings > 0, "no type was spelled");
     assert_eq!(few, many);
 }
@@ -57,7 +65,7 @@ fn repeated(count: usize, statement: impl Fn(usize) -> String) -> String {
 }
 
 fn assert_lists_no_more_types(program: impl Fn(usize) -> String) {
-    let (few, many) = (work_of(&program(5)), work_of(&program(40)));
+    let (few, many) = (types_of(&program(5)), types_of(&program(40)));
     assert_eq!(few, many);
 }
 
@@ -130,4 +138,29 @@ fn a_refused_program_that_divides_is_not_written_another_way() {
     let mut work = Work::default();
     certify_counting(&checked, &mut work).expect_err("the program has no such type");
     assert_eq!(work.exports, 1);
+}
+
+/// Each object's methods return themselves, and one returns the object before it.
+fn nested_objects(levels: usize, methods: usize) -> String {
+    let own = repeated_fields(methods, |i| format!("m{i}: program(self) do self done"));
+    let objects = (1..=levels)
+        .map(|i| {
+            let before = i - 1;
+            format!("o{i} = {{x: 1, {own}, inner: program(self) do o{before} done}}")
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let calls = ".inner()".repeat(levels);
+    format!("o0 = {{x: 1, {own}}}\n{objects}\no{levels}{calls}.m0().x")
+}
+
+fn repeated_fields(count: usize, field: impl Fn(usize) -> String) -> String {
+    (0..count).map(field).collect::<Vec<_>>().join(", ")
+}
+
+#[test]
+fn an_objects_type_is_read_once_however_many_methods_mention_it() {
+    let bodies = |methods| work_of(&nested_objects(2, methods)).bodies;
+    assert!(bodies(4) > 0, "no recursive type was read");
+    assert_eq!(bodies(4), bodies(16));
 }

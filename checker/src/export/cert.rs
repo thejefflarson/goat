@@ -189,6 +189,15 @@ const FOREIGN_GROUP: u32 = 1 << 31;
 /// every variable of the checker's.
 const FIRST_TAIL_VAR: Atom = 1 << 31;
 
+/// A recursive body in the calculus's types.
+struct Translated {
+    id: Id,
+    /// `Names::changes` when it was translated: its variables are named as they were then.
+    naming: usize,
+    /// Kept so that no other body can take its address.
+    _body: Arc<Ty>,
+}
+
 struct Exporter<'a> {
     typed: &'a Typed,
     types: &'a mut Types,
@@ -207,6 +216,9 @@ struct Exporter<'a> {
     scope_free_t: MixMap<Atom, usize>,
     scope_free_r: MixMap<Atom, usize>,
     binders: Vec<TypeVar>,
+    /// The recursive bodies translated so far, each by its address, its binder and the binders
+    /// around it.
+    bodies: HashMap<(*const Ty, TypeVar, Vec<TypeVar>), Translated>,
     /// The labels of each literal with methods.
     objects: Vec<Vec<Label>>,
     spellings: &'a mut Spellings,
@@ -647,18 +659,38 @@ impl<'a> Exporter<'a> {
                 self.types.record(row)
             }
             Ty::Variant(row) => self.variant(row, None)?,
-            Ty::Rec(binder, body) => match &**body {
-                Ty::Variant(row) => self.variant(row, Some(*binder))?,
-                _ => {
-                    self.saw_mu = true;
-                    self.binders.push(*binder);
-                    let translated = self.translate(body);
-                    self.binders.pop();
-                    self.types.mu(translated?)
-                }
-            },
+            Ty::Rec(binder, body) => self.recursive(*binder, body)?,
             Ty::Foreign(name) => self.foreign_typ(name),
         })
+    }
+
+    /// `translate` of a recursive type, done once for the mentions that share its body: every
+    /// method of a record mentions the whole record.
+    fn recursive(&mut self, binder: TypeVar, body: &Arc<Ty>) -> R<Id> {
+        let key = (Arc::as_ptr(body), binder, self.binders.clone());
+        if let Some(known) = self.bodies.get(&key)
+            && (known.naming == self.names.changes() || !self.types.has_vars(known.id))
+        {
+            return Ok(known.id);
+        }
+        self.types.bodies += 1;
+        let id = match &**body {
+            Ty::Variant(row) => self.variant(row, Some(binder))?,
+            _ => {
+                self.saw_mu = true;
+                self.binders.push(binder);
+                let translated = self.translate(body);
+                self.binders.pop();
+                self.types.mu(translated?)
+            }
+        };
+        let translated = Translated {
+            id,
+            naming: self.names.changes(),
+            _body: body.clone(),
+        };
+        self.bodies.insert(key, translated);
+        Ok(id)
     }
 
     /// The scheme of `channel`, `bounded_channel` or `spawn`: `forall a h.` over the record of
@@ -1771,6 +1803,7 @@ fn exporter<'a>(
         scope_free_t: MixMap::default(),
         scope_free_r: MixMap::default(),
         binders: Vec::new(),
+        bodies: HashMap::new(),
         objects: Vec::new(),
         spellings,
         names: Names::default(),
@@ -1938,6 +1971,8 @@ pub struct Work {
     pub spellings: usize,
     /// Distinct types and rows listed in the exporter's table.
     pub listed: usize,
+    /// Times a recursive type's body was put into the calculus's types.
+    pub bodies: usize,
 }
 
 /// Exports the certificate of `checked` and verifies it, on a thread with a stack deep enough
@@ -1996,6 +2031,7 @@ fn certify_here(checked: &Checked, work: &mut Work, verifies: bool) -> Result<()
         exports: program.exports,
         spellings: program.spellings.count(),
         listed: program.types.len(),
+        bodies: program.types.bodies,
     };
     core.dismantle();
     outcome
