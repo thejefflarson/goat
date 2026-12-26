@@ -14,7 +14,7 @@ goat_mir = { version = "0.1.0", path = "../../../mir" }
 goat_parser = { version = "0.1.0", path = "../../../parser" }
 goat_wasmtime = { version = "0.1.0", path = "../../../wasmtime" }
 serde_json = "1.0.154"
-wasmtime = { version = "51.0.0", default-features = false, features = ["runtime", "cranelift", "pulley", "std"] }
+wasmtime = { version = "52.0.0", default-features = false, features = ["runtime", "cranelift", "pulley", "std"] }
 
 [lints]
 workspace = true

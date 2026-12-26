@@ -27,4 +27,4 @@ goat_abi = { path = "../abi" }
 goat_testkit = { path = "../testkit" }
 goat_wasm = { path = "../wasm" }
 wasm-encoder = "0.264.0"
-wasmtime = { version = "51.0.0", default-features = false, features = ["cranelift", "pulley", "runtime", "std"] }
+wasmtime = { version = "52.0.0", default-features = false, features = ["cranelift", "pulley", "runtime", "std"] }
