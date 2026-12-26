@@ -73,6 +73,12 @@ enum Unit {
     Group(usize),
 }
 
+/// A unit of a block as read, without what it scopes over.
+enum ReadUnit {
+    Value(Symbol, Core),
+    Group(Vec<(usize, Core)>),
+}
+
 /// The units placed so far, and the groups that wait for one still to come.
 struct Placing {
     units: Vec<Unit>,
@@ -393,6 +399,8 @@ impl<'a> Reader<'a> {
         Some(placing.units)
     }
 
+    /// The term of a block's units, each scoping over the ones after it. A block is as long as
+    /// the program, so the units are read in turn and wrapped from the last one back.
     fn chain(
         &mut self,
         bindings: &[(Symbol, &str, &Expr)],
@@ -400,52 +408,68 @@ impl<'a> Reader<'a> {
         units: &[Unit],
         tail: Option<&Expr>,
     ) -> Option<Core> {
-        let Some((unit, units)) = units.split_first() else {
-            return match tail {
-                Some(tail) => self.read(tail),
-                None => self.scope.var(bindings.last()?.0),
-            };
-        };
-        let group = match *unit {
-            Unit::Value(at) => {
-                let (symbol, _, value) = bindings[at];
-                let mut value = self.read(value)?;
-                if self.certify {
-                    value = expand_members(value);
+        let mark = self.scope.len();
+        let body = self.chain_in_scope(bindings, groups, units, tail);
+        self.scope.truncate(mark);
+        body
+    }
+
+    /// [`Reader::chain`], leaving its binders in scope.
+    fn chain_in_scope(
+        &mut self,
+        bindings: &[(Symbol, &str, &Expr)],
+        groups: &[Vec<usize>],
+        units: &[Unit],
+        tail: Option<&Expr>,
+    ) -> Option<Core> {
+        let mut read = Vec::with_capacity(units.len());
+        for unit in units {
+            read.push(match *unit {
+                Unit::Value(at) => {
+                    let (symbol, _, value) = bindings[at];
+                    let mut value = self.read(value)?;
+                    if self.certify {
+                        value = expand_members(value);
+                    }
+                    self.scope.push(Binder::Bound(symbol));
+                    ReadUnit::Value(symbol, value)
                 }
-                self.scope.push(Binder::Bound(symbol));
-                let body = self.chain(bindings, groups, units, tail);
-                self.scope.pop();
+                Unit::Group(g) => {
+                    let group = &groups[g];
+                    let members: HashMap<Symbol, usize> = group
+                        .iter()
+                        .map(|&i| {
+                            let (symbol, name, _) = bindings[i];
+                            (symbol, self.label(name))
+                        })
+                        .collect();
+                    self.scope.push(Binder::Group(members));
+                    let fields: Option<Vec<(usize, Core)>> = group
+                        .iter()
+                        .map(|&i| {
+                            let label = self.label(bindings[i].1);
+                            Some((label, self.read(bindings[i].2)?))
+                        })
+                        .collect();
+                    ReadUnit::Group(fields?)
+                }
+            });
+        }
+        let body = match tail {
+            Some(tail) => self.read(tail),
+            None => self.scope.var(bindings.last()?.0),
+        }?;
+        Some(read.into_iter().rev().fold(body, |body, unit| match unit {
+            ReadUnit::Value(symbol, value) => {
                 let meta = Meta {
                     symbol: Some(symbol),
                     ..Meta::default()
                 };
-                let bound = Core::Let(Box::new(value), Box::new(body?));
-                return Some(Core::Node(meta, Box::new(bound)));
+                let bound = Core::Let(Box::new(value), Box::new(body));
+                Core::Node(meta, Box::new(bound))
             }
-            Unit::Group(g) => &groups[g],
-        };
-        let members: HashMap<Symbol, usize> = group
-            .iter()
-            .map(|&i| {
-                let (symbol, name, _) = bindings[i];
-                (symbol, self.label(name))
-            })
-            .collect();
-        self.scope.push(Binder::Group(members));
-        let fields: Option<Vec<(usize, Core)>> = group
-            .iter()
-            .map(|&i| {
-                let label = self.label(bindings[i].1);
-                Some((label, self.read(bindings[i].2)?))
-            })
-            .collect();
-        let body = fields.and_then(|fields| {
-            let body = self.chain(bindings, groups, units, tail)?;
-            Some(Core::Letrec(fields, Box::new(body)))
-        });
-        self.scope.pop();
-        body
+            ReadUnit::Group(fields) => Core::Letrec(fields, Box::new(body)),
+        }))
     }
 
     /// `group` as the calculus declares it: numbered by first use, so two

@@ -104,7 +104,6 @@ impl Bound {
     }
 
     /// The `let` of this value around `body`.
-    #[inline(never)]
     fn around(self: Box<Self>, x: Atom, (be, bd, bt): Out) -> Out {
         let deriv = match self.generalized {
             Some(Generalized { tm, ks, rks, .. }) => Deriv::Let {
@@ -123,6 +122,60 @@ impl Bound {
             },
         };
         (Exp::Let(bx(self.exp), bx(be)), deriv, bt)
+    }
+}
+
+/// What is left to do with a term once the part of it the walk goes on into is typed. A block's
+/// statements and a function's parameters nest the term as deep as the program is long, so this
+/// is kept on the heap: the call stack of a browser holds a few thousand frames.
+enum Frame<'c> {
+    /// Converts the result to the type its context gives it.
+    Fit(Id),
+    Let {
+        x: Atom,
+        bound: Box<Bound>,
+    },
+    Letrec(Box<TypedGroup>),
+    Abs {
+        x: Atom,
+        t1: Id,
+        whole: Id,
+    },
+    /// The callee of this argument.
+    App(&'c Core),
+    /// The `then` of an `if` with this condition and `else`.
+    If {
+        cond: Box<(Exp, Deriv)>,
+        otherwise: &'c Core,
+    },
+}
+
+/// A typed group of functions, waiting for the body it scopes over.
+struct TypedGroup {
+    row: Id,
+    ks: CSort,
+    rks: CRKind,
+    p: Atom,
+    q: Atom,
+    functions: Vec<Field>,
+    derivs: Vec<Deriv>,
+}
+
+impl TypedGroup {
+    fn around(self, (be, bd, bt): Out) -> Out {
+        (
+            Exp::Letrec(self.functions, bx(be)),
+            Deriv::Letrec {
+                row: self.row,
+                ks: self.ks,
+                rks: self.rks,
+                p: self.p,
+                q: self.q,
+                fields: self.derivs,
+                body: bx(bd),
+            },
+            bt,
+        )
     }
 }
 
@@ -172,6 +225,8 @@ struct Exporter<'a> {
     left_open: VarSet,
     /// Whether the first pass spread onto a row that only it may treat as lacking the label.
     assumed_lacks: bool,
+    /// The frames of every `go` under way, each one's above its caller's.
+    frames: Vec<Frame<'a>>,
 }
 
 /// How a variable only `/` constrains is written.
@@ -343,6 +398,15 @@ fn witness(s: &Scheme, a: Atom) -> Id {
     }
 }
 
+/// A part of a pattern still to be matched.
+enum Part {
+    Type(Id, Id),
+    Row(Id, Id),
+    /// What a row variable of the pattern is given: the entries the pattern left over, before
+    /// this tail.
+    Rest(Atom, Vec<(Label, Option<Id>, Id)>, Id),
+}
+
 struct Matcher<'a> {
     types: &'a mut Types,
     tq: &'a BTreeSet<Atom>,
@@ -365,7 +429,29 @@ impl<'a> Matcher<'a> {
         }
     }
 
+    /// Matches `pattern` against `actual`, its parts first to last: the first type a variable
+    /// meets is the one it is given. A type is as deep as its function has parameters, so the
+    /// parts still to do are on the heap.
     fn typ(&mut self, pattern: Id, actual: Id) {
+        let mut left = vec![Part::Type(pattern, actual)];
+        while let Some(part) = left.pop() {
+            let at = left.len();
+            match part {
+                Part::Type(pattern, actual) => self.parts(pattern, actual, &mut left),
+                Part::Row(pattern, actual) => self.row(pattern, actual, &mut left),
+                Part::Rest(r, entries, tail) => {
+                    let rest = entries
+                        .into_iter()
+                        .rev()
+                        .fold(tail, |rest, (l, p, t)| self.types.entry(l, p, t, rest));
+                    self.cr.entry(r).or_insert(rest);
+                }
+            }
+            left[at..].reverse();
+        }
+    }
+
+    fn parts(&mut self, pattern: Id, actual: Id, left: &mut Vec<Part>) {
         if !self.types.has_vars(pattern) {
             return;
         }
@@ -385,19 +471,18 @@ impl<'a> Matcher<'a> {
             (Node::Mu(_), _) | (_, Node::Mu(_)) => {
                 let pattern = self.types.unrolled(pattern);
                 let actual = self.types.unrolled(actual);
-                self.typ(pattern, actual);
+                left.push(Part::Type(pattern, actual));
             }
             (Node::Arrow(p1, p2), Node::Arrow(a1, a2)) => {
-                self.typ(p1, a1);
-                self.typ(p2, a2);
+                left.extend([Part::Type(p1, a1), Part::Type(p2, a2)]);
             }
-            (Node::Record(p), Node::Record(a)) => self.row(p, a),
-            (Node::Grp(_, p), Node::Grp(_, a)) => self.typ(p, a),
+            (Node::Record(p), Node::Record(a)) => left.push(Part::Row(p, a)),
+            (Node::Grp(_, p), Node::Grp(_, a)) => left.push(Part::Type(p, a)),
             _ => {}
         }
     }
 
-    fn row(&mut self, pattern: Id, actual: Id) {
+    fn row(&mut self, pattern: Id, actual: Id, left: &mut Vec<Part>) {
         let read = self.types.entries(actual);
         let (mut entries, tail) = (read.entries, read.tail);
         let mut at = pattern;
@@ -406,26 +491,22 @@ impl<'a> Matcher<'a> {
                 Node::Ext(l, t, rest) => {
                     if let Some(pos) = entries.iter().position(|e| e.0 == l) {
                         let (_, _, field) = entries.remove(pos);
-                        self.typ(t, field);
+                        left.push(Part::Type(t, field));
                     }
                     at = rest;
                 }
                 Node::Maybe(l, p, t, rest) => {
                     if let Some(pos) = entries.iter().position(|e| e.0 == l) {
                         let (_, pres, field) = entries.remove(pos);
-                        self.typ(p, pres.unwrap_or(UNIT));
-                        self.typ(t, field);
+                        left.push(Part::Type(p, pres.unwrap_or(UNIT)));
+                        left.push(Part::Type(t, field));
                     } else {
-                        self.typ(p, BOOL);
+                        left.push(Part::Type(p, BOOL));
                     }
                     at = rest;
                 }
                 Node::RowVar(r) if self.rq.contains(&r) => {
-                    let rest = entries
-                        .into_iter()
-                        .rev()
-                        .fold(tail, |rest, (l, p, t)| self.types.entry(l, p, t, rest));
-                    self.cr.entry(r).or_insert(rest);
+                    left.push(Part::Rest(r, entries, tail));
                     return;
                 }
                 _ => return,
@@ -939,39 +1020,129 @@ impl<'a> Exporter<'a> {
         Ok((Exp::Bvar(i), dv, t))
     }
 
-    fn go(&mut self, d: &Denv, core: &Core, want: Option<Id>) -> R<Out> {
-        if let Core::Node(meta, inner) = core
-            && !meta.diverge
-            && meta.symbol.is_some()
-            && let Core::Let(v, b) = &**inner
+    /// `core` typed, at the type `want` when there is one. The part of a term that carries its
+    /// depth is walked into with a loop; the other parts are typed by calls.
+    fn go(&mut self, d: &Denv, mut core: &'a Core, mut want: Option<Id>) -> R<Out> {
+        let under = self.frames.len();
+        let mut out = loop {
+            match core {
+                Core::Node(meta, inner) if meta.diverge => {
+                    let message = match &**inner {
+                        Core::App(_, message) => Some(&**message),
+                        _ => None,
+                    };
+                    break self.diverge(d, message, want)?;
+                }
+                Core::Node(meta, inner) => match &**inner {
+                    Core::Let(v, b) if meta.symbol.is_some() => {
+                        let frame = self.let_(d, meta.symbol, v)?;
+                        self.frames.push(frame);
+                        core = b;
+                    }
+                    _ => {
+                        if let Some(id) = meta.id
+                            && let Some(node) = self.node_typ(id)?
+                        {
+                            self.frames.extend(want.map(Frame::Fit));
+                            want = Some(node);
+                        }
+                        core = inner;
+                    }
+                },
+                Core::Let(v, b) => {
+                    let frame = self.let_(d, None, v)?;
+                    self.frames.push(frame);
+                    core = b;
+                }
+                Core::Letrec(fields, body) => {
+                    let group = Box::new(self.letrec(d, fields)?);
+                    self.frames.push(Frame::Letrec(group));
+                    core = body;
+                }
+                Core::Abs(body) => {
+                    let Some(mut whole) = want else {
+                        return internal("a function has no function type");
+                    };
+                    while let Node::Mu(_) = self.types.node(whole) {
+                        let unrolled = self.types.unrolled(whole);
+                        if unrolled == whole {
+                            break;
+                        }
+                        self.frames.push(Frame::Fit(whole));
+                        whole = unrolled;
+                    }
+                    let Node::Arrow(t1, t2) = *self.types.node(whole) else {
+                        return internal("a function has no function type");
+                    };
+                    let x = self.fresh();
+                    self.enter(Scheme::mono(t1));
+                    self.frames.push(Frame::Abs { x, t1, whole });
+                    core = body;
+                    want = Some(t2);
+                }
+                Core::App(f, a) => {
+                    self.frames.extend(want.map(Frame::Fit));
+                    self.frames.push(Frame::App(a));
+                    core = f;
+                    want = None;
+                }
+                Core::If(c, a, b) => {
+                    let (ce, cd, _) = self.go(d, c, Some(BOOL))?;
+                    let cond = Box::new((ce, cd));
+                    self.frames.push(Frame::If { cond, otherwise: b });
+                    core = a;
+                }
+                _ => {
+                    let out = self.rule(d, core, want)?;
+                    break self.fit(out, want);
+                }
+            }
+        };
+        while self.frames.len() > under
+            && let Some(frame) = self.frames.pop()
         {
-            let out = self.let_(d, meta.symbol, v, b, want)?;
-            return Ok(self.fit(out, want));
+            out = self.close(d, frame, out)?;
         }
-        self.go_nested(d, core, want)
+        Ok(out)
     }
 
-    /// Every term but a named `let`, out of the frame that a long block repeats.
-    #[inline(never)]
-    fn go_nested(&mut self, d: &Denv, core: &Core, want: Option<Id>) -> R<Out> {
-        if let Core::Node(meta, inner) = core {
-            if meta.diverge {
-                let message = match &**inner {
-                    Core::App(_, message) => Some(&**message),
-                    _ => None,
-                };
-                let out = self.diverge(d, message, want)?;
-                return Ok(self.fit(out, want));
+    /// The term of `frame` around `out`.
+    fn close(&mut self, d: &Denv, frame: Frame<'a>, out: Out) -> R<Out> {
+        Ok(match frame {
+            Frame::Fit(want) => Self::converted(out, want),
+            Frame::Let { x, bound } => {
+                self.leave();
+                bound.around(x, out)
             }
-            let node = match meta.id {
-                Some(id) => self.node_typ(id)?,
-                None => None,
-            };
-            let out = self.go(d, inner, node.or(want))?;
-            return Ok(self.fit(out, want));
-        }
-        let out = self.rule(d, core, want)?;
-        Ok(self.fit(out, want))
+            Frame::Letrec(group) => {
+                self.leave();
+                group.around(out)
+            }
+            Frame::Abs { x, t1, whole } => {
+                self.leave();
+                let (be, bd, _) = out;
+                let body = bx(bd);
+                (Exp::Abs(bx(be)), Deriv::Abs { x, t1, body }, whole)
+            }
+            Frame::App(a) => {
+                let (fe, fd, ft) = self.unfolded(out);
+                let Node::Arrow(t1, t2) = *self.types.node(ft) else {
+                    return internal("the callee is not a function");
+                };
+                let (ae, ad, _) = self.go(d, a, Some(t1))?;
+                (Exp::App(bx(fe), bx(ae)), Deriv::App(bx(fd), bx(ad)), t2)
+            }
+            Frame::If { cond, otherwise } => {
+                let (ae, ad, at) = out;
+                let (be, bd, _) = self.go(d, otherwise, Some(at))?;
+                let (ce, cd) = *cond;
+                (
+                    Exp::Ite(bx(ce), bx(ae), bx(be)),
+                    Deriv::If(bx(cd), bx(ad), bx(bd)),
+                    at,
+                )
+            }
+        })
     }
 
     /// The type of `core` at its own node when it has one, else `want`.
@@ -982,9 +1153,14 @@ impl<'a> Exporter<'a> {
         })
     }
 
-    fn rule(&mut self, d: &Denv, core: &Core, want: Option<Id>) -> R<Out> {
+    fn rule(&mut self, d: &Denv, core: &'a Core, want: Option<Id>) -> R<Out> {
         match core {
-            Core::Node(..) => self.go(d, core, want),
+            Core::Node(..)
+            | Core::Let(..)
+            | Core::Letrec(..)
+            | Core::Abs(_)
+            | Core::App(..)
+            | Core::If(..) => self.go(d, core, want),
             Core::Var(i) => self.var_use(*i as u32, None, want),
             Core::Host(k) => {
                 let (atom, scheme) = self.hosts[*k].clone();
@@ -1005,16 +1181,6 @@ impl<'a> Exporter<'a> {
             Core::Unit => Ok((Exp::Unit, Deriv::Unit, UNIT)),
             Core::Bool(true) => Ok((Exp::True, Deriv::True, BOOL)),
             Core::Bool(false) => Ok((Exp::False, Deriv::False, BOOL)),
-            Core::If(c, a, b) => {
-                let (ce, cd, _) = self.go(d, c, Some(BOOL))?;
-                let (ae, ad, at) = self.go(d, a, want)?;
-                let (be, bd, _) = self.go(d, b, Some(at))?;
-                Ok((
-                    Exp::Ite(bx(ce), bx(ae), bx(be)),
-                    Deriv::If(bx(cd), bx(ad), bx(bd)),
-                    at,
-                ))
-            }
             Core::Bin(op, a, b) => {
                 let (ae, ad, at) = self.go(d, a, None)?;
                 let (be, bd, _) = self.go(d, b, Some(at))?;
@@ -1029,46 +1195,6 @@ impl<'a> Exporter<'a> {
                 let (ee, ed, _) = self.go(d, e, None)?;
                 Ok((Exp::ToFloat(bx(ee)), Deriv::ToFloat(bx(ed)), FLOAT))
             }
-            Core::Abs(body) => {
-                if let Some(mu) = want
-                    && let Node::Mu(_) = self.types.node(mu)
-                {
-                    let unrolled = self.types.unrolled(mu);
-                    let out = self.rule(d, core, Some(unrolled))?;
-                    return Ok(Self::converted(out, mu));
-                }
-                let Some(whole) = want else {
-                    return internal("a function has no function type");
-                };
-                let Node::Arrow(t1, t2) = *self.types.node(whole) else {
-                    return internal("a function has no function type");
-                };
-                let x = self.fresh();
-                self.enter(Scheme::mono(t1));
-                let body = self.go(d, body, Some(t2));
-                self.leave();
-                let (be, bd, _) = body?;
-                Ok((
-                    Exp::Abs(bx(be)),
-                    Deriv::Abs {
-                        x,
-                        t1,
-                        body: bx(bd),
-                    },
-                    whole,
-                ))
-            }
-            Core::App(f, a) => {
-                let callee = self.go(d, f, None)?;
-                let (fe, fd, ft) = self.unfolded(callee);
-                let Node::Arrow(t1, t2) = *self.types.node(ft) else {
-                    return internal("the callee is not a function");
-                };
-                let (ae, ad, _) = self.go(d, a, Some(t1))?;
-                Ok((Exp::App(bx(fe), bx(ae)), Deriv::App(bx(fd), bx(ad)), t2))
-            }
-            Core::Let(v, b) => self.let_(d, None, v, b, want),
-            Core::Letrec(fields, body) => self.letrec(d, fields, body, want),
             Core::Rec(fields) => self.record(d, fields, want),
             Core::Meth(e) => self.go(d, e, want),
             Core::Proj(e, label) => self.proj(d, e, *label as Label, want),
@@ -1097,7 +1223,7 @@ impl<'a> Exporter<'a> {
         }
     }
 
-    fn proj(&mut self, d: &Denv, e: &Core, label: Label, want: Option<Id>) -> R<Out> {
+    fn proj(&mut self, d: &Denv, e: &'a Core, label: Label, want: Option<Id>) -> R<Out> {
         let (ee, ed, et) = match e {
             Core::Var(i) => self.var_use(*i as u32, Some(label), want)?,
             _ => self.go(d, e, None)?,
@@ -1115,7 +1241,7 @@ impl<'a> Exporter<'a> {
         Ok((Exp::Proj(bx(ee), label), Deriv::Proj(bx(ed)), field))
     }
 
-    fn record(&mut self, d: &Denv, fields: &[(usize, Core)], want: Option<Id>) -> R<Out> {
+    fn record(&mut self, d: &Denv, fields: &'a [(usize, Core)], want: Option<Id>) -> R<Out> {
         let mut exps = Vec::new();
         let mut derivs = Vec::new();
         let mut types = Vec::new();
@@ -1160,7 +1286,7 @@ impl<'a> Exporter<'a> {
         Ok((Exp::Rec(exps), deriv, self.types.record(row)))
     }
 
-    fn spread(&mut self, d: &Denv, base: &Core, label: Label, value: &Core) -> R<Out> {
+    fn spread(&mut self, d: &Denv, base: &'a Core, label: Label, value: &'a Core) -> R<Out> {
         let base = self.go(d, base, None)?;
         let (be, bd, bt) = self.unfolded(base);
         let Some(row) = self.types.as_record(bt) else {
@@ -1196,27 +1322,17 @@ impl<'a> Exporter<'a> {
         ))
     }
 
-    /// A long block is a `let` inside a `let` as deep as it is long, so what stays on the
-    /// stack across the body is kept small: the two halves are their own frames.
-    fn let_(
-        &mut self,
-        d: &Denv,
-        symbol: Option<Symbol>,
-        v: &Core,
-        b: &Core,
-        want: Option<Id>,
-    ) -> R<Out> {
+    /// Types the value of a `let` and brings its name into scope for the body.
+    fn let_(&mut self, d: &Denv, symbol: Option<Symbol>, v: &'a Core) -> R<Frame<'a>> {
         let x = self.fresh();
         let mut bound = self.bound(d, symbol, v)?;
         self.enter(bound.take_scheme());
-        let body = self.go(d, b, want);
-        self.leave();
-        Ok(bound.around(x, body?))
+        Ok(Frame::Let { x, bound })
     }
 
     /// The value of a `let`, generalized when it may be.
     #[inline(never)]
-    fn bound(&mut self, d: &Denv, symbol: Option<Symbol>, v: &Core) -> R<Box<Bound>> {
+    fn bound(&mut self, d: &Denv, symbol: Option<Symbol>, v: &'a Core) -> R<Box<Bound>> {
         let outside = self.names.mark();
         let typed = self.typed;
         let checked = symbol.and_then(|s| typed.schemes.get(&s));
@@ -1292,7 +1408,7 @@ impl<'a> Exporter<'a> {
     fn generalized(
         &mut self,
         d: &Denv,
-        value: &Core,
+        value: &'a Core,
         t1: Id,
         pinned: &BTreeSet<Atom>,
         (vt, vr): (BTreeSet<Atom>, BTreeSet<Atom>),
@@ -1316,13 +1432,8 @@ impl<'a> Exporter<'a> {
         Ok((ve, vd, t1, generalized))
     }
 
-    fn letrec(
-        &mut self,
-        d: &Denv,
-        fields: &[(usize, Core)],
-        body: &Core,
-        want: Option<Id>,
-    ) -> R<Out> {
+    /// Types a group of functions and brings it into scope for the body.
+    fn letrec(&mut self, d: &Denv, fields: &'a [(usize, Core)]) -> R<TypedGroup> {
         let (p, q) = (self.fresh(), self.fresh());
         let mut fields: Vec<&(usize, Core)> = fields.iter().collect();
         fields.sort_by_key(|(label, _)| *label);
@@ -1354,55 +1465,37 @@ impl<'a> Exporter<'a> {
         self.enter(Scheme::mono(group));
         let mut exps = Vec::new();
         let mut derivs = Vec::new();
-        let mut failed = None;
         for ((label, value), t) in fields.iter().zip(&field_types) {
-            match self.go(&inner, value, Some(*t)) {
-                Ok((e, dv, _)) => {
-                    exps.push(Field {
-                        label: *label as Label,
-                        value: e,
-                        method: false,
-                    });
-                    derivs.push(dv);
-                }
-                Err(e) => {
-                    failed = Some(e);
-                    break;
-                }
-            }
+            let (e, dv, _) = self.go(&inner, value, Some(*t))?;
+            exps.push(Field {
+                label: *label as Label,
+                value: e,
+                method: false,
+            });
+            derivs.push(dv);
         }
         self.leave();
         self.names.end(outside);
-        if let Some(e) = failed {
-            return Err(e);
-        }
         self.enter(Scheme {
             tq: vt,
             rq: vr,
             body: group,
             sk: ks.clone(),
         });
-        let rest = self.go(d, body, want);
-        self.leave();
-        let (be, bd, bt) = rest?;
-        Ok((
-            Exp::Letrec(exps, bx(be)),
-            Deriv::Letrec {
-                row,
-                ks,
-                rks,
-                p,
-                q,
-                fields: derivs,
-                body: bx(bd),
-            },
-            bt,
-        ))
+        Ok(TypedGroup {
+            row,
+            ks,
+            rks,
+            p,
+            q,
+            functions: exps,
+            derivs,
+        })
     }
 
     /// A trap, which has every type: `letrec f = program(x) do f(x) done in f()`,
     /// or `f(message)` for a computed message.
-    fn diverge(&mut self, d: &Denv, message: Option<&Core>, want: Option<Id>) -> R<Out> {
+    fn diverge(&mut self, d: &Denv, message: Option<&'a Core>, want: Option<Id>) -> R<Out> {
         let Some(t) = want else {
             return internal("a trap has no type");
         };
@@ -1471,7 +1564,7 @@ impl<'a> Exporter<'a> {
         d: &Denv,
         decl: &GroupDecl,
         tag: usize,
-        slots: &[Core],
+        slots: &'a [Core],
         want: Option<Id>,
     ) -> R<Out> {
         if let Some(mu) = want
@@ -1516,7 +1609,12 @@ impl<'a> Exporter<'a> {
     fn match_(
         &mut self,
         d: &Denv,
-        (decl, scrutinee, arms, otherwise): (&GroupDecl, &Core, &[(usize, Core)], Option<&Core>),
+        (decl, scrutinee, arms, otherwise): (
+            &GroupDecl,
+            &'a Core,
+            &'a [(usize, Core)],
+            Option<&'a Core>,
+        ),
         want: Option<Id>,
     ) -> R<Out> {
         let w = self.group_of(decl);
@@ -1643,6 +1741,7 @@ struct Certifying<'a> {
     types: Types,
     spellings: Spellings,
     exports: usize,
+    verifies: bool,
 }
 
 fn exporter<'a>(
@@ -1682,6 +1781,7 @@ fn exporter<'a>(
         saw_mu: false,
         left_open: VarSet::default(),
         assumed_lacks: false,
+        frames: Vec::new(),
     };
     for labels in &reader.objects {
         let labels = labels.iter().map(|l| ex.label(l)).collect();
@@ -1774,6 +1874,9 @@ impl Certifying<'_> {
             }
             e => e,
         })?;
+        if !self.verifies {
+            return Ok(());
+        }
         let has_mu = attempt.has_mu;
         attempt.cert.verify(&self.types).map_err(|refused| {
             if has_mu {
@@ -1850,17 +1953,24 @@ pub fn certify_counting(checked: &Checked, work: &mut Work) -> Result<(), Failur
         std::thread::scope(|scope| {
             std::thread::Builder::new()
                 .stack_size(STACK)
-                .spawn_scoped(scope, || certify_here(checked, work))
+                .spawn_scoped(scope, || certify_here(checked, work, true))
                 .map_err(|e| Failure::Internal(e.to_string()))?
                 .join()
                 .unwrap_or_else(|_| internal("the exporter panicked"))
         })
     }
     #[cfg(target_arch = "wasm32")]
-    certify_here(checked, work)
+    certify_here(checked, work, true)
 }
 
-fn certify_here(checked: &Checked, work: &mut Work) -> Result<(), Failure> {
+/// Writes the certificate of `checked` on the caller's stack and leaves it unverified, so a test
+/// can hold the exporter to a small stack: the verifier calls itself as deep as the program.
+#[doc(hidden)]
+pub fn export_unverified(checked: &Checked) -> Result<(), Failure> {
+    certify_here(checked, &mut Work::default(), false)
+}
+
+fn certify_here(checked: &Checked, work: &mut Work, verifies: bool) -> Result<(), Failure> {
     let types = &checked.typed.node_types;
     let mut reader = Reader::new(Some(types), true);
     reader.declare_host_group(&checked.root);
@@ -1879,6 +1989,7 @@ fn certify_here(checked: &Checked, work: &mut Work) -> Result<(), Failure> {
         types: Types::new(),
         spellings: Spellings::default(),
         exports: 0,
+        verifies,
     };
     let outcome = program.certify();
     *work = Work {
@@ -1886,6 +1997,7 @@ fn certify_here(checked: &Checked, work: &mut Work) -> Result<(), Failure> {
         spellings: program.spellings.count(),
         listed: program.types.len(),
     };
+    core.dismantle();
     outcome
 }
 
