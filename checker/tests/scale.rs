@@ -359,3 +359,44 @@ fn failures_beside_many_joins_scale_linearly() {
     assert_eq!(run.result, Err(SMALL));
     assert_steps_within_budget(&run, SMALL, EXPLAINING_STEPS_PER_PAIR);
 }
+
+/// Check that the steps of `shape` grow with its number of lists, not with the square of it. The
+/// types of the elements differ, so no two lists are one type.
+fn assert_steps_grow_with_the_lists(shape: impl Fn(usize) -> String) {
+    let steps = |lists| {
+        let run = run(shape(lists));
+        assert_eq!(run.result, Ok(()));
+        run.steps
+    };
+    let (small, large) = (steps(40), steps(160));
+    if cfg!(debug_assertions) {
+        assert!(small > 0, "the unifier counted no steps");
+        assert!(
+            large <= small * 5,
+            "{small} steps for 40 lists, {large} for 160"
+        );
+    }
+}
+
+fn lists(count: usize) -> Vec<String> {
+    (0..count).map(|i| format!("[{i}]")).collect()
+}
+
+#[test]
+fn a_record_of_many_lists_spread_many_times_takes_steps_for_each_list_once() {
+    assert_steps_grow_with_the_lists(|count| {
+        let fields = lists(count).into_iter().enumerate();
+        let fields: Vec<String> = fields.map(|(i, list)| format!("f{i}: {list}")).collect();
+        let spreads = repeated(20, |i| format!("s{i} = {{...r, f0: [{i}]}}"));
+        format!("r = {{{}}}\n{spreads}\n1", fields.join(", "))
+    });
+}
+
+#[test]
+fn a_function_of_many_lists_called_many_times_takes_steps_for_each_list_once() {
+    assert_steps_grow_with_the_lists(|count| {
+        let params: Vec<String> = (0..count).map(|i| format!("a{i}")).collect();
+        let calls = repeated(20, |i| format!("g{i} = f({})", lists(count).join(", ")));
+        format!("f = fn({}) do 1 done\n{calls}\n1", params.join(", "))
+    });
+}

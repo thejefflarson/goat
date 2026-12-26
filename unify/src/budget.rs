@@ -7,7 +7,7 @@ use crate::subst::store::Store;
 use crate::types::ty::{ABSENT, PRESENT, Row, Ty, TypeVar};
 use crate::unifier::{Caches, FoldHasher, IdMap, resolve};
 use std::collections::{HashMap, HashSet};
-use std::hash::{Hash, Hasher};
+use std::hash::{BuildHasherDefault, Hash, Hasher};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -129,17 +129,187 @@ impl<T: Clone + PartialEq> Assumed<T> {
     }
 }
 
+/// What has been measured of the types of one substitution. It is valid only while the
+/// substitution does not change.
+#[derive(Default)]
+pub struct Measured {
+    tallied: Tallied,
+    /// Made for the first type its [`Tally`] finds too large, which most programs have none of.
+    sizes: Option<Box<Sizes>>,
+}
+
+impl Budget {
+    /// Whether `ty`, its variables followed through the substitution, is within this budget and
+    /// [`MAX_WRITTEN_TERMS`]. Each distinct recursive body it reaches is charged once.
+    pub(crate) fn fits(
+        &self,
+        store: &Store,
+        caches: &Caches,
+        ty: &Ty,
+        measured: &mut Measured,
+    ) -> bool {
+        let mut tally = self.tally(store, caches, std::mem::take(&mut measured.tallied));
+        let fits = tally.ty(ty, 0).is_some();
+        measured.tallied = tally.tallied;
+        fits || Extent::new(store, caches, self, measured.sizes.get_or_insert_default()).fits(ty)
+    }
+
+    /// [`Self::fits`] for a row.
+    pub(crate) fn row_fits(&self, store: &Store, caches: &Caches, row: &Row) -> bool {
+        let mut tally = self.tally(store, caches, Tallied::default());
+        tally.row(row, 0).is_some()
+            || Extent::new(store, caches, self, &mut Sizes::default()).row_fits(row)
+    }
+
+    fn tally<'a>(&'a self, store: &'a Store, caches: &'a Caches, tallied: Tallied) -> Tally<'a> {
+        Tally {
+            store,
+            caches,
+            budget: self,
+            tallied,
+        }
+    }
+}
+
+/// Measures a type as an [`Extent`] does, but charges a recursive body at each mention. The charge
+/// is never less than the `Extent`'s, so a type within the budget by it needs no other measure.
+struct Tally<'a> {
+    store: &'a Store,
+    caches: &'a Caches,
+    budget: &'a Budget,
+    tallied: Tallied,
+}
+
+/// What a [`Tally`] has measured: the large types variables and `Rec` bodies stand for.
+#[derive(Default)]
+struct Tallied {
+    vars: IdMap<TypeVar, Counted>,
+    row_vars: IdMap<TypeVar, Counted>,
+    bodies: IdMap<*const Ty, Counted>,
+}
+
+/// A type's terms and the levels below its head.
+#[derive(Clone, Copy)]
+struct Counted {
+    terms: usize,
+    height: usize,
+}
+
+impl Counted {
+    const LEAF: Counted = Counted {
+        terms: 1,
+        height: 0,
+    };
+
+    /// This type with `child` below it.
+    fn over(&mut self, child: Counted) {
+        self.terms += child.terms;
+        self.height = self.height.max(child.height + 1);
+    }
+}
+
+impl Tally<'_> {
+    fn within(&self, size: Counted, depth: usize) -> Option<Counted> {
+        (size.terms <= self.budget.terms && depth + size.height <= self.budget.levels)
+            .then_some(size)
+    }
+
+    fn ty(&mut self, ty: &Ty, depth: usize) -> Option<Counted> {
+        (depth <= self.budget.levels).then_some(())?;
+        let mut size = Counted::LEAF;
+        match ty {
+            Ty::Var(v) => {
+                if let Some(bound) = self.store.subst.get(v) {
+                    let below = match self.tallied.vars.get(v) {
+                        Some(&known) => known,
+                        None => {
+                            let below = self.ty(bound, depth + 1)?;
+                            if below.terms >= WORTH_REMEMBERING {
+                                self.tallied.vars.insert(*v, below);
+                            }
+                            below
+                        }
+                    };
+                    size.over(below);
+                }
+            }
+            Ty::Func(args, ret) => {
+                for part in args.iter().chain(std::iter::once(&**ret)) {
+                    size.over(self.ty(part, depth + 1)?);
+                }
+            }
+            Ty::Record(row) | Ty::Variant(row) => size.over(self.row(row, depth + 1)?),
+            Ty::Rec(_, body) => {
+                let key = Arc::as_ptr(body);
+                let below = match self.tallied.bodies.get(&key) {
+                    Some(&known) => known,
+                    None => {
+                        let below = self.ty(body, depth + 1)?;
+                        if below.terms >= WORTH_REMEMBERING {
+                            self.tallied.bodies.insert(key, below);
+                        }
+                        below
+                    }
+                };
+                size.over(below);
+            }
+            Ty::Int | Ty::Float | Ty::Str | Ty::Bool | Ty::Unit | Ty::Foreign(_) => {}
+        }
+        self.within(size, depth)
+    }
+
+    fn row(&mut self, row: &Row, depth: usize) -> Option<Counted> {
+        (depth <= self.budget.levels).then_some(())?;
+        let mut size = Counted::LEAF;
+        match row {
+            Row::Var(v) => {
+                if let Some(bound) = self.store.row_subst.get(v) {
+                    let below = match self.tallied.row_vars.get(v) {
+                        Some(&known) => known,
+                        None => {
+                            let below = self.row(bound, depth + 1)?;
+                            if below.terms >= WORTH_REMEMBERING {
+                                self.tallied.row_vars.insert(*v, below);
+                            }
+                            below
+                        }
+                    };
+                    size.over(below);
+                }
+            }
+            Row::Extend { field, rest, .. } => {
+                size.over(self.ty(field, depth + 1)?);
+                size.over(self.row(rest, depth + 1)?);
+            }
+            Row::Maybe {
+                pres, field, rest, ..
+            } => {
+                // An absent entry is no part of the type, and the loop cut leaves its
+                // field pointing back at the row it was cut from.
+                if resolve(self.store, self.caches, &Ty::Var(*pres)) != ABSENT {
+                    size.over(self.ty(field, depth + 1)?);
+                }
+                size.over(self.row(rest, depth + 1)?);
+            }
+            Row::Empty => {}
+        }
+        self.within(size, depth)
+    }
+}
+
 /// Measures a type with its variables followed through the substitution, as
 /// the terms it has and the levels it nests, giving up past a [`Budget`]. Each
 /// distinct recursive body is charged once however often it is mentioned: a record
 /// whose receiver appears at every method costs its size as a graph, not as the
 /// tree it unfolds to. Bodies are distinct when their content is, so the charge
 /// depends neither on which mentions share memory nor on the order of fields.
-pub struct Extent<'a> {
+///
+/// Telling bodies apart costs a hash of every part, so a [`Tally`] goes first.
+struct Extent<'a> {
     store: &'a Store,
     caches: &'a Caches,
     budget: &'a Budget,
-    pub(crate) sizes: Sizes,
+    sizes: &'a mut Sizes,
     /// The bodies mentioned so far by the part being measured.
     mentions: Vec<BodyId>,
     /// Terms of the bodies measured for the first time in this walk.
@@ -149,13 +319,13 @@ pub struct Extent<'a> {
 /// What an [`Extent`] has measured: the large types variables and `Rec` bodies
 /// stand for. It is valid only while the substitution does not change.
 #[derive(Default)]
-pub struct Sizes {
+struct Sizes {
     vars: IdMap<TypeVar, Known>,
     row_vars: IdMap<TypeVar, Known>,
     copies: IdMap<*const Ty, Copied>,
     distinct: Vec<Body>,
     /// The bodies of `distinct` with each binder and [`Size::print`].
-    printed: HashMap<(TypeVar, u64), Vec<BodyId>>,
+    printed: HashMap<(TypeVar, u64), Vec<BodyId>, BuildHasherDefault<FoldHasher>>,
 }
 
 /// The place of a body in [`Sizes::distinct`].
@@ -173,20 +343,23 @@ struct Body {
     content: Arc<Ty>,
     /// Its terms without those of the bodies it mentions or the variables followed.
     terms: usize,
-    mentions: Rc<[BodyId]>,
+    mentions: Mentions,
 }
+
+/// The bodies a type mentions, `None` for none.
+type Mentions = Option<Rc<[BodyId]>>;
 
 /// A measured type and the bodies it mentions.
 #[derive(Clone)]
 struct Known {
     size: Size,
-    mentions: Rc<[BodyId]>,
+    mentions: Mentions,
 }
 
 /// A measured type: its terms without those of the bodies it mentions, the levels below its
 /// head, and its terms with every body written out.
 #[derive(Clone, Copy)]
-pub struct Size {
+struct Size {
     terms: usize,
     /// How many of `terms` are variables that were followed. Two copies of a body can differ in
     /// these, so a body is not charged for them.
@@ -260,12 +433,7 @@ impl Size {
 type Entries<'t> = (Vec<(&'t str, Ty, &'t Ty)>, Option<TypeVar>);
 
 impl<'a> Extent<'a> {
-    pub(crate) fn new(
-        store: &'a Store,
-        caches: &'a Caches,
-        budget: &'a Budget,
-        sizes: Sizes,
-    ) -> Self {
+    fn new(store: &'a Store, caches: &'a Caches, budget: &'a Budget, sizes: &'a mut Sizes) -> Self {
         Extent {
             store,
             caches,
@@ -277,12 +445,12 @@ impl<'a> Extent<'a> {
     }
 
     /// Whether `ty` fits the budget, each body it reaches charged once.
-    pub(crate) fn fits(&mut self, ty: &Ty) -> bool {
+    fn fits(&mut self, ty: &Ty) -> bool {
         let size = self.ty(ty, 0);
         self.total_fits(size)
     }
 
-    pub(crate) fn row_fits(&mut self, row: &Row) -> bool {
+    fn row_fits(&mut self, row: &Row) -> bool {
         let size = self.row(row, 0);
         self.total_fits(size)
     }
@@ -301,7 +469,7 @@ impl<'a> Extent<'a> {
                 if terms > self.budget.terms {
                     return false;
                 }
-                left.extend(body.mentions.iter());
+                left.extend(body.mentions.iter().flat_map(|mentions| mentions.iter()));
             }
         }
         terms <= self.budget.terms
@@ -315,12 +483,15 @@ impl<'a> Extent<'a> {
     }
 
     /// The mentions noted since `from`, each once.
-    fn mentions_since(&mut self, from: usize) -> Rc<[BodyId]> {
+    fn mentions_since(&mut self, from: usize) -> Mentions {
+        if self.mentions.len() == from {
+            return None;
+        }
         let mut mentions = self.mentions.split_off(from);
         mentions.sort_unstable();
         mentions.dedup();
         self.mentions.extend(&mentions);
-        mentions.into()
+        Some(mentions.into())
     }
 
     fn body(&mut self, binder: TypeVar, body: &Arc<Ty>, depth: usize) -> Option<Size> {
@@ -353,7 +524,7 @@ impl<'a> Extent<'a> {
         binder: TypeVar,
         body: &Arc<Ty>,
         size: Size,
-        mentions: Rc<[BodyId]>,
+        mentions: Mentions,
     ) -> BodyId {
         let key = (binder, size.print);
         let alike = self.sizes.printed.get(&key).into_iter().flatten();
@@ -386,12 +557,8 @@ impl<'a> Extent<'a> {
                 self.same_row(a, b)
             }
             (Ty::Rec(a_binder, a), Ty::Rec(b_binder, b)) => {
-                let id = |body| {
-                    self.sizes
-                        .copies
-                        .get(&Arc::as_ptr(body))
-                        .map(|copy| copy.id)
-                };
+                let copies = &self.sizes.copies;
+                let id = |body| copies.get(&Arc::as_ptr(body)).map(|copy| copy.id);
                 a_binder == b_binder
                     && match (id(a), id(b)) {
                         (None, None) => self.same(a, b),
@@ -453,6 +620,12 @@ impl<'a> Extent<'a> {
         (entries, tail)
     }
 
+    fn mention(&mut self, known: &Known) {
+        if let Some(mentions) = &known.mentions {
+            self.mentions.extend(mentions.iter());
+        }
+    }
+
     fn presence(&self, pres: TypeVar) -> Ty {
         resolve(self.store, self.caches, &Ty::Var(pres))
     }
@@ -461,8 +634,8 @@ impl<'a> Extent<'a> {
         (depth <= self.budget.levels).then_some(())?;
         let mut size = match ty {
             Ty::Var(v) => {
-                if let Some(known) = self.sizes.vars.get(v) {
-                    self.mentions.extend(known.mentions.iter());
+                if let Some(known) = self.sizes.vars.get(v).cloned() {
+                    self.mention(&known);
                     return self.within(known.size.followed(), depth);
                 }
                 let Some(bound) = self.store.subst.get(v) else {
@@ -498,8 +671,8 @@ impl<'a> Extent<'a> {
         let (label, presence, field, rest) = match row {
             Row::Empty => return Some(Size::leaf(())),
             Row::Var(v) => {
-                if let Some(known) = self.sizes.row_vars.get(v) {
-                    self.mentions.extend(known.mentions.iter());
+                if let Some(known) = self.sizes.row_vars.get(v).cloned() {
+                    self.mention(&known);
                     return self.within(known.size.followed(), depth);
                 }
                 let Some(bound) = self.store.row_subst.get(v) else {
@@ -576,7 +749,7 @@ mod tests {
 
     fn fits(ty: &Ty) -> bool {
         let (store, caches) = (Store::default(), Caches::default());
-        Extent::new(&store, &caches, &Budget::for_type(), Sizes::default()).fits(ty)
+        Budget::for_type().fits(&store, &caches, ty, &mut Measured::default())
     }
 
     #[test]
@@ -613,8 +786,10 @@ mod tests {
         let mut store = Store::default();
         store.subst.insert(9, std::rc::Rc::new(Ty::Int));
         let (caches, budget) = (Caches::default(), Budget::for_type());
-        let mut extent = Extent::new(&store, &caches, &budget, Sizes::default());
-        assert!(extent.fits(&Ty::func(vec![one, other, behind], Ty::Int)));
+        let mut sizes = Sizes::default();
+        let mut extent = Extent::new(&store, &caches, &budget, &mut sizes);
+        let all = Ty::func(vec![one, other, behind], Ty::Int);
+        assert!(extent.fits(&all));
         assert_eq!(extent.sizes.distinct.len(), 1);
         assert!(extent.fits(&swapped));
         assert_eq!(extent.sizes.distinct.len(), 2);
@@ -625,9 +800,10 @@ mod tests {
         let body = |name| Arc::new(Ty::Record(record(name, 30, &Ty::Var(1))));
         let (store, caches) = (Store::default(), Caches::default());
         let budget = Budget::for_type();
-        let mut extent = Extent::new(&store, &caches, &budget, Sizes::default());
+        let mut sizes = Sizes::default();
+        let mut extent = Extent::new(&store, &caches, &budget, &mut sizes);
         let size = Size::leaf(0);
-        let mut place = |body| extent.distinct(1, &body, size, Rc::new([]));
+        let mut place = |body| extent.distinct(1, &body, size, None);
         let first = place(body("a"));
         assert_ne!(place(body("b")), first);
         assert_eq!(place(body("a")), first);

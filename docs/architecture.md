@@ -152,7 +152,7 @@ Each large module is split along a responsibility it holds, not a size
 | `plain/rows/` | Row unification: `tail` (the walk and the record and variant arms), `ext` (two extensions), `entries` (entries of uncertain presence, absent labels), `push`, `surface` (finding or growing an entry), `steps`. |
 | `equiv/` | `kt.rs` finished types and rows up to `req`, as an equivalence relation; `req.rs` the specifications of type equality side by side. |
 | `scheme/`, `env/`, `free_vars.rs`, `rec.rs`, `widen.rs`, `cut.rs` | The pieces of the inference engine moved under proof: instantiation and generalization (`scheme/inst.rs`, `scheme/quantify.rs`), the environment index and its sync (`env/index.rs`, `env/track.rs`), the variables a type ends in, introducing a recursive type, numeric widening, reachability for the held-equation cycle cut. |
-| `budget.rs`, `stats.rs`, `span.rs` | The limits that stop a runaway unification (with `Extent` and `Sizes`); debug-only counters; source spans. |
+| `budget.rs`, `stats.rs`, `span.rs` | The limits that stop a runaway unification (measured by `Tally`, then `Extent`); debug-only counters; source spans. |
 
 ### `goat_checker` (`checker/src/`)
 
