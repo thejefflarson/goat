@@ -403,7 +403,7 @@ pub struct Caches {
     resolved: RefCell<Resolved>,
     /// The `Rec` binders [`resolve`] is inside, whose variables the substitution must not touch.
     shadowed: RefCell<Vec<TypeVar>>,
-    /// Measured measured while finishing, kept across types for the same reason:
+    /// Sizes measured while finishing, kept across types for the same reason:
     /// a large `μ` mentioned by many nodes is measured once.
     finished: RefCell<Measured>,
 }
