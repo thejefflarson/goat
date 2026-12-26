@@ -8,10 +8,9 @@
 //! `μ`-term with binders numbered by nesting depth. Two ground types are
 //! equal as recursive types exactly when their canonical forms are `==`.
 //!
-//! Termination: a closed type has finitely many distinct subtrees (each is a
-//! subterm with enclosing binders replaced by the enclosing `μ`-terms), so the
-//! graph is finite, and partition refinement and the cycle-cutting emit walk
-//! it finitely.
+//! Termination: the graph is read off the term, a binder's occurrence being an
+//! edge back to the node the binder stands for, so it is finite, and partition
+//! refinement and the cycle-cutting emit walk it finitely.
 
 use goat_checker::ty::{PLAIN, Row, Ty, TypeVar};
 use std::collections::HashMap;
@@ -138,40 +137,6 @@ enum Shape {
     Variant(Vec<String>),
 }
 
-fn split(ty: &Ty) -> (Shape, Vec<Ty>) {
-    let sorted = |row: &Row| {
-        let mut fields: Vec<(String, Ty)> = ground_fields(row)
-            .map(|(l, t)| (l.clone(), t.clone()))
-            .collect();
-        fields.sort_by(|a, b| a.0.cmp(&b.0));
-        fields.into_iter().unzip::<_, _, Vec<_>, Vec<_>>()
-    };
-    match ty {
-        Ty::Foreign(name) => (Shape::Foreign(name.clone()), Vec::new()),
-        Ty::Int => (Shape::Int, Vec::new()),
-        Ty::Float => (Shape::Float, Vec::new()),
-        Ty::Str => (Shape::Str, Vec::new()),
-        Ty::Bool => (Shape::Bool, Vec::new()),
-        Ty::Func(args, ret) => (
-            Shape::Func(args.len()),
-            args.iter()
-                .chain(std::iter::once(&**ret))
-                .cloned()
-                .collect(),
-        ),
-        Ty::Record(row) => {
-            let (labels, kids) = sorted(row);
-            (Shape::Record(labels), kids)
-        }
-        Ty::Variant(row) => {
-            let (labels, kids) = sorted(row);
-            (Shape::Variant(labels), kids)
-        }
-        // A free variable or a vacuous `μ` carries no structure.
-        Ty::Unit | Ty::Var(_) | Ty::Rec(..) => (Shape::Unit, Vec::new()),
-    }
-}
-
 fn build(shape: &Shape, kids: Vec<Ty>) -> Ty {
     match shape {
         Shape::Int => Ty::Int,
@@ -190,29 +155,127 @@ fn build(shape: &Shape, kids: Vec<Ty>) -> Ty {
     }
 }
 
-/// The type's tree as a finite graph: one node per distinct subtree, with
-/// children as node indices, so a recursive type is a graph with a cycle.
+/// The type's tree as a finite graph: children are node indices, so a recursive type is a graph
+/// with a cycle. Reading a type walks it once, and each closed `μ` in it once however often it
+/// occurs, so a receiver written out at every method of its record is read once.
 #[derive(Default)]
-struct Graph {
+struct Graph<'a> {
     nodes: Vec<(Shape, Vec<usize>)>,
-    index: HashMap<Ty, usize>,
+    /// The node of each shape and children that no `μ` binds.
+    shared: HashMap<(Shape, Vec<usize>), usize>,
+    /// The node of each `μ` with no free binder, keyed by the type, which `'a` keeps alive.
+    closed: HashMap<&'a Ty, usize>,
+    /// The binders around the type being read, each with the node it stands for.
+    scope: Vec<(TypeVar, usize)>,
+    #[cfg(test)]
+    visits: usize,
 }
 
-impl Graph {
-    fn node(&mut self, ty: &Ty) -> usize {
-        // Unfolding exposes a constructor; renaming makes the node's identity
-        // independent of how it was reached.
-        let ty = rename_binders(&ty.unfold_head(), &mut Vec::new());
-        if let Some(&i) = self.index.get(&ty) {
-            return i;
+/// [`Graph::read`]'s `outer` for a type that mentions no binder.
+const CLOSED: usize = usize::MAX;
+
+impl<'a> Graph<'a> {
+    /// The node of `ty`, and the outermost place in `scope` it mentions.
+    fn read(&mut self, ty: &'a Ty) -> (usize, usize) {
+        #[cfg(test)]
+        {
+            self.visits += 1;
         }
-        let i = self.nodes.len();
+        match ty {
+            Ty::Var(v) => match self.scope.iter().rposition(|(binder, _)| binder == v) {
+                Some(at) => (self.scope[at].1, at),
+                None => (self.share(Shape::Unit, Vec::new()), CLOSED),
+            },
+            Ty::Rec(..) => self.read_rec(ty),
+            _ => {
+                let (shape, kids, outer) = self.read_head(ty);
+                (self.share(shape, kids), outer)
+            }
+        }
+    }
+
+    /// [`Self::read`] for a `μ`: every binder stacked at its head stands for the node of the
+    /// type under them.
+    fn read_rec(&mut self, ty: &'a Ty) -> (usize, usize) {
+        if let Some(&node) = self.closed.get(ty) {
+            return (node, CLOSED);
+        }
+        let depth = self.scope.len();
+        let node = self.nodes.len();
+        let mut body = ty;
+        while let Ty::Rec(binder, inner) = body {
+            self.scope.push((*binder, node));
+            body = inner;
+        }
+        if let Ty::Var(v) = body {
+            // A `μ` over one of its own binders carries no structure; over an outer one, it is
+            // that binder's type.
+            let at = self.scope.iter().rposition(|(binder, _)| binder == v);
+            self.scope.truncate(depth);
+            return match at.filter(|&at| at < depth) {
+                Some(at) => (self.scope[at].1, at),
+                None => (self.share(Shape::Unit, Vec::new()), CLOSED),
+            };
+        }
         self.nodes.push((Shape::Unit, Vec::new()));
-        self.index.insert(ty.clone(), i);
-        let (shape, parts) = split(&ty);
-        let kids = parts.iter().map(|p| self.node(p)).collect();
-        self.nodes[i] = (shape, kids);
-        i
+        let (shape, kids, outer) = self.read_head(body);
+        self.nodes[node] = (shape, kids);
+        self.scope.truncate(depth);
+        if outer < depth {
+            return (node, outer);
+        }
+        self.closed.insert(ty, node);
+        (node, CLOSED)
+    }
+
+    /// The shape and child nodes of a type that is neither a variable nor a `μ`.
+    fn read_head(&mut self, ty: &'a Ty) -> (Shape, Vec<usize>, usize) {
+        let labelled = |row: &'a Row| {
+            let mut fields: Vec<(&'a String, &'a Ty)> = ground_fields(row).collect();
+            fields.sort_by(|a, b| a.0.cmp(b.0));
+            fields
+                .into_iter()
+                .map(|(label, ty)| (label.clone(), ty))
+                .unzip::<_, _, Vec<_>, Vec<_>>()
+        };
+        let (shape, parts) = match ty {
+            Ty::Foreign(name) => (Shape::Foreign(name.clone()), Vec::new()),
+            Ty::Int => (Shape::Int, Vec::new()),
+            Ty::Float => (Shape::Float, Vec::new()),
+            Ty::Str => (Shape::Str, Vec::new()),
+            Ty::Bool => (Shape::Bool, Vec::new()),
+            Ty::Func(args, ret) => (
+                Shape::Func(args.len()),
+                args.iter().chain(std::iter::once(&**ret)).collect(),
+            ),
+            Ty::Record(row) => {
+                let (labels, kids) = labelled(row);
+                (Shape::Record(labels), kids)
+            }
+            Ty::Variant(row) => {
+                let (labels, kids) = labelled(row);
+                (Shape::Variant(labels), kids)
+            }
+            Ty::Unit | Ty::Var(_) | Ty::Rec(..) => (Shape::Unit, Vec::new()),
+        };
+        let mut outer = CLOSED;
+        let kids = parts
+            .into_iter()
+            .map(|part| {
+                let (node, at) = self.read(part);
+                outer = outer.min(at);
+                node
+            })
+            .collect();
+        (shape, kids, outer)
+    }
+
+    fn share(&mut self, shape: Shape, kids: Vec<usize>) -> usize {
+        let next = self.nodes.len();
+        *self.shared.entry((shape, kids)).or_insert_with_key(|key| {
+            self.nodes.push(key.clone());
+            next
+        })
     }
 
     /// Coarsest partition of the nodes in which two nodes share a class only if
@@ -285,7 +348,7 @@ pub fn canonical(ty: &Ty) -> Ty {
         return ty.clone();
     }
     let mut graph = Graph::default();
-    let root = graph.node(ty);
+    let (root, _) = graph.read(ty);
     let classes = graph.classes();
     let mut rep = HashMap::new();
     for (node, class) in classes.iter().enumerate() {
@@ -390,5 +453,50 @@ mod tests {
     fn a_vacuous_binder_is_dropped() {
         let vacuous = Ty::Rec(1, Arc::new(variant(vec![("A", Ty::Int)])));
         assert_eq!(canonical(&vacuous), variant(vec![("A", Ty::Int)]));
+    }
+
+    /// `μs. {x: Number, m0: s -> s, …}` written beside its methods, `{x, m0: μ -> μ, …}`: the
+    /// type of a record literal whose methods return `self`.
+    fn literal_of_methods(methods: usize) -> (Ty, Ty) {
+        let record = |method: &Ty| {
+            let mut fields = vec![("x".to_string(), Ty::Int)];
+            fields.extend((0..methods).map(|i| (format!("m{i:03}"), method.clone())));
+            Ty::Record(row_from(fields))
+        };
+        let returns_self = |of: &Ty| Ty::func(vec![of.clone()], of.clone());
+        let receiver = Ty::Rec(1, Arc::new(record(&returns_self(&Ty::Var(1)))));
+        (record(&returns_self(&receiver)), receiver)
+    }
+
+    #[test]
+    fn a_receiver_written_at_every_method_is_read_once() {
+        for methods in [50, 100] {
+            let (literal, receiver) = literal_of_methods(methods);
+            let mut graph = Graph::default();
+            graph.read(&literal);
+            assert_eq!(graph.visits, 6 * methods + 3, "{methods} methods");
+            assert_eq!(graph.nodes.len(), 4, "{methods} methods");
+            assert_eq!(canonical(&literal), canonical(&receiver));
+        }
+    }
+
+    #[test]
+    fn a_binder_stacked_on_another_or_aliasing_one_reads_as_the_type_under_it() {
+        let tagged = |of: TypeVar| variant(vec![("Nil", Ty::Unit), ("Next", Ty::Var(of))]);
+        let plain = Ty::Rec(1, Arc::new(tagged(1)));
+        let stacked = Ty::Rec(1, Arc::new(Ty::Rec(2, Arc::new(tagged(2)))));
+        let aliased = Ty::Rec(
+            1,
+            Arc::new(variant(vec![
+                ("Nil", Ty::Unit),
+                ("Next", Ty::Rec(2, Arc::new(Ty::Var(1)))),
+            ])),
+        );
+        for ty in [&stacked, &aliased] {
+            assert_eq!(canonical(ty), canonical(&plain));
+        }
+        let vacuous = variant(vec![("A", Ty::Rec(3, Arc::new(Ty::Var(3))))]);
+        assert_eq!(canonical(&vacuous), variant(vec![("A", Ty::Unit)]));
+        assert_eq!(canonical(&Ty::Rec(3, Arc::new(Ty::Var(3)))), Ty::Unit);
     }
 }

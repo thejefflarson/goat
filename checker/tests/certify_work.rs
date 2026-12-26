@@ -52,6 +52,45 @@ fn a_type_is_listed_once_however_often_the_program_writes_it() {
     );
 }
 
+fn repeated(count: usize, statement: impl Fn(usize) -> String) -> String {
+    (0..count).map(statement).collect::<Vec<_>>().join("\n")
+}
+
+fn assert_lists_no_more_types(program: impl Fn(usize) -> String) {
+    let (few, many) = (work_of(&program(5)), work_of(&program(40)));
+    assert_eq!(few, many);
+}
+
+#[test]
+fn objects_that_differ_only_in_their_variables_are_listed_once() {
+    assert_lists_no_more_types(|count| {
+        let objects = repeated(count, |i| {
+            format!("o{i} = {{x: {i}, me: program(self) do self done}}")
+        });
+        format!("{objects}\no0.me().x")
+    });
+}
+
+#[test]
+fn functions_that_differ_only_in_their_variables_are_listed_once() {
+    assert_lists_no_more_types(|count| {
+        let spreads = repeated(count, |i| format!("f{i} = fn(r) do {{...r, a: {i}}} done"));
+        format!("{spreads}\nf0({{a: 1}})")
+    });
+}
+
+#[test]
+fn a_recursive_function_adds_only_the_record_of_its_group_to_the_types() {
+    let listed = |count| {
+        let functions = repeated(count, |i| {
+            format!("f{i} = program(x) do if false then f{i}(x) else x done done")
+        });
+        work_of(&format!("{functions}\nf0(1)")).listed
+    };
+    // The group's record names the function, so it has a row and a record of its own.
+    assert_eq!(listed(40) - listed(5), 2 * 35);
+}
+
 #[test]
 fn a_program_that_does_not_certify_is_not_written_another_way() {
     let source = "a = {x: 1, both: program(self, o) do {...self, x: o.x} done}\n\
