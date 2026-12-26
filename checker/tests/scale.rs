@@ -292,6 +292,33 @@ fn many_functions_that_pass_a_whole_number_to_a_float_scale_linearly() {
     assert_steps_within_budget(&run, LARGE, PASSING_STEPS_PER_BINDING);
 }
 
+/// Every spread of a parameter that may already hold `v` waits on one presence, and each
+/// binding looks through all that wait. Looking through them once per binding makes the steps
+/// grow with the square of the spreads, 16-fold here; comparing them in pairs, with the cube.
+#[test]
+fn spreads_waiting_on_one_presence_are_not_compared_in_pairs() {
+    for spread in [
+        "{...x, v: 1.5}",
+        "{...x, v: 1.5} / {...y, v: 2.5}",
+        "{...x, v: 1}",
+        "{...x, v: {a: 1}}",
+    ] {
+        let steps = |n| {
+            let body = repeated(n, |i| format!("  q{i} = {spread}"));
+            let run = run(format!("f = program(x, y) do\n{body}\n  0\ndone"));
+            assert_eq!(run.result, Ok(()));
+            run.steps
+        };
+        let (small, large) = (steps(100), steps(400));
+        if cfg!(debug_assertions) {
+            assert!(
+                large <= small * 20,
+                "`{spread}`: {small} steps for 100 spreads, {large} for 400"
+            );
+        }
+    }
+}
+
 /// Unifier steps one function may cost in the chains below, where every function waits for the
 /// one written after it. Measured at 9.0.
 const CHAIN_STEPS_PER_BINDING: u64 = 10;

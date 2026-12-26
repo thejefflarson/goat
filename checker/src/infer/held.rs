@@ -1,5 +1,6 @@
 use super::{Scope, Solver};
 use crate::invariant::required;
+use crate::kinds::Kinds;
 use crate::partition::Partition;
 use crate::ty::{ABSENT, PRESENT, Row, Ty, TypeVar};
 use goat_unify::cut;
@@ -7,6 +8,7 @@ use goat_unify::env::track;
 use goat_unify::types::kinds::Leaf;
 use goat_unify::unifier::{Forced, ForcedAbsent, Held, Unifier};
 use std::collections::{BTreeMap, BTreeSet};
+use std::mem::{Discriminant, discriminant};
 
 /// Decide absent each presence in `open` whose equations clash: two of the
 /// types they equate can never be the same, so the entries can only be
@@ -54,16 +56,68 @@ pub(super) fn decide_clashing(u: &mut Unifier, open: &mut Vec<Held>) -> bool {
     true
 }
 
-/// Two of `items` that no substitution makes equal.
+/// The first two of `items` that no substitution makes equal.
 pub(super) fn clashing_pair(u: &Unifier, items: &[&Ty]) -> Option<(Ty, Ty)> {
+    let items = first_of_each_class(u, items);
     for (i, a) in items.iter().enumerate() {
         for b in &items[i + 1..] {
+            u.stats.step();
             if u.fields_clash(a, b) {
                 return Some(((*a).clone(), (*b).clone()));
             }
         }
     }
     None
+}
+
+/// All that [`Unifier::fields_clash`] reads of an item: a variable's kinds, or a type's
+/// constructor, its foreign name and which kinded variables it can never meet. Two items of one
+/// class do not clash, since a variable's kinds never conflict ([`Store::set_kinds`]), and each
+/// clashes with the same others.
+///
+/// [`Store::set_kinds`]: goat_unify::subst::Store::set_kinds
+#[derive(PartialEq)]
+enum Class {
+    Var(Option<Kinds>),
+    Built(Discriminant<Ty>, Option<String>, Vec<bool>),
+}
+
+/// The first of `items` in each [`Class`], in order. The first clashing pair of `items` is among
+/// them: the first of a later item's class would clash in its place, and sooner.
+fn first_of_each_class<'a>(u: &Unifier, items: &[&'a Ty]) -> Vec<&'a Ty> {
+    let mut kinded: Vec<(Kinds, &Ty)> = Vec::new();
+    for &item in items {
+        if let Ty::Var(var) = &*u.head(item)
+            && let Some(kinds) = u.store.kinds_of(var)
+            && kinded.iter().all(|&(seen, _)| seen != kinds)
+        {
+            kinded.push((kinds, item));
+        }
+    }
+    let mut classes = Vec::new();
+    let mut firsts = Vec::new();
+    for &item in items {
+        u.stats.step();
+        let class = match &*u.head(item) {
+            Ty::Var(var) => Class::Var(u.store.kinds_of(var)),
+            head => Class::Built(
+                discriminant(head),
+                match head {
+                    Ty::Foreign(name) => Some(name.clone()),
+                    _ => None,
+                },
+                kinded
+                    .iter()
+                    .map(|&(_, var)| u.fields_clash(var, item))
+                    .collect(),
+            ),
+        };
+        if !classes.contains(&class) {
+            classes.push(class);
+            firsts.push(item);
+        }
+    }
+    firsts
 }
 
 /// Whether the present run of `free` cannot fail: each equation's field is
