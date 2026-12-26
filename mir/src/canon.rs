@@ -11,6 +11,14 @@
 //! Termination: the graph is read off the term, a binder's occurrence being an
 //! edge back to the node the binder stands for, so it is finite, and partition
 //! refinement and the cycle-cutting emit walk it finitely.
+//!
+//! [`Types`] keeps one such graph for many types, so that a part of a type can be
+//! compared and looked up by its node without being written out again.
+
+mod intern;
+mod partition;
+
+pub(crate) use intern::{TypeId, Types};
 
 use goat_checker::ty::{PLAIN, Row, Ty, TypeVar};
 use std::collections::HashMap;
@@ -124,9 +132,28 @@ fn rename_row(row: &Row, scope: &mut Vec<(TypeVar, TypeVar)>) -> Row {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts the steps taken over types on this thread, for tests that bound how they grow.
+#[cfg(test)]
+pub(crate) fn count_work(steps: usize) {
+    WORK.set(WORK.get() + steps);
+}
+
+#[cfg(test)]
+pub(crate) fn work() -> usize {
+    WORK.get()
+}
+
+/// A node of a type's graph: what it is, and the nodes of its children.
+type Node = (Shape, Vec<usize>);
+
 /// What a node of the type's tree is, apart from its children.
-#[derive(Clone, PartialEq, Eq, Hash)]
-enum Shape {
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) enum Shape {
     Int,
     Float,
     Str,
@@ -191,6 +218,7 @@ impl<'a> Graph<'a> {
         #[cfg(test)]
         {
             self.visits += 1;
+            count_work(1);
         }
         match ty {
             Ty::Var(v) => match self.scope.iter().rposition(|(binder, _)| binder == v) {
@@ -291,68 +319,51 @@ impl<'a> Graph<'a> {
         })
     }
 
-    /// Coarsest partition of the nodes in which two nodes share a class only if
-    /// they have the same shape and their children share classes (Moore's
-    /// algorithm). Nodes in one class denote the same tree.
-    fn classes(&self) -> Vec<usize> {
+    /// The graph with one node for each tree its nodes denote, and `root`'s node in it.
+    fn minimized(&self, root: usize) -> (Vec<Node>, usize) {
         let mut shapes: HashMap<&Shape, usize> = HashMap::new();
-        let mut class: Vec<usize> = self
-            .nodes
-            .iter()
-            .map(|(shape, _)| {
-                let next = shapes.len();
-                *shapes.entry(shape).or_insert(next)
-            })
-            .collect();
-        let mut count = shapes.len();
-        loop {
-            let mut sigs: HashMap<(usize, Vec<usize>), usize> = HashMap::new();
-            let refined: Vec<usize> = self
-                .nodes
-                .iter()
-                .enumerate()
-                .map(|(i, (_, kids))| {
-                    let sig = (class[i], kids.iter().map(|k| class[*k]).collect());
-                    let next = sigs.len();
-                    *sigs.entry(sig).or_insert(next)
-                })
-                .collect();
-            if sigs.len() == count {
-                return refined;
-            }
-            count = sigs.len();
-            class = refined;
+        let mut labels = Vec::with_capacity(self.nodes.len());
+        let mut kids = Vec::with_capacity(self.nodes.len());
+        for (shape, children) in &self.nodes {
+            let next = shapes.len();
+            labels.push(*shapes.entry(shape).or_insert(next));
+            kids.push(children.as_slice());
         }
+        let classes = partition::coarsest(&labels, &kids);
+        let count = classes.iter().max().map_or(0, |class| class + 1);
+        let mut nodes = vec![(Shape::Unit, Vec::new()); count];
+        for (node, &class) in classes.iter().enumerate() {
+            let (shape, kids) = &self.nodes[node];
+            nodes[class] = (shape.clone(), kids.iter().map(|&k| classes[k]).collect());
+        }
+        (nodes, classes[root])
     }
+}
 
-    /// Write class `class` back as a type. A class met again on the current
-    /// path is a back edge, written as a variable bound by a `μ` around the
-    /// class it names.
-    fn emit(
-        &self,
-        class: usize,
-        classes: &[usize],
-        rep: &HashMap<usize, usize>,
-        path: &mut Vec<(usize, bool)>,
-    ) -> Ty {
-        if let Some(depth) = path.iter().position(|(c, _)| *c == class) {
-            path[depth].1 = true;
-            return Ty::Var(BINDER_BASE + depth as TypeVar);
-        }
-        let (shape, kids) = &self.nodes[rep[&class]];
-        path.push((class, false));
-        let kids = kids
-            .iter()
-            .map(|k| self.emit(classes[*k], classes, rep, path))
-            .collect();
-        let ty = build(shape, kids);
-        let (_, looped) = path.pop().expect("pushed above");
-        if looped {
-            Ty::Rec(BINDER_BASE + path.len() as TypeVar, Arc::new(ty))
-        } else {
-            ty
-        }
+/// Write node `node` of a graph without two equal nodes back as a type. A node met again on the
+/// current path is a back edge, written as a variable bound by a `μ` around the node it names.
+fn emit(nodes: &[Node], node: usize, path: &mut Vec<(usize, bool)>) -> Ty {
+    #[cfg(test)]
+    count_work(1);
+    if let Some(depth) = path.iter().position(|(met, _)| *met == node) {
+        path[depth].1 = true;
+        return Ty::Var(BINDER_BASE + depth as TypeVar);
     }
+    let (shape, kids) = &nodes[node];
+    path.push((node, false));
+    let kids = kids.iter().map(|&k| emit(nodes, k, path)).collect();
+    let ty = build(shape, kids);
+    let (_, looped) = path.pop().expect("pushed above");
+    if looped {
+        Ty::Rec(BINDER_BASE + path.len() as TypeVar, Arc::new(ty))
+    } else {
+        ty
+    }
+}
+
+/// The canonical form of the type at `node` of a graph without two equal nodes.
+fn canonical_of(nodes: &[Node], node: usize) -> Ty {
+    rename_binders(&emit(nodes, node, &mut Vec::new()), &mut Vec::new())
 }
 
 /// The canonical representative of the ground type `ty`.
@@ -362,13 +373,8 @@ pub fn canonical(ty: &Ty) -> Ty {
     }
     let mut graph = Graph::default();
     let (root, _) = graph.read(ty);
-    let classes = graph.classes();
-    let mut rep = HashMap::new();
-    for (node, class) in classes.iter().enumerate() {
-        rep.entry(*class).or_insert(node);
-    }
-    let emitted = graph.emit(classes[root], &classes, &rep, &mut Vec::new());
-    rename_binders(&emitted, &mut Vec::new())
+    let (nodes, root) = graph.minimized(root);
+    canonical_of(&nodes, root)
 }
 
 #[cfg(test)]
