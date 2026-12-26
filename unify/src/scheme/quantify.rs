@@ -5,8 +5,10 @@
 //! the free variables of the type, in the sense of `ftv` of the calculus, and proves that the
 //! ones it returns are exactly those that the checker did not hold.
 
+use crate::scheme::inst::{same_body, share};
 use crate::types::ty::{Row, Ty};
 use std::collections::BTreeSet;
+use std::sync::Arc;
 use vstd::prelude::*;
 
 verus! {
@@ -206,6 +208,131 @@ pub fn quantify_ty<H: Withheld>(t: &Ty, bound: &mut Vec<u32>, h: &mut H, out: &m
         final(bound)@ == old(bound)@,
         forall|w: u32| #[trigger] final(h).holds(w) == old(h).holds(w),
         final(out)@ == old(out)@.union(unheld(old(h), fv_t(typ_of(*t), old(bound)@.to_set()))),
+{
+    let mut done: Vec<(Arc<Ty>, Vec<u32>)> = Vec::new();
+    quantify_ty_in(t, bound, h, out, &mut done)
+}
+
+/// Whether `out` holds what each body of `done` adds under the binders beside it.
+pub open spec fn added_all<H: Withheld>(h: &H, done: Seq<(Arc<Ty>, Vec<u32>)>, out: Set<u32>) -> bool {
+    forall|i: int|
+        0 <= i < done.len() ==> unheld(
+            h,
+            fv_t(typ_of(*(#[trigger] done[i]).0), done[i].1@.to_set()),
+        ).subset_of(out)
+}
+
+/// `added_all` holds of a larger set, and of a checker that holds the same variables.
+proof fn lemma_added_all_mono<H: Withheld>(
+    h: &H,
+    g: &H,
+    done: Seq<(Arc<Ty>, Vec<u32>)>,
+    a: Set<u32>,
+    b: Set<u32>,
+)
+    requires
+        added_all(h, done, a),
+        a.subset_of(b),
+        forall|w: u32| #[trigger] h.holds(w) == g.holds(w),
+    ensures
+        added_all(g, done, b),
+{
+    assert forall|i: int| 0 <= i < done.len() implies unheld(
+        g,
+        fv_t(typ_of(*(#[trigger] done[i]).0), done[i].1@.to_set()),
+    ).subset_of(b) by {
+        lemma_unheld_same(h, g, fv_t(typ_of(*done[i].0), done[i].1@.to_set()));
+    }
+}
+
+/// Whether `a` and `b` list the same binders.
+pub(crate) fn same_binders(a: &[u32], b: &[u32]) -> (r: bool)
+    ensures
+        r ==> a@ == b@,
+{
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i: usize = 0;
+    while i < a.len()
+        invariant
+            i <= a@.len(),
+            a@.len() == b@.len(),
+            forall|j: int| 0 <= j < i ==> a@[j] == b@[j],
+        decreases a.len() - i,
+    {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    assert(a@ =~= b@);
+    true
+}
+
+/// Whether `body` under `bound` has been added to `out`.
+fn is_added<H: Withheld>(
+    done: &[(Arc<Ty>, Vec<u32>)],
+    body: &Arc<Ty>,
+    bound: &[u32],
+    Ghost(h): Ghost<&H>,
+    Ghost(out): Ghost<Set<u32>>,
+) -> (r: bool)
+    requires
+        added_all(h, done@, out),
+    ensures
+        r ==> unheld(h, fv_t(typ_of(**body), bound@.to_set())).subset_of(out),
+{
+    let mut i: usize = 0;
+    while i < done.len()
+        invariant
+            i <= done@.len(),
+            added_all(h, done@, out),
+        decreases done.len() - i,
+    {
+        if same_body(&done[i].0, body) && same_binders(&done[i].1, bound) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+pub(crate) fn copy_binders(bound: &[u32]) -> (r: Vec<u32>)
+    ensures
+        r@ == bound@,
+{
+    let mut r: Vec<u32> = Vec::new();
+    let mut i: usize = 0;
+    while i < bound.len()
+        invariant
+            i <= bound@.len(),
+            r@ == bound@.take(i as int),
+        decreases bound.len() - i,
+    {
+        r.push(bound[i]);
+        i += 1;
+        assert(bound@.take(i as int) =~= bound@.take(i - 1).push(bound@[i - 1]));
+    }
+    assert(bound@.take(i as int) =~= bound@);
+    r
+}
+
+/// [`quantify_ty`], adding a recursive body once however often it is mentioned.
+fn quantify_ty_in<H: Withheld>(
+    t: &Ty,
+    bound: &mut Vec<u32>,
+    h: &mut H,
+    out: &mut BTreeSet<u32>,
+    done: &mut Vec<(Arc<Ty>, Vec<u32>)>,
+)
+    requires
+        added_all(old(h), old(done)@, old(out)@),
+    ensures
+        added_all(final(h), final(done)@, final(out)@),
+        final(bound)@ == old(bound)@,
+        forall|w: u32| #[trigger] final(h).holds(w) == old(h).holds(w),
+        final(out)@ == old(out)@.union(unheld(old(h), fv_t(typ_of(*t), old(bound)@.to_set()))),
     decreases *t,
 {
     match t {
@@ -223,6 +350,7 @@ pub fn quantify_ty<H: Withheld>(t: &Ty, bound: &mut Vec<u32>, h: &mut H, out: &m
                 assert(!b && !held ==> out@ == out0.insert(*v));
                 assert(b || held ==> out@ == out0);
                 lemma_var_case(&h0, bound@.to_set(), *v, out0, out@, held);
+                lemma_added_all_mono(&h0, h, done@, out0, out@);
             }
         },
         Ty::Func(args, ret) => {
@@ -240,6 +368,7 @@ pub fn quantify_ty<H: Withheld>(t: &Ty, bound: &mut Vec<u32>, h: &mut H, out: &m
                 invariant
                     i <= args.len(),
                     bound@ == old(bound)@,
+                    added_all(h, done@, out@),
                     set0 == old(bound)@.to_set(),
                     tt == typ_of(*t),
                     h0 == *old(h),
@@ -264,10 +393,10 @@ pub fn quantify_ty<H: Withheld>(t: &Ty, bound: &mut Vec<u32>, h: &mut H, out: &m
                     ));
                     lemma_unheld_union(&h0, fv_args(tt, set0, i as nat), fv_t(typ_of(args@[i as int]), set0));
                 }
-                quantify_ty(&args[i], bound, h, out);
+                quantify_ty_in(&args[i], bound, h, out, done);
                 i += 1;
             }
-            quantify_ty(ret, bound, h, out);
+            quantify_ty_in(ret, bound, h, out, done);
             proof {
                 lemma_unheld_union(&h0, fv_args(tt, set0, args@.len() as nat), fv_t(tof(&**ret), set0));
                 assert(fv_t(tt, set0) == fv_args(tt, set0, args@.len() as nat).union(
@@ -276,13 +405,13 @@ pub fn quantify_ty<H: Withheld>(t: &Ty, bound: &mut Vec<u32>, h: &mut H, out: &m
             }
         },
         Ty::Record(row) => {
-            quantify_row(row, bound, h, out);
+            quantify_row(row, bound, h, out, done);
             proof {
                 reveal_with_fuel(fv_t, 2);
             }
         },
         Ty::Variant(row) => {
-            quantify_row(row, bound, h, out);
+            quantify_row(row, bound, h, out, done);
             proof {
                 reveal_with_fuel(fv_t, 2);
             }
@@ -293,7 +422,24 @@ pub fn quantify_ty<H: Withheld>(t: &Ty, bound: &mut Vec<u32>, h: &mut H, out: &m
             proof {
                 lemma_push_to_set(old(bound)@, *b);
             }
-            quantify_ty(body, bound, h, out);
+            if !is_added::<H>(done, body, bound, Ghost(&*h), Ghost(out@)) {
+                quantify_ty_in(body, bound, h, out, done);
+                let ghost before = done@;
+                done.push((share(body), copy_binders(bound)));
+                proof {
+                    lemma_unheld_same(old(h), h, fv_t(tof(&**body), bound@.to_set()));
+                    assert forall|i: int| 0 <= i < done@.len() implies unheld(
+                        h,
+                        fv_t(typ_of(*(#[trigger] done@[i]).0), done@[i].1@.to_set()),
+                    ).subset_of(out@) by {
+                        if i < before.len() {
+                            assert(done@[i] == before[i]);
+                        }
+                    }
+                }
+            } else {
+                assert(out@ =~= out@.union(unheld(h, fv_t(tof(&**body), bound@.to_set()))));
+            }
             bound.pop();
             proof {
                 reveal_with_fuel(fv_t, 2);
@@ -308,8 +454,17 @@ pub fn quantify_ty<H: Withheld>(t: &Ty, bound: &mut Vec<u32>, h: &mut H, out: &m
 }
 
 /// [`quantify_ty`] for a row.
-pub fn quantify_row<H: Withheld>(r: &Row, bound: &mut Vec<u32>, h: &mut H, out: &mut BTreeSet<u32>)
+fn quantify_row<H: Withheld>(
+    r: &Row,
+    bound: &mut Vec<u32>,
+    h: &mut H,
+    out: &mut BTreeSet<u32>,
+    done: &mut Vec<(Arc<Ty>, Vec<u32>)>,
+)
+    requires
+        added_all(old(h), old(done)@, old(out)@),
     ensures
+        added_all(final(h), final(done)@, final(out)@),
         final(bound)@ == old(bound)@,
         forall|w: u32| #[trigger] final(h).holds(w) == old(h).holds(w),
         final(out)@ == old(out)@.union(unheld(old(h), fv_r(rw_of(*r), old(bound)@.to_set()))),
@@ -332,14 +487,15 @@ pub fn quantify_row<H: Withheld>(r: &Row, bound: &mut Vec<u32>, h: &mut H, out: 
             proof {
                 reveal_with_fuel(fv_r, 2);
                 lemma_var_case(&h0, bound@.to_set(), *v, out0, out@, held);
+                lemma_added_all_mono(&h0, h, done@, out0, out@);
             }
         },
         Row::Extend { field, method, rest, .. } => {
             let ghost h0 = *h;
             let ghost set0 = bound@.to_set();
-            quantify_ty(field, bound, h, out);
-            quantify_ty(method, bound, h, out);
-            quantify_row(rest, bound, h, out);
+            quantify_ty_in(field, bound, h, out, done);
+            quantify_ty_in(method, bound, h, out, done);
+            quantify_row(rest, bound, h, out, done);
             proof {
                 reveal_with_fuel(fv_r, 2);
                 lemma_unheld_union(&h0, fv_t(tof(&**field), set0), fv_t(tof(&**method), set0));
@@ -360,9 +516,12 @@ pub fn quantify_row<H: Withheld>(r: &Row, bound: &mut Vec<u32>, h: &mut H, out: 
                 add(out, *pres);
             }
             let ghost out1 = out@;
-            quantify_ty(field, bound, h, out);
-            quantify_ty(method, bound, h, out);
-            quantify_row(rest, bound, h, out);
+            proof {
+                lemma_added_all_mono(&h0, h, done@, out0, out@);
+            }
+            quantify_ty_in(field, bound, h, out, done);
+            quantify_ty_in(method, bound, h, out, done);
+            quantify_row(rest, bound, h, out, done);
             proof {
                 reveal_with_fuel(fv_r, 2);
                 reveal_with_fuel(fv_t, 2);
@@ -492,7 +651,6 @@ mod tests {
     use crate::testing::entry;
     use crate::types::ty::PLAIN;
     use std::collections::HashSet;
-    use std::sync::Arc;
 
     struct Hold(HashSet<u32>);
 

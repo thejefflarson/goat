@@ -8,8 +8,8 @@ use crate::canon::{canonical, ground_fields};
 use crate::mir::{Callee, CmpOp, Const, Expr, FuncId, HeapKind, LayoutId, Local, MTy, REFRESHED};
 use goat_checker::Target;
 use goat_checker::hir::{ExprId, Symbol};
-use goat_checker::ty::{Row, Ty, TypeVar};
-use std::collections::{HashMap, HashSet};
+use goat_checker::ty::{Row, Ty, TypePairs, TypeVar};
+use std::collections::HashMap;
 
 impl<'g, 'a> Gen<'g, 'a> {
     /// `(image, fresh, sites) -> outcome`, and the outcome's layout.
@@ -475,7 +475,12 @@ impl<'g, 'a> Gen<'g, 'a> {
     fn fits(&mut self, site: &Site, ty: &Ty) -> bool {
         let lambda_ty = self.m.src.lambdas[&Target::Anon(site.expr)].ty;
         let ty = canonical(ty);
-        if !agrees(lambda_ty, &ty, &mut HashMap::new(), &mut HashSet::new()) {
+        if !agrees(
+            lambda_ty,
+            &ty,
+            &mut HashMap::new(),
+            &mut TypePairs::default(),
+        ) {
             return false;
         }
         let mut subst = Subst::new();
@@ -795,7 +800,7 @@ fn agrees(
     template: &Ty,
     actual: &Ty,
     bound: &mut HashMap<TypeVar, Ty>,
-    seen: &mut HashSet<(Ty, Ty)>,
+    seen: &mut TypePairs,
 ) -> bool {
     match (template, actual) {
         (Ty::Var(v), t) => {
@@ -806,7 +811,7 @@ fn agrees(
             }
         }
         (Ty::Rec(..), _) | (_, Ty::Rec(..)) => {
-            !seen.insert((template.clone(), actual.clone()))
+            !seen.insert(template, actual)
                 || agrees(&template.unfold_head(), &actual.unfold_head(), bound, seen)
         }
         (Ty::Func(ta, tr), Ty::Func(aa, ar)) => {
@@ -825,7 +830,7 @@ fn rows_agree(
     template: &Row,
     actual: &Row,
     bound: &mut HashMap<TypeVar, Ty>,
-    seen: &mut HashSet<(Ty, Ty)>,
+    seen: &mut TypePairs,
 ) -> bool {
     let mut rest: Vec<_> = ground_fields(actual).collect();
     let mut row = template;

@@ -10,9 +10,12 @@
 //! substitution must leave alone (it is emptied inside a binding's own type), and `bd`, the
 //! binders `free_vars` removes (never emptied).
 
+use crate::scheme::inst::{same_body, share};
+use crate::scheme::quantify::{copy_binders, same_binders};
 use crate::subst::store::Store;
 use crate::types::ty::{Row, Ty};
 use std::collections::BTreeSet;
+use std::sync::Arc;
 use vstd::prelude::*;
 
 verus! {
@@ -1344,6 +1347,94 @@ pub fn free_through(
                 k as nat,
             ),
         ),
+{
+    let mut done: Vec<Walked> = Vec::new();
+    free_in(store, t, k, stack, from, out, &mut done)
+}
+
+/// A recursive body whose variables are in the set, and how it was read.
+struct Walked {
+    body: Arc<Ty>,
+    stack: Vec<u32>,
+    from: usize,
+    k: u32,
+}
+
+/// Whether the body of `w` was read through, and `out` holds what it ends in.
+spec fn walked(store: &Store, w: Walked, out: Set<u32>) -> bool {
+    let sh = inner(w.stack@, w.from as int);
+    &&& !short(store, typ_of(*w.body), sh, w.k as nat)
+    &&& fvr(store, typ_of(*w.body), sh, w.stack@.to_set(), w.k as nat).subset_of(out)
+}
+
+spec fn walked_all(store: &Store, done: Seq<Walked>, out: Set<u32>) -> bool {
+    forall|i: int| 0 <= i < done.len() ==> walked(store, #[trigger] done[i], out)
+}
+
+/// Whether `body`, read like this, is in `done`.
+fn is_walked(
+    Ghost(store): Ghost<&Store>,
+    done: &[Walked],
+    body: &Arc<Ty>,
+    k: u32,
+    stack: &[u32],
+    from: usize,
+    Ghost(out): Ghost<Set<u32>>,
+) -> (r: bool)
+    requires
+        walked_all(store, done@, out),
+    ensures
+        r ==> {
+            let sh = inner(stack@, from as int);
+            &&& !short(store, typ_of(**body), sh, k as nat)
+            &&& fvr(store, typ_of(**body), sh, stack@.to_set(), k as nat).subset_of(out)
+        },
+{
+    let mut i: usize = 0;
+    while i < done.len()
+        invariant
+            i <= done@.len(),
+            walked_all(store, done@, out),
+        decreases done.len() - i,
+    {
+        let w = &done[i];
+        if same_body(&w.body, body) && w.k == k && w.from == from && same_binders(&w.stack, stack) {
+            assert(walked(store, done@[i as int], out));
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// [`free_through`], reading a recursive body once however often it is mentioned.
+fn free_in(
+    store: &Store,
+    t: &Ty,
+    k: u32,
+    stack: &mut Vec<u32>,
+    from: usize,
+    out: &mut BTreeSet<u32>,
+    done: &mut Vec<Walked>,
+) -> (ok: bool)
+    requires
+        store.wf(),
+        store.now(),
+        from <= old(stack)@.len(),
+        walked_all(store, old(done)@, old(out)@),
+    ensures
+        ok ==> walked_all(store, final(done)@, final(out)@),
+        final(stack)@ == old(stack)@,
+        ok == !short(store, typ_of(*t), inner(old(stack)@, from as int), k as nat),
+        ok ==> final(out)@ == old(out)@.union(
+            fvr(
+                store,
+                typ_of(*t),
+                inner(old(stack)@, from as int),
+                old(stack)@.to_set(),
+                k as nat,
+            ),
+        ),
     decreases k, *t,
 {
     visit();
@@ -1379,7 +1470,7 @@ pub fn free_through(
                             proof {
                                 lemma_inner_end(stack@);
                             }
-                            free_through(store, rc, k - 1, stack, end, out)
+                            free_in(store, rc, k - 1, stack, end, out, done)
                         }
                     },
                 }
@@ -1418,6 +1509,7 @@ pub fn free_through(
                     forall|j: int| 0 <= j < args@.len() ==> decreases_to!(*t => args@[j]),
                     !short_args(store, tt, sh, k as nat, i as nat),
                     out@ == out0.union(fvr_args(store, tt, sh, bd, k as nat, i as nat)),
+                    walked_all(store, done@, out@),
                 decreases args.len() - i,
             {
                 proof {
@@ -1426,7 +1518,7 @@ pub fn free_through(
                     reveal_with_fuel(fvr_args, 2);
                     reveal_with_fuel(short_args, 2);
                 }
-                let r = free_through(store, &args[i], k, stack, from, out);
+                let r = free_in(store, &args[i], k, stack, from, out, done);
                 if !r {
                     proof {
                         reveal_with_fuel(short, 2);
@@ -1450,7 +1542,7 @@ pub fn free_through(
                 }
                 i += 1;
             }
-            let r = free_through(store, ret, k, stack, from, out);
+            let r = free_in(store, ret, k, stack, from, out, done);
             proof {
                 reveal_with_fuel(fvr, 2);
                 reveal_with_fuel(short, 2);
@@ -1469,7 +1561,7 @@ pub fn free_through(
             r
         },
         Ty::Record(row) => {
-            let r = free_through_row(store, row, k, stack, from, out);
+            let r = free_in_row(store, row, k, stack, from, out, done);
             proof {
                 reveal_with_fuel(fvr, 2);
                 reveal_with_fuel(short, 2);
@@ -1477,7 +1569,7 @@ pub fn free_through(
             r
         },
         Ty::Variant(row) => {
-            let r = free_through_row(store, row, k, stack, from, out);
+            let r = free_in_row(store, row, k, stack, from, out, done);
             proof {
                 reveal_with_fuel(fvr, 2);
                 reveal_with_fuel(short, 2);
@@ -1491,7 +1583,32 @@ pub fn free_through(
                 lemma_inner_push(st0, from as int, *b);
                 lemma_to_set_push(st0, *b);
             }
-            let r = free_through(store, body, k, stack, from, out);
+            let r = if is_walked(Ghost(store), done, body, k, stack, from, Ghost(out@)) {
+                proof {
+                    assert(out@ =~= out@.union(
+                        fvr(store, tof(&**body), inner(stack@, from as int), stack@.to_set(), k as nat),
+                    ));
+                }
+                true
+            } else {
+                let r = free_in(store, body, k, stack, from, out, done);
+                if r {
+                    let ghost before = done@;
+                    done.push(Walked { body: share(body), stack: copy_binders(stack), from, k });
+                    proof {
+                        assert forall|i: int| 0 <= i < done@.len() implies walked(
+                            store,
+                            #[trigger] done@[i],
+                            out@,
+                        ) by {
+                            if i < before.len() {
+                                assert(done@[i] == before[i]);
+                            }
+                        }
+                    }
+                }
+                r
+            };
             let _ = stack.pop();
             proof {
                 reveal_with_fuel(fvr, 2);
@@ -1511,20 +1628,23 @@ pub fn free_through(
     }
 }
 
-/// [`free_through`] for a row.
-pub fn free_through_row(
+/// [`free_in`] for a row.
+fn free_in_row(
     store: &Store,
     r: &Row,
     k: u32,
     stack: &mut Vec<u32>,
     from: usize,
     out: &mut BTreeSet<u32>,
+    done: &mut Vec<Walked>,
 ) -> (ok: bool)
     requires
         store.wf(),
         store.now(),
         from <= old(stack)@.len(),
+        walked_all(store, old(done)@, old(out)@),
     ensures
+        ok ==> walked_all(store, final(done)@, final(out)@),
         final(stack)@ == old(stack)@,
         ok == !short_r(store, rw_of(*r), inner(old(stack)@, from as int), k as nat),
         ok ==> final(out)@ == old(out)@.union(
@@ -1572,7 +1692,7 @@ pub fn free_through_row(
                     proof {
                         lemma_inner_end(stack@);
                     }
-                    let ok = free_through_row(store, rc, k - 1, stack, end, out);
+                    let ok = free_in_row(store, rc, k - 1, stack, end, out, done);
                     proof {
                         reveal_with_fuel(fvr_r, 2);
                         reveal_with_fuel(short_r, 2);
@@ -1583,19 +1703,19 @@ pub fn free_through_row(
         },
         Row::Extend { field, method, rest, .. } => {
             let ghost out0 = out@;
-            if !free_through(store, field, k, stack, from, out) {
+            if !free_in(store, field, k, stack, from, out, done) {
                 proof {
                     reveal_with_fuel(short_r, 2);
                 }
                 return false;
             }
-            if !free_through(store, method, k, stack, from, out) {
+            if !free_in(store, method, k, stack, from, out, done) {
                 proof {
                     reveal_with_fuel(short_r, 2);
                 }
                 return false;
             }
-            let ok = free_through_row(store, rest, k, stack, from, out);
+            let ok = free_in_row(store, rest, k, stack, from, out, done);
             proof {
                 reveal_with_fuel(fvr_r, 2);
                 reveal_with_fuel(short_r, 2);
@@ -1623,13 +1743,13 @@ pub fn free_through_row(
             }
             match e {
                 End::Present => {
-                    if !free_through(store, field, k, stack, from, out) {
+                    if !free_in(store, field, k, stack, from, out, done) {
                         return false;
                     }
-                    if !free_through(store, method, k, stack, from, out) {
+                    if !free_in(store, method, k, stack, from, out, done) {
                         return false;
                     }
-                    let ok = free_through_row(store, rest, k, stack, from, out);
+                    let ok = free_in_row(store, rest, k, stack, from, out, done);
                     proof {
                         if ok {
                             assert(out@ =~= out0.union(
@@ -1646,7 +1766,7 @@ pub fn free_through_row(
                     ok
                 },
                 End::Absent => {
-                    let ok = free_through_row(store, rest, k, stack, from, out);
+                    let ok = free_in_row(store, rest, k, stack, from, out, done);
                     proof {
                         if ok {
                             assert(out@ =~= out0.union(
@@ -1673,13 +1793,13 @@ pub fn free_through_row(
                     proof {
                         assert(out1 =~= out0.union(leaf(w, stack@.to_set())));
                     }
-                    if !free_through(store, field, k, stack, from, out) {
+                    if !free_in(store, field, k, stack, from, out, done) {
                         return false;
                     }
-                    if !free_through(store, method, k, stack, from, out) {
+                    if !free_in(store, method, k, stack, from, out, done) {
                         return false;
                     }
-                    let ok = free_through_row(store, rest, k, stack, from, out);
+                    let ok = free_in_row(store, rest, k, stack, from, out, done);
                     proof {
                         if ok {
                             assert(out@ =~= out0.union(

@@ -2,12 +2,42 @@
 //! of recursive types, and walking a row's entries.
 
 use super::ty::{METHOD, Row, Ty, TypeVar};
-use std::collections::{BTreeSet, HashMap};
-use std::hash::{Hash, Hasher};
+use crate::unifier::{FoldHasher, IdMap, IdSet, pair_hash};
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::hash::{BuildHasherDefault, Hash, Hasher};
 use std::sync::Arc;
 
+/// What a walk found at each recursive body, by the body's address: a type is a graph whose
+/// bodies are shared, and a walk visits each once. The type being walked keeps the bodies alive.
+type PerBody<T> = IdMap<*const Ty, T>;
+type Visited = IdSet<*const Ty>;
+/// The `Rec`s of a type, by [`Ty::head_key`] of their bodies.
+type Recs<'a> = IdMap<u64, Vec<&'a Ty>>;
+/// Pairs of bodies a comparison has begun. It stops at the first difference, so a pair met again
+/// has not differed.
+type SamePairs = HashSet<(*const Ty, *const Ty), BuildHasherDefault<FoldHasher>>;
+
+/// The pairs of types a walk over two recursive types has met. A pair is filed under a hash of
+/// its top levels and found by equality, which for two mentions of a shared body is one
+/// comparison of addresses, so noting a pair does not cost its size.
+#[derive(Default)]
+pub struct TypePairs(IdMap<u64, Vec<(Ty, Ty)>>);
+
+impl TypePairs {
+    /// Note the pair, and whether it was new.
+    pub fn insert(&mut self, a: &Ty, b: &Ty) -> bool {
+        let met = self.0.entry(pair_hash(a, b)).or_default();
+        if met.iter().any(|(x, y)| x == a && y == b) {
+            return false;
+        }
+        met.push((a.clone(), b.clone()));
+        true
+    }
+}
+
 impl Row {
-    fn find_plain_func(&self) -> Option<&Ty> {
+    fn find_plain_func(&self, seen: &mut Visited) -> Option<&Ty> {
         match self {
             Row::Empty | Row::Var(_) => None,
             Row::Extend {
@@ -22,9 +52,9 @@ impl Row {
                 rest,
                 ..
             } => (**method != METHOD)
-                .then(|| field.find_plain_func())
+                .then(|| field.find_plain_func_in(seen))
                 .flatten()
-                .or_else(|| rest.find_plain_func()),
+                .or_else(|| rest.find_plain_func(seen)),
         }
     }
 }
@@ -61,6 +91,10 @@ impl Ty {
     /// The free variables of this type (type and row variables alike), in
     /// ascending order.
     pub fn free_vars(&self, out: &mut BTreeSet<TypeVar>) {
+        self.free_vars_in(out, &mut PerBody::default());
+    }
+
+    fn free_vars_in(&self, out: &mut BTreeSet<TypeVar>, known: &mut PerBody<BTreeSet<TypeVar>>) {
         match self {
             Ty::Var(v) => {
                 out.insert(*v);
@@ -68,28 +102,38 @@ impl Ty {
             Ty::Int | Ty::Float | Ty::Str | Ty::Bool | Ty::Unit | Ty::Foreign(_) => {}
             Ty::Func(args, ret) => {
                 for a in args {
-                    a.free_vars(out);
+                    a.free_vars_in(out, known);
                 }
-                ret.free_vars(out);
+                ret.free_vars_in(out, known);
             }
-            Ty::Record(row) | Ty::Variant(row) => row.free_vars(out),
+            Ty::Record(row) | Ty::Variant(row) => row.free_vars_in(out, known),
             Ty::Rec(binder, body) => {
+                let key = Arc::as_ptr(body);
+                if let Some(inner) = known.get(&key) {
+                    out.extend(inner.iter().filter(|v| *v != binder));
+                    return;
+                }
                 let mut inner = BTreeSet::new();
-                body.free_vars(&mut inner);
-                inner.remove(binder);
-                out.extend(inner);
+                body.free_vars_in(&mut inner, known);
+                out.extend(inner.iter().filter(|v| *v != binder));
+                known.insert(key, inner);
             }
         }
     }
 
-    /// The binders of every `Rec` in this type.
+    /// The binder of every `Rec` in this type, a shared one once.
     pub fn rec_binders(&self, out: &mut Vec<TypeVar>) {
-        if let Ty::Rec(binder, _) = self {
+        self.rec_binders_in(out, &mut Visited::default());
+    }
+
+    fn rec_binders_in(&self, out: &mut Vec<TypeVar>, seen: &mut Visited) {
+        if let Ty::Rec(binder, body) = self {
+            if !seen.insert(Arc::as_ptr(body)) {
+                return;
+            }
             out.push(*binder);
         }
-        for child in self.children() {
-            child.rec_binders(out);
-        }
+        self.for_each_child(|child| child.rec_binders_in(out, seen));
     }
 
     /// Whether a `Rec` occurs anywhere in this type.
@@ -101,10 +145,17 @@ impl Ty {
     /// payloads and recursive bodies, but not at a record field flagged
     /// [`METHOD`]: the model may hold those.
     pub fn find_plain_func(&self) -> Option<&Ty> {
+        self.find_plain_func_in(&mut Visited::default())
+    }
+
+    fn find_plain_func_in(&self, seen: &mut Visited) -> Option<&Ty> {
         match self {
             Ty::Func(..) => Some(self),
-            Ty::Record(row) | Ty::Variant(row) => row.find_plain_func(),
-            Ty::Rec(_, body) => body.find_plain_func(),
+            Ty::Record(row) | Ty::Variant(row) => row.find_plain_func(seen),
+            Ty::Rec(_, body) => seen
+                .insert(Arc::as_ptr(body))
+                .then(|| body.find_plain_func_in(seen))
+                .flatten(),
             Ty::Var(_) | Ty::Int | Ty::Float | Ty::Str | Ty::Bool | Ty::Unit | Ty::Foreign(_) => {
                 None
             }
@@ -148,21 +199,61 @@ impl Ty {
         }
     }
 
+    /// This type with each outermost part `new` answers for replaced by the answer. A recursive
+    /// body in which nothing is replaced stays shared with this type.
+    pub fn replacing(&self, new: &impl Fn(&Ty) -> Option<Ty>) -> Ty {
+        self.replacing_in(new, &RefCell::default())
+    }
+
+    fn replacing_in(
+        &self,
+        new: &impl Fn(&Ty) -> Option<Ty>,
+        done: &RefCell<PerBody<Arc<Ty>>>,
+    ) -> Ty {
+        if let Some(answer) = new(self) {
+            return answer;
+        }
+        let Ty::Rec(binder, body) = self else {
+            return self.map_children(&|part| part.replacing_in(new, done));
+        };
+        let known = done.borrow().get(&Arc::as_ptr(body)).cloned();
+        let body = known.unwrap_or_else(|| {
+            let replaced = body.replacing_in(new, done);
+            let kept = if replaced == **body {
+                Arc::clone(body)
+            } else {
+                Arc::new(replaced)
+            };
+            done.borrow_mut()
+                .insert(Arc::as_ptr(body), Arc::clone(&kept));
+            kept
+        });
+        Ty::Rec(*binder, body)
+    }
+
     /// Replace the free occurrences of `Var(var)` with `with`.
     pub fn substitute(&self, var: TypeVar, with: &Ty) -> Ty {
-        self.substituted(var, with).unwrap_or_else(|| self.clone())
+        self.substituted(var, with, &mut PerBody::default())
+            .unwrap_or_else(|| self.clone())
     }
 
     /// [`Self::substitute`], or `None` when `var` does not occur free, so a
     /// part with no mention is shared with the original instead of rebuilt.
-    fn substituted(&self, var: TypeVar, with: &Ty) -> Option<Ty> {
+    fn substituted(
+        &self,
+        var: TypeVar,
+        with: &Ty,
+        done: &mut PerBody<Option<Arc<Ty>>>,
+    ) -> Option<Ty> {
         match self {
             Ty::Var(v) if *v == var => Some(with.clone()),
             Ty::Rec(binder, _) if *binder == var => None,
             Ty::Func(args, ret) => {
-                let new_args: Vec<Option<Ty>> =
-                    args.iter().map(|a| a.substituted(var, with)).collect();
-                let new_ret = ret.substituted(var, with);
+                let new_args: Vec<Option<Ty>> = args
+                    .iter()
+                    .map(|a| a.substituted(var, with, done))
+                    .collect();
+                let new_ret = ret.substituted(var, with, done);
                 if new_ret.is_none() && new_args.iter().all(Option::is_none) {
                     return None;
                 }
@@ -176,11 +267,20 @@ impl Ty {
                     new_ret.map_or_else(|| Arc::clone(ret), Arc::new),
                 ))
             }
-            Ty::Record(row) => row.substituted(var, with).map(Ty::Record),
-            Ty::Variant(row) => row.substituted(var, with).map(Ty::Variant),
-            Ty::Rec(binder, body) => body
-                .substituted(var, with)
-                .map(|body| Ty::Rec(*binder, Arc::new(body))),
+            Ty::Record(row) => row.substituted(var, with, done).map(Ty::Record),
+            Ty::Variant(row) => row.substituted(var, with, done).map(Ty::Variant),
+            Ty::Rec(binder, body) => {
+                let key = Arc::as_ptr(body);
+                let new = match done.get(&key) {
+                    Some(known) => known.clone(),
+                    None => {
+                        let new = body.substituted(var, with, done).map(Arc::new);
+                        done.insert(key, new.clone());
+                        new
+                    }
+                };
+                new.map(|body| Ty::Rec(*binder, body))
+            }
             _ => None,
         }
     }
@@ -197,13 +297,15 @@ impl Ty {
     /// without building the unfolding.
     fn unfolds_to(&self, target: &Ty) -> bool {
         match self {
-            Ty::Rec(binder, body) => body.equals_with(*binder, self, target),
+            Ty::Rec(binder, body) => {
+                body.equals_with(*binder, self, target, &mut SamePairs::default())
+            }
             _ => false,
         }
     }
 
     /// `self[var := with] == other`, without building the left side.
-    fn equals_with(&self, var: TypeVar, with: &Ty, other: &Ty) -> bool {
+    fn equals_with(&self, var: TypeVar, with: &Ty, other: &Ty, same: &mut SamePairs) -> bool {
         match (self, other) {
             (Ty::Var(v), _) if *v == var => with == other,
             (Ty::Rec(binder, _), _) if *binder == var => self == other,
@@ -212,14 +314,16 @@ impl Ty {
                     && a_args
                         .iter()
                         .zip(b_args)
-                        .all(|(a, b)| a.equals_with(var, with, b))
-                    && a_ret.equals_with(var, with, b_ret)
+                        .all(|(a, b)| a.equals_with(var, with, b, same))
+                    && a_ret.equals_with(var, with, b_ret, same)
             }
             (Ty::Record(a), Ty::Record(b)) | (Ty::Variant(a), Ty::Variant(b)) => {
-                a.equals_with(var, with, b)
+                a.equals_with(var, with, b, same)
             }
             (Ty::Rec(a_binder, a_body), Ty::Rec(b_binder, b_body)) => {
-                a_binder == b_binder && a_body.equals_with(var, with, b_body)
+                a_binder == b_binder
+                    && (!same.insert((Arc::as_ptr(a_body), Arc::as_ptr(b_body)))
+                        || a_body.equals_with(var, with, b_body, same))
             }
             _ => self == other,
         }
@@ -254,64 +358,93 @@ impl Ty {
 
     /// [`Self::fold_rec`], rebuilding the type only when something folds.
     pub fn into_folded(self) -> Ty {
-        if !self.scan_folds(&mut Vec::new()) {
+        let mut recs = Recs::default();
+        self.gather_recs(&mut recs, &mut Visited::default());
+        if recs.is_empty() {
             return self;
         }
-        if !matches!(self, Ty::Rec(..))
-            && !self.children_fold()
-            && let Some(rec) = self.find_unfolding_to(&self)
+        let mut below = false;
+        let mut seen = Visited::default();
+        self.for_each_child(|child| below = below || child.folds_somewhere(&recs, &mut seen));
+        if !below {
+            return match self.is_unfolding_of(&recs) {
+                true => self.find_unfolding_to(&self).unwrap_or(self),
+                false => self,
+            };
+        }
+        self.fold_rec_noting(&recs, &RefCell::default())
+    }
+
+    /// Every `Rec` in this type, each once, by the head of its body.
+    fn gather_recs<'a>(&'a self, recs: &mut Recs<'a>, seen: &mut Visited) {
+        if let Ty::Rec(_, body) = self {
+            if !seen.insert(Arc::as_ptr(body)) {
+                return;
+            }
+            recs.entry(body.head_key()).or_default().push(self);
+        }
+        self.for_each_child(|child| child.gather_recs(recs, seen));
+    }
+
+    /// Whether some sub-term of this type is the unfolding of one of `recs`.
+    fn folds_somewhere(&self, recs: &Recs, seen: &mut Visited) -> bool {
+        if let Ty::Rec(_, body) = self
+            && !seen.insert(Arc::as_ptr(body))
+        {
+            return false;
+        }
+        let mut folds = self.is_unfolding_of(recs);
+        self.for_each_child(|child| folds = folds || child.folds_somewhere(recs, seen));
+        folds
+    }
+
+    fn is_unfolding_of(&self, recs: &Recs) -> bool {
+        !matches!(self, Ty::Rec(..))
+            && recs.get(&self.head_key()).is_some_and(|recs| {
+                recs.iter().any(|rec| match rec {
+                    Ty::Rec(_, body) => body.has_head_of(self) && rec.unfolds_to(self),
+                    _ => false,
+                })
+            })
+    }
+
+    /// Equal for any two types of which one [`Self::has_head_of`] the other.
+    fn head_key(&self) -> u64 {
+        let mut state = FoldHasher::default();
+        std::mem::discriminant(self).hash(&mut state);
+        match self {
+            Ty::Func(args, _) => args.len().hash(&mut state),
+            Ty::Record(row) | Ty::Variant(row) => {
+                row.labels().for_each(|label| label.hash(&mut state));
+                if let Row::Var(tail) = row.tail() {
+                    tail.hash(&mut state);
+                }
+            }
+            _ => {}
+        }
+        state.finish()
+    }
+
+    /// [`Self::fold_rec`], folding each body once. `recs` holds the `Rec`s of the whole type:
+    /// folding changes no head, so a sub-term with the head of none is no unfolding.
+    fn fold_rec_noting(&self, recs: &Recs, done: &RefCell<PerBody<Arc<Ty>>>) -> Ty {
+        if let Ty::Rec(binder, body) = self {
+            let known = done.borrow().get(&Arc::as_ptr(body)).cloned();
+            let folded = known.unwrap_or_else(|| {
+                let folded = Arc::new(body.fold_rec_noting(recs, done));
+                done.borrow_mut()
+                    .insert(Arc::as_ptr(body), Arc::clone(&folded));
+                folded
+            });
+            return Ty::Rec(*binder, folded);
+        }
+        let folded = self.map_children(&|child| child.fold_rec_noting(recs, done));
+        if recs.contains_key(&folded.head_key())
+            && let Some(rec) = folded.find_unfolding_to(&folded)
         {
             return rec;
         }
-        self.fold_rec_noting().0
-    }
-
-    /// Whether some sub-term below this one, not this term itself, is the
-    /// unfolding of a `Rec` inside it. When none is, the type is its own
-    /// folding but for the term at its head.
-    fn children_fold(&self) -> bool {
-        let mut recs = Vec::new();
-        let mut folds = false;
-        self.for_each_child(|child| folds |= child.scan_folds(&mut recs));
-        folds
-    }
-
-    /// Whether some sub-term of this type is the unfolding of a `Rec` inside
-    /// it. Every `Rec` in the type is pushed on `recs`, so each sub-term
-    /// is tested against the `Rec`s below it and none other.
-    fn scan_folds<'a>(&'a self, recs: &mut Vec<&'a Ty>) -> bool {
-        let below = recs.len();
-        let mut folds = false;
-        self.for_each_child(|child| folds |= child.scan_folds(recs));
-        if matches!(self, Ty::Rec(..)) {
-            recs.push(self);
-        } else if !folds {
-            folds = recs[below..].iter().any(|rec| match rec {
-                Ty::Rec(_, body) => body.has_head_of(self) && rec.unfolds_to(self),
-                _ => false,
-            });
-        }
-        folds
-    }
-
-    /// [`Self::fold_rec`], and whether the result has a `Rec` anywhere in it:
-    /// with none, no sub-term can be an unfolding of one, and the search for
-    /// one is skipped.
-    fn fold_rec_noting(&self) -> (Ty, bool) {
-        let nested = std::cell::Cell::new(false);
-        let folded = self.map_children(&|child| {
-            let (child, has_rec) = child.fold_rec_noting();
-            nested.set(nested.get() || has_rec);
-            child
-        });
-        let is_rec = matches!(folded, Ty::Rec(..));
-        if !is_rec
-            && nested.get()
-            && let Some(rec) = folded.find_unfolding_to(&folded)
-        {
-            return (rec, true);
-        }
-        (folded, is_rec || nested.get())
+        folded
     }
 
     /// Whether this type and `other` start with the same constructor, over the
@@ -328,14 +461,20 @@ impl Ty {
 
     /// A `Rec` among this type's sub-terms whose unfolding is `target`.
     fn find_unfolding_to(&self, target: &Ty) -> Option<Ty> {
+        self.find_unfolding_in(target, &mut Visited::default())
+    }
+
+    fn find_unfolding_in(&self, target: &Ty, seen: &mut Visited) -> Option<Ty> {
         for child in self.children() {
-            if let Ty::Rec(_, body) = child
-                && body.has_head_of(target)
-                && child.unfolds_to(target)
-            {
-                return Some(child.clone());
+            if let Ty::Rec(_, body) = child {
+                if !seen.insert(Arc::as_ptr(body)) {
+                    continue;
+                }
+                if body.has_head_of(target) && child.unfolds_to(target) {
+                    return Some(child.clone());
+                }
             }
-            if let Some(found) = child.find_unfolding_to(target) {
+            if let Some(found) = child.find_unfolding_in(target, seen) {
                 return Some(found);
             }
         }
@@ -345,6 +484,10 @@ impl Ty {
 
 impl Row {
     pub fn free_vars(&self, out: &mut BTreeSet<TypeVar>) {
+        self.free_vars_in(out, &mut PerBody::default());
+    }
+
+    fn free_vars_in(&self, out: &mut BTreeSet<TypeVar>, known: &mut PerBody<BTreeSet<TypeVar>>) {
         match self {
             Row::Empty => {}
             Row::Var(v) => {
@@ -356,9 +499,9 @@ impl Row {
                 rest,
                 ..
             } => {
-                field.free_vars(out);
-                method.free_vars(out);
-                rest.free_vars(out);
+                field.free_vars_in(out, known);
+                method.free_vars_in(out, known);
+                rest.free_vars_in(out, known);
             }
             Row::Maybe {
                 pres,
@@ -368,9 +511,9 @@ impl Row {
                 ..
             } => {
                 out.insert(*pres);
-                field.free_vars(out);
-                method.free_vars(out);
-                rest.free_vars(out);
+                field.free_vars_in(out, known);
+                method.free_vars_in(out, known);
+                rest.free_vars_in(out, known);
             }
         }
     }
@@ -441,7 +584,7 @@ impl Row {
     }
 
     /// `self[var := with] == other`, as [`Ty::equals_with`].
-    fn equals_with(&self, var: TypeVar, with: &Ty, other: &Row) -> bool {
+    fn equals_with(&self, var: TypeVar, with: &Ty, other: &Row, same: &mut SamePairs) -> bool {
         match (self, other) {
             (
                 Row::Extend {
@@ -460,9 +603,9 @@ impl Row {
                 },
             ) => {
                 a_label == b_label
-                    && a_field.equals_with(var, with, b_field)
-                    && a_method.equals_with(var, with, b_method)
-                    && a_rest.equals_with(var, with, b_rest)
+                    && a_field.equals_with(var, with, b_field, same)
+                    && a_method.equals_with(var, with, b_method, same)
+                    && a_rest.equals_with(var, with, b_rest, same)
             }
             (
                 Row::Maybe {
@@ -482,16 +625,21 @@ impl Row {
             ) => {
                 a_label == b_label
                     && a_pres == b_pres
-                    && a_field.equals_with(var, with, b_field)
-                    && a_method.equals_with(var, with, b_method)
-                    && a_rest.equals_with(var, with, b_rest)
+                    && a_field.equals_with(var, with, b_field, same)
+                    && a_method.equals_with(var, with, b_method, same)
+                    && a_rest.equals_with(var, with, b_rest, same)
             }
             _ => self == other,
         }
     }
 
     /// [`Ty::substituted`] for the types in a row.
-    fn substituted(&self, var: TypeVar, with: &Ty) -> Option<Row> {
+    fn substituted(
+        &self,
+        var: TypeVar,
+        with: &Ty,
+        done: &mut PerBody<Option<Arc<Ty>>>,
+    ) -> Option<Row> {
         match self {
             Row::Extend {
                 label,
@@ -501,9 +649,9 @@ impl Row {
                 rest,
             } => {
                 let (new_field, new_method, new_rest) = (
-                    field.substituted(var, with),
-                    method.substituted(var, with),
-                    rest.substituted(var, with),
+                    field.substituted(var, with, done),
+                    method.substituted(var, with, done),
+                    rest.substituted(var, with, done),
                 );
                 if new_field.is_none() && new_method.is_none() && new_rest.is_none() {
                     return None;
@@ -524,9 +672,9 @@ impl Row {
                 rest,
             } => {
                 let (new_field, new_method, new_rest) = (
-                    field.substituted(var, with),
-                    method.substituted(var, with),
-                    rest.substituted(var, with),
+                    field.substituted(var, with, done),
+                    method.substituted(var, with, done),
+                    rest.substituted(var, with, done),
                 );
                 if new_field.is_none() && new_method.is_none() && new_rest.is_none() {
                     return None;
@@ -607,23 +755,42 @@ pub fn field_of<'a>(row: &'a Row, label: &str) -> Option<&'a Ty> {
 }
 
 pub fn subst_vars(ty: &Ty, mapping: &HashMap<TypeVar, TypeVar>) -> Ty {
+    subst_vars_in(ty, mapping, &mut PerBody::default())
+}
+
+pub fn subst_row(row: &Row, mapping: &HashMap<TypeVar, TypeVar>) -> Row {
+    subst_row_in(row, mapping, &mut PerBody::default())
+}
+
+fn subst_vars_in(ty: &Ty, mapping: &HashMap<TypeVar, TypeVar>, done: &mut PerBody<Arc<Ty>>) -> Ty {
     match ty {
         Ty::Var(v) => Ty::Var(mapping.get(v).copied().unwrap_or(*v)),
         Ty::Func(args, ret) => Ty::Func(
-            args.iter().map(|a| subst_vars(a, mapping)).collect(),
-            Arc::new(subst_vars(ret, mapping)),
+            args.iter()
+                .map(|a| subst_vars_in(a, mapping, done))
+                .collect(),
+            Arc::new(subst_vars_in(ret, mapping, done)),
         ),
-        Ty::Record(row) => Ty::Record(subst_row(row, mapping)),
-        Ty::Variant(row) => Ty::Variant(subst_row(row, mapping)),
-        Ty::Rec(binder, body) => Ty::Rec(
-            mapping.get(binder).copied().unwrap_or(*binder),
-            Arc::new(subst_vars(body, mapping)),
-        ),
+        Ty::Record(row) => Ty::Record(subst_row_in(row, mapping, done)),
+        Ty::Variant(row) => Ty::Variant(subst_row_in(row, mapping, done)),
+        Ty::Rec(binder, body) => {
+            let key = Arc::as_ptr(body);
+            let new = done.get(&key).cloned().unwrap_or_else(|| {
+                let new = Arc::new(subst_vars_in(body, mapping, done));
+                done.insert(key, Arc::clone(&new));
+                new
+            });
+            Ty::Rec(mapping.get(binder).copied().unwrap_or(*binder), new)
+        }
         other => other.clone(),
     }
 }
 
-pub fn subst_row(row: &Row, mapping: &HashMap<TypeVar, TypeVar>) -> Row {
+fn subst_row_in(
+    row: &Row,
+    mapping: &HashMap<TypeVar, TypeVar>,
+    done: &mut PerBody<Arc<Ty>>,
+) -> Row {
     match row {
         Row::Empty => Row::Empty,
         Row::Var(v) => Row::Var(mapping.get(v).copied().unwrap_or(*v)),
@@ -635,10 +802,10 @@ pub fn subst_row(row: &Row, mapping: &HashMap<TypeVar, TypeVar>) -> Row {
             rest,
         } => Row::Extend {
             label: label.clone(),
-            field: Arc::new(subst_vars(field, mapping)),
-            method: Arc::new(subst_vars(method, mapping)),
+            field: Arc::new(subst_vars_in(field, mapping, done)),
+            method: Arc::new(subst_vars_in(method, mapping, done)),
             at: *at,
-            rest: Arc::new(subst_row(rest, mapping)),
+            rest: Arc::new(subst_row_in(rest, mapping, done)),
         },
         Row::Maybe {
             label,
@@ -649,9 +816,9 @@ pub fn subst_row(row: &Row, mapping: &HashMap<TypeVar, TypeVar>) -> Row {
         } => Row::Maybe {
             label: label.clone(),
             pres: mapping.get(pres).copied().unwrap_or(*pres),
-            field: Arc::new(subst_vars(field, mapping)),
-            method: Arc::new(subst_vars(method, mapping)),
-            rest: Arc::new(subst_row(rest, mapping)),
+            field: Arc::new(subst_vars_in(field, mapping, done)),
+            method: Arc::new(subst_vars_in(method, mapping, done)),
+            rest: Arc::new(subst_row_in(rest, mapping, done)),
         },
     }
 }
@@ -660,6 +827,13 @@ pub fn subst_row(row: &Row, mapping: &HashMap<TypeVar, TypeVar>) -> Row {
 mod tests {
     use super::*;
     use crate::types::ty::{Group, PLAIN};
+
+    /// Folding without the shortcuts of [`Ty::into_folded`].
+    fn folded_throughout(ty: &Ty) -> Ty {
+        let mut recs = Recs::default();
+        ty.gather_recs(&mut recs, &mut Visited::default());
+        ty.fold_rec_noting(&recs, &RefCell::default())
+    }
 
     #[test]
     fn substituting_shares_the_parts_that_do_not_mention_the_variable() {
@@ -882,7 +1056,7 @@ mod tests {
         let unfolded = rec.unfold();
         assert_ne!(unfolded, rec);
         assert_eq!(unfolded.clone().into_folded(), rec);
-        assert_eq!(unfolded.fold_rec_noting().0, rec);
+        assert_eq!(folded_throughout(&unfolded), rec);
     }
 
     #[test]
@@ -894,7 +1068,7 @@ mod tests {
             Ty::func(vec![list(3).unfold_head()], Ty::Int),
             list(3).unfold_head(),
         ] {
-            assert_eq!(ty.clone().into_folded(), ty.fold_rec_noting().0, "{ty}");
+            assert_eq!(ty.clone().into_folded(), folded_throughout(&ty), "{ty}");
         }
     }
 

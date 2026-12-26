@@ -5,10 +5,11 @@
 //! module builds the type and proves it reads as the calculus's `Rec` over the substitution.
 
 use crate::scheme::inst::{
-    copy_const, empty_row, extend_row, func_ty, maybe_row, rec_ty, record_ty, var_row, var_ty,
-    variant_ty,
+    copy_const, empty_row, extend_row, func_ty, maybe_row, rec_ty, record_ty, same_body, share,
+    var_row, var_ty, variant_ty,
 };
 use crate::types::ty::{Row, Ty, TypeVar};
+use std::sync::Arc;
 use vstd::prelude::*;
 
 verus! {
@@ -101,36 +102,100 @@ proof fn lemma_sub_args_at(t: Typ, v: u32, w: u32, n: nat)
     }
 }
 
+/// A recursive body, what replacing makes of it, and whether that differs.
+struct Replaced {
+    body: Arc<Ty>,
+    new: Arc<Ty>,
+    changed: bool,
+}
+
+spec fn replaced(e: Replaced, v: u32, w: u32) -> bool {
+    &&& typ_of(*e.new) == sub_typ(typ_of(*e.body), v, w)
+    &&& !e.changed ==> typ_of(*e.new) == typ_of(*e.body)
+}
+
+spec fn replaced_all(done: Seq<Replaced>, v: u32, w: u32) -> bool {
+    forall|i: int| 0 <= i < done.len() ==> replaced(#[trigger] done[i], v, w)
+}
+
+fn replaced_body(
+    done: &[Replaced],
+    body: &Arc<Ty>,
+    Ghost(v): Ghost<u32>,
+    Ghost(w): Ghost<u32>,
+) -> (r: Option<(Arc<Ty>, bool)>)
+    requires
+        replaced_all(done@, v, w),
+    ensures
+        r is Some ==> typ_of(*r->Some_0.0) == sub_typ(typ_of(**body), v, w),
+        r is Some && !r->Some_0.1 ==> typ_of(*r->Some_0.0) == typ_of(**body),
+{
+    let mut i: usize = 0;
+    while i < done.len()
+        invariant
+            i <= done@.len(),
+            replaced_all(done@, v, w),
+        decreases done.len() - i,
+    {
+        if same_body(&done[i].body, body) {
+            assert(replaced(done@[i as int], v, w));
+            return Some((share(&done[i].new), done[i].changed));
+        }
+        i += 1;
+    }
+    None
+}
+
 /// `t` with the free occurrences of `v` replaced by `w`.
 pub fn subst_ty(t: &Ty, v: TypeVar, w: TypeVar) -> (r: Ty)
     ensures
         typ_of(r) == sub_typ(typ_of(*t), v, w),
+{
+    let mut done: Vec<Replaced> = Vec::new();
+    subst_in(t, v, w, &mut done).0
+}
+
+/// [`subst_ty`], and whether it changed anything. A recursive body is visited once however often
+/// it is mentioned, and one that does not change stays shared with `t`.
+fn subst_in(t: &Ty, v: TypeVar, w: TypeVar, done: &mut Vec<Replaced>) -> (r: (Ty, bool))
+    requires
+        replaced_all(old(done)@, v, w),
+    ensures
+        replaced_all(final(done)@, v, w),
+        typ_of(r.0) == sub_typ(typ_of(*t), v, w),
+        !r.1 ==> typ_of(r.0) == typ_of(*t),
     decreases *t,
 {
     match t {
         Ty::Var(x) => if *x == v {
-            var_ty(w)
+            (var_ty(w), true)
         } else {
-            var_ty(*x)
+            (var_ty(*x), false)
         },
         Ty::Func(args, ret) => {
             let mut out: Vec<Ty> = Vec::new();
+            let mut changed = false;
             let mut i: usize = 0;
             assert forall|j: int| 0 <= j < args@.len() implies decreases_to!(*t => args@[j]) by {}
             while i < args.len()
                 invariant
                     i <= args.len(),
                     out@.len() == i,
+                    replaced_all(done@, v, w),
                     forall|j: int| 0 <= j < args@.len() ==> decreases_to!(*t => args@[j]),
                     forall|j: int|
                         0 <= j < i ==> typ_of(#[trigger] out@[j]) == sub_typ(typ_of(args@[j]), v, w),
+                    !changed ==> forall|j: int|
+                        0 <= j < i ==> typ_of(#[trigger] out@[j]) == typ_of(args@[j]),
                 decreases args.len() - i,
             {
-                let a = subst_ty(&args[i], v, w);
+                let (a, new) = subst_in(&args[i], v, w, done);
                 out.push(a);
+                changed = changed || new;
                 i += 1;
             }
-            let r = subst_ty(ret, v, w);
+            let (r, new) = subst_in(ret, v, w, done);
+            changed = changed || new;
             let res = func_ty(out, r);
             proof {
                 let tt = typ_of(*t);
@@ -140,57 +205,74 @@ pub fn subst_ty(t: &Ty, v: TypeVar, w: TypeVar) -> (r: Ty)
                 lemma_args_of(res, n);
                 assert(tt == Typ::Func(args_of(*t, n), Box::new(typ_of(**ret))));
                 assert(sub_args(tt, v, w, n) =~= args_of(res, n));
+                if !changed {
+                    assert(args_of(*t, n) =~= args_of(res, n));
+                }
             }
-            res
+            (res, changed)
         },
-        Ty::Record(row) => record_ty(subst_row(row, v, w)),
-        Ty::Variant(row) => variant_ty(subst_row(row, v, w)),
+        Ty::Record(row) => {
+            let (row, changed) = subst_row(row, v, w, done);
+            (record_ty(row), changed)
+        },
+        Ty::Variant(row) => {
+            let (row, changed) = subst_row(row, v, w, done);
+            (variant_ty(row), changed)
+        },
         Ty::Rec(b, body) => if *b == v {
-            rec_ty(*b, copy_ty(body))
+            (Ty::Rec(*b, share(body)), false)
         } else {
-            rec_ty(*b, subst_ty(body, v, w))
+            let (new, changed) = match replaced_body(done, body, Ghost(v), Ghost(w)) {
+                Some(known) => known,
+                None => {
+                    let (new, changed) = subst_in(body, v, w, done);
+                    let new = if changed {
+                        Arc::new(new)
+                    } else {
+                        share(body)
+                    };
+                    done.push(Replaced { body: share(body), new: share(&new), changed });
+                    (new, changed)
+                },
+            };
+            (Ty::Rec(*b, new), changed)
         },
-        _ => copy_const(t),
+        _ => (copy_const(t), false),
     }
 }
 
-/// [`subst_ty`] for a row.
-pub fn subst_row(r: &Row, v: TypeVar, w: TypeVar) -> (res: Row)
+/// [`subst_in`] for a row.
+fn subst_row(r: &Row, v: TypeVar, w: TypeVar, done: &mut Vec<Replaced>) -> (res: (Row, bool))
+    requires
+        replaced_all(old(done)@, v, w),
     ensures
-        rw_of(res) == sub_rw(rw_of(*r), v, w),
+        replaced_all(final(done)@, v, w),
+        rw_of(res.0) == sub_rw(rw_of(*r), v, w),
+        !res.1 ==> rw_of(res.0) == rw_of(*r),
     decreases *r,
 {
     match r {
-        Row::Empty => empty_row(),
-        Row::Var(x) => var_row(*x),
+        Row::Empty => (empty_row(), false),
+        Row::Var(x) => (var_row(*x), false),
         Row::Extend { label, field, method, at, rest } => {
-            let f = subst_ty(field, v, w);
-            let g = subst_ty(method, v, w);
-            let tail = subst_row(rest, v, w);
+            let (f, a) = subst_in(field, v, w, done);
+            let (g, b) = subst_in(method, v, w, done);
+            let (tail, c) = subst_row(rest, v, w, done);
             proof {
                 reveal_with_fuel(sub_rw, 2);
             }
-            extend_row(label, f, g, at, tail)
+            (extend_row(label, f, g, at, tail), a || b || c)
         },
         Row::Maybe { label, pres, field, method, rest } => {
-            let f = subst_ty(field, v, w);
-            let g = subst_ty(method, v, w);
-            let tail = subst_row(rest, v, w);
+            let (f, a) = subst_in(field, v, w, done);
+            let (g, b) = subst_in(method, v, w, done);
+            let (tail, c) = subst_row(rest, v, w, done);
             proof {
                 reveal_with_fuel(sub_rw, 2);
             }
-            maybe_row(label, *pres, f, g, tail)
+            (maybe_row(label, *pres, f, g, tail), a || b || c)
         },
     }
-}
-
-/// A copy of a type.
-#[verifier::external_body]
-fn copy_ty(t: &Ty) -> (r: Ty)
-    ensures
-        typ_of(r) == typ_of(*t),
-{
-    t.clone()
 }
 
 /// The type the receiver `receiver` is bound to when its record `body` closes over itself under
@@ -209,7 +291,6 @@ mod tests {
     use super::*;
     use crate::testing::entry;
     use crate::types::ty::PLAIN;
-    use std::sync::Arc;
 
     fn sample(receiver: TypeVar) -> Ty {
         Ty::Record(entry(

@@ -14,6 +14,7 @@
 
 use goat_checker::ty::{PLAIN, Row, Ty, TypeVar};
 use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hasher};
 use std::sync::Arc;
 
 /// Canonical binders count up from here. A ground type has no free variables,
@@ -163,12 +164,22 @@ struct Graph<'a> {
     nodes: Vec<(Shape, Vec<usize>)>,
     /// The node of each shape and children that no `μ` binds.
     shared: HashMap<(Shape, Vec<usize>), usize>,
-    /// The node of each `μ` with no free binder, keyed by the type, which `'a` keeps alive.
-    closed: HashMap<&'a Ty, usize>,
+    /// The node of each `μ` with no free binder, filed under a hash of its top levels: hashing the
+    /// whole of a receiver at each method would cost the square of the record.
+    closed: HashMap<u64, Vec<(&'a Ty, usize)>>,
     /// The binders around the type being read, each with the node it stands for.
     scope: Vec<(TypeVar, usize)>,
     #[cfg(test)]
     visits: usize,
+}
+
+/// How many levels of a type its hash reads.
+const HASHED_LEVELS: usize = 8;
+
+fn top_hash(ty: &Ty) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    ty.fingerprint(&mut hasher, HASHED_LEVELS);
+    hasher.finish()
 }
 
 /// [`Graph::read`]'s `outer` for a type that mentions no binder.
@@ -197,7 +208,9 @@ impl<'a> Graph<'a> {
     /// [`Self::read`] for a `μ`: every binder stacked at its head stands for the node of the
     /// type under them.
     fn read_rec(&mut self, ty: &'a Ty) -> (usize, usize) {
-        if let Some(&node) = self.closed.get(ty) {
+        let key = top_hash(ty);
+        let known = self.closed.get(&key).into_iter().flatten();
+        if let Some(&(_, node)) = known.clone().find(|(known, _)| *known == ty) {
             return (node, CLOSED);
         }
         let depth = self.scope.len();
@@ -224,7 +237,7 @@ impl<'a> Graph<'a> {
         if outer < depth {
             return (node, outer);
         }
-        self.closed.insert(ty, node);
+        self.closed.entry(key).or_default().push((ty, node));
         (node, CLOSED)
     }
 

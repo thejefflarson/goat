@@ -3,9 +3,19 @@ use crate::canon::{canonical, ground_fields, has_structural_rec};
 use crate::mir::{DataId, HeapKind, Layout, LayoutId, MTy, Sig, SigId};
 use goat_checker::hir::ExprId;
 use goat_checker::lower::payload;
-use goat_checker::ty::{ABSENT, PLAIN, PRESENT, Row, Scheme, Ty, TypeVar};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use goat_checker::ty::{ABSENT, PLAIN, PRESENT, Row, Scheme, Ty, TypePairs, TypeVar};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
+
+/// The walk of [`Source::ground`].
+#[derive(Default)]
+struct Grounding {
+    /// The `μ` binders enclosing the part being read; they are not in the substitution and stay
+    /// as variables.
+    bound: Vec<TypeVar>,
+    /// Each recursive body already ground, by its address.
+    bodies: HashMap<*const Ty, Arc<Ty>>,
+}
 
 impl Source<'_> {
     pub(super) fn node_ty(&self, cx: &FnCx, id: ExprId) -> Ty {
@@ -16,14 +26,12 @@ impl Source<'_> {
     /// row variables to the empty row. The result is canonical (see
     /// `canon::canonical`), so equal types are `==` and safe to key on.
     pub(super) fn ground(&self, ty: &Ty, subst: &Subst) -> Ty {
-        canonical(&self.ground_in(ty, subst, &mut Vec::new()))
+        canonical(&self.ground_in(ty, subst, &mut Grounding::default()))
     }
 
-    /// `bound` holds the `μ` binders enclosing `ty`; they are not in `subst`
-    /// and stay as variables.
-    fn ground_in(&self, ty: &Ty, subst: &Subst, bound: &mut Vec<TypeVar>) -> Ty {
+    fn ground_in(&self, ty: &Ty, subst: &Subst, at: &mut Grounding) -> Ty {
         match ty {
-            Ty::Var(v) if bound.contains(v) => ty.clone(),
+            Ty::Var(v) if at.bound.contains(v) => ty.clone(),
             Ty::Var(v) => subst.get(v).cloned().unwrap_or_else(|| {
                 if self.typed.number_vars.contains(v) {
                     Ty::Int
@@ -32,18 +40,21 @@ impl Source<'_> {
                 }
             }),
             Ty::Func(args, ret) => Ty::Func(
-                args.iter()
-                    .map(|a| self.ground_in(a, subst, bound))
-                    .collect(),
-                Arc::new(self.ground_in(ret, subst, bound)),
+                args.iter().map(|a| self.ground_in(a, subst, at)).collect(),
+                Arc::new(self.ground_in(ret, subst, at)),
             ),
-            Ty::Record(row) => Ty::Record(self.ground_row(row, subst, bound)),
-            Ty::Variant(row) => Ty::Variant(self.ground_row(row, subst, bound)),
+            Ty::Record(row) => Ty::Record(self.ground_row(row, subst, at)),
+            Ty::Variant(row) => Ty::Variant(self.ground_row(row, subst, at)),
             Ty::Rec(binder, body) => {
-                bound.push(*binder);
-                let body = self.ground_in(body, subst, bound);
-                bound.pop();
-                Ty::Rec(*binder, Arc::new(body))
+                let key = Arc::as_ptr(body);
+                if let Some(done) = at.bodies.get(&key) {
+                    return Ty::Rec(*binder, Arc::clone(done));
+                }
+                at.bound.push(*binder);
+                let ground = Arc::new(self.ground_in(body, subst, at));
+                at.bound.pop();
+                at.bodies.insert(key, Arc::clone(&ground));
+                Ty::Rec(*binder, ground)
             }
             other => other.clone(),
         }
@@ -51,9 +62,9 @@ impl Source<'_> {
 
     /// Ground `row` into a closed row with its fields stably sorted by label,
     /// the order of its layout slots.
-    fn ground_row(&self, row: &Row, subst: &Subst, bound: &mut Vec<TypeVar>) -> Row {
+    fn ground_row(&self, row: &Row, subst: &Subst, at: &mut Grounding) -> Row {
         let mut fields = Vec::new();
-        self.flatten_row(row, subst, bound, &mut fields);
+        self.flatten_row(row, subst, at, &mut fields);
         fields.sort_by(|a, b| a.0.cmp(&b.0));
         fields
             .into_iter()
@@ -71,21 +82,21 @@ impl Source<'_> {
         &self,
         row: &Row,
         subst: &Subst,
-        bound: &mut Vec<TypeVar>,
+        at: &mut Grounding,
         out: &mut Vec<(String, Ty)>,
     ) {
         match row {
             Row::Empty => {}
             Row::Var(v) => {
                 if let Some(Ty::Record(tail) | Ty::Variant(tail)) = subst.get(v) {
-                    self.flatten_row(tail, subst, bound, out);
+                    self.flatten_row(tail, subst, at, out);
                 }
             }
             Row::Extend {
                 label, field, rest, ..
             } => {
-                out.push((label.clone(), self.ground_in(field, subst, bound)));
-                self.flatten_row(rest, subst, bound, out);
+                out.push((label.clone(), self.ground_in(field, subst, at)));
+                self.flatten_row(rest, subst, at, out);
             }
             Row::Maybe {
                 label,
@@ -95,9 +106,9 @@ impl Source<'_> {
                 ..
             } => {
                 if subst.get(pres) == Some(&PRESENT) {
-                    out.push((label.clone(), self.ground_in(field, subst, bound)));
+                    out.push((label.clone(), self.ground_in(field, subst, at)));
                 }
-                self.flatten_row(rest, subst, bound, out);
+                self.flatten_row(rest, subst, at, out);
             }
         }
     }
@@ -267,26 +278,18 @@ impl Layouts {
     /// inside them are compared by family instead of by width. A variant not
     /// yet lowered is assumed to join the family of the one it is compared to.
     fn compatible(&self, a: &Ty, b: &Ty, assumed: &mut Assumed) -> bool {
-        self.compatible_in(a, b, assumed, &mut HashSet::new())
+        self.compatible_in(a, b, assumed, &mut TypePairs::default())
     }
 
     /// `seen` holds the pairs of `μ` types already being compared: a function or
     /// record cycle (a task handle's methods take the handle) unfolds back to
     /// the same pair, which is compatible coinductively. A cycle through a
     /// variant ends in `assumed` instead.
-    fn compatible_in(
-        &self,
-        a: &Ty,
-        b: &Ty,
-        assumed: &mut Assumed,
-        seen: &mut HashSet<(Ty, Ty)>,
-    ) -> bool {
+    fn compatible_in(&self, a: &Ty, b: &Ty, assumed: &mut Assumed, seen: &mut TypePairs) -> bool {
         if a == b {
             return true;
         }
-        if matches!((a, b), (Ty::Rec(..), _) | (_, Ty::Rec(..)))
-            && !seen.insert((a.clone(), b.clone()))
-        {
+        if matches!((a, b), (Ty::Rec(..), _) | (_, Ty::Rec(..))) && !seen.insert(a, b) {
             return true;
         }
         match (a.unfold_head(), b.unfold_head()) {
@@ -345,18 +348,13 @@ pub(super) fn instance(scheme: &Scheme, use_ty: &Ty) -> Vec<(TypeVar, Ty)> {
 
 /// Recover the substitution that makes `template` equal the ground `actual`.
 pub(super) fn match_ty(template: &Ty, actual: &Ty, subst: &mut Subst) {
-    match_ty_in(template, actual, subst, &mut HashSet::new());
+    match_ty_in(template, actual, subst, &mut TypePairs::default());
 }
 
 /// `seen` holds the pairs of recursive types already being matched: unfolding
 /// a `μ` re-exposes the same `μ` one level down, so a repeated pair is
 /// matched coinductively, as the checker unifies them.
-pub(super) fn match_ty_in(
-    template: &Ty,
-    actual: &Ty,
-    subst: &mut Subst,
-    seen: &mut HashSet<(Ty, Ty)>,
-) {
+pub(super) fn match_ty_in(template: &Ty, actual: &Ty, subst: &mut Subst, seen: &mut TypePairs) {
     match (template, actual) {
         (Ty::Var(v), t) => {
             let prev = subst.insert(*v, t.clone());
@@ -366,7 +364,7 @@ pub(super) fn match_ty_in(
             );
         }
         (Ty::Rec(..), _) | (_, Ty::Rec(..)) => {
-            if seen.insert((template.clone(), actual.clone())) {
+            if seen.insert(template, actual) {
                 match_ty_in(&template.unfold_head(), &actual.unfold_head(), subst, seen);
             }
         }
@@ -392,7 +390,7 @@ pub(super) fn match_row(
     template: &Row,
     actual: &Row,
     subst: &mut Subst,
-    seen: &mut HashSet<(Ty, Ty)>,
+    seen: &mut TypePairs,
     wrap: fn(Row) -> Ty,
 ) {
     let mut rest: Vec<_> = ground_fields(actual).collect();

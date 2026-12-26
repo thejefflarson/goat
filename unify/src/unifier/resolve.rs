@@ -1,7 +1,7 @@
 //! Reading a type through the substitution: resolving it, following its head, and asking
 //! whether a variable occurs in it.
 
-use super::{Caches, Head, Seen};
+use super::{Caches, Head, ResolvedBody, Seen};
 use crate::subst::store::Store;
 use crate::types::ty::{ABSENT, PRESENT, Row, Ty, TypeVar};
 use std::collections::BTreeSet;
@@ -56,6 +56,7 @@ pub(super) fn refresh_resolved(store: &Store, caches: &Caches) {
         resolved.epoch = epoch;
         resolved.vars.clear();
         resolved.rows.clear();
+        resolved.bodies.clear();
     }
 }
 
@@ -115,10 +116,28 @@ pub(super) fn resolved_ty(store: &Store, caches: &Caches, ty: &Ty) -> Option<Ty>
         Ty::Record(row) => resolved_row(store, caches, row).map(Ty::Record),
         Ty::Variant(row) => resolved_row(store, caches, row).map(Ty::Variant),
         Ty::Rec(binder, body) => {
-            caches.shadowed.borrow_mut().push(*binder);
-            let body = resolved_ty(store, caches, body);
+            refresh_resolved(store, caches);
+            let key = {
+                let mut shadowed = caches.shadowed.borrow_mut();
+                shadowed.push(*binder);
+                let shielding = shadowed.iter().filter(|b| store.subst.get(b).is_some());
+                (Arc::as_ptr(body), shielding.copied().collect())
+            };
+            let known = caches.resolved.borrow().bodies.get(&key).cloned();
+            let done = known.unwrap_or_else(|| {
+                let done = ResolvedBody {
+                    _original: Arc::clone(body),
+                    resolved: resolved_ty(store, caches, body).map(Arc::new),
+                };
+                caches
+                    .resolved
+                    .borrow_mut()
+                    .bodies
+                    .insert(key, done.clone());
+                done
+            });
             caches.shadowed.borrow_mut().pop();
-            body.map(|body| Ty::Rec(*binder, Arc::new(body)))
+            done.resolved.map(|body| Ty::Rec(*binder, body))
         }
         _ => None,
     }

@@ -8,8 +8,8 @@ use goat_cert::syntax::{self as cx, Atom, Label};
 use goat_cert::table::{Id, Node as Listed};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The most nodes a spelling may have. Types that recur through each other can need a spelling
-/// that grows with every order of them.
+/// The most nodes a spelling may have, a part written at many places counted once. Types that
+/// recur through each other can need a spelling that grows with every order of them.
 const LARGEST_SPELLING: usize = 50_000;
 
 /// What a type is made of, apart from its parts.
@@ -80,9 +80,7 @@ impl Spellings {
             return *known;
         }
         let (merged, root) = merge_equal(graph.0.clone(), root);
-        let spelled = Speller::new(merged, objects)
-            .spell(types, root, &[])
-            .map(|(id, _)| id);
+        let spelled = Speller::new(merged, objects).spell(types, root, &[]);
         self.known.insert(graph, spelled);
         spelled
     }
@@ -363,8 +361,8 @@ struct Speller {
     graph: Vec<Node>,
     binders: BTreeMap<usize, Binder>,
     size: usize,
-    /// Each node's spelling under each scope it was spelled in, with its size written out.
-    spelled: MixMap<(usize, Scope), (Id, usize)>,
+    /// Each node's spelling under each scope it was spelled in.
+    spelled: MixMap<(usize, Scope), Id>,
 }
 
 impl Speller {
@@ -392,30 +390,21 @@ impl Speller {
         }
     }
 
-    /// The spelling of `node` under the `mu`s of `scope`, `None` for one it may not name, and
-    /// how many types it has written out. A type names only the binders before it in its knot
-    /// (Bekić's solution), which is what makes each spelling unroll to the spellings of its parts
-    /// exactly.
-    fn spell(
-        &mut self,
-        types: &mut Types,
-        node: usize,
-        scope: &[Option<usize>],
-    ) -> Option<(Id, usize)> {
+    /// The spelling of `node` under the `mu`s of `scope`, `None` for one it may not name. A type
+    /// names only the binders before it in its knot (Bekić's solution), which is what makes each
+    /// spelling unroll to the spellings of its parts exactly.
+    fn spell(&mut self, types: &mut Types, node: usize, scope: &[Option<usize>]) -> Option<Id> {
         let key = (node, scope.to_vec());
-        let before = self.size;
-        if let Some(&(id, size)) = self.spelled.get(&key) {
-            self.size += size;
-            return (self.size <= LARGEST_SPELLING).then_some((id, size));
+        if let Some(&id) = self.spelled.get(&key) {
+            return Some(id);
         }
         self.size += 1;
         if self.size > LARGEST_SPELLING {
             return None;
         }
         let id = self.spell_new(types, node, scope)?;
-        let size = self.size - before;
-        self.spelled.insert(key, (id, size));
-        Some((id, size))
+        self.spelled.insert(key, id);
+        Some(id)
     }
 
     fn spell_new(&mut self, types: &mut Types, node: usize, scope: &[Option<usize>]) -> Option<Id> {
@@ -444,7 +433,7 @@ impl Speller {
         let Node { head, parts, group } = self.graph[node].clone();
         let parts: Vec<Id> = parts
             .iter()
-            .map(|p| self.spell(types, *p, scope).map(|(id, _)| id))
+            .map(|p| self.spell(types, *p, scope))
             .collect::<Option<_>>()?;
         Some(match head {
             Head::Int => INT,

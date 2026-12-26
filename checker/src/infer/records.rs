@@ -189,11 +189,7 @@ impl Inferer {
 /// `ty` with every part equal to the record type `receiver` replaced by the
 /// variable `binder`.
 pub(super) fn abstract_receiver(ty: &Ty, receiver: &Ty, binder: TypeVar) -> Ty {
-    if ty == receiver {
-        Ty::Var(binder)
-    } else {
-        ty.map_children(&|part| abstract_receiver(part, receiver, binder))
-    }
+    ty.replacing(&|part| (part == receiver).then_some(Ty::Var(binder)))
 }
 
 /// `row` without its first `n` fields.
