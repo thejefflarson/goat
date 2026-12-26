@@ -6,8 +6,8 @@ use crate::hir::walk::for_each_node;
 use crate::hir::{Expr, ExprKind, Span};
 use crate::infer::Typed;
 use crate::lower::Known;
-use crate::ty::{Row, Ty, TypeVar, Wrapper, field_of};
-use std::collections::{HashMap, HashSet};
+use crate::ty::{Row, Ty, TypePairs, TypeVar, Wrapper, field_of};
+use std::collections::HashMap;
 
 const LONGEST_QUOTE: usize = 40;
 
@@ -55,20 +55,20 @@ impl Instances {
             if let (Some(scheme), Some(used)) =
                 (typed.schemes.get(function), typed.node_types.get(entry))
             {
-                instances.record(&scheme.ty, used, &scheme.vars, &mut HashSet::new());
+                instances.record(&scheme.ty, used, &scheme.vars, &mut TypePairs::default());
             }
         }
         instances
     }
 
     /// Note what each of `vars` in `general` is in `used`, an instance of it.
-    fn record(&mut self, general: &Ty, used: &Ty, vars: &[TypeVar], seen: &mut HashSet<(Ty, Ty)>) {
+    fn record(&mut self, general: &Ty, used: &Ty, vars: &[TypeVar], seen: &mut TypePairs) {
         match (general, used) {
             (Ty::Var(v), _) if vars.contains(v) => {
                 self.0.insert(*v, used.clone());
             }
             (Ty::Rec(..), _) | (_, Ty::Rec(..)) => {
-                if seen.insert((general.clone(), used.clone())) {
+                if seen.insert(general, used) {
                     let (general, used) = (general.unfold_head(), used.unfold_head());
                     self.record(&general, &used, vars, seen);
                 }

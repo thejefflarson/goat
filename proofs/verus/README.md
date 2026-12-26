@@ -294,12 +294,12 @@ every trait whose contract the proofs assume. The counts below are exact:
 
 | Attribute | `unify/src` | `cert/src` | Where listed |
 | --- | --- | --- | --- |
-| `#[verifier::external_body]` | 45 functions | 14 items: the structs `AtomMap` and `ExCertError`, 4 `AtomMap` methods, `replace`, 5 `set_*` functions, `fail`, `host_scheme_ok` | the `external_body` tables below, and "`cert/src/`" |
+| `#[verifier::external_body]` | 46 functions | 14 items: the structs `AtomMap` and `ExCertError`, 4 `AtomMap` methods, `replace`, 5 `set_*` functions, `fail`, `host_scheme_ok` | the `external_body` tables below, and "`cert/src/`" |
 | `#[verifier::external_type_specification]` | 0 | 1 (`ExCertError`) | "`cert/src/`" |
 | `#[verifier::external_derive]` | 8 types | 0 | "Libraries" |
 | `#[verifier::external_fn_specification]`, `assume_specification`, `assume(...)`, `admit` | 0 | 0 | none appear |
 
-`grep -rn 'verifier::external_body' unify/src cert/src` prints 59 lines (45 and 14), one per row
+`grep -rn 'verifier::external_body' unify/src cert/src` prints 60 lines (46 and 14), one per row
 item above. `grep -rn 'verifier::external_type_specification\|verifier::external_derive' unify/src cert/src`
 prints the 9 type attributes. The `Outside::assume` method is a contract of the trait, not a proof
 assumption. A PR that adds any of these MUST say why in its description (ADR 0045, decision 7) and
@@ -330,11 +330,11 @@ one constructor.
 | `plain/rows/mod.rs` | `list_tag` | Returns `is_list_tag(label)` with no `ensures`; the proofs read it as an arbitrary answer and rely only on the old code's check for agreement. |
 | `plain/unfold.rs` | `unfold_head` | `Ty::unfold_head` returns a type that reads as `open_head` of the original (one unfolding per stacked binder at the head, and once more). |
 | `scheme/inst.rs` | `func_ty`, `record_ty`, `variant_ty`, `rec_ty`, `var_ty`, `var_row`, `empty_row`, `extend_row`, `maybe_row`, `copy_const`, `copy_row`, `copy_label`, `plain_flag`, `no_origin` | Build a type or row from parts and read as their specifications say; `copy_*` copy what they are given; `plain_flag` is the `Str` flag type. |
+| `scheme/inst.rs` | `same_body` | If `Arc::ptr_eq(a, b)` then the two types read alike (`typ_of(**a) == typ_of(**b)`). Both are borrowed, so both are alive and one address is one allocation, and nothing changes a type behind an `Arc`. A `false` claims nothing. The walks that visit a recursive body once (`rename_ty`, `quantify_ty`, `subst_ty`, `free_through`) keep an `Arc` to each body they remember, so its address is not reused. vstd has no specification for `Arc::ptr_eq`. |
 | `scheme/quantify.rs` | `new_set`, `add` | `BTreeSet<u32>` creation and insertion do what their `ensures` say. |
-| `free_vars.rs` | `add` | `BTreeSet<u32>` insertion. |
+| `free_vars.rs` | `add`, `visit` | `BTreeSet<u32>` insertion; `visit` counts a visited node in a debug build and claims nothing. |
 | `env/index.rs` | `users_add`, `users_remove`, `users_vec`, `users_any`, `new_set` | `BTreeSet<u32>` insert, remove, listing and `any` do what their `ensures` say. |
 | `env/track.rs` | `no_stack`, `empty_set`, `members`, `once_each`, `union_into`, `add_one` | Empty list and set, members of a set, a list without duplicates, union and insert, as stated. |
-| `rec.rs` | `copy_ty` | As `plain/outside.rs`'s `copy_ty`; used where a shadowing binder keeps its body. |
 
 ### Trait contracts (the seam to unverified code)
 

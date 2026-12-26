@@ -57,6 +57,8 @@ pub(super) struct Types {
     none_free: Rc<Free>,
     /// The stack of `rebuild`, empty between its calls and kept for its room.
     pending: Vec<(Id, u32)>,
+    /// Times the body of a checker's recursive type was read into this table.
+    pub(super) bodies: usize,
 }
 
 impl Types {

@@ -15,6 +15,7 @@ pub(super) struct Names {
     /// The variable each name in scope stands for, outermost first.
     named: Vec<TypeVar>,
     atoms: HashMap<TypeVar, Atom>,
+    changes: usize,
 }
 
 impl Names {
@@ -38,13 +39,20 @@ impl Names {
         if !self.atoms.contains_key(&v) {
             self.atoms.insert(v, FIRST_NAME + self.named.len() as Atom);
             self.named.push(v);
+            self.changes += 1;
         }
+    }
+
+    /// How many times a name has begun or ended: `atom` answers alike while this stays the same.
+    pub(super) fn changes(&self) -> usize {
+        self.changes
     }
 
     /// Ends the scope of every name introduced since `mark`.
     pub(super) fn end(&mut self, mark: usize) {
         for v in self.named.drain(mark..) {
             self.atoms.remove(&v);
+            self.changes += 1;
         }
     }
 }
