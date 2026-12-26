@@ -6,24 +6,52 @@ use goat_cert::Deriv;
 use goat_cert::syntax::Exp;
 
 pub(super) fn dismantle(exp: Exp, deriv: Deriv) {
-    let mut next = Some(exp);
-    while let Some(exp) = next {
-        next = match exp {
-            Exp::Abs(spine) | Exp::App(spine, _) => Some(*spine),
-            Exp::Let(_, spine) | Exp::Letrec(_, spine) => Some(*spine),
-            _ => None,
+    term(exp);
+    derivation(deriv);
+}
+
+/// Loops down the spine and calls itself for what a binder holds, which may be a long function.
+fn term(mut exp: Exp) {
+    loop {
+        exp = match exp {
+            Exp::Abs(spine) | Exp::App(spine, _) => *spine,
+            Exp::Let(value, spine) => {
+                term(*value);
+                *spine
+            }
+            Exp::Letrec(fields, spine) => {
+                fields.into_iter().for_each(|field| term(field.value));
+                *spine
+            }
+            _ => return,
         };
     }
-    let mut next = Some(deriv);
-    while let Some(deriv) = next {
-        next = match deriv {
+}
+
+fn derivation(mut deriv: Deriv) {
+    loop {
+        deriv = match deriv {
             Deriv::Abs { body: spine, .. }
-            | Deriv::Let { body: spine, .. }
-            | Deriv::LetMono { body: spine, .. }
-            | Deriv::Letrec { body: spine, .. }
             | Deriv::Conv { inner: spine, .. }
-            | Deriv::App(spine, _) => Some(*spine),
-            _ => None,
+            | Deriv::App(spine, _) => *spine,
+            Deriv::Let {
+                value, body: spine, ..
+            }
+            | Deriv::LetMono {
+                value, body: spine, ..
+            } => {
+                derivation(*value);
+                *spine
+            }
+            Deriv::Letrec {
+                fields,
+                body: spine,
+                ..
+            } => {
+                fields.into_iter().for_each(derivation);
+                *spine
+            }
+            _ => return,
         };
     }
 }
