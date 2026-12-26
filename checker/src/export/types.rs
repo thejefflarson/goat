@@ -252,34 +252,52 @@ impl Types {
         self.info[t as usize].bound == 0
     }
 
-    /// `i` with each part rewritten by `part`, which is told how many `mu`s it is under.
-    fn rebuild<C>(
-        &mut self,
-        i: Id,
-        depth: u32,
-        context: &mut C,
-        part: fn(&mut Types, Id, u32, &mut C) -> Id,
-    ) -> Id {
-        let node = match self.node(i).clone() {
-            Node::Arrow(a, b) => {
-                let a = part(self, a, depth, context);
-                Node::Arrow(a, part(self, b, depth, context))
+    /// `root` with each part that `leaf` answers for replaced and every other one rebuilt from
+    /// its parts. `leaf` is told how many `mu`s a part is under. A function of many parameters
+    /// is a type as deep as they are, so the parts still to do are on the heap.
+    fn rebuild(&mut self, root: Id, leaf: impl Fn(&mut Types, Id, u32) -> Option<Id>) -> Id {
+        if let Some(found) = leaf(self, root, 0) {
+            return found;
+        }
+        let mut done: MixMap<(Id, u32), Id> = MixMap::default();
+        let mut left = vec![(root, 0)];
+        while let Some(&(i, depth)) = left.last() {
+            if done.contains_key(&(i, depth)) {
+                left.pop();
+                continue;
             }
-            Node::Record(r) => Node::Record(part(self, r, depth, context)),
-            Node::Mu(b) => Node::Mu(part(self, b, depth + 1, context)),
-            Node::Grp(w, a) => Node::Grp(w, part(self, a, depth, context)),
-            Node::Ext(l, t, rest) => {
-                let t = part(self, t, depth, context);
-                Node::Ext(l, t, part(self, rest, depth, context))
+            if let Some(found) = leaf(self, i, depth) {
+                done.insert((i, depth), found);
+                left.pop();
+                continue;
             }
-            Node::Maybe(l, p, t, rest) => {
-                let p = part(self, p, depth, context);
-                let t = part(self, t, depth, context);
-                Node::Maybe(l, p, t, part(self, rest, depth, context))
+            let node = self.node(i).clone();
+            let under = depth + u32::from(matches!(node, Node::Mu(_)));
+            let waiting = left.len();
+            parts(&node, |part| {
+                if !done.contains_key(&(part, under)) {
+                    left.push((part, under));
+                }
+            });
+            if left.len() > waiting {
+                left[waiting..].reverse();
+                continue;
             }
-            _ => return i,
-        };
-        self.intern(node)
+            let at = |part: Id| done[&(part, under)];
+            let rebuilt = match node {
+                Node::Arrow(a, b) => Node::Arrow(at(a), at(b)),
+                Node::Record(r) => Node::Record(at(r)),
+                Node::Mu(b) => Node::Mu(at(b)),
+                Node::Grp(w, a) => Node::Grp(w, at(a)),
+                Node::Ext(l, t, rest) => Node::Ext(l, at(t), at(rest)),
+                Node::Maybe(l, p, t, rest) => Node::Maybe(l, at(p), at(t), at(rest)),
+                leaf => leaf,
+            };
+            let id = self.intern(rebuilt);
+            done.insert((i, depth), id);
+            left.pop();
+        }
+        done[&(root, 0)]
     }
 
     /// `t` without its leading `mu`s, each unrolled. A type whose `mu`s only name each other
@@ -307,23 +325,17 @@ impl Types {
         if let Some(&known) = self.unrolled.get(&t) {
             return known;
         }
-        let opened = self.open(body, 0, &mut (t, MixMap::default()));
+        let opened = self.rebuild(body, |types, i, depth| {
+            if types.info[i as usize].bound <= depth {
+                return Some(i);
+            }
+            match *types.node(i) {
+                Node::Bvar(n) if n == depth => Some(t),
+                Node::Bvar(n) => Some(types.bvar(n - 1)),
+                _ => None,
+            }
+        });
         self.unrolled.insert(t, opened);
-        opened
-    }
-
-    fn open(&mut self, i: Id, k: u32, context: &mut (Id, MixMap<(Id, u32), Id>)) -> Id {
-        if self.info[i as usize].bound <= k {
-            return i;
-        }
-        if let Node::Bvar(n) = *self.node(i) {
-            return if n == k { context.0 } else { self.bvar(n - 1) };
-        }
-        if let Some(&known) = context.1.get(&(i, k)) {
-            return known;
-        }
-        let opened = self.rebuild(i, k, context, Types::open);
-        context.1.insert((i, k), opened);
         opened
     }
 
@@ -332,29 +344,16 @@ impl Types {
         if cs.is_empty() && cr.is_empty() {
             return i;
         }
-        self.substitute(i, 0, &mut (cs, cr, MixMap::default()))
-    }
-
-    fn substitute<'m>(
-        &mut self,
-        i: Id,
-        _: u32,
-        context: &mut (&'m TypeMap, &'m RowMap, MixMap<Id, Id>),
-    ) -> Id {
-        if !self.has_vars(i) {
-            return i;
-        }
-        match *self.node(i) {
-            Node::Var(a) => return context.0.get(&a).copied().unwrap_or(i),
-            Node::RowVar(a) => return context.1.get(&a).copied().unwrap_or(i),
-            _ => {}
-        }
-        if let Some(&known) = context.2.get(&i) {
-            return known;
-        }
-        let replaced = self.rebuild(i, 0, context, Types::substitute);
-        context.2.insert(i, replaced);
-        replaced
+        self.rebuild(i, |types, i, _| {
+            if !types.has_vars(i) {
+                return Some(i);
+            }
+            match *types.node(i) {
+                Node::Var(a) => Some(cs.get(&a).copied().unwrap_or(i)),
+                Node::RowVar(a) => Some(cr.get(&a).copied().unwrap_or(i)),
+                _ => None,
+            }
+        })
     }
 
     /// The type and row variables of `i`.
@@ -521,75 +520,65 @@ fn parts(node: &Node, mut each: impl FnMut(Id)) {
 
 /// Calls `each` with every type and row number `d` holds.
 fn each_number(d: &mut Deriv, each: &mut impl FnMut(&mut Id)) {
-    match d {
-        Deriv::Var { cs, cr } => cs.iter_mut().chain(cr).for_each(|(_, i)| each(i)),
-        Deriv::Num(t) => each(t),
-        Deriv::Dec | Deriv::True | Deriv::False | Deriv::Unit | Deriv::Str => {}
-        Deriv::Abs { t1, body, .. } => {
-            each(t1);
-            each_number(body, each);
-        }
-        Deriv::Let {
-            t1,
-            tm,
-            value,
-            body,
-            ..
-        } => {
-            each(t1);
-            each(tm);
-            each_number(value, each);
-            each_number(body, each);
-        }
-        Deriv::LetMono { value, body, .. } => {
-            each_number(value, each);
-            each_number(body, each);
-        }
-        Deriv::Letrec {
-            row, fields, body, ..
-        } => {
-            each(row);
-            fields.iter_mut().for_each(|f| each_number(f, each));
-            each_number(body, each);
-        }
-        Deriv::Record(fields) => fields.iter_mut().for_each(|f| each_number(f, each)),
-        Deriv::Obj { rt, fields, .. } => {
-            each(rt);
-            fields.iter_mut().for_each(|f| each_number(f, each));
-        }
-        Deriv::Proj(a) | Deriv::ToFloat(a) | Deriv::Restrict(a) => each_number(a, each),
-        Deriv::Conv { to, inner } => {
-            each(to);
-            each_number(inner, each);
-        }
-        Deriv::App(a, b) | Deriv::Bin(a, b) | Deriv::Spread(a, b) | Deriv::SpreadL(a, b) => {
-            each_number(a, each);
-            each_number(b, each);
-        }
-        Deriv::If(a, b, c) => {
-            each_number(a, each);
-            each_number(b, each);
-            each_number(c, each);
-        }
-        Deriv::Con { ts, inner } => {
-            ts.iter_mut().for_each(&mut *each);
-            each_number(inner, each);
-        }
-        Deriv::Match {
-            ts,
-            result,
-            scrutinee,
-            arms,
-            default,
-        } => {
-            ts.iter_mut().for_each(&mut *each);
-            each(result);
-            each_number(scrutinee, each);
-            for ArmDeriv { body, .. } in arms {
-                each_number(body, each);
+    let mut left = vec![d];
+    while let Some(d) = left.pop() {
+        match d {
+            Deriv::Var { cs, cr } => cs.iter_mut().chain(cr).for_each(|(_, i)| each(i)),
+            Deriv::Num(t) => each(t),
+            Deriv::Dec | Deriv::True | Deriv::False | Deriv::Unit | Deriv::Str => {}
+            Deriv::Abs { t1, body, .. } => {
+                each(t1);
+                left.push(body);
             }
-            if let Some(d) = default {
-                each_number(d, each);
+            Deriv::Let {
+                t1,
+                tm,
+                value,
+                body,
+                ..
+            } => {
+                each(t1);
+                each(tm);
+                left.extend([&mut **value, body]);
+            }
+            Deriv::LetMono { value, body, .. } => left.extend([&mut **value, body]),
+            Deriv::Letrec {
+                row, fields, body, ..
+            } => {
+                each(row);
+                left.extend(fields);
+                left.push(body);
+            }
+            Deriv::Record(fields) => left.extend(fields),
+            Deriv::Obj { rt, fields, .. } => {
+                each(rt);
+                left.extend(fields);
+            }
+            Deriv::Proj(a) | Deriv::ToFloat(a) | Deriv::Restrict(a) => left.push(a),
+            Deriv::Conv { to, inner } => {
+                each(to);
+                left.push(inner);
+            }
+            Deriv::App(a, b) | Deriv::Bin(a, b) | Deriv::Spread(a, b) | Deriv::SpreadL(a, b) => {
+                left.extend([&mut **a, b]);
+            }
+            Deriv::If(a, b, c) => left.extend([&mut **a, b, c]),
+            Deriv::Con { ts, inner } => {
+                ts.iter_mut().for_each(&mut *each);
+                left.push(inner);
+            }
+            Deriv::Match {
+                ts,
+                result,
+                scrutinee,
+                arms,
+                default,
+            } => {
+                ts.iter_mut().for_each(&mut *each);
+                each(result);
+                left.push(scrutinee);
+                left.extend(arms.iter_mut().map(|ArmDeriv { body, .. }| body));
+                left.extend(default.as_deref_mut());
             }
         }
     }
@@ -659,6 +648,24 @@ mod tests {
         let replaced = types.ap(&TypeMap::from([(7, BOOL)]), &RowMap::new(), unrolled);
         assert_eq!(types.free(unrolled).types, [7]);
         assert!(types.free(replaced).types.is_empty());
+    }
+
+    #[test]
+    fn a_type_far_deeper_than_the_stack_is_rewritten() {
+        std::thread::Builder::new()
+            .stack_size(1 << 17)
+            .spawn(|| {
+                let mut types = Types::new();
+                let (var, itself) = (types.var(7), types.bvar(0));
+                let body = (0..100_000).fold(itself, |rest, _| types.arrow(var, rest));
+                let whole = types.mu(body);
+                let unrolled = types.unrolled(whole);
+                let replaced = types.ap(&TypeMap::from([(7, BOOL)]), &RowMap::new(), unrolled);
+                assert!(types.free(replaced).types.is_empty());
+            })
+            .unwrap()
+            .join()
+            .unwrap();
     }
 
     #[test]
