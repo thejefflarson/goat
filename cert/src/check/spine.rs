@@ -501,7 +501,7 @@ impl Checker {
                 Ok(Some((Frame::Body, e2, body)))
             },
             (Exp::Letrec(fs, e2), Deriv::Letrec { row, ks, rks, p, q, fields, body }) => {
-                self.open_letrec(d, e, dv, fs, Ghost(**e2), *row, ks, rks, *p, *q, fields)?;
+                self.open_letrec(d, Ghost(*e), Ghost(*dv), fs, Ghost(**e2), *row, ks, rks, *p, *q, fields)?;
                 proof {
                     assert(decreases_to!(*e => **e2));
                 }
