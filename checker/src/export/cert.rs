@@ -1,5 +1,6 @@
 //! The certificate of ADR 0045: the core term typed in the calculus and checked by `goat_cert`.
 
+use super::dismantle::dismantle;
 use super::names::Names;
 use super::quotients::Quotients;
 use super::read::{HostSig, Reader, label_number};
@@ -1746,13 +1747,16 @@ struct Exported {
 impl Exported {
     fn verify(mut self, types: &Types) -> Result<(), CertError> {
         let nodes = types.certificate(&mut self.ty, &mut self.deriv);
-        goat_cert::check(&Cert {
+        let cert = Cert {
             host: self.host,
             nodes,
             exp: self.exp,
             ty: self.ty,
             deriv: self.deriv,
-        })
+        };
+        let verdict = goat_cert::check(&cert);
+        dismantle(cert.exp, cert.deriv);
+        verdict
     }
 }
 
@@ -1773,7 +1777,6 @@ struct Certifying<'a> {
     types: Types,
     spellings: Spellings,
     exports: usize,
-    verifies: bool,
 }
 
 fn exporter<'a>(
@@ -1895,7 +1898,9 @@ impl Certifying<'_> {
             return Ok(first);
         }
         self.exports += 1;
-        run(self, Some(first.quantified), records)
+        let second = run(self, Some(first.quantified), records);
+        dismantle(first.cert.exp, first.cert.deriv);
+        second
     }
 
     /// Exports the program and verifies it.
@@ -1907,9 +1912,6 @@ impl Certifying<'_> {
             }
             e => e,
         })?;
-        if !self.verifies {
-            return Ok(());
-        }
         let has_mu = attempt.has_mu;
         attempt.cert.verify(&self.types).map_err(|refused| {
             if has_mu {
@@ -1988,24 +1990,23 @@ pub fn certify_counting(checked: &Checked, work: &mut Work) -> Result<(), Failur
         std::thread::scope(|scope| {
             std::thread::Builder::new()
                 .stack_size(STACK)
-                .spawn_scoped(scope, || certify_here(checked, work, true))
+                .spawn_scoped(scope, || certify_here(checked, work))
                 .map_err(|e| Failure::Internal(e.to_string()))?
                 .join()
                 .unwrap_or_else(|_| internal("the exporter panicked"))
         })
     }
     #[cfg(target_arch = "wasm32")]
-    certify_here(checked, work, true)
+    certify_here(checked, work)
 }
 
-/// Writes the certificate of `checked` on the caller's stack and leaves it unverified, so a test
-/// can hold the exporter to a small stack: the verifier calls itself as deep as the program.
+/// [`certify`] on the caller's stack, as a browser runs it, so a test can hold it to a small one.
 #[doc(hidden)]
-pub fn export_unverified(checked: &Checked) -> Result<(), Failure> {
-    certify_here(checked, &mut Work::default(), false)
+pub fn certify_on_this_stack(checked: &Checked) -> Result<(), Failure> {
+    certify_here(checked, &mut Work::default())
 }
 
-fn certify_here(checked: &Checked, work: &mut Work, verifies: bool) -> Result<(), Failure> {
+fn certify_here(checked: &Checked, work: &mut Work) -> Result<(), Failure> {
     let types = &checked.typed.node_types;
     let mut reader = Reader::new(Some(types), true);
     reader.declare_host_group(&checked.root);
@@ -2024,7 +2025,6 @@ fn certify_here(checked: &Checked, work: &mut Work, verifies: bool) -> Result<()
         types: Types::new(),
         spellings: Spellings::default(),
         exports: 0,
-        verifies,
     };
     let outcome = program.certify();
     *work = Work {
