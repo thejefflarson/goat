@@ -22,11 +22,14 @@ use vstd::prelude::*;
 mod ctx;
 mod inst;
 mod records;
+mod spine;
 mod tags;
 
 pub use ctx::{Ctx, Poly};
 use inst::*;
 pub use inst::{first_row, first_typ};
+#[cfg(verus_keep_ghost)]
+use spine::*;
 
 verus! {
 
@@ -421,8 +424,8 @@ impl Checker {
         r
     }
 
-    /// `vtyping`: the type of `e` at `dv` in the context, if `dv` derives it.
-    pub fn infer(&mut self, d: &Denv, e: &Exp, dv: &Deriv) -> (r: Res<Id>)
+    /// `vtyping` for a term off the spine.
+    pub(super) fn infer_node(&mut self, d: &Denv, e: &Exp, dv: &Deriv) -> (r: Res<Id>)
         requires
             old(self).inv(),
             closed(e@, old(self).scope.len() as nat, old(self).hosts@),
@@ -434,26 +437,11 @@ impl Checker {
                 op(e@, 0, final(self).sc()),
                 final(self).typ(r->Ok_0),
             ),
-        decreases e, dv, 3nat, 0nat,
+        decreases e, dv, 2nat, 1nat,
     {
         broadcast use group_table;
 
         match (e, dv) {
-            (_, Deriv::Conv { to: target, inner: sub }) => {
-                let t = self.infer(d, e, sub)?;
-                let target = *target;
-                self.listed_typ(Rule::Conv, target)?;
-                let ghost mid = *self;
-                let same = self.tab.converts(d, t, target);
-                proof {
-                    self.lemma_table_grew(&mid);
-                }
-                ensure(same?, Rule::Conv, "the types are not convertible")?;
-                proof {
-                    lemma_conv(d@, self.g(), op(e@, 0, self.sc()), self.typ(t), self.typ(target));
-                }
-                Ok(target)
-            },
             (Exp::Bvar(_) | Exp::Fvar(_), Deriv::Var { cs, cr }) => {
                 let x = self.atom_of(e, Rule::Var)?;
                 let Some(s) = self.ctx.get(x, Ghost(self.tab.nodes@)) else {
@@ -616,60 +604,6 @@ impl Checker {
                 }
                 Ok(t)
             },
-            (Exp::Abs(body), Deriv::Abs { x, t1, body: bd }) => {
-                let ghost g = self.g();
-                let ghost sc = self.sc();
-                let ghost scv = self.scope@;
-                let ghost hosts = self.hosts@;
-                let t1 = *t1;
-                self.listed_typ(Rule::Abs, t1)?;
-                let ghost t1v = self.typ(t1);
-                let t2 = self.infer_under(Rule::Abs, d, e, dv, *x, Poly::mono(t1), body, bd)?;
-                let ghost t2v = self.typ(t2);
-                proof {
-                    assert(self.tab.nodes@[t1 as int] == old(self).tab.nodes@[t1 as int]);
-                }
-                let t = self.make(Node::Arrow(t1, t2))?;
-                proof {
-                    let b = exp_view(**body);
-                    lemma_open_op(b, 0, sc, *x as nat);
-                    lemma_fresh_binder(b, 1, g, sc, hosts, *x as nat);
-                    lemma_abs(d@, g, op(b, 1, sc), t1v, t2v, *x as nat);
-                }
-                Ok(t)
-            },
-            (Exp::App(f, a), Deriv::App(fd, ad)) => {
-                let tf = self.infer(d, f, fd)?;
-                let ghost tfv = self.typ(tf);
-                let &Node::Arrow(t1, t2) = self.tab.node(tf) else {
-                    return fail(Rule::App, "the callee is not a function");
-                };
-                let ghost t1v = self.typ(t1);
-                let ghost t2v = self.typ(t2);
-                let ghost mid = self.tab.nodes@;
-                let arg = self.infer(d, a, ad)?;
-                proof {
-                    assert(self.tab.nodes@[t1 as int] == mid[t1 as int]);
-                    assert(self.tab.nodes@[t2 as int] == mid[t2 as int]);
-                }
-                ensure(
-                    self.tab.same(arg, t1),
-                    Rule::App,
-                    "the argument's type is not the parameter's",
-                )?;
-                proof {
-                    let sc = self.sc();
-                    lemma_app(
-                        d@,
-                        self.g(),
-                        op(exp_view(**f), 0, sc),
-                        op(exp_view(**a), 0, sc),
-                        t1v,
-                        t2v,
-                    );
-                }
-                Ok(t2)
-            },
             (Exp::Ite(c, a, b), Deriv::If(cd, ad, bd)) => {
                 let tc = self.infer(d, c, cd)?;
                 ensure(
@@ -693,83 +627,7 @@ impl Checker {
                 }
                 Ok(ta)
             },
-            (Exp::Let(e1, e2), Deriv::LetMono { x, value, body }) => {
-                let ghost g = self.g();
-                let ghost sc = self.sc();
-                let ghost scv = self.scope@;
-                let ghost hosts = self.hosts@;
-                let t1 = self.infer(d, e1, value)?;
-                let ghost t1v = self.typ(t1);
-                let t = self.infer_under(Rule::LetMono, d, e, dv, *x, Poly::mono(t1), e2, body)?;
-                proof {
-                    let b = exp_view(**e2);
-                    lemma_open_op(b, 0, sc, *x as nat);
-                    lemma_fresh_binder(b, 1, g, sc, hosts, *x as nat);
-                    lemma_let_mono(
-                        d@,
-                        g,
-                        op(exp_view(**e1), 0, sc),
-                        op(b, 1, sc),
-                        t1v,
-                        self.typ(t),
-                        *x as nat,
-                    );
-                }
-                Ok(t)
-            },
-            (Exp::Let(e1, e2), Deriv::Let { t1, tm, ks, rks, x, value, body }) => {
-                let ghost g = self.g();
-                let ghost sc = self.sc();
-                let ghost scv = self.scope@;
-                let ghost hosts = self.hosts@;
-                let t1 = *t1;
-                let tm = *tm;
-                ensure(is_gen_value(e1), Rule::Let, "the bound term is not a value")?;
-                self.listed_typ(Rule::Let, t1)?;
-                self.listed_typ(Rule::Let, tm)?;
-                let ghost t1v = self.typ(t1);
-                let ghost tmv = self.typ(tm);
-                let (vt, vr) = self.quantified(t1, Some(tm));
-                ensure(lit_pinned(e1, &vt, ks), Rule::Let, "a quantified variable is Literal")?;
-                let inner = gen_env(d, &vt, &vr, ks, rks);
-                let ghost n = self.tab.nodes@;
-                let got = self.infer(&inner, e1, value)?;
-                proof {
-                    assert(self.tab.nodes@[t1 as int] == n[t1 as int]);
-                }
-                ensure(
-                    self.tab.same(got, t1),
-                    Rule::Let,
-                    "the bound term's type is not the one generalized",
-                )?;
-                let scheme = Poly { tq: vt, rq: vr, body: t1, sk: clone_csort(ks), rk: clone_crkind(rks) };
-                let ghost sch = scheme.read(self.tab.nodes@);
-                let t = self.infer_under(Rule::Let, d, e, dv, *x, scheme, e2, body)?;
-                proof {
-                    let b = exp_view(**e2);
-                    lemma_open_op(b, 0, sc, *x as nat);
-                    lemma_fresh_binder(b, 1, g, sc, hosts, *x as nat);
-                    lemma_gen_value_op(exp_view(**e1), 0, sc);
-                    lemma_pin_ctx(tmv, g);
-                    lemma_let_gen(
-                        d@,
-                        g,
-                        op(exp_view(**e1), 0, sc),
-                        op(b, 1, sc),
-                        t1v,
-                        tmv,
-                        self.typ(t),
-                        sch.tq,
-                        sch.rq,
-                        sch.sk,
-                        sch.rk,
-                        *x as nat,
-                    );
-                }
-                Ok(t)
-            },
-            (Exp::Letrec(..), Deriv::Letrec { .. })
-            | (Exp::Rec(_), Deriv::Record(_))
+            (Exp::Rec(_), Deriv::Record(_))
             | (Exp::Proj(..), Deriv::Proj(_))
             | (Exp::Spread(..), Deriv::Spread(..))
             | (Exp::Spread(..), Deriv::SpreadL(..))

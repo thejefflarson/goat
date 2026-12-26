@@ -356,8 +356,61 @@ fn gen_fields(owner: &Exp, fs: &Vec<Field>, i: usize) -> (r: bool)
 
 impl Exp {
     /// Does every free variable of `self` sit in `names`, and is no index loose? `depth` counts
-    /// the binders above.
+    /// the binders above. A spine is as long as the program, so it is walked with a loop.
     pub fn closed_over(&self, depth: u32, names: &Vec<Atom>) -> (r: bool)
+        ensures
+            r ==> closed(self@, depth as nat, atoms(names@)),
+        decreases self, 2nat, 0nat,
+    {
+        let mut e = self;
+        let mut level = depth;
+        loop
+            invariant
+                *e == *self || decreases_to!(*self => *e),
+                closed(e@, level as nat, atoms(names@)) ==> closed(
+                    self@,
+                    depth as nat,
+                    atoms(names@),
+                ),
+            decreases *e,
+        {
+            match e {
+                Exp::Abs(b) => {
+                    if level == u32::MAX {
+                        return false;
+                    }
+                    level += 1;
+                    e = b;
+                },
+                Exp::App(a, b) => {
+                    if !b.closed_over(level, names) {
+                        return false;
+                    }
+                    e = a;
+                },
+                Exp::Let(a, b) => {
+                    if !a.closed_over(level, names) || level == u32::MAX {
+                        return false;
+                    }
+                    level += 1;
+                    e = b;
+                },
+                Exp::Letrec(fs, b) => {
+                    if level == u32::MAX || !closed_fields_from(e, fs, 0, level + 1, names) {
+                        return false;
+                    }
+                    level += 1;
+                    e = b;
+                },
+                _ => return e.closed_off_spine(level, names),
+            }
+        }
+    }
+
+    /// `closed_over` for a term the loop does not walk.
+    fn closed_off_spine(&self, depth: u32, names: &Vec<Atom>) -> (r: bool)
+        requires
+            !(*self is Abs || *self is App || *self is Let || *self is Letrec),
         ensures
             r ==> closed(self@, depth as nat, atoms(names@)),
         decreases self, 1nat, 0nat,
@@ -366,15 +419,8 @@ impl Exp {
             Exp::Bvar(i) => *i < depth,
             Exp::Fvar(a) => atom_in(names, *a),
             Exp::Num(_) | Exp::Dec | Exp::True | Exp::False | Exp::Unit | Exp::Str(_) => true,
-            Exp::Abs(b) => depth < u32::MAX && b.closed_over(depth + 1, names),
-            Exp::App(a, b) | Exp::Bin(a, _, b) | Exp::Spread(a, _, b) => a.closed_over(depth, names)
+            Exp::Bin(a, _, b) | Exp::Spread(a, _, b) => a.closed_over(depth, names)
                 && b.closed_over(depth, names),
-            Exp::Let(a, b) => a.closed_over(depth, names) && depth < u32::MAX && b.closed_over(
-                depth + 1,
-                names,
-            ),
-            Exp::Letrec(fs, b) => depth < u32::MAX && closed_fields_from(self, fs, 0, depth + 1, names)
-                && b.closed_over(depth + 1, names),
             Exp::Rec(fs) => closed_fields_from(self, fs, 0, depth, names),
             Exp::Proj(e, _) | Exp::Restrict(e, _) | Exp::ToFloat(e) | Exp::Con(_, _, e) | Exp::Fold(
                 e,
@@ -388,6 +434,8 @@ impl Exp {
                 depth,
                 names,
             ),
+            // The loop takes these.
+            Exp::Abs(_) | Exp::App(..) | Exp::Let(..) | Exp::Letrec(..) => false,
         }
     }
 }

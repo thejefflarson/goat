@@ -1,11 +1,13 @@
 //! Records, objects and recursive groups: `V_Letrec`, `V_Record`, `V_Proj`, `V_Spread`, `V_SpreadL`, `V_Restrict`, `V_Obj`, with the field and method walks they decide.
 
+#[cfg(verus_keep_ghost)]
+use super::spine::*;
 use super::*;
 
 verus! {
 
 impl Checker {
-    /// `V_Letrec`, `V_Record`, `V_Proj`, `V_Spread`, `V_SpreadL`, `V_Restrict`.
+    /// `V_Record`, `V_Proj`, `V_Spread`, `V_SpreadL`, `V_Restrict`.
     #[verifier::spinoff_prover]
     #[verifier::rlimit(60)]
     pub(super) fn infer_records(&mut self, d: &Denv, e: &Exp, dv: &Deriv) -> (r: Res<Id>)
@@ -25,75 +27,6 @@ impl Checker {
         broadcast use group_table;
 
         match (e, dv) {
-            (
-                Exp::Letrec(fs, e2),
-                Deriv::Letrec { row, ks, rks, p, q, fields, body },
-            ) => {
-                let ghost g = self.g();
-                let ghost sc = self.sc();
-                let ghost scv = self.scope@;
-                let ghost hosts = self.hosts@;
-                ensure(
-                    fn_group_from(e, fs, 0),
-                    Rule::Letrec,
-                    "the group is not a run of functions",
-                )?;
-                let row = *row;
-                self.listed_row(Rule::Letrec, row)?;
-                let ghost rowv = self.row(row);
-                let group = self.make(Node::Record(row))?;
-                let ghost groupv = self.typ(group);
-                let (vt, vr) = self.quantified(group, None);
-                let inner = gen_env(d, &vt, &vr, ks, rks);
-                let ghost outside = *self;
-                self.enter(Rule::Letrec, *p, Poly::mono(group))?;
-                let ghost inside = *self;
-                let got = self.infer_fields_from(Rule::Letrec, &inner, e, dv, fs, fields, 0);
-                let ghost done = *self;
-                self.leave();
-                proof {
-                    assert(spec::cons_ctx(*p as nat, spec::sch_mono(groupv), g).drop_first() =~= g);
-                    assert(scv.push(*p).drop_last() =~= scv);
-                    outside.ctx.lemma_grown(outside.tab.nodes@, self.tab.nodes@);
-                    assert(self.sc() == outside.sc());
-                    assert(self.after(&outside));
-                    assert(self.tab.nodes@[row as int] == outside.tab.nodes@[row as int]);
-                    assert(self.tab.nodes@[group as int] == outside.tab.nodes@[group as int]);
-                }
-                let got = got?;
-                ensure(
-                    self.tab.same_row(got, row),
-                    Rule::Letrec,
-                    "the fields' row is not the group's",
-                )?;
-                let scheme = Poly { tq: vt, rq: vr, body: group, sk: clone_csort(ks), rk: clone_crkind(rks) };
-                let ghost sch = scheme.read(self.tab.nodes@);
-                let t = self.infer_under(Rule::Letrec, d, e, dv, *q, scheme, e2, body)?;
-                proof {
-                    let fsv = fields_view(*e, *fs, 0);
-                    let b = exp_view(**e2);
-                    lemma_open_op_fields(fsv, 0, sc, *p as nat);
-                    lemma_fresh_binder_fields(fsv, 1, g, sc, hosts, *p as nat);
-                    lemma_op_fields_shape(fsv, 1, sc);
-                    lemma_open_op(b, 0, sc, *q as nat);
-                    lemma_fresh_binder(b, 1, g, sc, hosts, *q as nat);
-                    lemma_letrec(
-                        d@,
-                        g,
-                        op_fields(fsv, 1, sc),
-                        op(b, 1, sc),
-                        self.typ(t),
-                        rowv,
-                        sch.tq,
-                        sch.rq,
-                        sch.sk,
-                        sch.rk,
-                        *p as nat,
-                        *q as nat,
-                    );
-                }
-                Ok(t)
-            },
             (Exp::Rec(fs), Deriv::Record(fields)) => {
                 ensure(
                     no_methods_from(e, fs, 0),
@@ -245,6 +178,114 @@ impl Checker {
             },
             _ => fail(Rule::Vtyping, "the derivation does not fit the term"),
         }
+    }
+
+    /// `V_Letrec` up to its body.
+    pub(super) fn open_letrec(
+        &mut self,
+        d: &Denv,
+        e: &Exp,
+        dv: &Deriv,
+        fs: &Vec<Field>,
+        Ghost(e2): Ghost<Exp>,
+        row: Id,
+        ks: &CSort,
+        rks: &CRKind,
+        p: Atom,
+        q: Atom,
+        fields: &Vec<Deriv>,
+    ) -> (r: Res<()>)
+        requires
+            old(self).inv(),
+            *e matches Exp::Letrec(a, b) && a == *fs && *b == e2,
+            decreases_to!(*e => *fs),
+            decreases_to!(*dv => *fields),
+            closed(e@, old(self).scope.len() as nat, old(self).hosts@),
+        ensures
+            final(self).inv(),
+            final(self).hosts == old(self).hosts,
+            final(self).listed == old(self).listed,
+            final(self).tab.grows(&old(self).tab),
+            match r {
+                Ok(_) => {
+                    &&& closed(e2@, final(self).scope.len() as nat, final(self).hosts@)
+                    &&& binds_body(d@, old(self).at(e@), final(self).at(e2@), None)
+                },
+                Err(_) => final(self).g() == old(self).g() && final(self).scope@ == old(self).scope@,
+            },
+        decreases e, dv, 1nat, fs.len() + 1,
+    {
+        broadcast use group_table;
+
+        let ghost g = self.g();
+        let ghost sc = self.sc();
+        let ghost scv = self.scope@;
+        let ghost hosts = self.hosts@;
+        let ghost outer = self.at(e@);
+        ensure(
+            fn_group_from(e, fs, 0),
+            Rule::Letrec,
+            "the group is not a run of functions",
+        )?;
+        self.listed_row(Rule::Letrec, row)?;
+        let ghost rowv = self.row(row);
+        let group = self.make(Node::Record(row))?;
+        let ghost groupv = self.typ(group);
+        let (vt, vr) = self.quantified(group, None);
+        let inner_env = gen_env(d, &vt, &vr, ks, rks);
+        let ghost outside = *self;
+        self.enter(Rule::Letrec, p, Poly::mono(group))?;
+        let got = self.infer_fields_from(Rule::Letrec, &inner_env, e, dv, fs, fields, 0);
+        let ghost done = *self;
+        self.leave();
+        proof {
+            assert(spec::cons_ctx(p as nat, spec::sch_mono(groupv), g).drop_first() =~= g);
+            assert(scv.push(p).drop_last() =~= scv);
+            outside.ctx.lemma_grown(outside.tab.nodes@, self.tab.nodes@);
+            assert(self.sc() == outside.sc());
+            assert(self.after(&outside));
+            assert(self.tab.nodes@[row as int] == outside.tab.nodes@[row as int]);
+            assert(self.tab.nodes@[group as int] == outside.tab.nodes@[group as int]);
+        }
+        let got = got?;
+        ensure(
+            self.tab.same_row(got, row),
+            Rule::Letrec,
+            "the fields' row is not the group's",
+        )?;
+        let scheme = Poly { tq: vt, rq: vr, body: group, sk: clone_csort(ks), rk: clone_crkind(rks) };
+        let ghost sch = scheme.read(self.tab.nodes@);
+        self.enter(Rule::Letrec, q, scheme)?;
+        proof {
+            let fsv = fields_view(*e, *fs, 0);
+            let b = exp_view(e2);
+            let inner = self.at(e2@);
+            assert(inner.g.drop_first() =~= g);
+            assert(scv.push(q).drop_last() =~= scv);
+            lemma_open_op_fields(fsv, 0, sc, p as nat);
+            lemma_fresh_binder_fields(fsv, 1, g, sc, hosts, p as nat);
+            lemma_op_fields_shape(fsv, 1, sc);
+            lemma_open_op(b, 0, sc, q as nat);
+            lemma_fresh_binder(b, 1, g, sc, hosts, q as nat);
+            assert forall|t: spec::STyp| #[trigger]
+                derivable(d@, inner.g, inner.term, t) implies derivable(d@, outer.g, outer.term, t) by {
+                lemma_letrec(
+                    d@,
+                    g,
+                    op_fields(fsv, 1, sc),
+                    op(b, 1, sc),
+                    t,
+                    rowv,
+                    sch.tq,
+                    sch.rq,
+                    sch.sk,
+                    sch.rk,
+                    p as nat,
+                    q as nat,
+                );
+            }
+        }
+        Ok(())
     }
 
     /// `vfield_typing` from the `i`th field on: each field at its derivation, and the row they
