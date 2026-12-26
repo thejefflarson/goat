@@ -6,8 +6,9 @@ use goat_cert::MixMap;
 use goat_cert::syntax::{Atom, Group, Label, Row, Typ};
 use goat_cert::table::{Id, Node};
 use goat_cert::{ArmDeriv, Deriv};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::hash::BuildHasherDefault;
+use std::rc::Rc;
 
 pub(super) const INT: Id = 0;
 pub(super) const FLOAT: Id = 1;
@@ -37,12 +38,23 @@ pub(super) struct Entries {
     pub(super) tail: Id,
 }
 
+/// The variables of a type or row, each list in order.
+#[derive(Default)]
+pub(super) struct Free {
+    pub(super) types: Vec<Atom>,
+    pub(super) rows: Vec<Atom>,
+}
+
 #[derive(Default)]
 pub(super) struct Types {
     nodes: Vec<Node>,
     info: Vec<Info>,
     numbers: MixMap<Node, Id>,
     unrolled: MixMap<Id, Id>,
+    /// The answers of `free`, which a binding asks of one type several times, and each binding
+    /// of the same type again.
+    free: MixMap<Id, Rc<Free>>,
+    none_free: Rc<Free>,
 }
 
 impl Types {
@@ -345,8 +357,22 @@ impl Types {
         replaced
     }
 
-    /// Adds the type variables of `i` to `types` and its row variables to `rows`.
-    pub(super) fn free(&self, i: Id, types: &mut BTreeSet<Atom>, rows: &mut BTreeSet<Atom>) {
+    /// The type and row variables of `i`.
+    pub(super) fn free(&mut self, i: Id) -> Rc<Free> {
+        if !self.has_vars(i) {
+            return Rc::clone(&self.none_free);
+        }
+        if let Some(known) = self.free.get(&i) {
+            return Rc::clone(known);
+        }
+        let found = Rc::new(self.walk_free(i));
+        self.free.insert(i, Rc::clone(&found));
+        found
+    }
+
+    fn walk_free(&self, i: Id) -> Free {
+        // Each variable is one number, so the walk finds it once.
+        let (mut types, mut rows) = (Vec::new(), Vec::new());
         let mut seen: HashSet<Id, BuildHasherDefault<goat_cert::Mix>> = HashSet::default();
         let mut left = vec![i];
         while let Some(i) = left.pop() {
@@ -354,15 +380,14 @@ impl Types {
                 continue;
             }
             match self.node(i) {
-                Node::Var(a) => {
-                    types.insert(*a);
-                }
-                Node::RowVar(a) => {
-                    rows.insert(*a);
-                }
+                Node::Var(a) => types.push(*a),
+                Node::RowVar(a) => rows.push(*a),
                 node => parts(node, |part| left.push(part)),
             }
         }
+        types.sort_unstable();
+        rows.sort_unstable();
+        Free { types, rows }
     }
 
     /// The number of `t`.
@@ -632,11 +657,8 @@ mod tests {
         let whole = types.mu(body);
         let unrolled = types.unrolled(whole);
         let replaced = types.ap(&TypeMap::from([(7, BOOL)]), &RowMap::new(), unrolled);
-        let (mut vars, mut rows) = (BTreeSet::new(), BTreeSet::new());
-        types.free(unrolled, &mut vars, &mut rows);
-        assert_eq!(vars, BTreeSet::from([7]));
-        types.free(replaced, &mut vars, &mut rows);
-        assert!(rows.is_empty());
+        assert_eq!(types.free(unrolled).types, [7]);
+        assert!(types.free(replaced).types.is_empty());
     }
 
     #[test]

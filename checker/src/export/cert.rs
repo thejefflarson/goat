@@ -1,5 +1,6 @@
 //! The certificate of ADR 0045: the core term typed in the calculus and checked by `goat_cert`.
 
+use super::names::Names;
 use super::quotients::Quotients;
 use super::read::{HostSig, Reader, label_number};
 use super::receiver::{field_of, receiver_tail};
@@ -17,7 +18,9 @@ use goat_cert::env::{CRKind, CSort, Denv, RKind, Scheme as CScheme, Sort, gen_en
 use goat_cert::syntax::{self as cx, Atom, Bop, Exp, Field, Label};
 use goat_cert::table::{Id, Node};
 use goat_cert::{ArmDeriv, Cert, CertError, Deriv};
+use goat_cert::{Mix, MixMap};
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::hash::BuildHasherDefault;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -123,6 +126,9 @@ impl Bound {
     }
 }
 
+/// A set of variables asked only what it holds.
+type VarSet = HashSet<Atom, BuildHasherDefault<Mix>>;
+
 /// The first of the foreign type groups' names; declared groups are numbered from 0.
 const FOREIGN_GROUP: u32 = 1 << 31;
 
@@ -145,24 +151,25 @@ struct Exporter<'a> {
     /// The scheme of each variable in scope.
     scope: Vec<Rc<Scheme>>,
     /// How many schemes of `scope` each type and row variable is free in.
-    scope_free_t: HashMap<Atom, usize>,
-    scope_free_r: HashMap<Atom, usize>,
+    scope_free_t: MixMap<Atom, usize>,
+    scope_free_r: MixMap<Atom, usize>,
     binders: Vec<TypeVar>,
     /// The labels of each literal with methods.
     objects: Vec<Vec<Label>>,
     spellings: &'a mut Spellings,
+    names: Names,
     quot: Quot<'a>,
     /// The row variable behind each type variable made by `unnamed_tag`.
     tail_vars: HashMap<Atom, TypeVar>,
     /// The variables some `let` or `letrec` generalizes, as the first pass found them.
-    quantified: BTreeSet<Atom>,
+    quantified: VarSet,
     /// On the second pass, the variables the first pass found; every other variable is free
     /// in the program, and a free variable gets a type that satisfies its sort.
-    ground: Option<BTreeSet<Atom>>,
+    ground: Option<VarSet>,
     saw_mu: bool,
     /// The variables the first pass wrote as variables, which the second writes as a type unless
     /// some `let` generalizes them.
-    left_open: BTreeSet<Atom>,
+    left_open: VarSet,
     /// Whether the first pass spread onto a row that only it may treat as lacking the label.
     assumed_lacks: bool,
 }
@@ -456,7 +463,7 @@ impl<'a> Exporter<'a> {
     fn var_sort(&self, a: Atom) -> Sort {
         match self.tail_vars.get(&a) {
             Some(row) => sort_of(self.typed.row_var_kinds.get(row)),
-            None => sort_of(self.typed.var_kinds.get(&a)),
+            None => sort_of(self.typed.var_kinds.get(&self.names.variable(a))),
         }
     }
 
@@ -487,7 +494,7 @@ impl<'a> Exporter<'a> {
             return FLOAT;
         }
         if !self.grounded(v) {
-            return self.types.var(v);
+            return self.types.var(self.names.atom(v));
         }
         match sort {
             Sort::Quot => FLOAT,
@@ -631,7 +638,7 @@ impl<'a> Exporter<'a> {
         Ok(match row {
             Row::Empty => EMPTY,
             Row::Var(v) if self.grounded(*v) => EMPTY,
-            Row::Var(v) => self.types.row_var(*v),
+            Row::Var(v) => self.types.row_var(self.names.atom(*v)),
             Row::Extend {
                 label, field, rest, ..
             } => {
@@ -783,12 +790,12 @@ impl<'a> Exporter<'a> {
     }
 
     fn count_free(&mut self, scheme: &Scheme, entering: bool) {
-        let (mut vt, mut vr) = (BTreeSet::new(), BTreeSet::new());
-        self.types.free(scheme.body, &mut vt, &mut vr);
-        vt.retain(|a| !scheme.tq.contains(a));
-        vr.retain(|a| !scheme.rq.contains(a));
-        for (vars, counts) in [(vt, &mut self.scope_free_t), (vr, &mut self.scope_free_r)] {
-            for a in vars {
+        let free = self.types.free(scheme.body);
+        for (vars, bound, counts) in [
+            (&free.types, &scheme.tq, &mut self.scope_free_t),
+            (&free.rows, &scheme.rq, &mut self.scope_free_r),
+        ] {
+            for &a in vars.iter().filter(|a| !bound.contains(a)) {
                 if entering {
                     *counts.entry(a).or_default() += 1;
                 } else if let Some(n) = counts.get_mut(&a) {
@@ -802,18 +809,23 @@ impl<'a> Exporter<'a> {
     }
 
     /// The variables of `t` free in neither the context nor `pinned`.
-    fn quantify(&self, t: Id, pinned: &BTreeSet<Atom>) -> (BTreeSet<Atom>, BTreeSet<Atom>) {
-        let (mut vt, mut vr) = (BTreeSet::new(), BTreeSet::new());
-        self.types.free(t, &mut vt, &mut vr);
-        vt.retain(|a| !self.scope_free_t.contains_key(a) && !pinned.contains(a));
-        vr.retain(|a| !self.scope_free_r.contains_key(a) && !pinned.contains(a));
-        (vt, vr)
+    fn quantify(&mut self, t: Id, pinned: &BTreeSet<Atom>) -> (BTreeSet<Atom>, BTreeSet<Atom>) {
+        let free = self.types.free(t);
+        let open = |vars: &[Atom], scope: &MixMap<Atom, usize>| {
+            vars.iter()
+                .copied()
+                .filter(|a| !scope.contains_key(a) && !pinned.contains(a))
+                .collect()
+        };
+        (
+            open(&free.types, &self.scope_free_t),
+            open(&free.rows, &self.scope_free_r),
+        )
     }
 
     /// The sort of each generalized type variable and the row kind of each row variable.
     fn kinds(&mut self, vt: &BTreeSet<Atom>, vr: &BTreeSet<Atom>) -> (CSort, CRKind) {
-        self.quantified.extend(vt);
-        self.quantified.extend(vr);
+        self.note_quantified(vt, vr);
         let ks = vt
             .iter()
             .map(|a| (*a, self.var_sort(*a)))
@@ -831,6 +843,7 @@ impl<'a> Exporter<'a> {
 
     fn row_kind(&mut self, r: Atom) -> RKind {
         let typed = self.typed;
+        let r = self.names.variable(r);
         RKind {
             sort: sort_of(typed.row_var_kinds.get(&r)),
             lacks: typed
@@ -840,6 +853,24 @@ impl<'a> Exporter<'a> {
                 .flatten()
                 .map(|l| self.label(l))
                 .collect(),
+        }
+    }
+
+    /// Records the variables a binding quantifies, for the second pass to leave as variables.
+    fn note_quantified(&mut self, vt: &BTreeSet<Atom>, vr: &BTreeSet<Atom>) {
+        let names = &self.names;
+        let variables = vt.iter().chain(vr).map(|a| names.variable(*a));
+        self.quantified.extend(variables);
+    }
+
+    /// Names each of `vars` that a binding here may quantify: one with no name yet that no
+    /// scheme in scope leaves free.
+    fn introduce(&mut self, vars: impl IntoIterator<Item = TypeVar>) {
+        for v in vars {
+            let free = |counts: &MixMap<Atom, usize>| counts.contains_key(&v);
+            if !free(&self.scope_free_t) && !free(&self.scope_free_r) {
+                self.names.introduce(v);
+            }
         }
     }
 
@@ -940,17 +971,7 @@ impl<'a> Exporter<'a> {
             return Ok(self.fit(out, want));
         }
         let out = self.rule(d, core, want)?;
-        if self.is_task_host(core) {
-            return Ok(out);
-        }
         Ok(self.fit(out, want))
-    }
-
-    /// Whether `core` is a use of `channel`, `bounded_channel` or `spawn`, whose instance is
-    /// chosen to fit the type its node has, and whose result is that type's unrolling: a call
-    /// converts it (`fit`).
-    fn is_task_host(&self, core: &Core) -> bool {
-        matches!(core, Core::Host(k) if !self.hosts[*k].1.tq.is_empty())
     }
 
     /// The type of `core` at its own node when it has one, else `want`.
@@ -1196,25 +1217,42 @@ impl<'a> Exporter<'a> {
     /// The value of a `let`, generalized when it may be.
     #[inline(never)]
     fn bound(&mut self, d: &Denv, symbol: Option<Symbol>, v: &Core) -> R<Box<Bound>> {
+        let outside = self.names.mark();
+        let typed = self.typed;
+        let checked = symbol.and_then(|s| typed.schemes.get(&s));
+        if let Some(scheme) = checked
+            && is_value(v)
+        {
+            let open = is_open(v);
+            // A numeral's variable that this value does not open stays monomorphic, so it keeps
+            // the checker's number: a name would be a later definition's too.
+            self.introduce(
+                scheme
+                    .vars
+                    .iter()
+                    .copied()
+                    .filter(|var| open || sort_of(typed.var_kinds.get(var)) != Sort::Literal),
+            );
+        }
         let t1 = match symbol {
             Some(_) if is_value(v) => self.own_type(v, None)?,
             _ => None,
         };
         let (ve, vd, vt, generalized) = match (symbol, t1) {
-            (Some(symbol), Some(t1)) => {
-                let mut free = BTreeSet::new();
-                let mut rows = BTreeSet::new();
-                self.types.free(t1, &mut free, &mut rows);
-                free.extend(rows);
-                let kept: BTreeSet<Atom> = self
-                    .typed
-                    .schemes
-                    .get(&symbol)
+            (Some(_), Some(t1)) => {
+                let free = self.types.free(t1);
+                let kept: BTreeSet<Atom> = checked
                     .map(|s| s.vars.iter().copied().collect())
                     .unwrap_or_default();
                 let mut pinned: BTreeSet<Atom> = free
-                    .into_iter()
-                    .filter(|a| !kept.contains(self.tail_vars.get(a).unwrap_or(a)))
+                    .types
+                    .iter()
+                    .chain(&free.rows)
+                    .copied()
+                    .filter(|a| {
+                        let row = self.tail_vars.get(a).copied();
+                        !kept.contains(&row.unwrap_or_else(|| self.names.variable(*a)))
+                    })
                     .collect();
                 let (mut vt, vr) = self.quantify(t1, &pinned);
                 if !is_open(v) {
@@ -1226,39 +1264,56 @@ impl<'a> Exporter<'a> {
                         !literal
                     });
                 }
-                let tm = pin_type(self.types, t1, &pinned);
-                let (ks, rks) = self.kinds(&vt, &vr);
-                let inner = gen_env(d, &vt, &vr, &ks, &rks);
-                let (ve, vd, t1) = self.go(&inner, v, Some(t1))?;
-                let scheme = Scheme {
-                    tq: vt,
-                    rq: vr,
-                    body: t1,
-                    sk: ks.clone(),
-                };
-                (
-                    ve,
-                    vd,
-                    t1,
-                    Some(Generalized {
-                        scheme,
-                        tm,
-                        ks,
-                        rks,
-                    }),
-                )
+                if vt.is_empty() && vr.is_empty() {
+                    let (ve, vd, vt) = self.go(d, v, Some(t1))?;
+                    (ve, vd, vt, None)
+                } else {
+                    let (ve, vd, vt, generalized) =
+                        self.generalized(d, v, t1, &pinned, (vt, vr))?;
+                    (ve, vd, vt, Some(generalized))
+                }
             }
             _ => {
                 let (ve, vd, vt) = self.go(d, v, None)?;
                 (ve, vd, vt, None)
             }
         };
+        self.names.end(outside);
         Ok(Box::new(Bound {
             exp: ve,
             deriv: vd,
             ty: vt,
             generalized,
         }))
+    }
+
+    /// `value` under the variables of `quantified`, and the scheme its `let` gives it.
+    #[inline(never)]
+    fn generalized(
+        &mut self,
+        d: &Denv,
+        value: &Core,
+        t1: Id,
+        pinned: &BTreeSet<Atom>,
+        (vt, vr): (BTreeSet<Atom>, BTreeSet<Atom>),
+    ) -> R<(Exp, Deriv, Id, Generalized)> {
+        let tm = pin_type(self.types, t1, pinned);
+        let (ks, rks) = self.kinds(&vt, &vr);
+        let inner = gen_env(d, &vt, &vr, &ks, &rks);
+        let (ve, vd, t1) = self.go(&inner, value, Some(t1))?;
+        let scheme = Scheme {
+            tq: vt,
+            rq: vr,
+            body: t1,
+            sk: ks.clone(),
+        };
+        let generalized = Generalized {
+            scheme,
+            tm,
+            ks,
+            rks,
+        };
+        Ok((ve, vd, t1, generalized))
     }
 
     fn letrec(
@@ -1271,6 +1326,14 @@ impl<'a> Exporter<'a> {
         let (p, q) = (self.fresh(), self.fresh());
         let mut fields: Vec<&(usize, Core)> = fields.iter().collect();
         fields.sort_by_key(|(label, _)| *label);
+        let outside = self.names.mark();
+        let mut free = BTreeSet::new();
+        for (_, value) in &fields {
+            if let Some(ty) = node_id(value).and_then(|id| self.typed.node_types.get(&id)) {
+                ty.free_vars(&mut free);
+            }
+        }
+        self.introduce(free);
         let mut field_types = Vec::new();
         for (_, value) in &fields {
             let Some(t) = self.own_type(value, None)? else {
@@ -1309,6 +1372,7 @@ impl<'a> Exporter<'a> {
             }
         }
         self.leave();
+        self.names.end(outside);
         if let Some(e) = failed {
             return Err(e);
         }
@@ -1355,8 +1419,7 @@ impl<'a> Exporter<'a> {
         let row = self.types.ext(label, trap, EMPTY);
         let group = self.types.record(row);
         let (vt, vr) = self.quantify(group, &BTreeSet::new());
-        self.quantified.extend(vt);
-        self.quantified.extend(vr);
+        self.note_quantified(&vt, &vr);
         let call = |depth| Exp::Proj(bx(Exp::Bvar(depth)), label);
         let functions = vec![Field {
             label,
@@ -1514,13 +1577,12 @@ impl<'a> Exporter<'a> {
 /// name them: a record with a field of each type variable and, for a row variable, a record
 /// open on it.
 fn pin_type(types: &mut Types, t: Id, pinned: &BTreeSet<Atom>) -> Id {
-    let (mut tvs, mut rvs) = (BTreeSet::new(), BTreeSet::new());
-    types.free(t, &mut tvs, &mut rvs);
+    let free = types.free(t);
     let mut fields: Vec<Id> = Vec::new();
-    for a in tvs.iter().filter(|a| pinned.contains(a)) {
+    for a in free.types.iter().filter(|a| pinned.contains(a)) {
         fields.push(types.var(*a));
     }
-    for r in rvs.iter().filter(|r| pinned.contains(r)) {
+    for r in free.rows.iter().filter(|r| pinned.contains(r)) {
         let row = types.row_var(*r);
         fields.push(types.record(row));
     }
@@ -1567,7 +1629,7 @@ impl Exported {
 /// One export of a program.
 struct Attempt {
     cert: Exported,
-    quantified: BTreeSet<Atom>,
+    quantified: VarSet,
     has_mu: bool,
     /// Whether a second pass, grounding what this one did not quantify, would write it otherwise.
     regrounds: bool,
@@ -1589,7 +1651,7 @@ fn exporter<'a>(
     types: &'a mut Types,
     spellings: &'a mut Spellings,
     quot: Quot<'a>,
-    ground: Option<BTreeSet<Atom>>,
+    ground: Option<VarSet>,
 ) -> Exporter<'a> {
     let mut ex = Exporter {
         typed,
@@ -1607,17 +1669,18 @@ fn exporter<'a>(
         hosts: Vec::new(),
         next: 0,
         scope: Vec::new(),
-        scope_free_t: HashMap::new(),
-        scope_free_r: HashMap::new(),
+        scope_free_t: MixMap::default(),
+        scope_free_r: MixMap::default(),
         binders: Vec::new(),
         objects: Vec::new(),
         spellings,
+        names: Names::default(),
         quot,
         tail_vars: HashMap::new(),
-        quantified: BTreeSet::new(),
+        quantified: VarSet::default(),
         ground,
         saw_mu: false,
-        left_open: BTreeSet::new(),
+        left_open: VarSet::default(),
         assumed_lacks: false,
     };
     for labels in &reader.objects {
@@ -1629,7 +1692,7 @@ fn exporter<'a>(
 
 fn run(
     program: &mut Certifying,
-    ground: Option<BTreeSet<Atom>>,
+    ground: Option<VarSet>,
     records: &BTreeSet<TypeVar>,
 ) -> R<Attempt> {
     let Certifying {

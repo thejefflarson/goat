@@ -166,6 +166,9 @@ time, and each is refused). "The checker's type" is its type as the exporter wri
   (`checker/src/export/quotients.rs`). The choice is made per variable, from the checker's types,
   and the program is written once.
 - A variable no `let` generalizes is written as a type of its sort: `Unit`, `Int` or `Float`.
+- A variable that a `let` or a recursive group quantifies is named by its place among the names in
+  scope, so definitions that differ only in the checker's numbering of their variables are written
+  alike (`checker/src/export/names.rs`). Renaming a quantified variable leaves the scheme the same.
 
 The term differs from the program in one way a `let` needs. A function of a recursive group is
 read as a field of the group, which the calculus's `let` does not generalize. Where a `let`'s value
@@ -176,8 +179,12 @@ Some nodes' types are not read at all: a `let` block's (its last value's is), a 
 declaration's (the certificate takes the declared signature), and that of the record of a tag's
 several values (each value's is).
 
-Some accepted programs have no certificate. In each diagnosed one, either no writing gives two
-types that are equal, or the types are too large to write.
+Some accepted programs have no certificate. One known kind divides a record that a spread makes
+from one whose fields the program does not name, as in
+`program(x) do x / {...x, v: 2.5} done`: the checker asks only that the other fields be numbers, so
+it accepts an `Int` among them, and the calculus's `/` does not take `Int`. The exporter also gives
+up on a recursive type whose one spelling would pass 50,000 nodes
+(`checker/src/export/spelling.rs`). That every other accepted program has one is not proved.
 
 What it does not cover: a program the checker rejects but `typing` accepts. Completeness of the
 checker is not scheduled; the differential tests, the fuzzers and the Verus unifier proof are the
