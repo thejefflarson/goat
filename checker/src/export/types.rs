@@ -55,6 +55,8 @@ pub(super) struct Types {
     /// of the same type again.
     free: MixMap<Id, Rc<Free>>,
     none_free: Rc<Free>,
+    /// The stack of `rebuild`, empty between its calls and kept for its room.
+    pending: Vec<(Id, u32)>,
 }
 
 impl Types {
@@ -260,44 +262,47 @@ impl Types {
             return found;
         }
         let mut done: MixMap<(Id, u32), Id> = MixMap::default();
-        let mut left = vec![(root, 0)];
+        let mut left = std::mem::take(&mut self.pending);
+        left.push((root, 0));
+        let mut last = root;
         while let Some(&(i, depth)) = left.last() {
-            if done.contains_key(&(i, depth)) {
-                left.pop();
-                continue;
-            }
-            if let Some(found) = leaf(self, i, depth) {
-                done.insert((i, depth), found);
+            if let Some(&known) = done.get(&(i, depth)) {
+                last = known;
                 left.pop();
                 continue;
             }
             let node = self.node(i).clone();
             let under = depth + u32::from(matches!(node, Node::Mu(_)));
             let waiting = left.len();
+            // A node has at most three parts.
+            let (mut at, mut count) = ([0; 3], 0);
             parts(&node, |part| {
-                if !done.contains_key(&(part, under)) {
-                    left.push((part, under));
+                let found = leaf(self, part, under).or_else(|| done.get(&(part, under)).copied());
+                match found {
+                    Some(found) => at[count] = found,
+                    None => left.push((part, under)),
                 }
+                count += 1;
             });
             if left.len() > waiting {
                 left[waiting..].reverse();
                 continue;
             }
-            let at = |part: Id| done[&(part, under)];
             let rebuilt = match node {
-                Node::Arrow(a, b) => Node::Arrow(at(a), at(b)),
-                Node::Record(r) => Node::Record(at(r)),
-                Node::Mu(b) => Node::Mu(at(b)),
-                Node::Grp(w, a) => Node::Grp(w, at(a)),
-                Node::Ext(l, t, rest) => Node::Ext(l, at(t), at(rest)),
-                Node::Maybe(l, p, t, rest) => Node::Maybe(l, at(p), at(t), at(rest)),
+                Node::Arrow(..) => Node::Arrow(at[0], at[1]),
+                Node::Record(_) => Node::Record(at[0]),
+                Node::Mu(_) => Node::Mu(at[0]),
+                Node::Grp(w, _) => Node::Grp(w, at[0]),
+                Node::Ext(l, ..) => Node::Ext(l, at[0], at[1]),
+                Node::Maybe(l, ..) => Node::Maybe(l, at[0], at[1], at[2]),
                 leaf => leaf,
             };
-            let id = self.intern(rebuilt);
-            done.insert((i, depth), id);
+            last = self.intern(rebuilt);
+            done.insert((i, depth), last);
             left.pop();
         }
-        done[&(root, 0)]
+        self.pending = left;
+        last
     }
 
     /// `t` without its leading `mu`s, each unrolled. A type whose `mu`s only name each other
