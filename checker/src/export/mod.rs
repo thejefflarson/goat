@@ -15,7 +15,7 @@ mod spelling;
 mod types;
 
 pub(crate) use cert::shadow;
-pub use cert::{Failure, Work, certify, certify_counting, export_unverified, shadow_counts};
+pub use cert::{Failure, Work, certify, certify_counting, certify_on_this_stack, shadow_counts};
 pub use read::{HostSig, Reader};
 pub use sexp::{Core, GroupDecl, Meta};
 pub use slots::read_params;
