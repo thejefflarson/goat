@@ -238,6 +238,8 @@ fn a_let_keeps_a_numeral_monomorphic_and_generalizes_the_rest() {
     assert_certifies(&[
         "r = {v: 1, same: fn(a) do a done}\n{n: r.v + 2.5, t: r::same(\"s\"), b: r::same(true)}",
         "r = {v: 1, w: 2, same: fn(a) do a done}\n{n: r::same(r.v), m: r::same(r.w + 0.5)}",
+        "r = {v: 1, same: fn(a) do a done}\ns = {v: 1, same: fn(a) do a done}\n\
+         {n: r.v + 2.5, m: s.v + 1, t: r::same(\"s\"), b: s::same(true)}",
     ]);
 }
 
@@ -883,10 +885,74 @@ fn a_certificate_with_very_large_types_certifies() {
 /// another of the same shape. The verifier compares the two: the exporter does not.
 #[test]
 fn a_wrong_type_of_a_record_a_function_or_an_object_does_not_certify() {
-    let source = "a = {x: 1, me: program(self) do self done}\n\
-                  r = {y: 2}\n\
-                  inc = program(n) do n + 1 done\n\
-                  inc(r.y) + a.me().x";
+    assert_wrong_shapes_do_not_certify(
+        "a = {x: 1, me: program(self) do self done}\n\
+         r = {y: 2}\n\
+         inc = program(n) do n + 1 done\n\
+         inc(r.y) + a.me().x",
+    );
+}
+
+#[test]
+fn a_built_in_that_makes_tasks_certifies_as_a_field_of_an_object_with_a_method() {
+    for maker in ["spawn", "channel", "bounded_channel"] {
+        for source in [
+            format!("o = {{j: {maker}, n: 1, me: program(self) do self done}}\no.me().n"),
+            format!("o = {{j: {maker}, n: 1, get: program(self) do self.n done}}\no.get()"),
+            format!(
+                "o = {{j: {maker}, n: 1, me: program(self) do self done}}\n\
+                 p = {{j: {maker}, n: 2, me: program(self) do self done, o: o}}\n\
+                 p.me().o.me().n"
+            ),
+            format!(
+                "mk = program(x) do {{j: {maker}, n: x, me: program(self) do self done}} done\n\
+                 mk(1).me().n"
+            ),
+        ] {
+            if let Err(failure) = certified(&source) {
+                panic!("{source:?} does not certify: {failure}");
+            }
+        }
+    }
+    assert_certifies(&[
+        "o = {j: spawn, me: program(self) do self done}\n\
+         unwrap(o.me()::j(program() do 1 done).receive())",
+        "o = {j: channel, me: program(self) do self done}\nc = o.me()::j()\nc.send(1);\nc.receive()",
+        "o = {j: bounded_channel, call: program(self, n) do self::j(n) done}\n\
+         c = o.call(2)\nc.send(\"a\");\nc.receive()",
+    ]);
+}
+
+#[test]
+fn a_wrong_type_of_an_object_that_holds_a_task_built_in_does_not_certify() {
+    for maker in ["spawn", "channel", "bounded_channel"] {
+        assert_wrong_shapes_do_not_certify(&format!(
+            "a = {{j: {maker}, x: 1, me: program(self) do self done}}\n\
+             r = {{y: 2}}\n\
+             inc = program(n) do n + 1 done\n\
+             inc(r.y) + a.me().x"
+        ));
+    }
+}
+
+/// Definitions that differ only in the numbers of their variables are written with the same
+/// names for them, each inside the names of the definitions around it.
+#[test]
+fn definitions_that_differ_only_in_their_variables_certify() {
+    assert_certifies(&[
+        "a = {x: 1, me: program(self) do self done}\n\
+         b = {x: true, me: program(self) do self done}\n\
+         a.me().x + (if b.me().x then 1 else 2 done)",
+        "f = fn(r) do {...r, a: 1} done\ng = fn(r) do {...r, d: \"s\"} done\n\
+         f({b: 1}).b + f(g({c: 2})).c",
+        "outer = fn(x) do\n  pair = fn(y) do [{v: x}, {v: y}] done\n  also = fn(y) do [{v: y}, {v: x}] done\n\
+         \x20 [pair(x), also(x)]\ndone\nouter(1);\nouter(\"s\")",
+        "twice = program(f, x) do f(f(x)) done\nalso = program(f, x) do f(f(x)) done\n\
+         n = twice(program(a) do a + 1 done, 1)\nalso(program(s) do s done, \"s\")",
+    ]);
+}
+
+fn assert_wrong_shapes_do_not_certify(source: &str) {
     let checked = check(source).expect("the program is accepted");
     certify(&checked).expect("the program certifies");
     let mut nodes = Vec::new();
@@ -924,9 +990,11 @@ enum Shape {
 
 fn shape(t: &Ty) -> Shape {
     match t {
+        // The record of a tag's several values is not read: each value's type is.
+        Ty::Record(Row::Extend { label, .. }) if label == "0" => Shape::Other,
         Ty::Record(_) => Shape::Record,
         Ty::Func(..) => Shape::Function,
-        Ty::Rec(..) => Shape::Object,
+        Ty::Rec(_, body) if matches!(**body, Ty::Record(_)) => Shape::Object,
         _ => Shape::Other,
     }
 }

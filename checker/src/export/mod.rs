@@ -2,7 +2,9 @@
 //! writes its programs with (`testkit/src/bin/corpus/`), and the certificate of ADR 0045
 //! built over the same term.
 
+mod binders;
 mod cert;
+mod names;
 mod quotients;
 mod read;
 mod receiver;

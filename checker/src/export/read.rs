@@ -1,5 +1,6 @@
 //! The reader: lowered HIR to a core term, or a statement that it is outside the fragment.
 
+use super::binders::{Binder, Binders};
 use super::sexp::{Core, GroupDecl, Meta, boundary_sexp};
 use super::slots::{group_slots, tags_before_tail};
 use crate::groups::components;
@@ -9,14 +10,16 @@ use crate::hir::{
 };
 use crate::lower::payload::index_of;
 use crate::ty::{Group, Ty, TypeVar, Wrapper};
+use goat_cert::{Mix, MixMap};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::hash::BuildHasherDefault;
 use std::sync::Arc;
 
 /// Reads lowered HIR as a core term, or says it is outside the fragment.
 pub struct Reader<'a> {
     pub labels: Vec<String>,
     label_ids: HashMap<String, usize>,
-    scope: Vec<Binder>,
+    scope: Binders,
     /// Cleared when a function or call has more than one parameter or argument,
     /// and, in a rejected program, when one has none: the reader cannot tell a
     /// call that matches the arity from one the checker refuses for it.
@@ -60,13 +63,7 @@ pub enum HostSig {
     Task(Builtin),
 }
 
-/// What a name in scope is bound by: a parameter or `let`, one binder; or a
-/// group of functions, which share one binder naming the record of them, each
-/// reached by the label it has in that record.
-enum Binder {
-    Bound(Symbol),
-    Group(HashMap<Symbol, usize>),
-}
+type MixSet<T> = HashSet<T, BuildHasherDefault<Mix>>;
 
 /// One step of a block once its groups are placed: a value binding, by its
 /// position in the block, or a group, by its position among the block's groups.
@@ -79,9 +76,9 @@ enum Unit {
 /// The units placed so far, and the groups that wait for one still to come.
 struct Placing {
     units: Vec<Unit>,
-    placed: HashSet<Unit>,
+    placed: MixSet<Unit>,
     /// The groups that need each unit not yet placed, once per need.
-    waiters: HashMap<Unit, Vec<usize>>,
+    waiters: MixMap<Unit, Vec<usize>>,
     /// How many needs of each group are not yet placed.
     waiting: Vec<usize>,
     /// The groups with none, the first of which is placed next.
@@ -90,7 +87,7 @@ struct Placing {
 
 impl Placing {
     fn new(group_needs: Vec<Vec<Unit>>) -> Self {
-        let mut waiters: HashMap<Unit, Vec<usize>> = HashMap::new();
+        let mut waiters: MixMap<Unit, Vec<usize>> = MixMap::default();
         let mut waiting = Vec::with_capacity(group_needs.len());
         for (g, needs) in group_needs.into_iter().enumerate() {
             waiting.push(needs.len());
@@ -101,7 +98,7 @@ impl Placing {
         let ready = (0..waiting.len()).filter(|&g| waiting[g] == 0).collect();
         Placing {
             units: Vec::new(),
-            placed: HashSet::new(),
+            placed: MixSet::default(),
             waiters,
             waiting,
             ready,
@@ -141,7 +138,7 @@ impl<'a> Reader<'a> {
         Reader {
             labels: Vec::new(),
             label_ids: HashMap::new(),
-            scope: Vec::new(),
+            scope: Binders::default(),
             unary: true,
             types,
             in_comparison: 0,
@@ -266,25 +263,6 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// The core term for a use of the variable bound as `symbol`, or `None`
-    /// when no binder in scope binds it. It looks up by symbol, not by name,
-    /// because a hoisted group can sit past a binding that reuses a name a
-    /// member reads from further out.
-    fn var(&self, symbol: &Symbol) -> Option<Core> {
-        for (depth, binder) in self.scope.iter().rev().enumerate() {
-            match binder {
-                Binder::Bound(s) if s == symbol => return Some(Core::Var(depth)),
-                Binder::Group(members) => {
-                    if let Some(label) = members.get(symbol) {
-                        return Some(Core::Proj(Box::new(Core::Var(depth)), *label));
-                    }
-                }
-                Binder::Bound(_) => {}
-            }
-        }
-        None
-    }
-
     /// A chain of `let`s and its result. A `program` binding that mentions
     /// itself, or calls in a cycle with another, is a `letrec`; the others
     /// are `let`s, unless one is used before its binding, when each function
@@ -329,7 +307,7 @@ impl<'a> Reader<'a> {
             })
             .collect();
         let symbols: Vec<Symbol> = members.iter().map(|&i| bindings[i].0).collect();
-        let member_of: HashMap<Symbol, usize> =
+        let member_of: MixMap<Symbol, usize> =
             symbols.iter().enumerate().map(|(m, s)| (*s, m)).collect();
         let mentions: Vec<Vec<usize>> = members
             .iter()
@@ -373,7 +351,7 @@ impl<'a> Reader<'a> {
         used: &[Vec<Symbol>],
         groups: &[Vec<usize>],
     ) -> Option<Vec<Unit>> {
-        let position: HashMap<Symbol, usize> = bindings
+        let position: MixMap<Symbol, usize> = bindings
             .iter()
             .enumerate()
             .rev()
@@ -425,7 +403,7 @@ impl<'a> Reader<'a> {
         let Some((unit, units)) = units.split_first() else {
             return match tail {
                 Some(tail) => self.read(tail),
-                None => self.var(&bindings.last()?.0),
+                None => self.scope.var(bindings.last()?.0),
             };
         };
         let group = match *unit {
@@ -825,7 +803,7 @@ impl<'a> Reader<'a> {
                 }
                 Some(Core::Bin(*op, Box::new(a), Box::new(b)))
             }
-            ExprKind::Var { symbol, .. } => self.var(symbol),
+            ExprKind::Var { symbol, .. } => self.scope.var(*symbol),
             ExprKind::Foreign { params, ret, .. } if self.certify => {
                 self.host_sigs
                     .push(HostSig::Foreign(params.clone(), ret.clone()));
