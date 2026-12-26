@@ -1,5 +1,6 @@
 //! The certificate of ADR 0045: the core term typed in the calculus and checked by `goat_cert`.
 
+use super::dismantle::dismantle;
 use super::names::Names;
 use super::quotients::Quotients;
 use super::read::{HostSig, Reader, label_number};
@@ -1714,13 +1715,16 @@ struct Exported {
 impl Exported {
     fn verify(mut self, types: &Types) -> Result<(), CertError> {
         let nodes = types.certificate(&mut self.ty, &mut self.deriv);
-        goat_cert::check(&Cert {
+        let cert = Cert {
             host: self.host,
             nodes,
             exp: self.exp,
             ty: self.ty,
             deriv: self.deriv,
-        })
+        };
+        let verdict = goat_cert::check(&cert);
+        dismantle(cert.exp, cert.deriv);
+        verdict
     }
 }
 
@@ -1862,6 +1866,7 @@ impl Certifying<'_> {
             return Ok(first);
         }
         self.exports += 1;
+        dismantle(first.cert.exp, first.cert.deriv);
         run(self, Some(first.quantified), records)
     }
 
@@ -1875,6 +1880,7 @@ impl Certifying<'_> {
             e => e,
         })?;
         if !self.verifies {
+            dismantle(attempt.cert.exp, attempt.cert.deriv);
             return Ok(());
         }
         let has_mu = attempt.has_mu;

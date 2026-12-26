@@ -4,6 +4,7 @@
 
 mod binders;
 mod cert;
+mod dismantle;
 mod names;
 mod quotients;
 mod read;
