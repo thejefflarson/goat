@@ -890,15 +890,15 @@ impl Table {
 
             let ghost before = *self;
             let ghost held = frames@;
-            let &Node::Arrow(a, b) = self.node(at) else {
-                break;
-            };
-            if frames.len() > 0 {
+            if !frames.is_empty() {
                 let meta = self.meta(at);
                 if !meta.tv && !meta.rv || memo.get(at, 0).is_some() {
                     break;
                 }
             }
+            let &Node::Arrow(a, b) = self.node(at) else {
+                break;
+            };
             let x = self.ap_in(cs, cr, a, memo)?;
             proof {
                 broadcast use group_table;
@@ -922,7 +922,7 @@ impl Table {
             lemma_insts_extends(before.nodes@, self.nodes@, cs@, cr@);
             lemma_arrows_grown(before, *self, sc, sr, held, at);
         }
-        while frames.len() > 0
+        while !frames.is_empty()
             invariant
                 self.wf(),
                 self.grows(old(self)),
@@ -1214,7 +1214,7 @@ impl Table {
             let ghost held = frames@;
             let ghost had = nat_set(out@);
             let ghost here = at;
-            if frames.len() > 0 {
+            if !frames.is_empty() {
                 let meta = self.meta(at);
                 let none = if rows {
                     !meta.rv
@@ -1269,7 +1269,7 @@ impl Table {
         }
         let ghost all = nat_set(out@);
         let ghost mut last = at;
-        while frames.len() > 0
+        while !frames.is_empty()
             invariant
                 self.wf(),
                 nat_set(out@) == all,

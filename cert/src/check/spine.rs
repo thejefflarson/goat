@@ -213,7 +213,7 @@ impl Checker {
             }
         }
         let ghost mut cur = self.at(ec@);
-        while frames.len() > 0
+        while !frames.is_empty()
             invariant
                 self.inv(),
                 self.hosts == old(self).hosts,
