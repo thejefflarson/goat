@@ -9,6 +9,9 @@ const CHECKING_STACK: usize = 256 << 20;
 /// Less than one call a statement or a parameter needs for the shapes here.
 const CERTIFYING_STACK: usize = 2 << 20;
 
+/// Less than one call a field needs for a row of 2,000.
+const STACK_TOO_SMALL_FOR_A_CALL_A_FIELD: usize = 256 << 10;
+
 fn on_a_stack<T: Send>(bytes: usize, run: impl FnOnce() -> T + Send) -> T {
     std::thread::scope(|scope| {
         std::thread::Builder::new()
@@ -21,9 +24,13 @@ fn on_a_stack<T: Send>(bytes: usize, run: impl FnOnce() -> T + Send) -> T {
 }
 
 fn assert_certifies_on_a_small_stack(source: String) {
+    assert_certifies_on_a_stack_of(CERTIFYING_STACK, source);
+}
+
+fn assert_certifies_on_a_stack_of(bytes: usize, source: String) {
     on_a_stack(CHECKING_STACK, || {
         let checked = check(&source).expect("the program is accepted");
-        on_a_stack(CERTIFYING_STACK, || {
+        on_a_stack(bytes, || {
             certify_on_this_stack(&checked).expect("the program certifies")
         });
     });
@@ -62,4 +69,22 @@ fn a_function_of_many_parameters_certifies_on_a_small_stack() {
 fn a_long_run_of_statements_certifies_on_a_small_stack() {
     let statements = repeated(8_000, |i| format!("print({i});"), "\n");
     assert_certifies_on_a_small_stack(format!("{statements}\n1"));
+}
+
+/// Each use of a group's member moves that member to the front of the group's row, so both
+/// writing and reading that row go as deep as the group is long.
+#[test]
+fn a_large_group_of_functions_that_call_each_other_certifies_on_a_small_stack() {
+    let functions = repeated(
+        2_000,
+        |i| {
+            let next = (i + 1) % 2_000;
+            format!("f{i} = program(x) do if x > 0 then f{next}(x - 1) else 0 done done")
+        },
+        "\n",
+    );
+    assert_certifies_on_a_stack_of(
+        STACK_TOO_SMALL_FOR_A_CALL_A_FIELD,
+        format!("{functions}\nf0(1)"),
+    );
 }
