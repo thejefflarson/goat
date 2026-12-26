@@ -189,6 +189,17 @@ fn a_whole_number_beside_an_open_operand_of_a_division_certifies() {
 }
 
 #[test]
+fn a_quotient_of_records_with_unnamed_fields_certifies() {
+    assert_certifies(&[
+        "f = program(x, y) do {...x, v: 1.5} / {...y, v: 2.5} done\nf({w: 7}, {w: 2})",
+        "f = program(x, y) do {inner: {...x, v: 1.5}} / {inner: {...y, v: 2.5}} done\nf({w: 7}, {w: 2})",
+        "f = program(x) do\n  q = x / {...x}\n  w = x.w * 2\n  q\ndone\nf({w: 7})",
+        "f = program(x) do\n  q = {...x, v: 1.5} / {...x, v: 2.5}\n  x.w * 2\ndone\nf({w: 7})",
+        "f = program(x) do x / {...x, v: 2.5} done\nf({v: 5, w: 7})",
+    ]);
+}
+
+#[test]
 fn a_recursive_function_at_two_instances_certifies() {
     assert_certifies(&[
         "g1 = program(a) do g2(a) done; g2 = program(b) do (g6 = program(c) do (g10 = program(d) do {l: d, r: g8(d)} done; g10) done; g7 = program(e) do g1(g7((8 // 1))) done; g8 = program(f) do {l: f, r: g7(f)} done; g8) done; 1",

@@ -421,6 +421,8 @@ impl Solver {
                     self.require_float_fields(&field, span);
                     cursor = Arc::unwrap_or_clone(rest);
                 }
+                // The fields the row does not name yet are divided too (ADR 0012).
+                self.require(&Ty::Record(cursor), Kind::Quot, BinOp::Div, span);
             }
             _ => self.unify(ty, &Ty::Float, span),
         }

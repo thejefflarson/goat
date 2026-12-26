@@ -179,12 +179,9 @@ Some nodes' types are not read at all: a `let` block's (its last value's is), a 
 declaration's (the certificate takes the declared signature), and that of the record of a tag's
 several values (each value's is).
 
-Some accepted programs have no certificate. One known kind divides a record that a spread makes
-from one whose fields the program does not name, as in
-`program(x) do x / {...x, v: 2.5} done`: the checker asks only that the other fields be numbers, so
-it accepts an `Int` among them, and the calculus's `/` does not take `Int`. The exporter also gives
-up on a recursive type whose one spelling would pass 50,000 nodes
-(`checker/src/export/spelling.rs`). That every other accepted program has one is not proved.
+Some accepted programs have no certificate. The exporter gives up on a recursive type whose one
+spelling would pass 50,000 nodes (`checker/src/export/spelling.rs`). That every other accepted
+program has one is not proved.
 
 What it does not cover: a program the checker rejects but `typing` accepts. Completeness of the
 checker is not scheduled; the differential tests, the fuzzers and the Verus unifier proof are the

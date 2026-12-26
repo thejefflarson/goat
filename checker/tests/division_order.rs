@@ -261,3 +261,69 @@ fn an_unrelated_mistake_is_the_only_error_in_either_order() {
         );
     }
 }
+
+const SPREAD_QUOTIENT: &str = "f = program(x, y) do {...x, v: 1.5} / {...y, v: 2.5} done";
+const WHOLE_N: &str = "n = floor(7.2)";
+
+#[test]
+fn a_field_a_divided_record_does_not_name_is_not_a_whole_number_in_either_order() {
+    let call = "print(f({w: n}, {w: 2}))";
+    for (first, second) in [(SPREAD_QUOTIENT, WHOLE_N), (WHOLE_N, SPREAD_QUOTIENT)] {
+        let source = format!("{first}\n{second}\n{call}");
+        let errors = check(&source).map(|_| ()).expect_err(&source);
+        let [error] = errors.as_slice() else {
+            panic!("{source}: {errors:?}");
+        };
+        assert_eq!(error.message, goat_checker::kinds::WHOLE_FOR_FRACTION);
+        assert_eq!(
+            &source[error.span.start..error.span.end],
+            "f({w: n}, {w: 2})",
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn a_field_named_after_the_division_is_not_a_whole_number_either() {
+    let division = "q = {...x, v: 1.5} / {...x, v: 2.5}";
+    let take = "b = byte_at(\"abc\", x.w)";
+    for (first, second) in [(division, take), (take, division)] {
+        let source = format!("f = program(x) do\n{first}\n{second}\nq\ndone\nf");
+        exact_type_or_error(PRELUDE, &source).expect_err(&source);
+    }
+}
+
+#[test]
+fn a_field_a_divided_record_does_not_name_is_typed_alike_in_either_order() {
+    let division = "q = {...x, v: 1.5} / {...y, v: 2.5}";
+    for sum in ["a = x.w + 1", "a = x.w + 1.0"] {
+        for (first, second) in [(division, sum), (sum, division)] {
+            let source = format!(
+                "f = program(x, y) do\n{first}\n{second}\nq.v + q.w + a\ndone\nf({{w: 7}}, {{w: 2}})"
+            );
+            certify(&check(&source).unwrap_or_else(|e| panic!("{source}: {e:?}")))
+                .unwrap_or_else(|e| panic!("{source}: {e}"));
+            assert_eq!(
+                exact_type_or_error(PRELUDE, &source).as_deref(),
+                Ok("Float"),
+                "{source}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_fraction_in_a_field_a_divided_record_does_not_name_is_accepted() {
+    for (argument, shown) in [
+        ("{w: 7}", "{v: Float, w: Float}"),
+        ("{w: {a: 7}}", "{v: Float, w: {a: Float}}"),
+        ("{}", "{v: Float}"),
+    ] {
+        let source = format!("{SPREAD_QUOTIENT}\nf({argument}, {argument})");
+        assert_eq!(
+            exact_type_or_error(PRELUDE, &source).as_deref(),
+            Ok(shown),
+            "{source}"
+        );
+    }
+}

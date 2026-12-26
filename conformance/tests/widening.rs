@@ -157,4 +157,19 @@ fn only_the_slot_that_mixes_widens(runtime: Runtime) {
     );
 }
 
-conformance::suite!(Wasmtime Native; a_generic_function_takes_an_int_and_a_float the_branches_of_an_if_widen a_widened_branch_ends_a_tail_call_correctly the_arms_of_a_match_widen the_elements_of_a_list_literal_widen comparisons_widen an_argument_widens_to_a_float_parameter a_recursive_group_widens_through_both_members the_order_of_the_uses_does_not_change_the_answer an_arithmetic_result_a_later_join_makes_a_float_is_computed_on_floats a_user_list_widens_its_items_like_a_built_in_one only_the_slot_that_mixes_widens);
+fn a_quotient_of_records_does_not_round_an_unnamed_field(runtime: Runtime) {
+    let f = "f = program(x, y) do {...x, v: 1.5} / {...y, v: 2.5} done\n";
+    assert_eq!(
+        run(runtime, &format!("{f}print(f({{w: 7}}, {{w: 2}}))")),
+        "{v: 0.6, w: 3.5}"
+    );
+    assert_eq!(
+        run(
+            runtime,
+            &format!("{f}print(f({{w: {{a: 7}}}}, {{w: {{a: 2}}}}))")
+        ),
+        "{v: 0.6, w: {a: 3.5}}"
+    );
+}
+
+conformance::suite!(Wasmtime Native; a_generic_function_takes_an_int_and_a_float the_branches_of_an_if_widen a_widened_branch_ends_a_tail_call_correctly the_arms_of_a_match_widen the_elements_of_a_list_literal_widen comparisons_widen an_argument_widens_to_a_float_parameter a_recursive_group_widens_through_both_members the_order_of_the_uses_does_not_change_the_answer an_arithmetic_result_a_later_join_makes_a_float_is_computed_on_floats a_user_list_widens_its_items_like_a_built_in_one only_the_slot_that_mixes_widens a_quotient_of_records_does_not_round_an_unnamed_field);
