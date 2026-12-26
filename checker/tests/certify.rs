@@ -195,6 +195,7 @@ fn a_quotient_of_records_with_unnamed_fields_certifies() {
         "f = program(x, y) do {inner: {...x, v: 1.5}} / {inner: {...y, v: 2.5}} done\nf({w: 7}, {w: 2})",
         "f = program(x) do\n  q = x / {...x}\n  w = x.w * 2\n  q\ndone\nf({w: 7})",
         "f = program(x) do\n  q = {...x, v: 1.5} / {...x, v: 2.5}\n  x.w * 2\ndone\nf({w: 7})",
+        "f = program(x) do x / {...x, v: 2.5} done\nf({v: 5, w: 7})",
     ]);
 }
 
