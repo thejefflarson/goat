@@ -127,12 +127,14 @@ atom is fresh for the opened body because the term is closed over the host names
 
 | Rule | Status | Where |
 | --- | --- | --- |
-| `V_Var` (with `vinst`), `V_Num`, `V_Dec`, `V_True`, `V_False`, `V_Unit`, `V_Str` | proved | `Checker::infer` |
-| `V_Abs`, `V_App`, `V_If`, `V_LetMono` | proved | `Checker::infer` |
-| `V_Let` (generalization) | proved | `Checker::infer`, with `Ctx::ftv`/`frv`, `quantified`, `lit_pinned`, `gen_env`, `lemma_let_gen` |
-| `V_ToFloat`, `V_Bin` | proved | `Checker::infer`, `bin_sig` |
-| `V_Conv` | proved | `Checker::infer`, with `Table::converts`, `equal_under`, `teq_d`, `nf`, `canon`, `unroll`, `lemma_conv` |
-| `V_Letrec`, `V_Record`, `V_Proj`, `V_Spread`, `V_SpreadL`, `V_Restrict` | proved | `Checker::infer_records`, with `infer_fields_from`, `Table::rm`, `rlacks_d`, `fn_group_from`, `lemma_letrec` |
+| `V_Var` (with `vinst`), `V_Num`, `V_Dec`, `V_True`, `V_False`, `V_Unit`, `V_Str` | proved | `Checker::infer_node` |
+| `V_Abs`, `V_App`, `V_LetMono` | proved | `Checker::infer`'s spine walk (`check/spine.rs`) |
+| `V_If` | proved | `Checker::infer_node` |
+| `V_Let` (generalization) | proved | `Checker::open_let`, with `Ctx::ftv`/`frv`, `quantified`, `lit_pinned`, `gen_env`, `lemma_let_gen` |
+| `V_ToFloat`, `V_Bin` | proved | `Checker::infer_node`, `bin_sig` |
+| `V_Conv` | proved | `Checker::convert`, with `Table::converts`, `equal_under`, `teq_d`, `nf`, `canon`, `unroll`, `lemma_conv` |
+| `V_Letrec` | proved | `Checker::open_letrec`, with `infer_fields_from`, `fn_group_from`, `lemma_letrec` |
+| `V_Record`, `V_Proj`, `V_Spread`, `V_SpreadL`, `V_Restrict` | proved | `Checker::infer_records`, with `infer_fields_from`, `Table::rm`, `rlacks_d` |
 | `VF_nil`, `VF_cons`, `VF_meth` (`vfield_typing`) | proved | `Checker::infer_fields_from`, `derivable_fields`, `lemma_fields_nil`, `lemma_fields_cons`, `lemma_fields_meth`; `V_Obj` reuses the walk |
 | `V_Con`, `V_Match` | proved | `Checker::infer_tags`, with `Table::tag_payload`, `slot_ty`, `slots_from`, `spine`, `arms_wf_from`, `lemma_con`, `lemma_match` |
 | `VA_nil`, `VA_else`, `VA_cons` (`varms`) | proved | `Checker::infer_arms_from`, `derivable_arms`, `lemma_arms_nil`, `lemma_arms_else`, `lemma_arms_cons`, `lemma_op_arms_shape` |
@@ -206,10 +208,14 @@ are not in `proofs/Assumptions.v`; `Print Assumptions` on each reports "Closed u
 - Field walks (`infer_fields_from`) recurse over the field index in place of `Iterator::zip`, and
   `Letrec` binds `p` and `q` with `enter`/`leave` in place of the `binder` closure. The shape checks
   (`fn_group_from`, `no_methods_from`, `labels_distinct_from`) are recursions over the field list
-  that each ensure the specification's predicate. `infer` hands the six record rules to
+  that each ensure the specification's predicate. `infer_node` hands the record rules to
   `infer_records`, so neither function carries every rule's proof. No program is accepted or
   rejected differently.
 - `Exp::closed_over` takes the list of host names instead of a closure.
+- A program is as deep as it is long, so what follows its spine is a loop over a stack on the heap:
+  the bodies of binders, callees and conversions in `infer` (whose invariant is `spine_ok`), the
+  same spine in `closed_over`, and arrows and row entries in `Table::free` and in the substitution
+  down an arrow's results (`ap_arrows`). Other positions recurse.
 - A depth counter that would pass `u32::MAX` rejects instead of wrapping.
 - `spine`, `slot_ty` and `tag_payload` are inside `verus!`, each ensuring the specification's
   function. `tag_payload` labels slots by position in a `u32`, so it requires the tag to have at most

@@ -118,8 +118,6 @@ impl Checker {
     }
 
     /// `vtyping`: the type of `e` at `dv` in the context, if `dv` derives it.
-    #[verifier::spinoff_prover]
-    #[verifier::rlimit(60)]
     pub fn infer(&mut self, d: &Denv, e: &Exp, dv: &Deriv) -> (r: Res<Id>)
         requires
             old(self).inv(),
@@ -458,7 +456,6 @@ impl Checker {
                     &&& closed(e2@, final(self).scope.len() as nat, final(self).hosts@)
                     &&& *e2 == *e || decreases_to!(*e => *e2)
                     &&& decreases_to!(*dv => *d2)
-                    &&& decreases_to!(*e => *e2) || *e2 == *e
                 },
                 _ => final(self).g() == old(self).g() && final(self).scope@ == old(self).scope@,
             },
@@ -829,9 +826,6 @@ proof fn lemma_push(
     ) by {
         if i < frames.len() {
             assert(spine_link(d, hosts, root, frames, ats, cur, i));
-            if i + 1 == frames.len() {
-                lemma_link_inner(d, hosts, root, ats[i], frames[i], cur, outer);
-            }
         }
     }
     assert forall|i: int| 0 <= i < fs.len() implies #[trigger] spine_typed(&tab, fs, xs, i) by {
@@ -839,25 +833,6 @@ proof fn lemma_push(
             assert(spine_typed(&tab, frames, ats, i));
         }
     }
-}
-
-/// A link reads only the context and term of the judgement below it.
-proof fn lemma_link_inner(
-    d: spec::Denv,
-    hosts: Set<nat>,
-    root: Exp,
-    outer: At,
-    f: Frame,
-    a: At,
-    b: At,
-)
-    requires
-        link(d, hosts, root, outer, f, a),
-        same_context(a, b),
-        a.term == b.term,
-    ensures
-        link(d, hosts, root, outer, f, b),
-{
 }
 
 proof fn lemma_pop(
