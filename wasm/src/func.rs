@@ -227,9 +227,8 @@ impl<'p> FuncCx<'_, 'p> {
         &mut self,
         x: Local,
         taken: &[(usize, Local)],
-        body: &Expr,
         out: &mut Code,
-    ) -> Result<Ty, EmitError> {
+    ) -> Result<(), EmitError> {
         let (cell, kind) = self.pointer(x)?;
         let HeapKind::Record(l) = kind else {
             return Err(EmitError::Malformed("take from a non-record"));
@@ -277,7 +276,7 @@ impl<'p> FuncCx<'_, 'p> {
             Instruction::LocalSet(cell),
             Instruction::End,
         ]);
-        self.lower(body, out)
+        Ok(())
     }
 
     /// Drops one reference to an object whose count was not 1. Another thread can drop its own
@@ -386,9 +385,8 @@ impl<'p> FuncCx<'_, 'p> {
         x: Local,
         tag: u32,
         binds: &[Local],
-        body: &Expr,
         out: &mut Code,
-    ) -> Result<Ty, EmitError> {
+    ) -> Result<(), EmitError> {
         let (cell, kind) = self.pointer(x)?;
         let (HeapKind::Variant(l) | HeapKind::List(l)) = kind else {
             return Err(EmitError::Malformed("unpack of a non-variant"));
@@ -419,7 +417,7 @@ impl<'p> FuncCx<'_, 'p> {
             Instruction::LocalSet(cell),
             Instruction::End,
         ]);
-        self.lower(body, out)
+        Ok(())
     }
 
     /// Writes the variant into the token's cell, or allocates when the token
@@ -556,6 +554,19 @@ impl<'p> FuncCx<'_, 'p> {
                 waiting.push(OperandWait::First(node));
                 node = first;
             }
+            match node {
+                Expr::TakeFields(x, taken, body) => {
+                    self.take_fields(*x, taken, out)?;
+                    node = body;
+                    continue;
+                }
+                Expr::Unpack(x, tag, binds, body) => {
+                    self.unpack(*x, *tag, binds, out)?;
+                    node = body;
+                    continue;
+                }
+                _ => {}
+            }
             let mut ty = self.lower_leaf(node, out)?;
             loop {
                 let Some(wait) = waiting.pop() else {
@@ -577,8 +588,8 @@ impl<'p> FuncCx<'_, 'p> {
         }
     }
 
-    /// A node with no operand to wait on first: everything `lower` does not
-    /// walk itself.
+    /// A node with no operand to wait on first and no body that carries on the
+    /// block: everything `lower` does not walk itself.
     pub(crate) fn lower_leaf(&mut self, expr: &Expr, out: &mut Code) -> Result<Ty, EmitError> {
         match expr {
             Expr::Const(c) => Ok(Some(match *c {
@@ -618,7 +629,9 @@ impl<'p> FuncCx<'_, 'p> {
             | Expr::FloatFn(..)
             | Expr::BinFloat(..)
             | Expr::Cmp(..)
-            | Expr::If(..) => unreachable!("`lower` walks every node with a leading operand"),
+            | Expr::If(..)
+            | Expr::Unpack(..)
+            | Expr::TakeFields(..) => unreachable!("`lower` walks these itself"),
             Expr::CallDirect(f, args) => {
                 let callee = self
                     .program
@@ -685,7 +698,6 @@ impl<'p> FuncCx<'_, 'p> {
                 Ok(result)
             }
             Expr::ReuseRecord(x, l, fields) => self.reuse_record(*x, *l, fields, out),
-            Expr::TakeFields(x, taken, body) => self.take_fields(*x, taken, body, out),
             Expr::RefillRecord(x, l, fields) => self.refill_record(*x, *l, fields, out),
             Expr::SetField(x, i, value) => self.set_field(*x, *i, value, out),
             Expr::Field(x, i) => {
@@ -771,7 +783,6 @@ impl<'p> FuncCx<'_, 'p> {
                 self.load_slot(ptr, ty, layout::slot(layout::PAYLOAD, *i), out);
                 Ok(Some(ty))
             }
-            Expr::Unpack(x, tag, binds, body) => self.unpack(*x, *tag, binds, body, out),
             Expr::ReuseVariant(x, l, tag, fields) => self.reuse_variant(*x, *l, *tag, fields, out),
             Expr::Free(token) => {
                 let (cell, _) = self.pointer(*token)?;

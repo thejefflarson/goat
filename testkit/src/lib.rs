@@ -9,6 +9,7 @@ pub mod host;
 mod lower;
 pub mod mir_build;
 pub mod mir_infer;
+pub mod stack;
 pub mod turtle;
 
 pub use check::{

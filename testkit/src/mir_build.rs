@@ -249,3 +249,26 @@ pub fn field_replacement() -> Program {
     p.layouts.push(Layout::Record(vec![record_ty()]));
     p
 }
+
+/// A block of `links` links, each of which allocates two cells, takes the fields of one,
+/// unpacks the other and frees both: one long run of every node whose body carries on a block.
+pub fn long_block(links: u32) -> Expr {
+    (0..links).rev().fold(int(0), |rest, link| {
+        let at = link * 6;
+        let [record_, field, variant, payload, freed, spent] =
+            std::array::from_fn(|i| at + i as u32);
+        let frees = let_(
+            freed,
+            Expr::Free(Local(record_)),
+            let_(spent, Expr::Free(Local(variant)), rest),
+        );
+        let unpack = Expr::Unpack(Local(variant), 1, vec![Local(payload)], Box::new(frees));
+        let alloc = Expr::AllocVariant(LayoutId(1), 1, vec![int(1)]);
+        let take = Expr::TakeFields(
+            Local(record_),
+            vec![(0, Local(field))],
+            Box::new(let_(variant, alloc, unpack)),
+        );
+        let_(record_, alloc_record(1), take)
+    })
+}
