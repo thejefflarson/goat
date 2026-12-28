@@ -266,6 +266,9 @@ impl Val {
     }
 }
 
+/// What a destructure binds for its body.
+type Bound = Vec<(Local, Val)>;
+
 /// A `Let`'s binding while its body is lowered: `height` is how many nodes
 /// were waiting beneath the `Let`, so the binding ends when that many remain.
 struct Scope {
@@ -275,8 +278,8 @@ struct Scope {
 }
 
 /// How deeply `expr` may nest before the emitter gives up with a diagnostic
-/// instead of overflowing the thread's stack. Chains of `Let`s and operators
-/// are walked iteratively and do not count.
+/// instead of overflowing the thread's stack. Chains of `Let`s, destructures and
+/// operators are walked iteratively and do not count.
 const MAX_NESTING: usize = 512;
 
 /// `None` is a computation that traps: nothing after it runs.
@@ -721,9 +724,26 @@ impl<'m, 'a> FuncLower<'m, 'a> {
         let mut scopes: Vec<Scope> = Vec::new();
         let mut node = expr;
         loop {
-            while let Some(first) = node.leading_operand() {
-                waiting.push(OperandWait::First(node));
-                node = first;
+            loop {
+                if let Some(first) = node.leading_operand() {
+                    waiting.push(OperandWait::First(node));
+                    node = first;
+                    continue;
+                }
+                let (bound, body) = match node {
+                    Expr::TakeFields(x, taken, body) => (self.take_fields(*x, taken)?, body),
+                    Expr::Unpack(x, tag, binds, body) => (self.unpack(*x, *tag, binds)?, body),
+                    _ => break,
+                };
+                for (local, value) in bound {
+                    let shadowed = self.locals.insert(local, value);
+                    scopes.push(Scope {
+                        height: waiting.len(),
+                        local,
+                        shadowed,
+                    });
+                }
+                node = body;
             }
             let mut value = self.leaf(node)?;
             loop {

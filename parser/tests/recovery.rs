@@ -442,3 +442,19 @@ fn arbitrary_bytes_of_goat_pieces_stay_lossless() {
             assert_invariants(&source, &parse_recovering(&source));
         });
 }
+
+#[test]
+fn a_long_run_of_destructurings_is_no_nesting() {
+    let source = format!("{}1", "[a] = xs;\n".repeat(20_000));
+    std::thread::Builder::new()
+        .stack_size(1 << 20)
+        .spawn(move || {
+            assert!(parse(&source).is_ok());
+            let recovered = parse_recovering(&source);
+            assert!(recovered.diagnostics.is_empty());
+            assert!(!recovered.cst.root().tokens().is_empty());
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}

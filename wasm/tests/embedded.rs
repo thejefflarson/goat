@@ -7,10 +7,9 @@ use goat_testkit::mir_build::*;
 use goat_wasm::{EmitError, emit};
 
 fn embedded(funcs: Vec<Func>) -> Program {
-    Program {
-        profile: Profile::Embedded,
-        ..program(funcs)
-    }
+    let mut program = program(funcs);
+    program.profile = Profile::Embedded;
+    program
 }
 
 fn wat(p: &Program) -> String {

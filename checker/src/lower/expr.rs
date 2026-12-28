@@ -1,6 +1,6 @@
 //! Expressions: operators and their precedence, calls, numbers, strings, and names.
 
-use super::decl::Binding;
+use super::decl::{Binding, Link};
 use super::*;
 use crate::invariant::required;
 
@@ -62,6 +62,14 @@ pub(super) fn chain_depth(kids: &Peekable<Children>) -> usize {
     others / 2 + 1 + nots
 }
 
+/// Whether the statement at the front of `kids` is a destructuring and nothing else.
+fn is_last_unpacking(kids: &Peekable<Children>) -> bool {
+    let mut kids = kids.clone();
+    kids.next()
+        .is_some_and(|first| first.is_rule(Rule::Destructure))
+        && kids.next().is_none()
+}
+
 impl Lower {
     pub(super) fn lower_goat(&mut self, goat: Goat) -> Expr {
         let span = self.span_of(&goat.node());
@@ -84,7 +92,7 @@ impl Lower {
     /// operator.
     pub(super) fn lower_expr(&mut self, pair: Node) -> Expr {
         let scopes = self.names.scopes.len();
-        let end = self.span_of(&pair);
+        let mut end = self.span_of(&pair);
         if !self.names.continuations.remove(&end.start) {
             self.names.scopes.push();
             self.reserve_block(pair, &mut HashSet::new());
@@ -104,9 +112,7 @@ impl Lower {
             let span = self.span_of(first);
             let added = if is_binding { 1 } else { chain_depth(&inner) };
             if self.budget.depth + added > MAX_DEPTH {
-                self.diag
-                    .errors
-                    .push(GoatError::new(span, "expression nested too deeply"));
+                self.refuse_depth(span, "expression nested too deeply");
                 tail = Some(self.node(span, ExprKind::Unit));
                 break;
             }
@@ -115,8 +121,20 @@ impl Lower {
                 let declaration = required(inner.next(), "a declaration was peeked");
                 let mut binding = self.lower_declaration_head(declaration);
                 binding.span = binding.span.to(end);
-                spine.push(binding);
+                spine.push(Link::Bind(binding));
                 self.budget.depth -= added;
+                continue;
+            }
+            if self.budget.flat_unpackings && is_last_unpacking(&inner) {
+                self.budget.depth -= added;
+                let pair = required(inner.next(), "a destructuring was peeked");
+                let (rest, empty) = self.destructure_flat(pair, &mut spine);
+                tail = empty;
+                let Some(rest) = rest else { break };
+                end = self.span_of(&rest);
+                let reserved = self.names.continuations.remove(&end.start);
+                debug_assert!(reserved, "reserving a block follows its destructurings");
+                inner = rest.children().peekable();
                 continue;
             }
             let (expr, sequenced) = self.lower_expr_chain(&mut inner);
@@ -127,19 +145,22 @@ impl Lower {
             }
             let span = expr.span.to(end);
             self.known.dropped.insert(expr.id);
-            spine.push(Binding {
+            spine.push(Link::Bind(Binding {
                 span,
                 symbol: None,
                 name: DISCARD_NAME.into(),
                 value: expr,
-            });
+            }));
             if inner.peek().is_none() {
                 tail = Some(self.node(span, ExprKind::Unit));
             }
         }
         self.names.scopes.truncate(scopes);
-        while let Some(binding) = spine.pop() {
-            tail = Some(self.bound(binding, tail));
+        while let Some(link) = spine.pop() {
+            tail = match link {
+                Link::Bind(binding) => Some(self.bound(binding, tail)),
+                Link::Fields(source, name, pattern) => self.unpack(source, &name, pattern, tail),
+            };
         }
         required(tail, "a chain of statements ends in an expression")
     }

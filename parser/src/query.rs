@@ -153,13 +153,17 @@ impl Node<'_> {
     /// Whether the node's last piece is a `MISSING` node, directly or through
     /// its last child: a construct the user has yet to finish.
     pub fn is_open(&self) -> bool {
-        let last = self
-            .elements()
-            .filter(|e| !matches!(e, Child::Token(t) if t.is_trivia()))
-            .last();
-        match last {
-            Some(Child::Node(n)) => n.is_missing() || n.is_open(),
-            _ => false,
+        let mut node = *self;
+        loop {
+            let last = node
+                .elements()
+                .filter(|e| !matches!(e, Child::Token(t) if t.is_trivia()))
+                .last();
+            match last {
+                Some(Child::Node(n)) if n.is_missing() => return true,
+                Some(Child::Node(n)) => node = n,
+                _ => return false,
+            }
         }
     }
 }

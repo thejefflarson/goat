@@ -1,5 +1,6 @@
 //! Lists: literals, and list patterns compiled to a decision tree over `Empty` and `Link`.
 
+use super::decl::Binding;
 use super::*;
 use crate::invariant::required;
 
@@ -352,9 +353,7 @@ impl Lower {
         self.require_list(span);
         let items: Vec<Node> = pair.children().flat_map(|a| a.children()).collect();
         if self.budget.depth + items.len() > MAX_DEPTH {
-            self.diag
-                .errors
-                .push(GoatError::new(span, "list has too many items to write out"));
+            self.refuse_depth(span, "list has too many items to write out");
             return self.node(span, ExprKind::Unit);
         }
         self.budget.depth += items.len();
@@ -509,6 +508,16 @@ impl Lower {
             .unwrap_or(0)
     }
 
+    /// Whether one pattern's chain is within the limit, which is refused if not.
+    pub(super) fn fits_chain(&mut self, pattern: &ListPattern) -> bool {
+        let extra = Self::chain_cost(pattern);
+        let fits = self.enter_list_pattern(pattern.span, extra);
+        if fits {
+            self.budget.depth -= extra;
+        }
+        fits
+    }
+
     fn fits_depth(&self, m: &ListMatch<'_>) -> bool {
         self.budget.depth + Self::list_depth(m) <= MAX_DEPTH
     }
@@ -518,9 +527,7 @@ impl Lower {
         if fits {
             self.budget.depth += extra;
         } else {
-            self.diag
-                .errors
-                .push(GoatError::new(span, "list pattern nested too deeply"));
+            self.refuse_depth(span, "list pattern nested too deeply");
         }
         fits
     }
@@ -946,54 +953,57 @@ impl Lower {
         rest: Option<Node>,
     ) -> Expr {
         let span = pattern.span;
-        let takes = pattern.items.len();
-        let extra = 2 * takes + 2;
+        let extra = Self::chain_cost(&pattern);
         if !self.enter_list_pattern(span, extra) {
             return self.node(span, ExprKind::Unit);
         }
+        self.names.scopes.push();
+        let links = self.chain_links(source, &pattern);
+        let body = self.lower_then(Then::Rest(rest), span);
+        self.names.scopes.pop();
+        self.budget.depth -= extra;
+        self.bind_all(links, body)
+    }
+
+    fn chain_cost(pattern: &ListPattern) -> usize {
+        2 * pattern.items.len() + 2
+    }
+
+    /// The links of [`Self::chain_list_pattern`], binding the pattern's names in the
+    /// innermost scope.
+    pub(super) fn chain_links(&mut self, source: Symbol, pattern: &ListPattern) -> Vec<Binding> {
+        let span = pattern.span;
         let leftover = Leftover {
-            takes,
+            takes: pattern.items.len(),
             at_least: pattern.rest.is_some(),
         };
         let mut links = Vec::new();
         let mut list = self.list_var(span, source);
-        self.names.scopes.push();
         for (has, (name, name_span)) in pattern.items.iter().enumerate() {
             let cell = self.fresh_symbol();
             let value = self.checked_cell(span, list, leftover.too_short(has));
-            links.push((cell, LIST_NAME.to_string(), span, value));
+            links.push(Binding::new(span, cell, LIST_NAME, value));
             let item = self.cell_part(span, cell, 0);
-            links.push((self.bind(name), name.clone(), *name_span, item));
+            links.push(Binding::new(*name_span, self.bind(name), name, item));
             list = self.cell_part(span, cell, 1);
         }
         match &pattern.rest {
             Some((name, name_span)) => {
-                links.push((self.bind(name), name.clone(), *name_span, list));
+                links.push(Binding::new(*name_span, self.bind(name), name, list));
             }
             None => {
                 let value = self.checked_end(span, list, leftover.too_long());
-                links.push((self.fresh_symbol(), DISCARD_NAME.to_string(), span, value));
+                links.push(Binding::new(span, self.fresh_symbol(), DISCARD_NAME, value));
             }
         }
-        let body = self.lower_then(Then::Rest(rest), span);
-        self.names.scopes.pop();
-        self.budget.depth -= extra;
+        links
+    }
+
+    fn bind_all(&mut self, links: Vec<Binding>, body: Expr) -> Expr {
         links
             .into_iter()
             .rev()
-            .fold(body, |rest, (symbol, name, span, value)| {
-                let value = Box::new(value);
-                let rest = Some(Box::new(rest));
-                self.node(
-                    span,
-                    ExprKind::Let {
-                        symbol,
-                        name,
-                        value,
-                        rest,
-                    },
-                )
-            })
+            .fold(body, |rest, link| self.bound(link, Some(rest)))
     }
 
     /// The head and tail of `list` as the record `{0, 1}`, or stop with `message`.
@@ -1063,13 +1073,27 @@ impl Lower {
         rest: Option<Node<'i>>,
     ) -> Expr {
         let span = pattern.span;
+        self.names.scopes.push();
+        let links = self.literal_links(&pattern, items);
+        let body = self.lower_then(Then::Rest(rest), span);
+        self.names.scopes.pop();
+        self.bind_all(links, body)
+    }
+
+    /// The links of [`Self::bind_literal_items`], binding the pattern's names in the
+    /// innermost scope.
+    pub(super) fn literal_links(
+        &mut self,
+        pattern: &ListPattern,
+        items: Vec<Expr>,
+    ) -> Vec<Binding> {
+        let span = pattern.span;
         let sources: Vec<Symbol> = items.iter().map(|_| self.fresh_symbol()).collect();
         let (named, spare) = sources.split_at(pattern.items.len());
-        self.names.scopes.push();
-        let mut bindings: Vec<(Symbol, String, Span, Expr)> = Vec::new();
+        let mut bindings = Vec::new();
         for ((name, name_span), from) in pattern.items.iter().zip(named) {
             let value = self.list_var(*name_span, *from);
-            bindings.push((self.bind(name), name.clone(), *name_span, value));
+            bindings.push(Binding::new(*name_span, self.bind(name), name, value));
         }
         if let Some((name, name_span)) = &pattern.rest {
             let empty = self.list_node(*name_span, "Empty", Vec::new());
@@ -1077,43 +1101,14 @@ impl Lower {
                 let item = self.list_var(*name_span, *from);
                 self.list_node(*name_span, "Link", vec![item, tail])
             });
-            bindings.push((self.bind(name), name.clone(), *name_span, value));
+            bindings.push(Binding::new(*name_span, self.bind(name), name, value));
         }
-        let body = self.lower_then(Then::Rest(rest), span);
-        self.names.scopes.pop();
-        let named = bindings
-            .into_iter()
-            .rev()
-            .fold(body, |rest, (symbol, name, span, value)| {
-                let rest = Some(Box::new(rest));
-                let value = Box::new(value);
-                self.node(
-                    span,
-                    ExprKind::Let {
-                        symbol,
-                        name,
-                        value,
-                        rest,
-                    },
-                )
-            });
         sources
             .into_iter()
             .zip(items)
-            .rev()
-            .fold(named, |rest, (symbol, item)| {
-                let rest = Some(Box::new(rest));
-                let value = Box::new(item);
-                self.node(
-                    span,
-                    ExprKind::Let {
-                        symbol,
-                        name: LIST_NAME.into(),
-                        value,
-                        rest,
-                    },
-                )
-            })
+            .map(|(symbol, item)| Binding::new(span, symbol, LIST_NAME, item))
+            .chain(bindings)
+            .collect()
     }
 
     /// Unpack each list-pattern parameter in turn around `body`.

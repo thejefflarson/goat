@@ -1,6 +1,6 @@
 //! Declarations: local bindings, functions, records, destructuring, and foreign imports.
 
-use super::lists::{Leftover, Then, literal_items, literal_len};
+use super::lists::{Leftover, ListPattern, Then, literal_items, literal_len};
 use super::matches::is_program_literal;
 use super::tries;
 use super::*;
@@ -14,6 +14,31 @@ pub(super) struct Binding {
     pub(super) symbol: Option<Symbol>,
     pub(super) name: String,
     pub(super) value: Expr,
+}
+
+impl Binding {
+    pub(super) fn new(span: Span, symbol: Symbol, name: &str, value: Expr) -> Binding {
+        Binding {
+            span,
+            symbol: Some(symbol),
+            name: name.to_string(),
+            value,
+        }
+    }
+}
+
+/// What a block's spine still has to build around what follows.
+pub(super) enum Link {
+    Bind(Binding),
+    Fields(Symbol, String, RecordPattern),
+}
+
+/// The parts of `pattern = value rest`, with the value lowered.
+struct Destructured<'i> {
+    pattern: Node<'i>,
+    value: Expr,
+    source: Symbol,
+    rest: Option<Node<'i>>,
 }
 
 /// A `foreign` declaration with no signature declares a type.
@@ -478,31 +503,19 @@ impl Lower {
     /// `{x, y} = value rest`: bind `value` once, then each name from it.
     pub(super) fn lower_destructure(&mut self, pair: Node) -> Expr {
         let span = self.span_of(&pair);
-        let mut inner = pair.children();
-        let pattern_pair = required(inner.next(), "destructuring begins with a pattern");
-        let value_pair = required(inner.next(), "destructuring has a value");
-        let rest_pair = inner.next();
+        let Destructured {
+            pattern: pattern_pair,
+            value,
+            source,
+            rest: rest_pair,
+        } = self.destructured(pair);
         let source_name = pattern_pair.text().to_string();
-
-        let value = self.lower_expr(value_pair);
-        let source = self.fresh_symbol();
         if pattern_pair.is_rule(Rule::ListPattern) {
             let pattern = self.list_pattern(pattern_pair);
-            let fits = literal_len(&value).is_some_and(|len| {
-                len == pattern.items.len() || (pattern.rest.is_some() && len >= pattern.items.len())
-            });
-            if fits {
+            if Self::takes_items(&pattern, &value) {
                 return self.bind_literal_items(pattern, literal_items(value), rest_pair);
             }
-            if let Some(len) = literal_len(&value) {
-                let leftover = Leftover {
-                    takes: pattern.items.len(),
-                    at_least: pattern.rest.is_some(),
-                };
-                self.diag
-                    .errors
-                    .push(GoatError::new(pattern.span, leftover.too_short(len)));
-            }
+            self.refuse_short_literal(&pattern, &value);
             let chained = self.names.contract_chains.contains(&span.start)
                 || rest_pair.is_some_and(|rest| self.declares_a_used_function(rest));
             let unpacked = match chained {
@@ -535,6 +548,82 @@ impl Lower {
                 rest: unpacked.map(Box::new),
             },
         )
+    }
+
+    fn destructured<'i>(&mut self, pair: Node<'i>) -> Destructured<'i> {
+        let mut inner = pair.children();
+        let pattern = required(inner.next(), "destructuring begins with a pattern");
+        let value_pair = required(inner.next(), "destructuring has a value");
+        let rest = inner.next();
+        let value = self.lower_expr(value_pair);
+        let source = self.fresh_symbol();
+        Destructured {
+            pattern,
+            value,
+            source,
+            rest,
+        }
+    }
+
+    /// Whether `value` is a list literal of a length `pattern` takes.
+    fn takes_items(pattern: &ListPattern, value: &Expr) -> bool {
+        literal_len(value).is_some_and(|len| {
+            len == pattern.items.len() || (pattern.rest.is_some() && len >= pattern.items.len())
+        })
+    }
+
+    fn refuse_short_literal(&mut self, pattern: &ListPattern, value: &Expr) {
+        if let Some(len) = literal_len(value) {
+            let leftover = Leftover {
+                takes: pattern.items.len(),
+                at_least: pattern.rest.is_some(),
+            };
+            self.diag
+                .errors
+                .push(GoatError::new(pattern.span, leftover.too_short(len)));
+        }
+    }
+
+    /// [`Self::lower_destructure`] as links of the block's own spine, so that what follows
+    /// is not inside it: the rest of the block, and what stands for it where there is none.
+    pub(super) fn destructure_flat<'i>(
+        &mut self,
+        pair: Node<'i>,
+        spine: &mut Vec<Link>,
+    ) -> (Option<Node<'i>>, Option<Expr>) {
+        let span = self.span_of(&pair);
+        let Destructured {
+            pattern,
+            value,
+            source,
+            rest,
+        } = self.destructured(pair);
+        let source_name = pattern.text().to_string();
+        if !pattern.is_rule(Rule::ListPattern) {
+            self.names.scopes.push();
+            let fields = self.bind_record_pattern(pattern, "name");
+            spine.push(Link::Bind(Binding::new(span, source, &source_name, value)));
+            spine.push(Link::Fields(source, source_name, fields));
+            return (rest, None);
+        }
+        let pattern = self.list_pattern(pattern);
+        let links = if Self::takes_items(&pattern, &value) {
+            self.names.scopes.push();
+            self.literal_links(&pattern, literal_items(value))
+        } else {
+            self.refuse_short_literal(&pattern, &value);
+            if !self.fits_chain(&pattern) {
+                return (None, Some(self.node(pattern.span, ExprKind::Unit)));
+            }
+            spine.push(Link::Bind(Binding::new(span, source, &source_name, value)));
+            self.names.scopes.push();
+            self.chain_links(source, &pattern)
+        };
+        spine.extend(links.into_iter().map(Link::Bind));
+        let end = rest
+            .is_none()
+            .then(|| self.node(pattern.span, ExprKind::Unit));
+        (rest, end)
     }
 
     pub(super) fn lower_record(&mut self, pair: Node) -> Expr {

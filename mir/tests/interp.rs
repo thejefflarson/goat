@@ -356,10 +356,9 @@ fn non_string_roots_have_no_string() {
 }
 
 fn embedded(funcs: Vec<Func>) -> Program {
-    Program {
-        profile: Profile::Embedded,
-        ..program(funcs)
-    }
+    let mut program = program(funcs);
+    program.profile = Profile::Embedded;
+    program
 }
 
 #[test]

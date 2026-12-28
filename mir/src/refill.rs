@@ -13,6 +13,8 @@
 //! place of the cell's own release. A shared cell costs what the loads and the
 //! drop did.
 
+use std::collections::BTreeMap;
+
 use crate::hoist::{mentioned, record_fields};
 use crate::mir::*;
 use crate::rc::max_local;
@@ -22,7 +24,10 @@ pub(crate) fn refill_dead_records(program: &mut Program) {
     for func in &mut program.funcs {
         let next = max_local(func) + 1;
         let mut body = std::mem::replace(&mut func.body, Expr::Const(Const::Unit));
+        let mut mentions = BTreeMap::new();
+        body.for_each_node(&mut |e| mentioned(e, &mut |y| *mentions.entry(y).or_default() += 1));
         let mut cx = Cx {
+            mentions,
             next,
             units: Vec::new(),
             func,
@@ -48,6 +53,8 @@ pub(crate) fn refill_dead_records(program: &mut Program) {
 }
 
 struct Cx<'a> {
+    /// How often the whole function names each local, as it stood before this pass.
+    mentions: BTreeMap<Local, usize>,
     func: &'a Func,
     layouts: &'a [Layout],
     next: u32,
@@ -55,6 +62,17 @@ struct Cx<'a> {
 }
 
 impl Cx<'_> {
+    /// Whether `body` names `x` exactly `loads` times, which its leading loads of `x` do.
+    /// The function's own count settles that without walking `body`, when it is no higher.
+    fn named_only_by(&self, body: &Expr, x: Local, loads: usize) -> bool {
+        if self.mentions.get(&x).copied().unwrap_or(0) == loads {
+            return true;
+        }
+        let mut found = 0;
+        body.for_each_node(&mut |e| mentioned(e, &mut |y| found += usize::from(y == x)));
+        found == loads
+    }
+
     /// Takes the fields of `x`, bound just above `body`, when `body` names `x`
     /// only to load them in its leading loads, and either a record of its
     /// layout is built further down or one of those fields is a pointer.
@@ -70,9 +88,7 @@ impl Cx<'_> {
             return;
         }
         let taken = leading_loads(body, x);
-        let mut mentions = 0;
-        body.for_each_node(&mut |e| mentioned(e, &mut |y| mentions += usize::from(y == x)));
-        if mentions != taken.len() {
+        if !self.named_only_by(body, x, taken.len()) {
             return;
         }
         let refill = &mut |e: &mut Expr| match e {
