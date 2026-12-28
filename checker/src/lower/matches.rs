@@ -110,10 +110,7 @@ impl Lower {
         children: Vec<Node<'i>>,
     ) -> Expr {
         if self.budget.depth + children.len() > MAX_DEPTH {
-            self.diag.errors.push(GoatError::new(
-                span,
-                "`match` has too many arms to write out",
-            ));
+            self.refuse_depth(span, "`match` has too many arms to write out");
             return self.node(span, ExprKind::Unit);
         }
         let charged = children.len();

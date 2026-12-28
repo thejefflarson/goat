@@ -558,7 +558,23 @@ pub enum Expr {
     Site(usize, usize),
 }
 
+impl Drop for Program {
+    fn drop(&mut self) {
+        for func in &mut self.funcs {
+            std::mem::replace(&mut func.body, Expr::Const(Const::Unit)).drop_in_loop();
+        }
+    }
+}
+
 impl Expr {
+    /// Drops a chain of `Let`s one link at a time, where dropping it whole would use
+    /// native stack for each.
+    pub fn drop_in_loop(mut self) {
+        while let Expr::Let(_, _, body) | Expr::TakeFields(_, _, body) = &mut self {
+            self = std::mem::replace(body, Expr::Const(Const::Unit));
+        }
+    }
+
     /// Nests `bindings` as `Let`s around `body`, the first binding outermost.
     pub fn lets(bindings: Vec<(Local, Expr)>, body: Expr) -> Expr {
         bindings.into_iter().rev().fold(body, |body, (l, value)| {

@@ -580,7 +580,14 @@ fn receiver_at(cst: &Cst, cursor: usize) -> Option<(Range<usize>, usize)> {
 
 /// Whether the parser placed all of `node`.
 fn is_whole(node: Node) -> bool {
-    !node.is_error() && !node.is_missing() && node.children().all(is_whole)
+    let mut pending = vec![node];
+    while let Some(node) = pending.pop() {
+        if node.is_error() || node.is_missing() {
+            return false;
+        }
+        pending.extend(node.children());
+    }
+    true
 }
 
 /// For each `for x in xs do` around `offset`, a binding of `x` to one of the

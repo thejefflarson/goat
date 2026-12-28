@@ -73,12 +73,19 @@ impl Cst {
         };
         let mut open: Vec<(Kind, Vec<Element>)> = Vec::new();
         let mut emitted = 0;
+        // The first token event at or after the one being placed, found once.
+        let mut ahead = 0;
         for (at, event) in events.iter().enumerate() {
-            let next_token = || {
-                events[at..].iter().find_map(|e| match e {
-                    Event::Token(i) => Some(*i),
-                    _ => None,
-                })
+            ahead = ahead.max(at);
+            while events
+                .get(ahead)
+                .is_some_and(|e| !matches!(e, Event::Token(_)))
+            {
+                ahead += 1;
+            }
+            let next_token = || match events.get(ahead) {
+                Some(Event::Token(i)) => Some(*i),
+                _ => None,
             };
             let upto = match event {
                 Event::Token(i) => Some(*i),
@@ -317,9 +324,14 @@ impl<'a> Node<'a> {
     }
 
     fn collect_tokens(&self, out: &mut Vec<Token>) {
-        for child in self.elements() {
+        let mut pending = vec![Child::Node(*self)];
+        while let Some(child) = pending.pop() {
             match child {
-                Child::Node(node) => node.collect_tokens(out),
+                Child::Node(node) => {
+                    let at = pending.len();
+                    pending.extend(node.elements());
+                    pending[at..].reverse();
+                }
                 Child::Token(token) => out.push(token),
             }
         }

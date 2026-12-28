@@ -27,6 +27,7 @@ impl Lower {
                 if self.budget.depth <= MAX_DEPTH {
                     return self.node(span, ExprKind::Try(Box::new(operand)));
                 }
+                self.budget.exceeded = true;
                 "expression nested too deeply"
             }
             Returns::Nothing => {

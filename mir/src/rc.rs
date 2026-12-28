@@ -66,7 +66,7 @@ pub fn insert_rc(program: &mut Program) {
             effects(&body),
             "reference counting changed a function's effects"
         );
-        func.body = body;
+        std::mem::replace(&mut func.body, body).drop_in_loop();
     }
     if program.interactive.is_none()
         && let Some(entry) = program.funcs.get_mut(program.entry.0 as usize)

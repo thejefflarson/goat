@@ -49,30 +49,68 @@ test("any other engine error passes through as it is", () => {
   for (const error of errors) assert.throws(() => orTooLarge(fail(error), null), (thrown) => thrown === error);
 });
 
-const nested = (depth: number) => "if true then\n".repeat(depth) + "forward(1)\n" + "done\n".repeat(depth);
-const TOO_DEEP = nested(250);
+const section = (id: number, ...entries: number[][]) => {
+  const body = [entries.length, ...entries.flat()];
+  return [id, body.length, ...body];
+};
+const I32 = 0x7f;
+const signature = (params: number, results: number) =>
+  [0x60, params, ...Array<number>(params).fill(I32), results, ...Array<number>(results).fill(I32)];
+const text = (name: string) => [name.length, ...new TextEncoder().encode(name)];
+const FUNCTION = 0;
+const MEMORY = 2;
+const code = (...instructions: number[]) => [instructions.length + 2, 0, ...instructions, 0x0b];
+const callsItself = (index: number, params: number) =>
+  code(...Array.from({ length: params }, (_, i) => [0x20, i]).flat(), 0x10, index);
 
-test("a program too deep for the compiler compiles to the plain message", async () => {
+// Stands in for a compiler whose stack is too small for any program: `gw_check` and `gw_compile`
+// call themselves until the engine stops them. The real one fits every program within its
+// nesting limit, so no source is sure to be too large for it.
+const bottomless = await WebAssembly.compile(new Uint8Array([
+  0x00, 0x61, 0x73, 0x6d, 1, 0, 0, 0,
+  ...section(1, signature(1, 1), signature(2, 0), signature(3, 1), signature(4, 1)),
+  ...section(3, [0], [1], [2], [3]),
+  ...section(5, [0, 1]),
+  ...section(
+    7,
+    [...text("memory"), MEMORY, 0],
+    [...text("gw_alloc"), FUNCTION, 0],
+    [...text("gw_free"), FUNCTION, 1],
+    [...text("gw_check"), FUNCTION, 2],
+    [...text("gw_compile"), FUNCTION, 3],
+  ),
+  ...section(10, code(0x41, 0), code(), callsItself(2, 3), callsItself(3, 4)),
+]));
+
+const nested = (depth: number) => "if true then\n".repeat(depth) + "forward(1)\n" + "done\n".repeat(depth);
+const DEEP = nested(250);
+
+test("a program that runs the compiler out of stack compiles to the plain message", async () => {
   await quietly(async () => {
     for (const run of [compile, compileLive]) {
-      assert.deepEqual(await run(compiler, TOO_DEEP), { ok: false, diagnostics: TOO_LARGE });
+      assert.deepEqual(await run(bottomless, DEEP), { ok: false, diagnostics: TOO_LARGE });
     }
   });
 });
 
 test("live checking shows a too-large program with no place, then clears it", async () => {
-  const lint = async (source: string) => lintDiagnostics(await check(compiler, source), source.length);
-  const found = await quietly(() => lint(TOO_DEEP));
+  const lint = async (module: WebAssembly.Module, source: string) =>
+    lintDiagnostics(await check(module, source), source.length);
+  const found = await quietly(() => lint(bottomless, DEEP));
   assert.deepEqual(found, [{ from: 0, to: 0, severity: "error", message: TOO_LARGE, wholeProgram: true }]);
 
   const problems = groupProblems(found);
   assert.equal(summary(problems), "1 problem.");
-  assert.equal(whereIs(TOO_DEEP, problems[0]!.error), "Whole program");
+  assert.equal(whereIs(DEEP, problems[0]!.error), "Whole program");
   assert.equal(diagnosticAt(problems, 500)?.message, TOO_LARGE);
   assert.equal(stepProblem(problems, 500, true), null);
-  assert.ok(gutterLines(TOO_DEEP, found).every(({ problem }) => !problem));
-  assert.ok(overlaySegments(TOO_DEEP, [], found).every(({ problem }) => !problem));
+  assert.ok(gutterLines(DEEP, found).every(({ problem }) => !problem));
+  assert.ok(overlaySegments(DEEP, [], found).every(({ problem }) => !problem));
   assert.deepEqual(mapDiagnostics(found, { from: 0, to: 3, length: 0 }), found);
 
-  assert.deepEqual(await lint(nested(3)), []);
+  assert.deepEqual(await lint(compiler, nested(3)), []);
+});
+
+test("a program nested almost to the limit still fits the compiler's stack", async () => {
+  assert.deepEqual(await check(compiler, DEEP), []);
 });

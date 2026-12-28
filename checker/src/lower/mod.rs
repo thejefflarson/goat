@@ -220,7 +220,18 @@ impl PreludeLowered {
     pub fn lower_user(&self, source: &str) -> Result<Lowered, Vec<GoatError>> {
         let mut ctx = self.ctx.clone();
         let mut prelude_root = self.root.clone();
-        let user_root = ctx.lower_source(source, FileId::User)?;
+        let mut user_root = ctx.lower_source(source, FileId::User)?;
+        // Each unpacking nests the rest of its block in a `match`, which lowers to less code
+        // than the flat form, so that form is only for a program the nested one can't hold.
+        // If the flat one can't either, the program really is nested: keep the first errors.
+        if ctx.budget.exceeded {
+            let mut flat = self.ctx.clone();
+            flat.budget.flat_unpackings = true;
+            let flat_root = flat.lower_source(source, FileId::User)?;
+            if !flat.budget.exceeded {
+                (ctx, user_root) = (flat, flat_root);
+            }
+        }
 
         let mut root = if matches!(prelude_root.kind, ExprKind::Unit) {
             user_root
@@ -469,6 +480,10 @@ struct Rewrites {
 #[derive(Clone, Default)]
 struct Budget {
     depth: usize,
+    /// Something was refused for passing [`MAX_DEPTH`].
+    exceeded: bool,
+    /// A block's unpackings are lowered beside each other, not each inside the last.
+    flat_unpackings: bool,
 }
 
 #[derive(Clone, Default)]
@@ -540,6 +555,11 @@ impl Lower {
             ));
         }
         Ok(root)
+    }
+
+    fn refuse_depth(&mut self, span: Span, message: &str) {
+        self.budget.exceeded = true;
+        self.diag.errors.push(GoatError::new(span, message));
     }
 
     fn span_of(&self, pair: &Node) -> Span {

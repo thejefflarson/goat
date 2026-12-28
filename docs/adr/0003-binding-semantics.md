@@ -167,7 +167,7 @@ checker. In one, what follows is a block of its own, inside the arm of a `match`
 In the other (`DK_chain_list`), each cell is checked and read in turn and each
 name is a link of the block, so a line above may call a function below. The
 relation admits both and does not say which the checker picks, which turns on how
-names resolve and on the host's entry points. So a program that calls across a
+names resolve, on the host's entry points and on the nesting limit. So a program that calls across a
 destructuring has a reading that leaves the call unbound beside the one that
 matches the checker. `proofs/Syntax/Denotation/ListChain.v` proves the two agree
 where they read the same rest of the block.
@@ -179,3 +179,19 @@ function, while the checker gives them the value.
 
 The editor offers every function of the surrounding blocks at any cursor
 (`checker/src/query.rs`).
+
+## Amendment (2026-12-28): a block may unpack any number of times
+
+What follows an unpacking is the rest of its block, not a level of nesting, so
+the nesting limit does not count unpackings one after another.
+
+The `match` form holds the rest of the block inside its arm, which every later
+stage would walk by recursion. It is kept for every program it fits, because it
+builds less code. A program it does not fit is lowered a second time, with each
+list destructuring as a chain, each other destructuring as links of the block,
+and no depth charged for either. When the second pass also passes the limit, the
+program really is nested, and the first pass's errors are reported.
+
+The chain form costs a record for each item it checks. Programs that fit the
+`match` form lower as before.
+
