@@ -10,6 +10,9 @@ use crate::ty;
 use crate::ty::{Row, Scheme, Ty};
 use std::sync::Arc;
 
+const TYPE_TOO_LARGE: &str =
+    "program too complex: the type of this expression is larger than the checker handles";
+
 /// Record `span` as where the item in field `index` of a payload was written.
 pub(super) fn mark_element(payload: &mut Ty, index: usize, span: Span) {
     let Ty::Record(row) = payload else {
@@ -180,10 +183,7 @@ impl Inferer {
         let mut ty = self.infer_kind(expr);
         self.report_spent_ids(expr.span);
         if !self.solver.u.within_term_budget(&ty) {
-            self.solver.diag.errors.push(GoatError::too_complex(
-                expr.span,
-                "program too complex: the type of this expression is larger than the checker handles",
-            ));
+            self.report_type_too_large(expr.span);
             ty = self.solver.u.fresh();
         }
         self.out.node_types.insert(expr.id, ty.clone());
@@ -208,10 +208,15 @@ impl Inferer {
             .filter_map(|(id, _)| self.out.node_spans.get(id).copied())
             .min_by_key(|span| (span.start, span.end));
         if let Some(span) = outgrown {
-            self.solver.diag.errors.push(GoatError::too_complex(
-                span,
-                "program too complex: the type of this expression is larger than the checker handles",
-            ));
+            self.report_type_too_large(span);
+        }
+    }
+
+    /// Once: a type that has outgrown the limit takes the types built from it past the limit too.
+    fn report_type_too_large(&mut self, span: Span) {
+        let errors = &mut self.solver.diag.errors;
+        if !errors.iter().any(|error| error.message == TYPE_TOO_LARGE) {
+            errors.push(GoatError::too_complex(span, TYPE_TOO_LARGE));
         }
     }
 

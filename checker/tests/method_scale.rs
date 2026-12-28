@@ -110,6 +110,18 @@ fn steps_to_refuse(source: &str) -> u64 {
 }
 
 #[test]
+fn a_type_that_outgrows_the_checker_is_reported_once() {
+    let spreads: String = (0..400)
+        .map(|i| format!("  r{i} = {{...p, l{i}: {i}}};\n"))
+        .collect();
+    let source = format!("f = program(p) do\n{spreads}  1\ndone\nf({{z: 1}})");
+    let Err(errors) = check_with_prelude("", &source) else {
+        panic!("should be refused");
+    };
+    assert_eq!(errors.len(), 1, "{errors:?}");
+}
+
+#[test]
 fn a_record_with_one_method_more_is_refused() {
     steps_to_refuse(&record_of_self_methods(MOST_METHODS + 1));
     steps_to_refuse(&record_of_methods(MOST_METHODS + 1, false));
