@@ -1745,8 +1745,11 @@ struct Exported {
 }
 
 impl Exported {
-    fn verify(mut self, types: &Types) -> Result<(), CertError> {
+    /// `types` is emptied once the certificate has its table, so that a large program's types
+    /// are not held twice while they are verified.
+    fn verify(mut self, types: &mut Types) -> Result<(), CertError> {
         let nodes = types.certificate(&mut self.ty, &mut self.deriv);
+        drop(std::mem::take(types));
         let cert = Cert {
             host: self.host,
             nodes,
@@ -1777,6 +1780,8 @@ struct Certifying<'a> {
     types: Types,
     spellings: Spellings,
     exports: usize,
+    /// What `types` held when the certificate took its table.
+    verified: Option<(usize, usize)>,
 }
 
 fn exporter<'a>(
@@ -1913,7 +1918,8 @@ impl Certifying<'_> {
             e => e,
         })?;
         let has_mu = attempt.has_mu;
-        attempt.cert.verify(&self.types).map_err(|refused| {
+        self.verified = Some((self.types.len(), self.types.bodies));
+        attempt.cert.verify(&mut self.types).map_err(|refused| {
             if has_mu {
                 Failure::Recursive(refused.to_string())
             } else {
@@ -2025,13 +2031,17 @@ fn certify_here(checked: &Checked, work: &mut Work) -> Result<(), Failure> {
         types: Types::new(),
         spellings: Spellings::default(),
         exports: 0,
+        verified: None,
     };
     let outcome = program.certify();
+    let (listed, bodies) = program
+        .verified
+        .unwrap_or((program.types.len(), program.types.bodies));
     *work = Work {
         exports: program.exports,
         spellings: program.spellings.count(),
-        listed: program.types.len(),
-        bodies: program.types.bodies,
+        listed,
+        bodies,
     };
     core.dismantle();
     outcome

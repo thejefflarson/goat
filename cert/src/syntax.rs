@@ -396,7 +396,7 @@ impl Exp {
                     e = b;
                 },
                 Exp::Letrec(fs, b) => {
-                    if level == u32::MAX || !closed_fields_from(e, fs, 0, level + 1, names) {
+                    if level == u32::MAX || !closed_fields_from(Ghost(*e), fs, 0, level + 1, names) {
                         return false;
                     }
                     level += 1;
@@ -421,7 +421,7 @@ impl Exp {
             Exp::Num(_) | Exp::Dec | Exp::True | Exp::False | Exp::Unit | Exp::Str(_) => true,
             Exp::Bin(a, _, b) | Exp::Spread(a, _, b) => a.closed_over(depth, names)
                 && b.closed_over(depth, names),
-            Exp::Rec(fs) => closed_fields_from(self, fs, 0, depth, names),
+            Exp::Rec(fs) => closed_fields_from(Ghost(*self), fs, 0, depth, names),
             Exp::Proj(e, _) | Exp::Restrict(e, _) | Exp::ToFloat(e) | Exp::Con(_, _, e) | Exp::Fold(
                 e,
             ) | Exp::Unfold(e) => e.closed_over(depth, names),
@@ -465,19 +465,29 @@ fn atom_in(names: &Vec<Atom>, a: Atom) -> (r: bool)
     false
 }
 
-fn closed_fields_from(owner: &Exp, fs: &Vec<Field>, i: usize, depth: u32, names: &Vec<Atom>) -> (r: bool)
+fn closed_fields_from(Ghost(owner): Ghost<Exp>, fs: &Vec<Field>, i: usize, depth: u32, names: &Vec<Atom>) -> (r: bool)
     requires
-        decreases_to!(*owner => *fs),
+        decreases_to!(owner => *fs),
         i <= fs.len(),
     ensures
-        r ==> closed_fields(fields_view(*owner, *fs, i as nat), depth as nat, atoms(names@)),
-    decreases *owner, 0nat, fs.len() - i,
+        r ==> closed_fields(fields_view(owner, *fs, i as nat), depth as nat, atoms(names@)),
+    decreases owner, 0nat, 0nat,
 {
-    if i == fs.len() {
-        return true;
+    let mut j = fs.len();
+    while j > i
+        invariant
+            i <= j <= fs.len(),
+            decreases_to!(owner => *fs),
+            closed_fields(fields_view(owner, *fs, j as nat), depth as nat, atoms(names@)),
+        decreases j,
+    {
+        j -= 1;
+        assert(decreases_to!(owner => fs[j as int].value));
+        if !fs[j].value.closed_over(depth, names) {
+            return false;
+        }
     }
-    assert(decreases_to!(*owner => fs[i as int].value));
-    fs[i].value.closed_over(depth, names) && closed_fields_from(owner, fs, i + 1, depth, names)
+    true
 }
 
 fn closed_arms_from(owner: &Exp, ars: &Arms, i: usize, depth: u32, names: &Vec<Atom>) -> (r: bool)

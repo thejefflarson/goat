@@ -34,7 +34,7 @@ impl Checker {
                     "a field is a method",
                 )?;
                 ensure(labels_distinct_from(e, fs, 0), Rule::Record, "a label repeats")?;
-                let row = self.infer_fields_from(Rule::Record, d, e, dv, fs, fields, 0)?;
+                let row = self.infer_fields(Rule::Record, d, Ghost(*e), Ghost(*dv), fs, fields)?;
                 let ghost rowv = self.row(row);
                 let t = self.make(Node::Record(row))?;
                 proof {
@@ -184,8 +184,8 @@ impl Checker {
     pub(super) fn open_letrec(
         &mut self,
         d: &Denv,
-        e: &Exp,
-        dv: &Deriv,
+        Ghost(e): Ghost<Exp>,
+        Ghost(dv): Ghost<Deriv>,
         fs: &Vec<Field>,
         Ghost(e2): Ghost<Exp>,
         row: Id,
@@ -197,9 +197,9 @@ impl Checker {
     ) -> (r: Res<()>)
         requires
             old(self).inv(),
-            *e matches Exp::Letrec(a, b) && a == *fs && *b == e2,
-            decreases_to!(*e => *fs),
-            decreases_to!(*dv => *fields),
+            e matches Exp::Letrec(a, b) && a == *fs && *b == e2,
+            decreases_to!(e => *fs),
+            decreases_to!(dv => *fields),
             closed(e@, old(self).scope.len() as nat, old(self).hosts@),
         ensures
             final(self).inv(),
@@ -213,7 +213,7 @@ impl Checker {
                 },
                 Err(_) => final(self).g() == old(self).g() && final(self).scope@ == old(self).scope@,
             },
-        decreases e, dv, 1nat, fs.len() + 1,
+        decreases e, dv, 1nat, 1nat,
     {
         broadcast use group_table;
 
@@ -223,7 +223,7 @@ impl Checker {
         let ghost hosts = self.hosts@;
         let ghost outer = self.at(e@);
         ensure(
-            fn_group_from(e, fs, 0),
+            fn_group_from(Ghost(e), fs, 0),
             Rule::Letrec,
             "the group is not a run of functions",
         )?;
@@ -235,7 +235,7 @@ impl Checker {
         let inner_env = gen_env(d, &vt, &vr, ks, rks);
         let ghost outside = *self;
         self.enter(Rule::Letrec, p, Poly::mono(group))?;
-        let got = self.infer_fields_from(Rule::Letrec, &inner_env, e, dv, fs, fields, 0);
+        let got = self.infer_fields(Rule::Letrec, &inner_env, Ghost(e), Ghost(dv), fs, fields);
         let ghost done = *self;
         self.leave();
         proof {
@@ -257,7 +257,7 @@ impl Checker {
         let ghost sch = scheme.read(self.tab.nodes@);
         self.enter(Rule::Letrec, q, scheme)?;
         proof {
-            let fsv = fields_view(*e, *fs, 0);
+            let fsv = fields_view(e, *fs, 0);
             let b = exp_view(e2);
             let inner = self.at(e2@);
             assert(inner.g.drop_first() =~= g);
@@ -288,25 +288,23 @@ impl Checker {
         Ok(())
     }
 
-    /// `vfield_typing` from the `i`th field on: each field at its derivation, and the row they
-    /// build.
-    pub(super) fn infer_fields_from(
+    /// `vfield_typing`: each field at its derivation, and the row they build. A group has a field
+    /// for each of its functions, so both walks are loops.
+    pub(super) fn infer_fields(
         &mut self,
         rule: Rule,
         d: &Denv,
-        owner: &Exp,
-        dvo: &Deriv,
+        Ghost(owner): Ghost<Exp>,
+        Ghost(dvo): Ghost<Deriv>,
         fs: &Vec<Field>,
         ders: &Vec<Deriv>,
-        i: usize,
     ) -> (r: Res<Id>)
         requires
             old(self).inv(),
-            decreases_to!(*owner => *fs),
-            decreases_to!(*dvo => *ders),
-            i <= fs.len(),
+            decreases_to!(owner => *fs),
+            decreases_to!(dvo => *ders),
             closed_fields(
-                fields_view(*owner, *fs, i as nat),
+                fields_view(owner, *fs, 0),
                 old(self).scope.len() as nat,
                 old(self).hosts@,
             ),
@@ -315,50 +313,130 @@ impl Checker {
             r is Ok ==> final(self).tab.is_row(r->Ok_0) && derivable_fields(
                 d@,
                 final(self).g(),
-                op_fields(fields_view(*owner, *fs, i as nat), 0, final(self).sc()),
+                op_fields(fields_view(owner, *fs, 0), 0, final(self).sc()),
                 final(self).row(r->Ok_0),
             ),
-        decreases *owner, *dvo, 1nat, fs.len() - i,
+        decreases owner, dvo, 1nat, 0nat,
     {
         broadcast use group_table;
 
-        if i == fs.len() {
-            ensure(ders.len() == i, rule, "a field has no derivation")?;
-            let empty = self.make(Node::Empty)?;
+        let ghost g = self.g();
+        let ghost sc = self.sc();
+        let mut types: Vec<Id> = Vec::new();
+        while types.len() < fs.len()
+            invariant
+                types.len() <= fs.len(),
+                types.len() <= ders.len(),
+                decreases_to!(owner => *fs),
+                decreases_to!(dvo => *ders),
+                self.after(old(self)),
+                g == self.g(),
+                sc == self.sc(),
+                closed_fields(
+                    fields_view(owner, *fs, types.len() as nat),
+                    old(self).scope.len() as nat,
+                    old(self).hosts@,
+                ),
+                forall|k: int|
+                    0 <= k < types.len() ==> #[trigger] field_typed(d@, g, sc, &self.tab, *fs, types@, k),
+            decreases fs.len() - types.len(),
+        {
+            broadcast use group_table;
+
+            let i = types.len();
+            ensure(i < ders.len(), rule, "a field has no derivation")?;
             proof {
-                lemma_fields_nil(d@, self.g());
+                assert(decreases_to!(owner => fs[i as int].value));
+                assert(decreases_to!(dvo => ders[i as int]));
             }
-            return Ok(empty);
+            let ghost before = self.tab;
+            let ghost typed = types@;
+            let t = self.infer(d, &fs[i].value, &ders[i])?;
+            types.push(t);
+            proof {
+                assert(self.sc() == sc);
+                assert forall|k: int| 0 <= k < types.len() implies #[trigger] field_typed(
+                    d@,
+                    g,
+                    sc,
+                    &self.tab,
+                    *fs,
+                    types@,
+                    k,
+                ) by {
+                    if k < i {
+                        assert(field_typed(d@, g, sc, &before, *fs, typed, k));
+                        assert(self.tab.nodes@[typed[k] as int] == before.nodes@[typed[k] as int]);
+                    }
+                }
+            }
         }
-        ensure(i < ders.len(), rule, "a field has no derivation")?;
+        ensure(ders.len() == fs.len(), rule, "a field has no derivation")?;
+        let ghost walked = self.tab;
+        let mut row = self.make(Node::Empty)?;
         proof {
-            assert(decreases_to!(*owner => fs[i as int].value));
-            assert(decreases_to!(*dvo => ders[i as int]));
+            lemma_fields_nil(d@, self.g());
+            assert forall|k: int| 0 <= k < types.len() implies #[trigger] field_typed(
+                d@,
+                g,
+                sc,
+                &self.tab,
+                *fs,
+                types@,
+                k,
+            ) by {
+                lemma_field_kept(d@, g, sc, walked, self.tab, *fs, types@, k);
+            }
         }
-        let t = self.infer(d, &fs[i].value, &ders[i])?;
-        let ghost tv = self.typ(t);
-        let ghost mid = self.tab.nodes@;
-        proof {
-            assert(self.g() == old(self).g());
-            assert(self.scope@ == old(self).scope@);
-            assert(self.hosts == old(self).hosts);
-            assert(self.sc() == old(self).sc());
-            assert(self.inv());
-        }
-        let rest = self.infer_fields_from(rule, d, owner, dvo, fs, ders, i + 1)?;
-        let ghost restv = self.row(rest);
-        proof {
-            assert(self.tab.nodes@[t as int] == mid[t as int]);
-        }
-        let row = self.make(Node::Ext(fs[i].label, t, rest))?;
-        proof {
-            let sc = self.sc();
-            let ev = op(exp_view(fs[i as int].value), 0, sc);
-            let tail = op_fields(fields_view(*owner, *fs, i as nat + 1), 0, sc);
-            if fs[i as int].method {
-                lemma_fields_meth(d@, self.g(), fs[i as int].label as nat, ev, tail, tv, restv);
-            } else {
-                lemma_fields_cons(d@, self.g(), fs[i as int].label as nat, ev, tail, tv, restv);
+        let mut i = fs.len();
+        while i > 0
+            invariant
+                i <= fs.len(),
+                types.len() == fs.len(),
+                decreases_to!(owner => *fs),
+                self.after(old(self)),
+                g == self.g(),
+                sc == self.sc(),
+                forall|k: int|
+                    0 <= k < types.len() ==> #[trigger] field_typed(d@, g, sc, &self.tab, *fs, types@, k),
+                self.tab.is_row(row),
+                derivable_fields(
+                    d@,
+                    g,
+                    op_fields(fields_view(owner, *fs, i as nat), 0, sc),
+                    self.row(row),
+                ),
+            decreases i,
+        {
+            broadcast use group_table;
+
+            i -= 1;
+            let ghost before = self.tab;
+            let ghost restv = self.row(row);
+            proof {
+                assert(field_typed(d@, g, sc, &self.tab, *fs, types@, i as int));
+            }
+            let ghost tv = self.typ(types@[i as int]);
+            row = self.make(Node::Ext(fs[i].label, types[i], row))?;
+            proof {
+                let ev = op(exp_view(fs[i as int].value), 0, sc);
+                let tail = op_fields(fields_view(owner, *fs, i as nat + 1), 0, sc);
+                if fs[i as int].method {
+                    lemma_fields_meth(d@, g, fs[i as int].label as nat, ev, tail, tv, restv);
+                } else {
+                    lemma_fields_cons(d@, g, fs[i as int].label as nat, ev, tail, tv, restv);
+                }
+                assert forall|k: int| 0 <= k < types.len() implies #[trigger] field_typed(
+                    d@,
+                    g,
+                    sc,
+                    &self.tab,
+                    *fs,
+                    types@,
+                    k,
+                ) by {
+                    lemma_field_kept(d@, g, sc, before, self.tab, *fs, types@, k);
+                }
             }
         }
         Ok(row)
@@ -388,7 +466,7 @@ impl Checker {
                 self.listed_row(Rule::Obj, rt)?;
                 let ghost rtv = self.row(rt);
                 let ghost start = self.tab.nodes@;
-                let row = self.infer_fields_from(Rule::Obj, d, e, dv, fs, fields, 0)?;
+                let row = self.infer_fields(Rule::Obj, d, Ghost(*e), Ghost(*dv), fs, fields)?;
                 proof {
                     assert(self.tab.nodes@[rt as int] == start[rt as int]);
                 }
@@ -428,6 +506,43 @@ impl Checker {
     }
 }
 
+/// Field `k` has the type of number `types[k]`.
+spec fn field_typed(
+    d: spec::Denv,
+    g: spec::Ctx,
+    sc: Seq<nat>,
+    tab: &Table,
+    fs: Vec<Field>,
+    types: Seq<u32>,
+    k: int,
+) -> bool {
+    &&& tab.is_typ(types[k])
+    &&& derivable(d, g, op(exp_view(fs[k].value), 0, sc), tab.typ(types[k]))
+}
+
+proof fn lemma_field_kept(
+    d: spec::Denv,
+    g: spec::Ctx,
+    sc: Seq<nat>,
+    old: Table,
+    new: Table,
+    fs: Vec<Field>,
+    types: Seq<u32>,
+    k: int,
+)
+    requires
+        old.wf(),
+        new.wf(),
+        new.grows(&old),
+        field_typed(d, g, sc, &old, fs, types, k),
+    ensures
+        field_typed(d, g, sc, &new, fs, types, k),
+{
+    broadcast use group_table;
+
+    assert(new.nodes@[types[k] as int] == old.nodes@[types[k] as int]);
+}
+
 pub(super) fn no_methods_from(owner: &Exp, fs: &Vec<Field>, i: usize) -> (r: bool)
     requires
         decreases_to!(*owner => *fs),
@@ -443,18 +558,27 @@ pub(super) fn no_methods_from(owner: &Exp, fs: &Vec<Field>, i: usize) -> (r: boo
 }
 
 /// No field from the `j`th on is labeled `l`.
-pub(super) fn labels_lack(owner: &Exp, fs: &Vec<Field>, j: usize, l: Label) -> (r: bool)
+pub(super) fn labels_lack(Ghost(owner): Ghost<Exp>, fs: &Vec<Field>, j: usize, l: Label) -> (r: bool)
     requires
-        decreases_to!(*owner => *fs),
+        decreases_to!(owner => *fs),
         j <= fs.len(),
     ensures
-        r ==> !spec::fs_labels(fields_view(*owner, *fs, j as nat)).contains(l as nat),
-    decreases fs.len() - j,
+        r ==> !spec::fs_labels(fields_view(owner, *fs, j as nat)).contains(l as nat),
 {
-    if j == fs.len() {
-        return true;
+    let mut i = fs.len();
+    while i > j
+        invariant
+            j <= i <= fs.len(),
+            decreases_to!(owner => *fs),
+            !spec::fs_labels(fields_view(owner, *fs, i as nat)).contains(l as nat),
+        decreases i,
+    {
+        i -= 1;
+        if fs[i].label == l {
+            return false;
+        }
     }
-    fs[j].label != l && labels_lack(owner, fs, j + 1, l)
+    true
 }
 
 pub(super) fn labels_distinct_from(owner: &Exp, fs: &Vec<Field>, i: usize) -> (r: bool)
@@ -468,37 +592,39 @@ pub(super) fn labels_distinct_from(owner: &Exp, fs: &Vec<Field>, i: usize) -> (r
     if i == fs.len() {
         return true;
     }
-    labels_lack(owner, fs, i + 1, fs[i].label) && labels_distinct_from(owner, fs, i + 1)
+    labels_lack(Ghost(*owner), fs, i + 1, fs[i].label) && labels_distinct_from(owner, fs, i + 1)
 }
 
 /// `fn_group`: functions under distinct labels.
-pub(super) fn fn_group_from(owner: &Exp, fs: &Vec<Field>, i: usize) -> (r: bool)
+pub(super) fn fn_group_from(Ghost(owner): Ghost<Exp>, fs: &Vec<Field>, i: usize) -> (r: bool)
     requires
-        decreases_to!(*owner => *fs),
+        decreases_to!(owner => *fs),
         i <= fs.len(),
     ensures
-        r ==> spec::fn_group(fields_view(*owner, *fs, i as nat)),
-    decreases fs.len() - i,
+        r ==> spec::fn_group(fields_view(owner, *fs, i as nat)),
 {
-    if i == fs.len() {
-        return true;
+    let mut j = fs.len();
+    while j > i
+        invariant
+            i <= j <= fs.len(),
+            decreases_to!(owner => *fs),
+            spec::fn_group(fields_view(owner, *fs, j as nat)),
+        decreases j,
+    {
+        j -= 1;
+        if fs[j].method || !matches!(fs[j].value, Exp::Abs(_)) || !labels_lack(Ghost(owner), fs, j + 1, fs[j].label) {
+            return false;
+        }
+        proof {
+            let f = fs[j as int];
+            assert(fields_view(owner, *fs, j as nat) == spec::SFields::Cons(
+                f.label as nat,
+                Box::new(exp_view(f.value)),
+                Box::new(fields_view(owner, *fs, j as nat + 1)),
+            ));
+        }
     }
-    proof {
-        assert(decreases_to!(*owner => fs[i as int].value));
-    }
-    if fs[i].method || !matches!(fs[i].value, Exp::Abs(_)) || !labels_lack(owner, fs, i + 1, fs[i].label) {
-        return false;
-    }
-    let rest = fn_group_from(owner, fs, i + 1);
-    proof {
-        let f = fs[i as int];
-        assert(fields_view(*owner, *fs, i as nat) == spec::SFields::Cons(
-            f.label as nat,
-            Box::new(exp_view(f.value)),
-            Box::new(fields_view(*owner, *fs, i as nat + 1)),
-        ));
-    }
-    rest
+    true
 }
 
 /// The number of methods among the fields from the `i`th on.

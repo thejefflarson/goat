@@ -135,6 +135,124 @@ proof fn lemma_arrows_pop(
     }
 }
 
+/// Frame `k` of the walk down a row: a node, its substituted presence and type, and as its rest
+/// the next frame's node, or `at` under the last. An entry without a presence has its type twice.
+spec fn entry(
+    tab: Table,
+    sc: Seq<(nat, spec::STyp)>,
+    sr: Seq<(nat, spec::SRow)>,
+    frames: Seq<(u32, u32, u32)>,
+    at: u32,
+    k: int,
+) -> bool {
+    let (node, q, x) = frames[k];
+    let next = if k + 1 < frames.len() {
+        frames[k + 1].0
+    } else {
+        at
+    };
+    &&& tab.is_row(node)
+    &&& tab.is_typ(q)
+    &&& tab.is_typ(x)
+    &&& match tab.nodes@[node as int] {
+        Node::Ext(_, t, rest) => rest == next && tab.typ(x) == spec::ap_typ(sc, sr, tab.typ(t)),
+        Node::Maybe(_, p, t, rest) => {
+            &&& rest == next
+            &&& tab.typ(q) == spec::ap_typ(sc, sr, tab.typ(p))
+            &&& tab.typ(x) == spec::ap_typ(sc, sr, tab.typ(t))
+        },
+        _ => false,
+    }
+}
+
+spec fn entries(
+    tab: Table,
+    sc: Seq<(nat, spec::STyp)>,
+    sr: Seq<(nat, spec::SRow)>,
+    frames: Seq<(u32, u32, u32)>,
+    at: u32,
+) -> bool {
+    forall|k: int| 0 <= k < frames.len() ==> #[trigger] entry(tab, sc, sr, frames, at, k)
+}
+
+proof fn lemma_entries_grown(
+    old: Table,
+    new: Table,
+    sc: Seq<(nat, spec::STyp)>,
+    sr: Seq<(nat, spec::SRow)>,
+    frames: Seq<(u32, u32, u32)>,
+    at: u32,
+)
+    requires
+        old.wf(),
+        new.wf(),
+        new.grows(&old),
+        entries(old, sc, sr, frames, at),
+    ensures
+        entries(new, sc, sr, frames, at),
+{
+    broadcast use group_table;
+
+    assert forall|k: int| 0 <= k < frames.len() implies #[trigger] entry(new, sc, sr, frames, at, k) by {
+        assert(entry(old, sc, sr, frames, at, k));
+        let (node, q, x) = frames[k];
+        lemma_node(old.nodes@, node);
+        assert(new.nodes@[node as int] == old.nodes@[node as int]);
+        assert(new.nodes@[q as int] == old.nodes@[q as int]);
+        assert(new.nodes@[x as int] == old.nodes@[x as int]);
+    }
+}
+
+proof fn lemma_entries_push(
+    tab: Table,
+    sc: Seq<(nat, spec::STyp)>,
+    sr: Seq<(nat, spec::SRow)>,
+    frames: Seq<(u32, u32, u32)>,
+    at: u32,
+    q: u32,
+    x: u32,
+    next: u32,
+)
+    requires
+        entries(tab, sc, sr, frames, at),
+        entry(tab, sc, sr, seq![(at, q, x)], next, 0),
+    ensures
+        entries(tab, sc, sr, frames.push((at, q, x)), next),
+{
+    let more = frames.push((at, q, x));
+    assert forall|k: int| 0 <= k < more.len() implies #[trigger] entry(tab, sc, sr, more, next, k) by {
+        if k < frames.len() {
+            assert(entry(tab, sc, sr, frames, at, k));
+        }
+    }
+}
+
+proof fn lemma_entries_pop(
+    tab: Table,
+    sc: Seq<(nat, spec::STyp)>,
+    sr: Seq<(nat, spec::SRow)>,
+    frames: Seq<(u32, u32, u32)>,
+    at: u32,
+)
+    requires
+        frames.len() > 0,
+        entries(tab, sc, sr, frames, at),
+    ensures
+        entries(tab, sc, sr, frames.drop_last(), frames.last().0),
+{
+    let fewer = frames.drop_last();
+    assert forall|k: int| 0 <= k < fewer.len() implies #[trigger] entry(
+        tab,
+        sc,
+        sr,
+        fewer,
+        frames.last().0,
+        k,
+    ) by {
+        assert(entry(tab, sc, sr, frames, at, k));
+    }
+}
+
 /// The variables under number `i`, a type or a row.
 spec fn under(tab: Table, rows: bool, i: u32) -> Set<nat> {
     if tab.is_typ(i) {
@@ -989,6 +1107,67 @@ impl Table {
         Ok(out)
     }
 
+    /// What the walk down a row makes of `at` when it goes no further.
+    fn ap_row_end(
+        &self,
+        cr: &Vec<(Atom, Id)>,
+        at: Id,
+        memo: &PairMap,
+        Ghost(cs): Ghost<Seq<(u32, u32)>>,
+    ) -> (r: Option<Id>)
+        requires
+            self.wf(),
+            self.is_row(at),
+            rinsts_ok(self.nodes@, cr@),
+            memo_ok(*memo, self.nodes@, ap_ft(insts(self.nodes@, cs), rinsts(self.nodes@, cr@)), ap_fr(insts(self.nodes@, cs), rinsts(self.nodes@, cr@))),
+        ensures
+            match r {
+                Some(end) => self.is_row(end) && self.row(end) == spec::ap_row(
+                    insts(self.nodes@, cs),
+                    rinsts(self.nodes@, cr@),
+                    self.row(at),
+                ),
+                None => self.nodes@[at as int] is Ext || self.nodes@[at as int] is Maybe,
+            },
+    {
+        let ghost sc = insts(self.nodes@, cs);
+        let ghost sr = rinsts(self.nodes@, cr@);
+        broadcast use group_table;
+
+        let meta = self.meta(at);
+        if !meta.tv && !meta.rv {
+            proof {
+                lemma_ap_row_ground(sc, sr, self.row(at));
+            }
+            return Some(at);
+        }
+        if let Some(known) = memo.get(at, 0) {
+            proof {
+                assert(rewritten(
+                    self.nodes@,
+                    at,
+                    known,
+                    |t: spec::STyp| ap_ft(sc, sr)(0, t),
+                    |r: spec::SRow| ap_fr(sc, sr)(0, r),
+                ));
+            }
+            return Some(known);
+        }
+        proof {
+            lemma_node(self.nodes@, at);
+        }
+        match *self.node(at) {
+            Node::Ext(..) | Node::Maybe(..) => None,
+            Node::RowVar(a) => match first_row(cr, a, Ghost(self.nodes@)) {
+                Some(row) => Some(row),
+                None => Some(at),
+            },
+            _ => Some(at),
+        }
+    }
+
+    /// `ap_in` for a row. A group of functions is a row with an entry for each, so the walk
+    /// loops down the rests and keeps each node with its substituted parts.
     fn ap_row_in(
         &mut self,
         cs: &Vec<(Atom, Id)>,
@@ -1021,57 +1200,137 @@ impl Table {
         let ghost sr = rinsts(self.nodes@, cr@);
         broadcast use group_table;
 
-        let meta = self.meta(i);
-        if !meta.tv && !meta.rv {
+        let mut frames: Vec<(Id, Id, Id)> = Vec::new();
+        let mut at = i;
+        let mut end = self.ap_row_end(cr, at, memo, Ghost(cs@));
+        while end.is_none()
+            invariant
+                self.wf(),
+                self.grows(old(self)),
+                memo_ok(*memo, self.nodes@, ap_ft(sc, sr), ap_fr(sc, sr)),
+                insts_ok(self.nodes@, cs@),
+                rinsts_ok(self.nodes@, cr@),
+                insts(self.nodes@, cs@) == sc,
+                rinsts(self.nodes@, cr@) == sr,
+                sc == insts(old(self).nodes@, cs@),
+                sr == rinsts(old(self).nodes@, cr@),
+                self.is_row(at),
+                entries(*self, sc, sr, frames@, at),
+                at <= i,
+                frames.len() == 0 ==> at == i,
+                frames.len() > 0 ==> frames@[0].0 == i,
+                match end {
+                    Some(e) => self.is_row(e) && self.row(e) == spec::ap_row(sc, sr, self.row(at)),
+                    None => self.nodes@[at as int] is Ext || self.nodes@[at as int] is Maybe,
+                },
+            decreases at, (if end is None { 1nat } else { 0nat }),
+        {
+            broadcast use group_table;
+
+            let ghost before = *self;
+            let ghost held = frames@;
             proof {
-                lemma_ap_row_ground(sc, sr, self.row(i));
-                lemma_memo_extends(*memo, self.nodes@, self.nodes@, ap_ft(sc, sr), ap_fr(sc, sr));
+                lemma_node(self.nodes@, at);
             }
-            return Ok(i);
-        }
-        if let Some(known) = memo.get(i, 0) {
+            let (q, x, rest) = match *self.node(at) {
+                Node::Ext(_, t, rest) => {
+                    let x = self.ap_in(cs, cr, t, memo)?;
+                    (x, x, rest)
+                },
+                Node::Maybe(_, p, t, rest) => {
+                    let q = self.ap_in(cs, cr, p, memo)?;
+                    let ghost mid = *self;
+                    let x = self.ap_in(cs, cr, t, memo)?;
+                    proof {
+                        assert(self.nodes@[q as int] == mid.nodes@[q as int]);
+                        assert(before.nodes@[t as int] == mid.nodes@[t as int]);
+                    }
+                    (q, x, rest)
+                },
+                _ => return full(),
+            };
             proof {
-                assert(rewritten(
-                    self.nodes@,
-                    i,
-                    known,
-                    |t: spec::STyp| ap_ft(sc, sr)(0, t),
-                    |r: spec::SRow| ap_fr(sc, sr)(0, r),
-                ));
+                lemma_insts_extends(before.nodes@, self.nodes@, cs@, cr@);
+                lemma_entries_grown(before, *self, sc, sr, held, at);
+                assert(self.nodes@[at as int] == before.nodes@[at as int]);
+                lemma_entries_push(*self, sc, sr, held, at, q, x, rest);
             }
-            return Ok(known);
+            frames.push((at, q, x));
+            at = rest;
+            end = self.ap_row_end(cr, at, memo, Ghost(cs@));
         }
-        let ghost before = self.nodes@;
-        let r = match self.node(i).clone() {
-            Node::RowVar(a) => match first_row(cr, a, Ghost(self.nodes@)) {
-                Some(row) => row,
-                None => i,
-            },
-            Node::Ext(l, t, rest) => {
-                let x = self.ap_in(cs, cr, t, memo)?;
-                let y = self.ap_row_in(cs, cr, rest, memo)?;
-                self.intern(Node::Ext(l, x, y))?
-            },
-            Node::Maybe(l, p, t, rest) => {
-                let q = self.ap_in(cs, cr, p, memo)?;
-                let x = self.ap_in(cs, cr, t, memo)?;
-                let y = self.ap_row_in(cs, cr, rest, memo)?;
-                self.intern(Node::Maybe(l, q, x, y))?
-            },
-            _ => i,
+        let Some(mut out) = end else {
+            return full();
         };
-        proof {
-            assert(self.nodes@[i as int] == before[i as int]);
-            lemma_insts_extends(old(self).nodes@, self.nodes@, cs@, cr@);
-        }
-        if !self.is_leaf(i) {
-            let ghost prior = *memo;
-            memo.put(i, 0, r);
+        let ghost mut under = at;
+        while !frames.is_empty()
+            invariant
+                self.wf(),
+                self.grows(old(self)),
+                memo_ok(*memo, self.nodes@, ap_ft(sc, sr), ap_fr(sc, sr)),
+                insts_ok(self.nodes@, cs@),
+                rinsts_ok(self.nodes@, cr@),
+                insts(self.nodes@, cs@) == sc,
+                rinsts(self.nodes@, cr@) == sr,
+                sc == insts(old(self).nodes@, cs@),
+                sr == rinsts(old(self).nodes@, cr@),
+                self.is_row(under),
+                self.is_row(out),
+                self.row(out) == spec::ap_row(sc, sr, self.row(under)),
+                entries(*self, sc, sr, frames@, under),
+                frames.len() > 0 ==> frames@[0].0 == i,
+                frames.len() == 0 ==> under == i,
+            ensures
+                frames.len() == 0,
+            decreases frames.len(),
+        {
+            broadcast use group_table;
+
+            let ghost before = *self;
+            let ghost held = frames@;
+            let Some((node, q, x)) = frames.pop() else {
+                break;
+            };
             proof {
-                lemma_kept(prior, *memo, self.nodes@, i, 0, r, ap_ft(sc, sr), ap_fr(sc, sr));
+                assert(before.is_row(out));
+                assert(entry(before, sc, sr, held, under, held.len() - 1));
+                lemma_node(before.nodes@, node);
+                lemma_memo_extends(*memo, before.nodes@, before.nodes@, ap_ft(sc, sr), ap_fr(sc, sr));
+            }
+            let joined = match self.node(node).clone() {
+                Node::Ext(l, _, _) => self.intern(Node::Ext(l, x, out)),
+                Node::Maybe(l, _, _, _) => self.intern(Node::Maybe(l, q, x, out)),
+                _ => full(),
+            };
+            proof {
+                lemma_memo_extends(*memo, before.nodes@, self.nodes@, ap_ft(sc, sr), ap_fr(sc, sr));
+                lemma_insts_extends(before.nodes@, self.nodes@, cs@, cr@);
+            }
+            let joined = joined?;
+            proof {
+                lemma_entries_grown(before, *self, sc, sr, held, under);
+                lemma_entries_pop(*self, sc, sr, held, under);
+                assert(self.nodes@[node as int] == before.nodes@[node as int]);
+                assert(self.nodes@[under as int] == before.nodes@[under as int]);
+                assert(self.nodes@[q as int] == before.nodes@[q as int]);
+                assert(self.nodes@[x as int] == before.nodes@[x as int]);
+                assert(self.nodes@[out as int] == before.nodes@[out as int]);
+                lemma_node(self.nodes@, node);
+                assert(self.row(joined) == spec::ap_row(sc, sr, self.row(node)));
+            }
+            if !self.is_leaf(node) {
+                let ghost prior = *memo;
+                memo.put(node, 0, joined);
+                proof {
+                    lemma_kept(prior, *memo, self.nodes@, node, 0, joined, ap_ft(sc, sr), ap_fr(sc, sr));
+                }
+            }
+            out = joined;
+            proof {
+                under = node;
             }
         }
-        Ok(r)
+        Ok(out)
     }
 
     /// The type variables of `i`, or its row variables when `rows`, put into `out`.

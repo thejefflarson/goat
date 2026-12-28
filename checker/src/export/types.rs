@@ -6,8 +6,9 @@ use goat_cert::MixMap;
 use goat_cert::syntax::{Atom, Group, Label, Row, Typ};
 use goat_cert::table::{Id, Node};
 use goat_cert::{ArmDeriv, Deriv};
+use hashbrown::HashTable;
 use std::collections::{BTreeMap, HashSet};
-use std::hash::BuildHasherDefault;
+use std::hash::{BuildHasher, BuildHasherDefault};
 use std::rc::Rc;
 
 pub(super) const INT: Id = 0;
@@ -49,7 +50,8 @@ pub(super) struct Free {
 pub(super) struct Types {
     nodes: Vec<Node>,
     info: Vec<Info>,
-    numbers: MixMap<Node, Id>,
+    /// The numbers of `nodes`, found by the node each one numbers, so a node is stored once.
+    numbers: HashTable<Id>,
     unrolled: MixMap<Id, Id>,
     /// The answers of `free`, which a binding asks of one type several times, and each binding
     /// of the same type again.
@@ -87,14 +89,19 @@ impl Types {
 
     /// The number of `node`, whose parts are numbers already listed.
     fn intern(&mut self, node: Node) -> Id {
-        if let Some(&id) = self.numbers.get(&node) {
+        let hasher = BuildHasherDefault::<goat_cert::Mix>::default();
+        let hash = hasher.hash_one(&node);
+        let nodes = &self.nodes;
+        if let Some(&id) = self.numbers.find(hash, |&id| nodes[id as usize] == node) {
             return id;
         }
         let info = self.info_of(&node);
         let id = self.nodes.len() as Id;
-        self.nodes.push(node.clone());
+        self.nodes.push(node);
         self.info.push(info);
-        self.numbers.insert(node, id);
+        let nodes = &self.nodes;
+        self.numbers
+            .insert_unique(hash, id, |&id| hasher.hash_one(&nodes[id as usize]));
         id
     }
 
