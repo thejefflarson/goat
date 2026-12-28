@@ -119,7 +119,7 @@ fn empty_set() -> (r: BTreeSet<u32>)
 
 /// The members of a set.
 #[verifier::external_body]
-fn members(set: &BTreeSet<u32>) -> (r: Vec<u32>)
+pub(crate) fn members(set: &BTreeSet<u32>) -> (r: Vec<u32>)
     ensures
         r@.to_set() == set@,
 {
