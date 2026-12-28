@@ -1939,7 +1939,11 @@ impl Certifying<'_> {
         let mut quotients = Quotients::default();
         let mut uses = Vec::new();
         for_each_node(&self.checked.root, &mut |e| {
-            if let ExprKind::Var { symbol, .. } = e.kind
+            // A block that ends in a binding uses the name it binds, at the block's type.
+            if let ExprKind::Var { symbol, .. }
+            | ExprKind::Let {
+                symbol, rest: None, ..
+            } = e.kind
                 && let Some(scheme) = typed.schemes.get(&symbol)
                 && let Some(used) = typed.node_types.get(&e.id)
                 && scheme.vars.iter().any(&quot)

@@ -577,6 +577,29 @@ fn a_use_of_a_second_name_typed_as_a_number_does_not_certify() {
     assert!(certify(&checked).is_err(), "a function typed as a number");
 }
 
+/// A block that ends in a binding uses the name it binds with no variable written for the use.
+#[test]
+fn a_dividing_function_named_by_the_binding_that_ends_a_block_certifies() {
+    assert_certifies(&[
+        "o = {v:\ng = program(a) do a / a done}\nr = o::v({x: 1.0})\n1",
+        "d = program(a) do a / a done\no = {v:\ng = d}\nr = o::v({x: 1.0})\nd(3)",
+        "d = program(a, b) do b / a done\no = {v:\ng = d, w: d}\n\
+         r = o::v({x: {a: 1}}, {x: {a: 2}})\ns = o::w(1, 2)\nd(3, 4)",
+        "d = program(a) do a / a done\nf = (\ng = d)\nr = f({x: 1.0})\nd(2.0)",
+        "d = program(a) do a / a done\nf = (\ng = (\nq = d))\nf({x: 1.0})",
+        "d = program(a) do a / a done\no = {v:\nj = d\ng = j}\no::v({x: 1.0})",
+        "m = program() do\ng = program(a) do a / a done\ndone\nr = m()({x: 1.0})\nm()(2.0)",
+        "d = program(a) do a / a done\n\
+         f = if true then\ng = d else\nh = d done\nf({x: 1.0})",
+        "l = [\ng = program(a) do a / a done]\n\
+         match l do Link(f, t) then f({x: 1.0}) else {x: 2.0} done",
+        "ap = program(f, x) do f(x) done\nap(\ng = program(a) do a / a done, {x: 1.0})",
+        "f = (\nh = program(n) do if false then h(n) else n / n done done)\nf({x: 1.0})",
+        "o = {v:\nh = program(n) do if false then k(n) else n / n done done\n\
+         k = program(n) do h(n) done}\no::v({x: 1.0})",
+    ]);
+}
+
 /// The method a spread adds takes a type with two binders around its record, both of which a
 /// projection unrolls.
 #[test]
