@@ -55,7 +55,7 @@
     local.get 2
   )
   (func (;6;) (type 5) (param i32 i64) (result i64)
-    (local i64 i64 i64 i64 i64)
+    (local i64 i64 i64)
     local.get 0
     i64.load offset=16
     local.set 2
@@ -92,17 +92,17 @@
     global.set 2
     local.get 2
     local.get 3
-    local.set 5
-    local.set 4
-    local.get 4
-    local.get 5
+    local.set 3
+    local.set 2
+    local.get 2
+    local.get 3
     i64.add
-    local.set 6
+    local.set 4
+    local.get 2
     local.get 4
-    local.get 6
     i64.xor
-    local.get 5
-    local.get 6
+    local.get 3
+    local.get 4
     i64.xor
     i64.and
     i64.const 0
@@ -112,7 +112,7 @@
       call 3
       unreachable
     end
-    local.get 6
+    local.get 4
   )
   (func (;7;) (type 2)
     call 4

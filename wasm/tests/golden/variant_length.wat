@@ -46,7 +46,7 @@
     return_call 5
   )
   (func (;5;) (type 4) (param i32) (result i64)
-    (local i64 i32 i64 i64 i64 i64 i64)
+    (local i64 i32 i64 i64)
     block (result i64) ;; label = @1
       block ;; label = @2
         block ;; label = @3
@@ -136,25 +136,25 @@
         call 8
       end
       i64.const 1
-      local.set 3
+      local.set 1
       local.get 2
       call 5
-      local.set 4
+      local.set 3
       i32.const 1
       global.set 2
+      local.get 1
+      local.get 3
+      local.set 3
+      local.set 1
+      local.get 1
+      local.get 3
+      i64.add
+      local.set 4
+      local.get 1
+      local.get 4
+      i64.xor
       local.get 3
       local.get 4
-      local.set 6
-      local.set 5
-      local.get 5
-      local.get 6
-      i64.add
-      local.set 7
-      local.get 5
-      local.get 7
-      i64.xor
-      local.get 6
-      local.get 7
       i64.xor
       i64.and
       i64.const 0
@@ -164,7 +164,7 @@
         call 3
         unreachable
       end
-      local.get 7
+      local.get 4
     end
   )
   (func (;6;) (type 2)
