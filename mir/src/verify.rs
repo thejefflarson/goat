@@ -174,13 +174,13 @@ impl<'a> Checker<'a> {
         let body = self.expr(&self.func.body, true);
         self.expect(body, self.func.ret);
         if body != Ty::Never {
-            self.report_leaks(self.own.keys().copied().collect());
+            self.report_leaks(&mut self.own.keys().copied().collect::<Vec<_>>());
         }
     }
 
-    fn report_leaks(&mut self, mut locals: Vec<Local>) {
+    fn report_leaks(&mut self, locals: &mut [Local]) {
         locals.sort();
-        for local in locals {
+        for &local in &*locals {
             if matches!(self.own.get(&local), Some(Own::Live(_) | Own::Token)) {
                 self.err(ErrorKind::Leak(local));
             }
@@ -477,27 +477,7 @@ impl<'a> Checker<'a> {
                 Const::Unit => MTy::Unit,
             }),
             Expr::Local(x) => self.consume(*x, Own::Moved).map_or(Ty::Bad, Ty::Val),
-            Expr::Let(..) => {
-                let mut bound = Vec::new();
-                let mut cursor = e;
-                let result = loop {
-                    let Expr::Let(x, value, body) = cursor else {
-                        break self.expr(cursor, tail);
-                    };
-                    let rhs = self.expr(value, false);
-                    let Ty::Val(ty) = rhs else { break rhs };
-                    self.bind(*x, ty);
-                    bound.push(*x);
-                    cursor = body;
-                };
-                for x in bound.into_iter().rev() {
-                    if result != Ty::Never {
-                        self.report_leaks(vec![x]);
-                    }
-                    self.own.remove(&x);
-                }
-                result
-            }
+            Expr::Let(..) | Expr::Unpack(..) | Expr::TakeFields(..) => self.spine(e, tail),
             Expr::BinInt(_, a, b) => self.binary(a, b, MTy::Int, MTy::Int),
             Expr::BinFloat(_, a, b) => self.binary(a, b, MTy::Float, MTy::Float),
             Expr::IntToFloat(value) => {
@@ -628,37 +608,6 @@ impl<'a> Checker<'a> {
                 self.args(fields, expected);
                 Ty::Val(MTy::Ptr(HeapKind::Variant(*layout)))
             }
-            Expr::Unpack(x, tag, binds, body) => {
-                let payload = match self.borrow_ptr(*x) {
-                    Some(HeapKind::Variant(l) | HeapKind::List(l)) => {
-                        self.variant_tags(l).and_then(|tags| {
-                            let found = tags.get(tag);
-                            if found.is_none() {
-                                self.err(ErrorKind::BadTag(*tag));
-                            }
-                            found
-                        })
-                    }
-                    Some(other) => {
-                        self.err(ErrorKind::NotAVariant(MTy::Ptr(other)));
-                        None
-                    }
-                    None => None,
-                };
-                self.tokenize(*x);
-                if let Some(payload) = payload {
-                    if payload.len() != binds.len() {
-                        self.err(ErrorKind::ArityMismatch {
-                            expected: payload.len(),
-                            found: binds.len(),
-                        });
-                    }
-                    for (bind, ty) in binds.iter().zip(payload) {
-                        self.bind(*bind, *ty);
-                    }
-                }
-                self.scoped(binds, body, tail)
-            }
             Expr::ReuseVariant(x, layout, tag, fields) => {
                 let tags = self.variant_tags(*layout);
                 let expected = match tags.map(|t| t.get(tag)) {
@@ -680,7 +629,6 @@ impl<'a> Checker<'a> {
                 Ty::Val(MTy::Ptr(HeapKind::Variant(*layout)))
             }
             Expr::ReuseRecord(x, layout, fields) => self.reuse_record(*x, *layout, fields),
-            Expr::TakeFields(x, taken, body) => self.take_fields(*x, taken, body, tail),
             Expr::RefillRecord(x, layout, fields) => {
                 let expected = self.record_fields(*layout);
                 self.args(fields, expected);
@@ -908,20 +856,81 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// `body` as the scope of `binds`, each of which it must consume.
-    fn scoped(&mut self, binds: &[Local], body: &Expr, tail: bool) -> Ty {
-        let result = self.expr(body, tail);
-        if result != Ty::Never {
-            self.report_leaks(binds.to_vec());
-        }
-        for bind in binds {
-            self.own.remove(bind);
+    /// The nodes whose body carries on the block are walked in a loop, so a block costs no
+    /// stack for each of its bindings.
+    #[inline(never)]
+    fn spine(&mut self, mut e: &Expr, tail: bool) -> Ty {
+        let mut bound = Vec::new();
+        let mut scopes = Vec::new();
+        let result = loop {
+            let start = bound.len();
+            e = match e {
+                Expr::Let(x, value, body) => {
+                    let rhs = self.expr(value, false);
+                    let Ty::Val(ty) = rhs else { break rhs };
+                    self.bind(*x, ty);
+                    bound.push(*x);
+                    body
+                }
+                Expr::Unpack(x, tag, binds, body) => {
+                    self.unpack(*x, *tag, binds);
+                    bound.extend(binds);
+                    body
+                }
+                Expr::TakeFields(x, taken, body) => {
+                    self.take_fields(*x, taken);
+                    bound.extend(taken.iter().map(|t| t.1));
+                    body
+                }
+                _ => break self.expr(e, tail),
+            };
+            scopes.push(start);
+        };
+        for start in scopes.into_iter().rev() {
+            let binds = &mut bound[start..];
+            if result != Ty::Never {
+                self.report_leaks(binds);
+            }
+            for bind in binds {
+                self.own.remove(bind);
+            }
+            bound.truncate(start);
         }
         result
     }
 
-    #[inline(never)]
-    fn take_fields(&mut self, x: Local, taken: &[(usize, Local)], body: &Expr, tail: bool) -> Ty {
+    fn unpack(&mut self, x: Local, tag: u32, binds: &[Local]) {
+        let payload = match self.borrow_ptr(x) {
+            Some(HeapKind::Variant(l) | HeapKind::List(l)) => {
+                self.variant_tags(l).and_then(|tags| {
+                    let found = tags.get(&tag);
+                    if found.is_none() {
+                        self.err(ErrorKind::BadTag(tag));
+                    }
+                    found
+                })
+            }
+            Some(other) => {
+                self.err(ErrorKind::NotAVariant(MTy::Ptr(other)));
+                None
+            }
+            None => None,
+        };
+        self.tokenize(x);
+        if let Some(payload) = payload {
+            if payload.len() != binds.len() {
+                self.err(ErrorKind::ArityMismatch {
+                    expected: payload.len(),
+                    found: binds.len(),
+                });
+            }
+            for (bind, ty) in binds.iter().zip(payload) {
+                self.bind(*bind, *ty);
+            }
+        }
+    }
+
+    fn take_fields(&mut self, x: Local, taken: &[(usize, Local)]) {
         let fields = match self.borrow_ptr(x) {
             Some(HeapKind::Record(l)) => self.record_fields(l),
             Some(other) => {
@@ -941,8 +950,6 @@ impl<'a> Checker<'a> {
                 None => {}
             }
         }
-        let binds: Vec<Local> = taken.iter().map(|t| t.1).collect();
-        self.scoped(&binds, body, tail)
     }
 
     #[inline(never)]

@@ -316,7 +316,7 @@ impl<'p> Cx<'p> {
                 }
                 out
             }
-            Expr::Let(..) => self.let_chain(e, after),
+            Expr::Let(..) | Expr::Unpack(..) | Expr::TakeFields(..) => self.chain(e, after),
             Expr::BinInt(op, a, b) => self.binary(a, b, after, |a, b| Expr::BinInt(*op, a, b)),
             Expr::BinFloat(op, a, b) => self.binary(a, b, after, |a, b| Expr::BinFloat(*op, a, b)),
             Expr::Cmp(op, a, b) => self.binary(a, b, after, |a, b| Expr::Cmp(*op, a, b)),
@@ -369,15 +369,6 @@ impl<'p> Cx<'p> {
                 let mut out = parts.into_out(|fields| Expr::RefillRecord(*token, *layout, fields));
                 out.uses.insert(*token);
                 out
-            }
-            Expr::Unpack(x, tag, binds, body) => self.destructure(*x, binds, body, after, |body| {
-                Expr::Unpack(*x, *tag, binds.clone(), body)
-            }),
-            Expr::TakeFields(x, taken, body) => {
-                let binds: Vec<Local> = taken.iter().map(|t| t.1).collect();
-                self.destructure(*x, &binds, body, after, |body| {
-                    Expr::TakeFields(*x, taken.clone(), body)
-                })
             }
         }
     }
@@ -586,30 +577,48 @@ impl<'p> Cx<'p> {
         (self.drops(unused, expr), uses, pending)
     }
 
-    /// A chain of `Let`s, rewritten from the last body back to the first
-    /// binding in a loop so a long block costs no stack. Every body in the
-    /// chain has the same `after`: whatever follows the whole chain.
-    fn let_chain(&mut self, first: &Expr, after: &Set) -> Out {
-        let mut bindings = Vec::new();
+    /// The nodes whose body carries on the block, rewritten from the last body back to the
+    /// first in a loop so a long block costs no stack. Every body in the chain has the same
+    /// `after`: whatever follows the whole chain.
+    fn chain(&mut self, first: &Expr, after: &Set) -> Out {
+        let mut links = Vec::new();
         let mut cursor = first;
-        while let Expr::Let(x, rhs, body) = cursor {
-            bindings.push((*x, &**rhs));
+        while let Expr::Let(_, _, body) | Expr::Unpack(.., body) | Expr::TakeFields(.., body) =
+            cursor
+        {
+            links.push(cursor);
             cursor = body;
         }
         let mut out = self.go(cursor, after);
-        for (x, rhs) in bindings.into_iter().rev() {
-            let (body_expr, mut uses, pending) = self.scope(&[x], out);
-            let live: Set = after | &uses;
-            let rhs = self.go(rhs, &live);
-            let body_expr = self.drops(rhs.pending, body_expr);
-            uses.extend(rhs.uses);
-            out = Out {
-                expr: Expr::Let(x, Box::new(rhs.expr), Box::new(body_expr)),
-                uses,
-                pending,
+        for link in links.into_iter().rev() {
+            out = match link {
+                Expr::Let(x, rhs, _) => self.binding(*x, rhs, out, after),
+                Expr::Unpack(x, tag, binds, _) => self.destructure(*x, binds, out, |body| {
+                    Expr::Unpack(*x, *tag, binds.clone(), body)
+                }),
+                Expr::TakeFields(x, taken, _) => {
+                    let binds: Vec<Local> = taken.iter().map(|t| t.1).collect();
+                    self.destructure(*x, &binds, out, |body| {
+                        Expr::TakeFields(*x, taken.clone(), body)
+                    })
+                }
+                other => unreachable!("no block carries on after {other:?}"),
             };
         }
         out
+    }
+
+    fn binding(&mut self, x: Local, rhs: &Expr, body: Out, after: &Set) -> Out {
+        let (body_expr, mut uses, pending) = self.scope(&[x], body);
+        let live: Set = after | &uses;
+        let rhs = self.go(rhs, &live);
+        let body_expr = self.drops(rhs.pending, body_expr);
+        uses.extend(rhs.uses);
+        Out {
+            expr: Expr::Let(x, Box::new(rhs.expr), Box::new(body_expr)),
+            uses,
+            pending,
+        }
     }
 
     /// The fields are evaluated while `base` is still live, then the op moves
@@ -632,11 +641,9 @@ impl<'p> Cx<'p> {
         &mut self,
         x: Local,
         binds: &[Local],
-        body: &Expr,
-        after: &Set,
+        body: Out,
         build: impl FnOnce(Box<Expr>) -> Expr,
     ) -> Out {
-        let body = self.go(body, after);
         let (body_expr, mut uses, pending) = self.scope(binds, body);
         if self.owned(x) {
             uses.insert(x);
