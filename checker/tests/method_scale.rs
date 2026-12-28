@@ -2,7 +2,7 @@
 //! record of many methods checks in time and type size that grow gently with
 //! the method count, and methods may call each other through `self`.
 
-use goat_testkit::turtle::{check_with_prelude, check_with_stats, unify_work};
+use goat_testkit::turtle::{PRELUDE, check_with_prelude, check_with_stats, unify_work};
 use goat_unify::stats::Stats;
 
 /// Unifier work to check `source`, which must be accepted. The count is deterministic, so a
@@ -234,4 +234,30 @@ fn the_order_of_a_tags_alternatives_does_not_decide_whether_it_is_too_large() {
         };
         assert!(errors[0].message.starts_with("program too complex"));
     }
+}
+
+/// Records spread into records and their methods called: the bindings and recursive bodies of
+/// these types are reached along a great many paths, and a walk that followed each path took
+/// millions of steps here, and CPU minutes on a few lines more.
+#[test]
+fn methods_of_spread_records_are_checked_without_walking_every_path() {
+    let source = "a={x:1,moved:program(self) do {...self} done}
+b = {...a, n: 3, moved: program(self) do {...self, x: self.x + 1} done, twice: program(self, k) do self.x * k done}()
+c = {...b, twice: program(self, k) do self.x * k done, x: 7}
+d = {...b, moved: program(self) do {...self, x: self.x + 1} done, peek: program(self) do done}
+f = program(o) do o.me() done
+c.moved().twice(2) + b.self().moved()";
+    let mut stats = Stats::default();
+    let Err(errors) = check_with_stats(PRELUDE, source, &mut stats) else {
+        panic!("a record is called, so this is refused");
+    };
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0]
+            .message
+            .contains("is not a function and can't be called"),
+        "{errors:?}"
+    );
+    let steps = stats.steps();
+    assert!(steps <= 200_000, "{steps} unifier steps");
 }
