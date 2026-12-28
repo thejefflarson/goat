@@ -324,12 +324,7 @@ impl<'a> Run<'a> {
     fn enter_rule(&mut self, id: u16, stack: &mut Vec<Frame>) -> Step {
         let grammar = self.grammar;
         let rule = grammar.rule(id);
-        let enclosing = stack.iter().rev().find_map(|frame| match frame {
-            Frame::Rule { id, .. } => Some(*id),
-            _ => None,
-        });
-        let rest_of_block = enclosing.is_some() && enclosing == self.destructure;
-        let nests = rule.nest && !rest_of_block;
+        let nests = rule.nest && !self.is_rest_of_block(stack);
         if nests && self.nesting == MAX_NESTING {
             let last = self.tokens.len().saturating_sub(1);
             self.too_deep.get_or_insert(self.position.min(last));
@@ -351,6 +346,16 @@ impl<'a> Run<'a> {
         self.anchors.extend(rule.anchors.iter().map(String::as_str));
         self.nesting += usize::from(nests);
         Step::Enter(&rule.body)
+    }
+
+    /// Whether a rule entered now sits directly in a destructuring, whose one
+    /// nesting rule is the `expr` after it.
+    fn is_rest_of_block(&self, stack: &[Frame]) -> bool {
+        let enclosing = stack.iter().rev().find_map(|frame| match frame {
+            Frame::Rule { id, .. } => Some(*id),
+            _ => None,
+        });
+        enclosing.is_some() && enclosing == self.destructure
     }
 
     /// Carry on with `frame`, whose piece `matched` or did not.
