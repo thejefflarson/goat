@@ -100,6 +100,14 @@ evidence. Do them in order.
    `1`, and `arm-none-eabi-objdump -d target/firmware/rp2040/goat_rp2040_release.elf` shows
    `0xd000017c` (hardware spinlock 31) inside `__atomic_fetch_sub_4`.
 
+## Events
+
+A program with `init`, `update` and `draw` runs on the board's events (ADR 0052):
+`Tick` from timer alarm 0, `ButtonPressed` from a button between GPIO9 and
+ground, and `Missed` when `update` falls behind. The loop polls rather than
+sleeps, because the USB serial port is polled. It builds, and has not run: no
+event has been seen on hardware.
+
 ## What the firmware prints
 
 Over the USB serial console (USB CDC ignores the baud rate), after waiting up to

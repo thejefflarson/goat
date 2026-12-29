@@ -499,7 +499,7 @@ fn a_host_number_is_rounded_to_f32_on_the_way_in() {
 }
 
 #[test]
-fn an_interactive_program_is_not_yet_supported_on_embedded() {
+fn a_program_that_draws_shapes_is_not_yet_supported_on_embedded() {
     let source = example("interactive.goat");
     assert!(
         goat::compile(

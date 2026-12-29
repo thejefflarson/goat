@@ -113,26 +113,3 @@ fn an_int_constant_past_i32_is_malformed() {
         Err(EmitError::Malformed("int constant out of range"))
     );
 }
-
-#[test]
-fn an_interactive_program_is_unsupported() {
-    let mut p = embedded(vec![func(MTy::Unit, Expr::Const(Const::Unit))]);
-    p.interactive = Some(Interactive {
-        draw_slot: 0,
-        init_slot: 1,
-        update_slot: 2,
-        update: FuncId(0),
-        draw: FuncId(0),
-        events: vec![],
-        model: MTy::Unit,
-        sites_slot: 3,
-        reload: Reload {
-            node: LayoutId(0),
-            snapshot: FuncId(0),
-            refresh: FuncId(0),
-            outcome: LayoutId(0),
-            part: FuncId(0),
-        },
-    });
-    assert!(matches!(emit(&p), Err(EmitError::Unsupported(..))));
-}

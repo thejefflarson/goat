@@ -9,6 +9,8 @@
 //! agree with the layout `goat_llvm` emits; the assertions below pin the 32-bit
 //! layout that `goat_llvm::layout_probe` gives for riscv32.
 
+use core::convert::Infallible;
+use core::ffi::{CStr, c_void};
 use core::fmt::{self, Write};
 
 pub use goat_abi::host_abi::{Ctx, GoatHost, GoatInstance};
@@ -16,6 +18,8 @@ use goat_abi::host_abi::{GoatValue, VALUE_BOOL, VALUE_INT, VALUE_STR, VALUE_UNIT
 use goat_abi::layout::HOST_VERSION;
 
 use crate::Board;
+use crate::events::{self, App, Event, Handled};
+use crate::ring::Ring;
 
 /// The program's export: `(host, ctx, instance) -> status`, 0 when the table
 /// and the instance are as new as the code needs.
@@ -296,10 +300,8 @@ fn run_once(
     (outcome, instance.heap_top)
 }
 
-/// Runs `program` on `board` every two seconds, reporting each run's heap use
-/// and the stack's peak over serial. Call once, after the chip is set up.
-pub fn run(board: &'static mut dyn Board, layout: Layout, program: GoatMain) -> ! {
-    let Layout { heap, stack_peak } = layout;
+/// The host and empty instance a program runs on, announced over serial.
+fn boot(board: &'static mut dyn Board, heap: &'static mut [u8]) -> (Host, GoatInstance) {
     let heap_bytes = heap.len();
     let mut host = Host {
         board,
@@ -312,7 +314,16 @@ pub fn run(board: &'static mut dyn Board, layout: Layout, program: GoatMain) -> 
         Serial(&mut *host.board),
         "goat: native, heap {heap_bytes} bytes"
     );
-    let mut instance = GoatInstance::empty(heap.as_mut_ptr(), heap_bytes as u64);
+    let instance = GoatInstance::empty(heap.as_mut_ptr(), heap_bytes as u64);
+    (host, instance)
+}
+
+/// Runs `program` on `board` every two seconds, reporting each run's heap use
+/// and the stack's peak over serial. Call once, after the chip is set up.
+pub fn run(board: &'static mut dyn Board, layout: Layout, program: GoatMain) -> ! {
+    let stack_peak = layout.stack_peak;
+    let (mut host, mut instance) = boot(board, layout.heap);
+    let heap_bytes = instance.heap_size;
     let mut cycle = 0u32;
     loop {
         let (outcome, used) = run_once(program, &mut host, &mut instance);
@@ -328,6 +339,187 @@ pub fn run(board: &'static mut dyn Board, layout: Layout, program: GoatMain) -> 
         cycle = cycle.wrapping_add(1);
         board.delay_ms(2000);
         reset(&mut instance);
+    }
+}
+
+type Model = *mut c_void;
+type Payload = *mut c_void;
+
+/// `goat_board_app`, which the object of a program with `init`, `update` and
+/// `draw` defines in place of `goat_main`.
+#[repr(C)]
+pub struct BoardApp {
+    setup: unsafe extern "C" fn(*const GoatHost, Ctx, *mut GoatInstance) -> Model,
+    update: unsafe extern "C" fn(*const GoatHost, Ctx, *mut GoatInstance, Model, Payload) -> Model,
+    draw: unsafe extern "C" fn(*const GoatHost, Ctx, *mut GoatInstance, Model),
+    release_model: unsafe extern "C" fn(*const GoatHost, Ctx, *mut GoatInstance, Model),
+    shutdown: unsafe extern "C" fn(*const GoatHost, Ctx, *mut GoatInstance),
+    /// The labels of the events `update` handles, each ending in a NUL, then an
+    /// empty one.
+    subscriptions: *const u8,
+    /// Their constructors, in the same order. Each takes the table, context and
+    /// instance, then the event's one number.
+    constructors: *const *const c_void,
+}
+
+// SAFETY: read-only data and code the linker placed.
+unsafe impl Sync for BoardApp {}
+
+/// Every event `update` handles, with its constructor.
+///
+/// # Safety
+/// `app` is the table a program's object defines.
+unsafe fn constructors(app: &BoardApp) -> impl Iterator<Item = (&'static [u8], *const c_void)> {
+    let mut at = app.subscriptions;
+    (0..).map_while(move |index| {
+        // SAFETY: the list ends with an empty label, and there is one
+        // constructor for each label before it.
+        unsafe {
+            let label = CStr::from_ptr(at.cast()).to_bytes();
+            if label.is_empty() {
+                return None;
+            }
+            at = at.add(label.len() + 1);
+            Some((label, *app.constructors.add(index)))
+        }
+    })
+}
+
+struct NativeApp<'a> {
+    program: &'static BoardApp,
+    host: &'a mut Host,
+    instance: &'a mut GoatInstance,
+    model: Model,
+}
+
+impl NativeApp<'_> {
+    fn ctx(&mut self) -> Ctx {
+        (self.host as *mut Host).cast()
+    }
+
+    /// The event labelled `tag`, built from its number.
+    ///
+    /// # Safety
+    /// `Argument` is the type the constructor of `tag` takes.
+    unsafe fn event<Argument>(&mut self, tag: &[u8], argument: Argument) -> Payload {
+        // SAFETY: `program` is the table of the program this instance runs.
+        let found = unsafe { constructors(self.program) }.find(|(label, _)| *label == tag);
+        let Some((_, constructor)) = found else {
+            halt(self.host, b"the program has no such event")
+        };
+        let ctx = self.ctx();
+        // SAFETY: the constructor takes these four arguments, by the caller's
+        // contract for the last.
+        unsafe {
+            let build = core::mem::transmute::<
+                *const c_void,
+                unsafe extern "C" fn(*const GoatHost, Ctx, *mut GoatInstance, Argument) -> Payload,
+            >(constructor);
+            build(&TABLE, ctx, self.instance, argument)
+        }
+    }
+}
+
+impl App for NativeApp<'_> {
+    type Error = Infallible;
+
+    fn board(&mut self) -> &mut dyn Board {
+        self.host.board
+    }
+
+    fn handled(&mut self) -> Handled {
+        let mut handled = Handled::default();
+        // SAFETY: `program` is the table the object defines.
+        unsafe { constructors(self.program) }.for_each(|(tag, _)| handled.name(tag));
+        handled
+    }
+
+    fn setup(&mut self) -> Result<(), Infallible> {
+        let ctx = self.ctx();
+        // SAFETY: the table, context and instance outlive the call.
+        self.model = unsafe { (self.program.setup)(&TABLE, ctx, self.instance) };
+        if self.model.is_null() {
+            halt(self.host, b"the program is newer than the firmware");
+        }
+        Ok(())
+    }
+
+    fn update(&mut self, event: Event) -> Result<(), Infallible> {
+        // SAFETY: the board's vocabulary gives `Tick` a Float, an `f32` here,
+        // and the others an Int, an `i32`.
+        let payload = unsafe {
+            match event {
+                Event::Tick(dt) => self.event(b"Tick", dt),
+                Event::ButtonPressed(at) => self.event(b"ButtonPressed", at),
+                Event::Missed(lost) => self.event(b"Missed", lost),
+            }
+        };
+        let ctx = self.ctx();
+        // SAFETY: the program takes back the model it returned and the event it built.
+        self.model =
+            unsafe { (self.program.update)(&TABLE, ctx, self.instance, self.model, payload) };
+        Ok(())
+    }
+
+    fn draw(&mut self) -> Result<(), Infallible> {
+        let ctx = self.ctx();
+        // SAFETY: as for `update`.
+        unsafe { (self.program.draw)(&TABLE, ctx, self.instance, self.model) };
+        Ok(())
+    }
+
+    fn teardown(&mut self) -> Result<u32, Infallible> {
+        let ctx = self.ctx();
+        // SAFETY: the last calls on this model and these closures.
+        unsafe {
+            (self.program.release_model)(&TABLE, ctx, self.instance, self.model);
+            (self.program.shutdown)(&TABLE, ctx, self.instance);
+        }
+        Ok(self.instance.live)
+    }
+}
+
+/// Runs the events of `ring` through `program` and returns what it left
+/// allocated and how much heap it used.
+fn drive_program<const SLOTS: usize>(
+    program: &'static BoardApp,
+    host: &mut Host,
+    instance: &mut GoatInstance,
+    ring: &Ring<SLOTS>,
+) -> (u32, u64) {
+    host.instance = instance;
+    let mut app = NativeApp {
+        program,
+        host,
+        instance,
+        model: core::ptr::null_mut(),
+    };
+    let Ok(live) = events::drive(&mut app, ring);
+    (live, instance.heap_top)
+}
+
+/// Runs a program with `init`, `update` and `draw` on the events of `ring`. It
+/// returns only if the board stops sleeping, and then reports what the program
+/// left allocated. Call once, after the chip is set up.
+pub fn run_events<const SLOTS: usize>(
+    board: &'static mut dyn Board,
+    layout: Layout,
+    program: &'static BoardApp,
+    ring: &Ring<SLOTS>,
+) -> ! {
+    let stack_peak = layout.stack_peak;
+    let (mut host, mut instance) = boot(board, layout.heap);
+    let heap_bytes = instance.heap_size;
+    let (live, used) = drive_program(program, &mut host, &mut instance, ring);
+    loop {
+        let board = &mut *host.board;
+        let _ = writeln!(Serial(board), "goat: first run Ok({live})");
+        let _ = writeln!(
+            Serial(board),
+            "goat: events ended, heap used {used} of {heap_bytes}, c-stack peak {} bytes",
+            stack_peak()
+        );
+        board.delay_ms(2000);
     }
 }
 
@@ -356,6 +548,10 @@ mod tests {
         }
         fn serial_write(&mut self, bytes: &[u8]) {
             self.serial.extend_from_slice(bytes);
+        }
+        fn listen(&mut self, _: Handled) {}
+        fn sleep(&mut self, _: &dyn Fn() -> bool) -> bool {
+            false
         }
     }
 

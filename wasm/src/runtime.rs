@@ -22,6 +22,13 @@ pub(crate) enum Helper {
     StrSlice,
 }
 
+/// The embedded profile's bound on waiting calls, and the global that counts them.
+#[derive(Clone, Copy)]
+pub(crate) struct CallDepth {
+    pub(crate) limit: u32,
+    pub(crate) global: u32,
+}
+
 pub(crate) struct Shared<'a> {
     pub(crate) program: &'a Program,
     pub(crate) types: Types,
@@ -58,7 +65,7 @@ pub(crate) struct Shared<'a> {
     pub(crate) record_cells: Vec<(Vec<u8>, u32)>,
     pub(crate) indirect: bool,
     /// The bound on nested calls, when the profile has one.
-    pub(crate) call_depth: Option<u32>,
+    pub(crate) call_depth: Option<CallDepth>,
     pub(crate) drop_loop_fn: Option<u32>,
     /// Static data sits wherever the module's start function copied it, so
     /// its addresses are offsets from a global.

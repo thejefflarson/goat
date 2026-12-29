@@ -122,6 +122,24 @@ console), pass the board's LED pin, and read the console after each step (`espfl
 5. On the C6 only, also confirm step 1 prints no `__atomic_*` link error at build time: the C6
    has the A extension and uses `amo*` instructions, which no QEMU machine has run.
 
+## Events
+
+A program with `init`, `update` and `draw` runs on the board's events (ADR 0052):
+`Tick` from timer group 0, `ButtonPressed` from a button between GPIO9 (the boot
+button on the C3 and C6 devkits) and ground, and `Missed` when `update` falls
+behind. `examples/board/button_counter.goat` uses all three; check it with
+`goat check --board c3`.
+
+QEMU 9.2.2 does not model the interrupt status registers esp-hal dispatches
+through, or edge interrupts, so `REHEARSAL=1` builds a test firmware that takes
+the timer interrupt directly and pushes scripted presses from it:
+
+    REHEARSAL=1 PROGRAM="$PWD/examples/board/button_counter.goat" \
+      PROGRAM_PRINTS='ten ticks;pressed;missed' firmware/esp32/qemu.sh --release
+
+That runs the ring, the loop and the program, not esp-hal's dispatch, the GPIO
+interrupt or the debounce on a pin. No event has been seen on hardware.
+
 ## Why the sources are not Espressif's WAMR component
 
 The same WAMR as every other board (`wamr/vendor`, `firmware/wamr-sources.txt`,

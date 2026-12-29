@@ -509,12 +509,14 @@ fn host_of(kind: HostKind) -> &'static Host {
     static EDITOR: OnceLock<Host> = OnceLock::new();
     static THEME: OnceLock<Host> = OnceLock::new();
     static DOCUMENT: OnceLock<Host> = OnceLock::new();
+    static BOARD: OnceLock<Host> = OnceLock::new();
     let cell = match kind {
         HostKind::Turtle => &TURTLE,
         HostKind::Canvas => &CANVAS,
         HostKind::Editor => &EDITOR,
         HostKind::Theme => &THEME,
         HostKind::Document => &DOCUMENT,
+        HostKind::Board => &BOARD,
     };
     cell.get_or_init(|| Host::new(HostInterface::of(kind)))
 }

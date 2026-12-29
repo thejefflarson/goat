@@ -201,10 +201,23 @@ enum Part<'p> {
 }
 
 pub(super) struct Built {
-    pub reload: Reload,
+    pub reload: Option<Reload>,
     /// One closure expression per slot of the sites record.
     pub site_closures: Vec<Expr>,
     pub sites_layout: LayoutId,
+}
+
+impl Built {
+    /// No reload: a sites record with nothing in it.
+    pub(super) fn none(m: &mut Mono) -> Built {
+        let sites_layout = LayoutId(m.layouts.shapes.len() as u32);
+        m.layouts.shapes.push(Layout::Record(Vec::new()));
+        Built {
+            reload: None,
+            site_closures: Vec::new(),
+            sites_layout,
+        }
+    }
 }
 
 impl<'g, 'a> Gen<'g, 'a> {
@@ -275,13 +288,13 @@ impl<'g, 'a> Gen<'g, 'a> {
             .collect();
         g.m.layouts.shapes[sites_layout.0 as usize] = Layout::Record(closure_tys);
         Built {
-            reload: Reload {
+            reload: Some(Reload {
                 node: node_layout,
                 snapshot,
                 refresh,
                 outcome,
                 part,
-            },
+            }),
             site_closures,
             sites_layout,
         }

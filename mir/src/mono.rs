@@ -165,7 +165,10 @@ fn lower(
             !reload::holds_handle(&model),
             "the checker rejects a model that holds a foreign type"
         );
-        let built = reload::Gen::build(&mut m, names, &model, &mut cx);
+        let built = match profile {
+            Profile::Desktop => reload::Gen::build(&mut m, names, &model, &mut cx),
+            Profile::Embedded => reload::Built::none(&mut m),
+        };
         let MTy::Ptr(HeapKind::Record(root_layout)) = ret else {
             unreachable!("an interactive root is a record");
         };

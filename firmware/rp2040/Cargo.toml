@@ -21,10 +21,11 @@ native = ["goat_board/atomic-libcalls"]
 [dependencies]
 cortex-m = "0.7.10"
 cortex-m-rt = "0.7.7"
+critical-section = "1.2.0"
 goat_board = { version = "0.1.0", path = "../../board" }
 panic-halt = "1.0.0"
 rp2040-boot2 = "0.3.0"
-rp2040-hal = { version = "0.12.0", features = ["critical-section-impl"] }
+rp2040-hal = { version = "0.12.0", features = ["critical-section-impl", "rt"] }
 usb-device = "0.3.3"
 usbd-serial = "0.2.2"
 

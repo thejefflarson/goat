@@ -23,6 +23,9 @@ c6 = ["esp-hal/esp32c6", "esp-println/esp32c6", "esp-bootloader-esp-idf/esp32c6"
 # The console: USB-Serial-JTAG on a board, UART0 under QEMU. Enable one.
 jtag = ["esp-println/jtag-serial"]
 uart = ["esp-println/uart"]
+# Pushes scripted presses and ends a program with events, for QEMU, which has no
+# button.
+rehearsal = []
 # Bring-up images that skip WAMR (see src/probe.rs).
 probe = []
 probe-a = ["probe"]
@@ -32,8 +35,9 @@ probe-c = ["probe-b"]
 probe-led = []
 
 [dependencies]
+critical-section = "1.2.0"
 esp-bootloader-esp-idf = "0.6.0"
-esp-hal = "1.2.3"
+esp-hal = { version = "1.2.3", features = ["unstable"] }
 esp-println = { version = "0.18.0", default-features = false, features = ["critical-section"] }
 goat_board = { version = "0.1.0", path = "../../board" }
 

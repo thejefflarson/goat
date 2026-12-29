@@ -5,8 +5,9 @@
 use core::fmt::{Display, Write};
 
 use crate::Board;
+use crate::events::{self, App, Event, Handled};
 use crate::natives::{self, Serial};
-use crate::runtime;
+use crate::runtime::{self, ErrorText, Export, Running};
 
 /// What a chip's firmware supplies besides its [`Board`].
 pub struct Layout {
@@ -83,6 +84,13 @@ pub fn run(board: &'static mut dyn Board, layout: Layout) -> ! {
     let loaded = runtime::load(module_ram).unwrap_or_else(|e| halt("load failed", e));
     let after_load = pool_used();
 
+    let running =
+        Running::new(loaded, operand_stack).unwrap_or_else(|e| halt("instantiate failed", e));
+    if running.export(c"goat_setup").is_some() {
+        run_events(running, stack_peak)
+    }
+    drop(running);
+
     let mut env_used = 0;
     let first = runtime::run_once(loaded, operand_stack, Some(&mut env_used));
     // The whole report repeats every cycle, so a terminal that attaches
@@ -104,6 +112,93 @@ pub fn run(board: &'static mut dyn Board, layout: Layout) -> ! {
         cycle = cycle.wrapping_add(1);
         let outcome = runtime::run_once(loaded, operand_stack, None);
         report(cycle, &outcome);
+        natives::board().delay_ms(2000);
+    }
+}
+
+/// The event constructors of the board vocabulary.
+const EVENT_EXPORTS: [(&core::ffi::CStr, &[u8]); 3] = [
+    (c"goat_event_Tick", b"Tick"),
+    (c"goat_event_ButtonPressed", b"ButtonPressed"),
+    (c"goat_event_Missed", b"Missed"),
+];
+
+/// A module with `init`, `update` and `draw`, and the model it holds.
+struct Program {
+    running: Running,
+    model: u32,
+}
+
+impl Program {
+    fn call(&mut self, name: &core::ffi::CStr, args: &[u32]) -> Result<u32, ErrorText> {
+        let export = self.export(name);
+        self.running.call(export, args)
+    }
+
+    fn export(&self, name: &core::ffi::CStr) -> Export {
+        self.running
+            .export(name)
+            .unwrap_or_else(|| halt("the module lacks an export", name.to_str().unwrap_or("?")))
+    }
+}
+
+impl App for Program {
+    type Error = ErrorText;
+
+    fn board(&mut self) -> &mut dyn Board {
+        natives::board()
+    }
+
+    fn handled(&mut self) -> Handled {
+        let mut handled = Handled::default();
+        for (export, tag) in EVENT_EXPORTS {
+            if self.running.export(export).is_some() {
+                handled.name(tag);
+            }
+        }
+        handled
+    }
+
+    fn setup(&mut self) -> Result<(), ErrorText> {
+        self.model = self.call(c"goat_setup", &[])?;
+        Ok(())
+    }
+
+    fn update(&mut self, event: Event) -> Result<(), ErrorText> {
+        let (name, payload) = match event {
+            Event::Tick(dt) => (c"goat_event_Tick", dt.to_bits()),
+            Event::ButtonPressed(at) => (c"goat_event_ButtonPressed", at as u32),
+            Event::Missed(lost) => (c"goat_event_Missed", lost as u32),
+        };
+        let event = self.call(name, &[payload])?;
+        self.model = self.call(c"goat_update", &[self.model, event])?;
+        Ok(())
+    }
+
+    fn draw(&mut self) -> Result<(), ErrorText> {
+        self.call(c"goat_draw", &[self.model])?;
+        Ok(())
+    }
+
+    fn teardown(&mut self) -> Result<u32, ErrorText> {
+        self.call(c"goat_release_model", &[self.model])?;
+        self.call(c"goat_shutdown", &[])?;
+        self.call(c"goat_live_allocs", &[])
+    }
+}
+
+/// Runs a program on the board's events. It returns only if the board stops
+/// sleeping, and then reports what the program left allocated.
+fn run_events(running: Running, stack_peak: fn() -> usize) -> ! {
+    let mut program = Program { running, model: 0 };
+    let outcome = events::drive(&mut program, &events::RING);
+    loop {
+        say!("goat: first run {outcome:?}");
+        say!(
+            "goat: events ended, pool highmark={}, c-stack peak {} bytes",
+            runtime::pool_info().highmark,
+            stack_peak()
+        );
         natives::board().delay_ms(2000);
     }
 }

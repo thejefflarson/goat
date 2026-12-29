@@ -212,12 +212,6 @@ pub fn emit(program: &Program) -> Result<String, EmitError> {
 }
 
 pub fn emit_with_options(program: &Program, options: EmitOptions) -> Result<String, EmitError> {
-    if program.interactive.is_some() && program.profile == Profile::Embedded {
-        return Err(EmitError::Unsupported(
-            Backend::Native,
-            "an interactive program on the embedded profile",
-        ));
-    }
     let mut module = Module::new(program, options);
     let mut functions = String::new();
     for (index, func) in program.funcs.iter().enumerate() {

@@ -2,6 +2,7 @@
 //! offers and the closed set of events, shapes and keys `update` and `draw`
 //! speak in (ADR 0020).
 
+pub mod board;
 pub mod canvas;
 pub mod detect;
 pub mod editor;
@@ -24,6 +25,8 @@ pub enum HostKind {
     Theme,
     /// A text editor whose program owns the document (ADR 0047).
     Document,
+    /// A microcontroller: the events of its interrupt queue (ADR 0052).
+    Board,
 }
 
 /// What a host provides: the `foreign` functions a program may call, declared
@@ -62,6 +65,12 @@ impl HostInterface {
             HostKind::Editor => Self::with_vocab(goat_checker::STDLIB, editor::vocab()),
             HostKind::Theme => Self::with_vocab(goat_checker::STDLIB, editor::theme()),
             HostKind::Document => Self::with_vocab(goat_checker::STDLIB, editor::document()),
+            // The turtle's functions are declared so that a run-once program
+            // that names one builds, and traps on the board.
+            HostKind::Board => Self::with_vocab(
+                format!("{}\n{}", goat_checker::STDLIB, turtle::DECLARATIONS),
+                board::vocab(),
+            ),
         }
     }
 

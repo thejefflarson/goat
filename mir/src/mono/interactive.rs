@@ -61,7 +61,7 @@ impl Mono<'_> {
     pub(super) fn interactive(
         &mut self,
         root_ty: &Ty,
-        reload: Reload,
+        reload: Option<Reload>,
         sites_slot: usize,
     ) -> Interactive {
         let Ty::Record(row) = root_ty else {
@@ -224,8 +224,9 @@ impl Mono<'_> {
     fn draw_func(&mut self, closure_ty: MTy, model_ty: MTy, shapes_ty: &Ty) -> FuncId {
         let mut calls = Calls::default();
         let walk = self.shapes_walk(shapes_ty, &mut calls);
-        let begin = self.scene("begin");
-        let end = self.scene("end");
+        // A host with no shapes, a board, has no scene to draw on.
+        let scene =
+            (!self.src.vocab.shapes.is_empty()).then(|| (self.scene("begin"), self.scene("end")));
         let mut cx = FnCx::new(Subst::new());
         let shapes_mty = self.lower_ty(shapes_ty);
         let (closure, model, shapes) = (
@@ -234,13 +235,13 @@ impl Mono<'_> {
             cx.fresh(shapes_mty),
         );
         let frame = |op| Expr::Frame(op);
-        let mut steps = vec![
-            (
-                shapes,
-                Expr::CallClosure(Box::new(local(closure)), vec![local(model)]),
-            ),
-            (cx.fresh(MTy::Unit), Expr::CallForeign(begin, Vec::new())),
-        ];
+        let mut steps = vec![(
+            shapes,
+            Expr::CallClosure(Box::new(local(closure)), vec![local(model)]),
+        )];
+        if let Some((begin, _)) = scene {
+            steps.push((cx.fresh(MTy::Unit), Expr::CallForeign(begin, Vec::new())));
+        }
         if let Some(walk) = walk {
             let header = DataId(intern_index(&mut self.layouts.data, calls.header()) as u32);
             steps.extend([
@@ -256,7 +257,9 @@ impl Mono<'_> {
                 (cx.fresh(MTy::Unit), frame(FrameOp::Present)),
             ]);
         }
-        steps.push((cx.fresh(MTy::Unit), Expr::CallForeign(end, Vec::new())));
+        if let Some((_, end)) = scene {
+            steps.push((cx.fresh(MTy::Unit), Expr::CallForeign(end, Vec::new())));
+        }
         let body = Expr::lets(steps, Expr::Const(Const::Unit));
         self.funcs.push(cx.into_func(
             vec![(closure, closure_ty), (model, model_ty)],
