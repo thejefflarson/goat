@@ -1,6 +1,7 @@
 //! Structural operations on types and rows: free variables, substitution, folding and unfolding
 //! of recursive types, and walking a row's entries.
 
+use super::shapes::Shapes;
 use super::ty::{METHOD, Row, Ty, TypeVar};
 use crate::budget::{MAX_TYPE_TERMS, WORTH_REMEMBERING};
 use crate::stats::walked_one;
@@ -36,6 +37,14 @@ impl TypePairs {
     }
 }
 
+/// How many recursive types [`Ty::into_folded`] may try against its parts, for each part it
+/// scans, before it numbers the parts and the types by content instead. Searching costs less
+/// where a part has few recursive types inside it. Where it has many, mostly copies of one
+/// another, the searches grow with the square of the type.
+const SEARCHES_PER_PART: usize = 4;
+/// Searches a small type may make whatever its parts.
+const SEARCHES_FREE: usize = 1024;
+
 /// The recursive types met by a scan of a type, each distinct one once.
 #[derive(Default)]
 struct Recs<'a> {
@@ -49,6 +58,8 @@ struct Recs<'a> {
     /// shared, and a scan of the tree they write out would double with each level of sharing.
     scanned: PerBody<Vec<usize>>,
     visits: usize,
+    /// The `Rec`s the searches have reached.
+    searched: usize,
 }
 
 struct Met<'a> {
@@ -63,6 +74,9 @@ impl<'a> Recs<'a> {
     /// Whether some sub-term of `ty` is the unfolding of a `Rec` inside that sub-term, in a part
     /// not scanned before.
     fn scan(&mut self, ty: &'a Ty) -> bool {
+        if self.too_costly() {
+            return false;
+        }
         let part: *const Ty = ty;
         if matches!(ty, Ty::Func(..) | Ty::Record(_) | Ty::Variant(_))
             && let Some(mentions) = self.scanned.get(&part)
@@ -107,6 +121,11 @@ impl<'a> Recs<'a> {
         folds
     }
 
+    /// Whether the scan gave up on searching.
+    fn too_costly(&self) -> bool {
+        self.searched > SEARCHES_FREE + SEARCHES_PER_PART * self.visits
+    }
+
     /// Whether `ty`, whose mentions are `open[below..]`, is the unfolding of a `Rec` inside it.
     fn any_unfolds_to(&mut self, below: usize, ty: &Ty) -> bool {
         if below == self.open.len() {
@@ -124,6 +143,7 @@ impl<'a> Recs<'a> {
             return false;
         }
         walked_one();
+        self.searched += 1;
         let rec = met.rec;
         if let Ty::Rec(_, body) = rec
             && body.has_head_of(ty)
@@ -470,10 +490,39 @@ impl Ty {
         let mut recs = Recs::default();
         let mut below = false;
         self.for_each_child(|child| below |= recs.scan(child));
+        if recs.too_costly() {
+            return self.folded_by_numbers();
+        }
         if below {
-            return self.fold_rec_noting(&recs.heads(), &RefCell::default());
+            return self.folded_throughout_by_head(&recs);
         }
         let folds = !matches!(self, Ty::Rec(..)) && recs.any_unfolds_to(0, &self);
+        match folds {
+            true => self.find_unfolding_to(&self).unwrap_or(self),
+            false => self,
+        }
+    }
+
+    /// [`Self::fold_rec_noting`], searching only for a part whose head is that of some `Rec`'s
+    /// body: folding changes no head, so a part with another is no unfolding.
+    fn folded_throughout_by_head(&self, recs: &Recs) -> Ty {
+        let heads = recs.heads();
+        let may_fold = |part: &Ty| heads.contains(&part.head_key());
+        self.fold_rec_noting(&may_fold, &RefCell::default())
+    }
+
+    /// [`Self::into_folded`], knowing each part and each unfolding by number.
+    fn folded_by_numbers(self) -> Ty {
+        let mut shapes = Shapes::default();
+        self.for_each_child(|child| {
+            shapes.number(child);
+        });
+        if shapes.found {
+            let shapes = RefCell::new(shapes);
+            let may_fold = |part: &Ty| shapes.borrow_mut().is_unfolding(part);
+            return self.fold_rec_noting(&may_fold, &RefCell::default());
+        }
+        let folds = !matches!(self, Ty::Rec(..)) && shapes.is_unfolding(&self);
         match folds {
             true => self.find_unfolding_to(&self).unwrap_or(self),
             false => self,
@@ -497,21 +546,24 @@ impl Ty {
         state.finish()
     }
 
-    /// [`Self::fold_rec`], folding each body once. `heads` holds the head of each `Rec`'s body in
-    /// the whole type: folding changes no head, so a sub-term with another is no unfolding.
-    fn fold_rec_noting(&self, heads: &IdSet<u64>, done: &RefCell<PerBody<Arc<Ty>>>) -> Ty {
+    /// [`Self::fold_rec`], folding each body once. A part `may_fold` denies is no unfolding.
+    fn fold_rec_noting(
+        &self,
+        may_fold: &dyn Fn(&Ty) -> bool,
+        done: &RefCell<PerBody<Arc<Ty>>>,
+    ) -> Ty {
         if let Ty::Rec(binder, body) = self {
             let known = done.borrow().get(&Arc::as_ptr(body)).cloned();
             let folded = known.unwrap_or_else(|| {
-                let folded = Arc::new(body.fold_rec_noting(heads, done));
+                let folded = Arc::new(body.fold_rec_noting(may_fold, done));
                 done.borrow_mut()
                     .insert(Arc::as_ptr(body), Arc::clone(&folded));
                 folded
             });
             return Ty::Rec(*binder, folded);
         }
-        let folded = self.map_children(&|child| child.fold_rec_noting(heads, done));
-        if heads.contains(&folded.head_key())
+        let folded = self.map_children(&|child| child.fold_rec_noting(may_fold, done));
+        if may_fold(&folded)
             && let Some(rec) = folded.find_unfolding_to(&folded)
         {
             return rec;
@@ -904,7 +956,7 @@ mod tests {
     fn folded_throughout(ty: &Ty) -> Ty {
         let mut recs = Recs::default();
         recs.scan(ty);
-        ty.fold_rec_noting(&recs.heads(), &RefCell::default())
+        ty.folded_throughout_by_head(&recs)
     }
 
     #[test]
@@ -1181,7 +1233,7 @@ mod tests {
         for _ in 0..24 {
             let [a, b] = [(); 2].map(|()| built[below(built.len())].clone());
             let binder = 1 + below(2) as TypeVar;
-            let next = match below(6) {
+            let next = match below(8) {
                 0 => Ty::func(vec![a], b),
                 1 => Ty::Record(Row::of([("a".to_string(), a), ("b".to_string(), b)])),
                 2 => Ty::Rec(binder, Arc::new(Ty::func(vec![a], b))),
@@ -1190,6 +1242,17 @@ mod tests {
                     _ => a.unfold(),
                 },
                 4 => a.unfold(),
+                5 => Ty::Variant(Row::Maybe {
+                    label: "m".to_string(),
+                    pres: 3,
+                    field: Arc::new(a),
+                    method: Arc::new(PLAIN),
+                    rest: Arc::new(Row::Var(4)),
+                }),
+                6 => Ty::Rec(
+                    binder,
+                    Arc::new(Ty::Record(Row::of([("a".to_string(), a)]))),
+                ),
                 _ => a.unfold_head(),
             };
             if terms(&next) <= 200 {
@@ -1200,12 +1263,13 @@ mod tests {
     }
 
     #[test]
-    fn folding_agrees_with_its_definition() {
+    fn folding_agrees_with_its_definition_by_search_and_by_number() {
         let mut folded = 0;
         for ty in (0..400).flat_map(types_built_from_one_another) {
             let expected = folded_by_definition(&ty);
             folded += usize::from(expected != ty);
             assert_eq!(ty.clone().into_folded(), expected, "{ty}");
+            assert_eq!(ty.clone().folded_by_numbers(), expected, "{ty}");
         }
         assert!(folded > 100, "only {folded} of the types fold");
     }

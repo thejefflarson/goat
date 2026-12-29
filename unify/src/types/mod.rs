@@ -3,5 +3,6 @@
 
 pub mod kinds;
 pub mod ops;
+mod shapes;
 pub mod show;
 pub mod ty;

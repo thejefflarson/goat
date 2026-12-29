@@ -82,6 +82,68 @@ pub open spec fn rwo(r: &Row) -> Rw {
     rw_of(*r)
 }
 
+/// More binders leave no more variables free.
+proof fn lemma_fv_t_antitone(t: Typ, few: Set<u32>, many: Set<u32>)
+    requires
+        few.subset_of(many),
+    ensures
+        fv_t(t, many).subset_of(fv_t(t, few)),
+    decreases t, 1nat, 0nat,
+{
+    reveal_with_fuel(fv_t, 2);
+    match t {
+        Typ::Func(xs, r) => {
+            lemma_fv_args_antitone(t, few, many, xs.len());
+            lemma_fv_t_antitone(*r, few, many);
+        },
+        Typ::Record(r) => lemma_fv_r_antitone(r, few, many),
+        Typ::Variant(r) => lemma_fv_r_antitone(r, few, many),
+        Typ::Rec(b, body) => lemma_fv_t_antitone(*body, few.insert(b), many.insert(b)),
+        _ => {},
+    }
+}
+
+proof fn lemma_fv_args_antitone(t: Typ, few: Set<u32>, many: Set<u32>, n: nat)
+    requires
+        few.subset_of(many),
+    ensures
+        fv_args(t, many, n).subset_of(fv_args(t, few, n)),
+    decreases t, 0nat, n,
+{
+    reveal_with_fuel(fv_args, 2);
+    match t {
+        Typ::Func(xs, _) => if 0 < n <= xs.len() {
+            lemma_fv_args_antitone(t, few, many, (n - 1) as nat);
+            lemma_fv_t_antitone(xs[(n - 1) as int], few, many);
+        },
+        _ => {},
+    }
+}
+
+proof fn lemma_fv_r_antitone(r: Rw, few: Set<u32>, many: Set<u32>)
+    requires
+        few.subset_of(many),
+    ensures
+        fv_r(r, many).subset_of(fv_r(r, few)),
+    decreases r, 1nat, 0nat,
+{
+    reveal_with_fuel(fv_r, 2);
+    match r {
+        Rw::Ext(_, t, m, rest) => {
+            lemma_fv_t_antitone(*t, few, many);
+            lemma_fv_t_antitone(*m, few, many);
+            lemma_fv_r_antitone(*rest, few, many);
+        },
+        Rw::Maybe(_, p, t, m, rest) => {
+            lemma_fv_t_antitone(*p, few, many);
+            lemma_fv_t_antitone(*t, few, many);
+            lemma_fv_t_antitone(*m, few, many);
+            lemma_fv_r_antitone(*rest, few, many);
+        },
+        _ => {},
+    }
+}
+
 /// The variables of `s` that the checker does not hold.
 pub open spec fn unheld<H: Withheld>(h: &H, s: Set<u32>) -> Set<u32> {
     s.filter(|v: u32| !h.holds(v))
@@ -270,7 +332,29 @@ pub(crate) fn same_binders(a: &[u32], b: &[u32]) -> (r: bool)
     true
 }
 
-/// Whether `body` under `bound` has been added to `out`.
+/// Whether every binder of `few` is one of `many`.
+fn all_within(few: &[u32], many: &[u32]) -> (r: bool)
+    ensures
+        r ==> few@.to_set().subset_of(many@.to_set()),
+{
+    let mut i: usize = 0;
+    while i < few.len()
+        invariant
+            i <= few@.len(),
+            forall|j: int| 0 <= j < i ==> many@.to_set().contains(#[trigger] few@[j]),
+        decreases few.len() - i,
+    {
+        if !is_bound(many, few[i]) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Whether `body` has been added to `out` under binders that are all in `bound`, which adds
+/// everything it would add under `bound`. Bodies that mention one another are reached through
+/// factorially many orders of binders, so matching the order would not do.
 fn is_added<H: Withheld>(
     done: &[(Arc<Ty>, Vec<u32>)],
     body: &Arc<Ty>,
@@ -290,7 +374,13 @@ fn is_added<H: Withheld>(
             added_all(h, done@, out),
         decreases done.len() - i,
     {
-        if same_body(&done[i].0, body) && same_binders(&done[i].1, bound) {
+        if same_body(&done[i].0, body) && all_within(&done[i].1, bound) {
+            proof {
+                let under = done@[i as int].1@.to_set();
+                let t = tof(&*done@[i as int].0);
+                lemma_fv_t_antitone(t, under, bound@.to_set());
+                assert(unheld(h, fv_t(t, bound@.to_set())).subset_of(unheld(h, fv_t(t, under))));
+            }
             return true;
         }
         i += 1;

@@ -6,8 +6,9 @@ use crate::ty::{ABSENT, PRESENT, Row, Ty, TypeVar};
 use goat_unify::cut;
 use goat_unify::env::track;
 use goat_unify::types::kinds::Leaf;
-use goat_unify::unifier::{Forced, ForcedAbsent, Held, Unifier};
-use std::collections::{BTreeMap, BTreeSet};
+use goat_unify::unifier::{FoldHasher, Forced, ForcedAbsent, Held, Unifier};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::hash::BuildHasherDefault;
 use std::mem::{Discriminant, discriminant};
 
 /// Decide absent each presence in `open` whose equations clash: two of the
@@ -393,6 +394,8 @@ pub(super) fn root_pres(u: &Unifier, pres: TypeVar) -> Option<TypeVar> {
     }
 }
 
+type Items = HashSet<Ty, BuildHasherDefault<FoldHasher>>;
+
 /// Decide absent each entry of `free` whose types, its field and the
 /// values its equations give it, include a bare variable that another of
 /// them holds: present, the field would have to hold itself. Testing the
@@ -407,11 +410,14 @@ pub(super) fn cut_self_holding(u: &mut Unifier, free: &[Held]) {
         }
     }
     for (pres, members) in groups {
-        let mut items: Vec<Ty> = vec![u.resolve(&members[0].field)];
-        items.extend(members.iter().map(|h| u.resolve(&h.value)));
+        // Each distinct type once: a type written out mentions an entry many times over, and the
+        // test below compares every bare variable with every other item.
+        let mut items: Items = members.iter().map(|h| u.resolve(&h.value)).collect();
+        items.insert(u.resolve(&members[0].field));
         let holds_itself = items.iter().any(|a| {
             matches!(a, Ty::Var(var) if items
                 .iter()
+                .inspect(|_| u.stats.step())
                 .any(|b| b != a && u.occurs_deep(*var, b)))
         });
         if holds_itself && members.iter().all(|h| u.row_lacks(&h.rest, &h.label)) {
