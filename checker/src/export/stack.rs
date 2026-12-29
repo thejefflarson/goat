@@ -1,6 +1,9 @@
 //! The stack certifying runs on natively. A caller's may be a spawned thread's 2 MiB, which
 //! 126 nested loops outgrow.
 
+#[cfg(not(target_arch = "wasm32"))]
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
 /// Eight times what the deepest program measured needs, 4 MiB for 252 nested loops that rebind
 /// a name (2026-12-29).
 #[doc(hidden)]
@@ -8,9 +11,6 @@ pub const STACK_BYTES: usize = 32 << 20;
 
 /// `run` on a thread with `bytes` of stack, or on this one where no such thread starts, so that
 /// a machine that refuses the reservation still certifies. An `Err` is `run`'s panic.
-#[cfg(not(target_arch = "wasm32"))]
-use std::panic::{AssertUnwindSafe, catch_unwind};
-
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn on_a_stack_of<T: Send>(
     bytes: usize,
