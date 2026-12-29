@@ -39,6 +39,7 @@ mod wrapped;
 
 use crate::error::{ErrorKind, GoatError};
 use crate::hir::{Expr, ExprId, Interactive, Span, Symbol};
+use crate::invariant::required;
 use crate::kinds::Kinds;
 use crate::lower::{DotCall, Known, Take};
 use crate::ty::{self, Group, Scheme, Ty, TypeVar};
@@ -159,13 +160,21 @@ pub fn infer_program(
     dots: ProgramFacts,
     stats: &mut Stats,
 ) -> Result<Typed, Vec<GoatError>> {
-    match infer_partial(root, interactive, vocab, dots, stats) {
-        (typed, errors) if errors.is_empty() => {
+    match infer_reworded(root, interactive, vocab, dots, stats, Refused::Untyped) {
+        (Some(typed), errors) if errors.is_empty() => {
             debug_assert_eq!(typed.untyped_use, None, "a use is typed before its binding");
             Ok(typed)
         }
         (_, errors) => Err(errors),
     }
+}
+
+/// Whether a refused program's types are wanted beside its errors. Writing them out can cost
+/// far more than finding the errors did.
+#[derive(Clone, Copy, PartialEq)]
+enum Refused {
+    Typed,
+    Untyped,
 }
 
 /// [`infer_program`] for editor tooling: the types of whatever the checker
@@ -175,12 +184,26 @@ pub fn infer_partial(
     root: &Expr,
     interactive: Option<&Interactive>,
     vocab: &Vocab,
-    mut dots: ProgramFacts,
+    dots: ProgramFacts,
     stats: &mut Stats,
 ) -> (Typed, Vec<GoatError>) {
+    let (typed, errors) = infer_reworded(root, interactive, vocab, dots, stats, Refused::Typed);
+    (required(typed, "the types that were asked for"), errors)
+}
+
+/// Infer `root`, and again where that words a refusal better. The types are `None` only for a
+/// refused program under [`Refused::Untyped`].
+fn infer_reworded(
+    root: &Expr,
+    interactive: Option<&Interactive>,
+    vocab: &Vocab,
+    mut dots: ProgramFacts,
+    stats: &mut Stats,
+    refused: Refused,
+) -> (Option<Typed>, Vec<GoatError>) {
     let groups = dots.groups.clone();
     let (mut typed, mut errors, late) =
-        infer_with_variable_markers(root, interactive, vocab, &mut dots, stats);
+        infer_with_variable_markers(root, interactive, vocab, &mut dots, stats, refused);
     // Only a refused program is inferred again, for its messages: a tag value's type that was
     // known too late to explain its other uses is known from the start.
     let LateTagTypes { sure, guessed } = late;
@@ -193,7 +216,7 @@ pub fn infer_partial(
                 .or_insert_with(|| known.value.clone());
         }
         let (retyped, reworded, _) =
-            infer_with_variable_markers(root, interactive, vocab, &mut dots, stats);
+            infer_with_variable_markers(root, interactive, vocab, &mut dots, stats, refused);
         (!reworded.is_empty()).then_some((retyped, reworded))
     };
     if !sure.is_empty()
@@ -209,14 +232,16 @@ pub fn infer_partial(
     {
         (typed, errors) = again;
     }
-    typed.groups = groups;
+    if let Some(typed) = &mut typed {
+        typed.groups = groups;
+    }
     for error in &mut errors {
         let labels = error.labels.iter_mut().map(|label| &mut label.message);
         ty::name_variables(std::iter::once(&mut error.message).chain(labels));
     }
     errors
         .iter_mut()
-        .chain(&mut typed.warnings)
+        .chain(typed.iter_mut().flat_map(|typed| &mut typed.warnings))
         .for_each(GoatError::unmark_tags);
     (typed, errors)
 }
