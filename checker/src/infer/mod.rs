@@ -127,6 +127,7 @@ pub struct ProgramFacts {
     pub known: Known,
     /// The tag values whose type is known before they are reached.
     tag_types: HashMap<At, TagValue>,
+    divided_fields: DividedFields,
     /// The expressions whose types the caller reads, so no other is written out. `None` reads
     /// every one.
     pub reads: Option<HashSet<ExprId>>,
@@ -149,6 +150,7 @@ impl ProgramFacts {
             replaced: HashMap::new(),
             known: Known::default(),
             tag_types: HashMap::new(),
+            divided_fields: DividedFields::default(),
             reads: None,
         }
     }
@@ -206,11 +208,24 @@ fn infer_reworded(
     refused: Refused,
 ) -> (Option<Typed>, Vec<GoatError>) {
     let groups = dots.groups.clone();
-    let (mut typed, mut errors, late) =
+    let (mut typed, mut errors, mut late) =
         infer_with_variable_markers(root, interactive, vocab, &mut dots, stats, refused);
+    // A method or a text found in a field `/` had already made a `Float` reads as a mismatch.
+    // Leaving the field unknown words it as the other operators do. It can also accept the
+    // program, so only the words of another refusal are taken.
+    if late.divided_unknown_field && !errors.is_empty() {
+        dots.divided_fields = DividedFields::Numeric;
+        let (_, reworded, again) =
+            infer_with_variable_markers(root, interactive, vocab, &mut dots, stats, refused);
+        if !reworded.is_empty() && !gives_up_more(&reworded, &errors) {
+            (errors, late) = (reworded, again);
+        } else {
+            dots.divided_fields = DividedFields::Float;
+        }
+    }
     // Only a refused program is inferred again, for its messages: a tag value's type that was
     // known too late to explain its other uses is known from the start.
-    let LateTagTypes { sure, guessed } = late;
+    let LateTagTypes { sure, guessed, .. } = late;
     let mut reinfer = |known: &[TagType]| {
         dots.tag_types.clear();
         for known in known {
@@ -253,9 +268,15 @@ fn infer_reworded(
 /// Whether fewer errors of `new` than of `old` are bare mismatches, and `new` gives up on no
 /// more of the program.
 fn explains_more(new: &[GoatError], old: &[GoatError]) -> bool {
-    let count = |errors: &[GoatError], kind| errors.iter().filter(|e| e.kind == kind).count();
-    count(new, ErrorKind::Mismatch) < count(old, ErrorKind::Mismatch)
-        && count(new, ErrorKind::ResourceLimit) <= count(old, ErrorKind::ResourceLimit)
+    count(new, ErrorKind::Mismatch) < count(old, ErrorKind::Mismatch) && !gives_up_more(new, old)
+}
+
+fn gives_up_more(new: &[GoatError], old: &[GoatError]) -> bool {
+    count(new, ErrorKind::ResourceLimit) > count(old, ErrorKind::ResourceLimit)
+}
+
+fn count(errors: &[GoatError], kind: ErrorKind) -> usize {
+    errors.iter().filter(|e| e.kind == kind).count()
 }
 
 /// A scalar `producer` that a `slot` must accept, `Int` widening to `Float`.
@@ -297,13 +318,23 @@ enum TagValue {
     Record(Vec<String>),
 }
 
-/// What an inference found too late to use.
+/// What `/` makes of a record's field that nothing has typed yet.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum DividedFields {
+    #[default]
+    Float,
+    /// A number or a record of numbers, only to word a refusal.
+    Numeric,
+}
+
+/// What an inference found that another one can put into better words.
 #[derive(Default)]
 struct LateTagTypes {
     /// Of the values whose own flow failed, against a plain type.
     sure: Vec<TagType>,
     /// Of records, and of values that only share the type some other flow failed on.
     guessed: Vec<TagType>,
+    divided_unknown_field: bool,
 }
 
 /// What a scheme brings to each use besides its type.
@@ -398,6 +429,10 @@ struct Diagnostics {
     flowed: Flowed,
     /// From [`ProgramFacts`].
     tag_types: HashMap<At, TagValue>,
+    /// From [`ProgramFacts`].
+    divided_fields: DividedFields,
+    /// Whether `/` met a field that nothing had typed yet.
+    divided_unknown_field: bool,
     /// Where the value of each one-value tag stands, and its type.
     tag_values: Vec<(Span, Ty)>,
     /// Those found to be an option or result after their slot had a plain type.

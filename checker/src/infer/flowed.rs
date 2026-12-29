@@ -241,7 +241,11 @@ impl Solver {
                 }
             }
         }
-        LateTagTypes { sure, guessed }
+        LateTagTypes {
+            sure,
+            guessed,
+            divided_unknown_field: self.diag.divided_unknown_field,
+        }
     }
 }
 
