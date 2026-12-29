@@ -3,7 +3,7 @@ import test from "node:test";
 import { TOO_LARGE, check, compile, compileLive, orTooLarge } from "./compile.ts";
 import { lintDiagnostics } from "./lint.ts";
 import { diagnosticAt, groupProblems, stepProblem, summary, whereIs } from "./problems.ts";
-import { gutterLines, mapDiagnostics, overlaySegments } from "./surface.ts";
+import { gutterLines, lineStarts, mapDiagnostics, overlaySegments } from "./surface.ts";
 import { compiler } from "./test-compiler.ts";
 
 const named = (name: string, message: string) => Object.assign(new Error(message), { name });
@@ -104,7 +104,7 @@ test("live checking shows a too-large program with no place, then clears it", as
   assert.equal(whereIs(DEEP, problems[0]!.error), "Whole program");
   assert.equal(diagnosticAt(problems, 500)?.message, TOO_LARGE);
   assert.equal(stepProblem(problems, 500, true), null);
-  assert.ok(gutterLines(DEEP, found).every(({ problem }) => !problem));
+  assert.ok(gutterLines(lineStarts(DEEP), { first: 0, end: lineStarts(DEEP).length }, found).every(({ problem }) => !problem));
   assert.ok(overlaySegments(DEEP, [], found).every(({ problem }) => !problem));
   assert.deepEqual(mapDiagnostics(found, { from: 0, to: 3, length: 0 }), found);
 

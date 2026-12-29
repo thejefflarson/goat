@@ -43,6 +43,10 @@ export interface GoatEditor {
 }
 
 const CHECK_DELAY_MS = 200;
+// Lines drawn past each end of what shows, so that a short scroll draws nothing new.
+const SPARE_LINES = 30;
+// The top padding `.code-metrics` puts above the first line.
+const PADDING_PX = 8;
 let popupCount = 0;
 
 export const CODE_METRICS = "code-metrics";
@@ -62,7 +66,7 @@ export function groupOf(inputType: string): ChangeGroup {
 // a fraction of a pixel against the gutter.
 export const SURFACE_CSS = `
 .${CODE_METRICS} {
-  margin: 0; padding: 8px; border: 0;
+  margin: 0; padding: ${PADDING_PX}px; border: 0;
   font-family: ui-monospace, Menlo, Consolas, monospace;
   font-size: 14px; font-weight: 400; font-style: normal;
   line-height: 20px; letter-spacing: 0; word-spacing: 0; tab-size: 4;
@@ -83,6 +87,7 @@ export const SURFACE_CSS = `
   flex: none; min-width: 5ch; overflow: hidden; text-align: right; user-select: none;
   color: var(--tok-comment, #505058);
 }
+.goat-gutter > * { box-sizing: content-box; }
 .goat-gutter-line.problem-line { color: var(--error); text-decoration: underline; }
 .goat-code { position: relative; flex: 1; min-width: 0; }
 .goat-code textarea {
@@ -139,6 +144,11 @@ export function mapTokens(tokens: Token[], edit: Edit): Token[] {
 
 export function mapDiagnostics(found: LintDiagnostic[], edit: Edit): LintDiagnostic[] {
   return found.flatMap((diagnostic) => (diagnostic.wholeProgram ? diagnostic : (mapRange(diagnostic, edit) ?? [])));
+}
+
+// Whether a caret at `position` is typing a comment: after its `#`, up to its end.
+export function inComment(tokens: Token[], position: number): boolean {
+  return tokens.some(({ kind, from, to }) => kind === "comment" && from < position && position <= to);
 }
 
 // The text cut into runs by colour and underline, for `tokens` in order that do not
@@ -210,16 +220,60 @@ export function lineAt(starts: number[], position: number): number {
   return low;
 }
 
+// Lines `first` up to, not including, `end`, counted from 0.
+export interface LineRange {
+  first: number;
+  end: number;
+}
+
+// The lines to draw for a view `height` pixels tall scrolled to `top`, in a text of
+// `count` lines: those that show and some either side. `drawn` is returned as it is
+// while it still holds all that shows.
+export function linesToDraw(top: number, height: number, lineHeight: number, count: number, drawn?: LineRange): LineRange {
+  const first = Math.min(Math.max(Math.floor((top - PADDING_PX) / lineHeight), 0), count - 1);
+  const end = Math.min(Math.max(Math.ceil((top + height - PADDING_PX) / lineHeight), first + 1), count);
+  const room = end - first + 2 * SPARE_LINES;
+  if (drawn && drawn.first <= first && end <= drawn.end && drawn.end <= count && drawn.end - drawn.first <= room) return drawn;
+  return { first: Math.max(first - SPARE_LINES, 0), end: Math.min(end + SPARE_LINES, count) };
+}
+
+// The part of `items`, in order and not overlapping, that reaches into `from..to`,
+// moved so that `from` is 0.
+function within(items: Token[], from: number, to: number): Token[] {
+  let low = 0;
+  let high = items.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (items[middle]!.to <= from) low = middle + 1;
+    else high = middle;
+  }
+  const found: Token[] = [];
+  for (let i = low; i < items.length && items[i]!.from < to; i++) {
+    found.push({ ...items[i]!, from: items[i]!.from - from, to: items[i]!.to - from });
+  }
+  return found;
+}
+
+// The runs of the lines in `range` alone, so that the cost of drawing them does not
+// grow with the program. `starts` is `lineStarts(text)`.
+export function drawnLines(text: string, starts: number[], { first, end }: LineRange, tokens: Token[], found: LintDiagnostic[]): Segment[][] {
+  const from = starts[first]!;
+  const to = starts[end] ?? text.length;
+  const near = found.filter((d) => d.from < to && d.to > from).map((d) => ({ ...d, from: d.from - from, to: d.to - from }));
+  const lines = overlayLines(overlaySegments(text.slice(from, to), within(tokens, from, to), near));
+  // A cut after a line break leaves the empty start of the line that follows.
+  return lines.slice(0, end - first);
+}
+
 export interface GutterLine {
   number: number;
   problem: boolean;
 }
 
-// One entry per line; a line whose start holds an error's underline is marked.
-export function gutterLines(text: string, found: LintDiagnostic[]): GutterLine[] {
-  const starts = lineStarts(text);
+// One entry per line in `range`; a line whose start holds an error's underline is marked.
+export function gutterLines(starts: number[], { first, end }: LineRange, found: LintDiagnostic[]): GutterLine[] {
   const marked = new Set(found.filter((d) => d.severity === "error" && !d.wholeProgram).map((d) => lineAt(starts, d.from)));
-  return starts.map((_, index) => ({ number: index + 1, problem: marked.has(index) }));
+  return Array.from({ length: end - first }, (_, i) => ({ number: first + i + 1, problem: marked.has(first + i) }));
 }
 
 // `edits` (in document order, not overlapping) applied to `text`.
@@ -333,6 +387,8 @@ export function mountSurface(
   let found: LintDiagnostic[] = [];
   let gutterKey = "";
   let lineKeys: string[] = [];
+  let starts = lineStarts(text);
+  let drawn: LineRange | undefined;
   let checkTimer: ReturnType<typeof setTimeout> | undefined;
   let popup: Popup = closed;
   // Set while `replace` runs the browser's editing command, which may report one
@@ -362,10 +418,12 @@ export function mountSurface(
   const link = documents?.(view);
   const apple = typeof navigator !== "undefined" && isApple(navigator.platform);
 
-  // Only the lines that changed are built and laid out again. The text is still cut into
-  // runs as a whole, so a keystroke costs more in a longer program.
-  function paintOverlay() {
-    const lines = overlayLines(overlaySegments(text, colours, found));
+  const lineHeight = () => parseFloat(getComputedStyle(input).lineHeight);
+  const wanted = () => linesToDraw(input.scrollTop, input.clientHeight, lineHeight(), starts.length, drawn);
+
+  // Of the lines drawn, only those that changed are built and laid out again.
+  function paintOverlay(range: LineRange) {
+    const lines = drawnLines(text, starts, range, colours, found);
     const keys = lines.map((line) => line.map(({ token = "", problem = "", text }) => `${token}\0${problem}\0${text}`).join("\0"));
     const { from, kept } = changedLines(lineKeys, keys);
     const after = overlay.children[lineKeys.length - kept] ?? null;
@@ -381,12 +439,14 @@ export function mountSurface(
     lineKeys = keys;
   }
 
-  function paint() {
-    paintOverlay();
-    const lines = gutterLines(text, found);
-    const key = lines.map(({ problem }) => (problem ? "!" : ".")).join("");
+  function paintGutter(range: LineRange) {
+    const lines = gutterLines(starts, range, found);
+    // As wide as the last number, drawn or not.
+    const digits = `${String(starts.length).length}ch`;
+    const key = `${range.first} ${digits} ${lines.map(({ problem }) => (problem ? "!" : ".")).join("")}`;
     if (key === gutterKey) return;
     gutterKey = key;
+    gutterLinesBox.style.minWidth = digits;
     gutterLinesBox.replaceChildren(
       ...lines.map(({ number, problem }) => {
         const line = element("div", problem ? "goat-gutter-line problem-line" : "goat-gutter-line");
@@ -398,18 +458,35 @@ export function mountSurface(
   }
 
   // The overlay stops short of the textarea's scrollbars, so it never paints over them.
-  function syncScroll() {
+  // Its first line, and the gutter's, go where the textarea has that line.
+  function place() {
     const [right, bottom] = [input.offsetWidth - input.clientWidth, input.offsetHeight - input.clientHeight];
     const { scrollLeft, scrollTop } = input;
+    const down = (drawn?.first ?? 0) * lineHeight() - scrollTop;
     clip.style.right = `${right}px`;
     clip.style.bottom = `${bottom}px`;
-    overlay.style.transform = `translate(${-scrollLeft}px, ${-scrollTop}px)`;
-    gutterLinesBox.style.transform = `translateY(${-scrollTop}px)`;
+    overlay.style.transform = `translate(${-scrollLeft}px, ${down}px)`;
+    gutterLinesBox.style.transform = `translateY(${down}px)`;
   }
 
-  function requestColours() {
+  function paint() {
+    drawn = wanted();
+    paintOverlay(drawn);
+    paintGutter(drawn);
+    place();
+  }
+
+  // Draws in the same task as the move, so no frame shows a place with no text.
+  function syncScroll() {
+    if (wanted() === drawn) place();
+    else paint();
+  }
+
+  // False if the colours are not known yet.
+  function requestColours(): boolean {
     const answer = colourSource?.request(text);
     if (answer) colours = answer;
+    return Boolean(answer);
   }
   colourSource?.onTokens((fresh) => {
     colours = fresh;
@@ -419,19 +496,22 @@ export function mountSurface(
   function goTo(position: number) {
     input.focus();
     input.setSelectionRange(position, position);
-    const lineHeight = parseFloat(getComputedStyle(input).lineHeight);
-    const top = lineAt(lineStarts(text), position) * lineHeight;
+    const height = lineHeight();
+    const top = lineAt(starts, position) * height;
     if (top < input.scrollTop) input.scrollTop = top;
-    else if (top + 2 * lineHeight > input.scrollTop + input.clientHeight) input.scrollTop = top + 2 * lineHeight - input.clientHeight;
+    else if (top + 2 * height > input.scrollTop + input.clientHeight) input.scrollTop = top + 2 * height - input.clientHeight;
     syncScroll();
   }
 
   // Where the character at `offset` is drawn, read off the overlay, which lies on the
-  // textarea: tabs and wide characters are as the browser laid them out.
+  // textarea: tabs and wide characters are as the browser laid them out. A line that
+  // is scrolled too far away to be drawn is drawn for the measurement alone.
   function glyphAt(offset: number): { left: number; top: number } {
-    const starts = lineStarts(text);
     const index = lineAt(starts, offset);
-    const line = overlay.children[index]!;
+    const { first, end } = drawn!;
+    const held = index >= first && index < end;
+    const line = held ? overlay.children[index - first]! : lineNode(drawnLines(text, starts, { first: index, end: index + 1 }, colours, found)[0]!);
+    if (!held) overlay.append(line);
     const range = document.createRange();
     range.setStart(line, 0);
     const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
@@ -444,12 +524,16 @@ export function mountSurface(
       left -= node.length;
     }
     const box = line.getBoundingClientRect();
-    return { left: box.left + range.getBoundingClientRect().width, top: box.top };
+    const at = {
+      left: box.left + range.getBoundingClientRect().width,
+      top: held ? box.top : overlay.getBoundingClientRect().top + PADDING_PX + (index - first) * lineHeight(),
+    };
+    if (!held) line.remove();
+    return at;
   }
 
   function placePopup() {
-    const lineHeight = parseFloat(getComputedStyle(input).lineHeight);
-    const anchor = { ...glyphAt(popup.from), lineHeight };
+    const anchor = { ...glyphAt(popup.from), lineHeight: lineHeight() };
     const size = { width: popover.offsetWidth, height: popover.offsetHeight };
     const at = placement(anchor, size, { width: document.documentElement.clientWidth, height: window.innerHeight });
     popover.style.left = `${at.left}px`;
@@ -505,7 +589,8 @@ export function mountSurface(
     if (input.selectionStart !== input.selectionEnd) return;
     const caret = input.selectionEnd;
     const asked = ask(popup);
-    const found = completer?.(input.value, caret) ?? null;
+    // Typing a comment offers nothing, and asking would parse the whole program to say so.
+    const found = !explicit && inComment(colours, caret) ? null : (completer?.(input.value, caret) ?? null);
     show(arrive(asked, { ticket: asked.ticket, source: input.value, caret, explicit, ready: Boolean(completer), found }));
   }
 
@@ -544,12 +629,11 @@ export function mountSurface(
     const next = input.value;
     if (next === text) return;
     const edit = editBetween(text, next);
-    colours = mapTokens(colours, edit);
     found = mapDiagnostics(found, edit);
     text = next;
-    requestColours();
+    starts = lineStarts(text);
+    if (!requestColours()) colours = mapTokens(colours, edit);
     paint();
-    syncScroll();
     renderBar();
     scheduleCheck(CHECK_DELAY_MS);
     listeners.forEach((listener) => listener());
@@ -682,7 +766,7 @@ export function mountSurface(
     const line = (event.target as Element).closest<HTMLElement>("[data-line]");
     if (!line) return;
     event.preventDefault();
-    goTo(lineStarts(text)[Number(line.dataset.line) - 1] ?? 0);
+    goTo(starts[Number(line.dataset.line) - 1] ?? 0);
   });
 
   // The popup goes with the caret when the textarea or the page scrolls, not its own list.
@@ -695,7 +779,6 @@ export function mountSurface(
 
   requestColours();
   paint();
-  syncScroll();
   scheduleCheck(0);
   void link?.start();
   return {

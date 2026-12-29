@@ -193,9 +193,22 @@ the page.
   over.
 - **Format.** The widget keeps the caret with its code by carrying it through the formatter's
   edits, and tells the program, which counts the format as one step.
-- **Large programs.** The overlay holds one block per line and rebuilds only the lines that
-  changed. Find in page skips it (`inert`), so a word is found once.
+- **Large programs.** The overlay and the gutter hold only the lines that show and 30 either
+  side, one block per line, and a change rebuilds only the blocks that differ. A scroll draws in
+  the same task that moves the overlay. The popup draws its line for the measurement when that
+  line is scrolled far away. Find in page skips the overlay (`inert`), so a word is found once.
 - **Not carried over from CodeMirror.** Copy or cut with nothing selected takes no line; there is
-  no jump to the matching bracket or undo of a selection alone; the editor still virtualizes
-  nothing, so a very long program costs more per keystroke than CodeMirror did.
+  no jump to the matching bracket or undo of a selection alone.
+- **Cost per keystroke.** Main-thread CPU in headless Chrome on an Apple silicon Mac under load,
+  best of four runs, typing where nothing is accepted from the popup:
 
+  | Lines | In a comment | In code |
+  |---:|---:|---:|
+  | 500 | 2 ms | 12 ms |
+  | 2,000 | 4 ms | 16 ms |
+  | 10,000 | 13 ms | 37 ms |
+
+  What still grows with the program: the textarea's own layout (about 10 ms at 10,000 lines), the
+  tokenizer, which reads the whole text, and the completion list, which parses and checks the whole
+  program for each character typed in code. The check of problems runs after a pause, not per
+  keystroke. Nothing gates on these numbers, since a wall-clock gate has been flaky in CI.
