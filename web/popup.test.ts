@@ -17,6 +17,7 @@ import {
   closed,
   dismiss,
   opensOnTyping,
+  outdate,
   placement,
   press,
   tokenClass,
@@ -210,4 +211,22 @@ test("byte offsets from the compiler become UTF-16 positions after astral text",
   const payload = new Uint8Array(4);
   new DataView(payload.buffer).setUint32(0, 17, true);
   assert.equal(decodeCompletions(payload, source)?.from, source.length);
+});
+
+test("a list the text has moved on from can be dismissed but not used", () => {
+  const popup = outdate(opened(), 2);
+  assert.equal(accepted(popup), null);
+  for (const key of ["Enter", "ArrowDown", "ArrowUp", "PageDown"]) assert.equal(press(popup, key).handled, false, key);
+  assert.equal(press(popup, "Escape").popup.phase, "closed");
+  assert.equal(caretMoved(popup, 2, true), popup, "typing moved the caret there");
+  assert.equal(caretMoved(popup, 0, true).phase, "closed");
+  assert.equal(outdate(closed, 2), closed);
+});
+
+test("the next answer brings an outdated list up to date and keeps the chosen row", () => {
+  const moved = press(opened(), "ArrowDown").popup;
+  const next = answer(outdate(moved, 2), "al", { from: 0, labels: ["alpha", "also"] });
+  assert.equal(next.stale, false);
+  assert.equal(next.active, 1);
+  assert.deepEqual(accepted(next), { from: 0, to: 2, insert: "also" });
 });

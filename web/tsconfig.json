@@ -30,6 +30,8 @@
     "shared-memory.ts",
     "worker-core.ts",
     "worker.ts",
+    "completer.ts",
+    "complete-worker.ts",
     "input.ts",
     "highlighter.ts",
     "document.ts",

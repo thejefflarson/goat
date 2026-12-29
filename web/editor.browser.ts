@@ -87,8 +87,10 @@ const chooseExample = (browser: Driver, name: string) =>
     return true;
   })()`);
 
+// The answer comes from a worker, so this waits for it.
 async function suggest(browser: Driver) {
   await browser.press(" ", ["Control"]);
+  await until(browser, `document.querySelector(".goat-popup").matches(":popover-open")`, "the suggestions");
   await sleep(300);
 }
 
@@ -440,6 +442,27 @@ async function long(browser: Driver) {
   await sleep(300);
   const away = await browser.evaluate<{ open: boolean; left: number; rows: number }>(popped);
   report("long program: the popup keeps its place when its line scrolls away", near.open && away.open && Math.abs(near.left - away.left) < 1 && away.rows < 200, { near, away });
+
+  await browser.press("Escape");
+  await fill(browser, `option_1 = 1\noz = 2\n${text}\n`);
+  // Looked at in the first frame after a letter: a list drawn for the word before it
+  // still offers `oz`.
+  const followed = await browser.evaluate<boolean>(`(async () => {
+    const popup = document.querySelector(".goat-popup");
+    const labels = () => [...popup.querySelectorAll(".goat-option-label")].map((n) => n.textContent);
+    const type = (c) => document.execCommand("insertText", false, c);
+    const open = () => new Promise((done) => { const look = () => popup.matches(":popover-open") ? done() : setTimeout(look, 10); look(); });
+    type("o");
+    await open();
+    const offered = labels().includes("oz");
+    type("p");
+    await new Promise((done) => requestAnimationFrame(() => setTimeout(done, 0)));
+    const stale = popup.matches(":popover-open") && labels().includes("oz");
+    await open();
+    return offered && !stale && labels().includes("option_1") && !labels().includes("oz");
+  })()`);
+  report("long program: suggestions come from the worker and follow the typing", followed);
+  await browser.press("Escape");
 
   await browser.viewport({ ...BASE, scale: 1 });
   await fill(browser, `${text}\n`, 0);

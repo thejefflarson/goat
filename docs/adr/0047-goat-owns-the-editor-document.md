@@ -212,3 +212,8 @@ the page.
   tokenizer, which reads the whole text, and the completion list, which parses and checks the whole
   program for each character typed in code. The check of problems runs after a pause, not per
   keystroke. Nothing gates on these numbers, since a wall-clock gate has been flaky in CI.
+- **Suggestions are asked of a worker** (2026-12-29), so typing code costs the main thread what
+  typing a comment does: 17 ms a key in either at 10,000 lines, against 57 ms in code before, in
+  the same method on a program of one-line bindings. The answer takes as long as it did, and a list
+  drawn for text that has since changed is taken down until the new one arrives. The tokenizer
+  still reads the whole text.

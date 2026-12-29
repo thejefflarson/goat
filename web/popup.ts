@@ -19,6 +19,8 @@ export interface Popup {
   // The start of the word Escape closed the popup on; implicit requests stay quiet there.
   dismissedFrom: number | null;
   note: string;
+  // The text has moved on from what the list was drawn for: nothing in it can be chosen.
+  stale: boolean;
 }
 
 export const closed: Popup = {
@@ -30,6 +32,7 @@ export const closed: Popup = {
   active: 0,
   dismissedFrom: null,
   note: "",
+  stale: false,
 };
 
 export function ask(popup: Popup): Popup {
@@ -55,7 +58,7 @@ export function opensOnTyping(source: string, from: number, caret: number): bool
 }
 
 function shut(popup: Popup): Popup {
-  return { ...popup, phase: "closed", options: [], active: 0, note: "" };
+  return { ...popup, phase: "closed", options: [], active: 0, note: "", stale: false };
 }
 
 export function arrive(popup: Popup, { ticket, source, caret, explicit, ready, found }: Answer): Popup {
@@ -76,7 +79,13 @@ export function arrive(popup: Popup, { ticket, source, caret, explicit, ready, f
     active: kept,
     dismissedFrom: explicit ? null : popup.dismissedFrom,
     note: "",
+    stale: false,
   };
+}
+
+// The text changed, leaving the caret at `caret`; the next answer brings the popup up to date.
+export function outdate(popup: Popup, caret: number): Popup {
+  return popup.phase === "closed" ? popup : { ...popup, stale: true, caret };
 }
 
 export function dismiss(popup: Popup): Popup {
@@ -100,7 +109,7 @@ export function press(popup: Popup, key: string): Pressed {
   const unhandled = { popup, handled: false, accept: false };
   if (popup.phase === "closed") return unhandled;
   if (key === "Escape") return { ...unhandled, popup: dismiss(popup), handled: true };
-  if (popup.phase === "note") return unhandled;
+  if (popup.phase === "note" || popup.stale) return unhandled;
   const last = popup.options.length - 1;
   const moves: Record<string, number | undefined> = {
     ArrowDown: popup.active === last ? 0 : popup.active + 1,
@@ -121,7 +130,7 @@ export interface Replacement {
 
 // Exactly the word typed so far, up to the caret, becomes the chosen label.
 export function accepted(popup: Popup): Replacement | null {
-  const option = popup.phase === "list" ? popup.options[popup.active] : undefined;
+  const option = popup.phase === "list" && !popup.stale ? popup.options[popup.active] : undefined;
   return option ? { from: popup.from, to: popup.caret, insert: option.label } : null;
 }
 

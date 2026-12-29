@@ -7,7 +7,8 @@
 // The overlay lies exactly on the textarea because both carry `.code-metrics`, the one
 // CSS rule that owns every metric that moves a glyph.
 
-import { type Host, type Token, type TokenKind, check, createCompleter, createTokenizer } from "./compile.ts";
+import { type Completions, type Host, type Token, type TokenKind, check, createTokenizer } from "./compile.ts";
+import { AsyncCompleter, type CompleterPort, type Question } from "./completer.ts";
 import { type ChangeGroup, type DocumentLink, type DocumentView, chordOf, isApple } from "./document.ts";
 import type { Formatter, TextEdit } from "./formatter.ts";
 import type { TokenSource } from "./highlighter.ts";
@@ -21,6 +22,7 @@ import {
   ask,
   caretMoved,
   closed,
+  outdate,
   placement,
   press,
   tokenClass,
@@ -379,7 +381,6 @@ export function mountSurface(
   parent.append(root);
 
   const listeners: Array<() => void> = [];
-  const completer = compiler && createCompleter(compiler, host);
   const tokenize = compiler && createTokenizer(compiler, host);
   const colourSource: TokenSource | undefined = tokens ?? (tokenize && { request: tokenize, onTokens: () => () => {} });
   let text = doc;
@@ -400,6 +401,14 @@ export function mountSurface(
 
   const head = () => (input.selectionDirection === "backward" ? input.selectionStart : input.selectionEnd);
 
+  // What a suggestion would be for now: none without the focus or with a selection.
+  function question(): Question | null {
+    if (document.activeElement !== input || input.selectionStart !== input.selectionEnd) return null;
+    return { source: input.value, caret: input.selectionEnd, host: host() };
+  }
+  const spawn = () => new Worker(new URL("./complete-worker.js", import.meta.url), { type: "module" }) as unknown as CompleterPort;
+  const completer = compiler && new AsyncCompleter(compiler, spawn, question);
+
   const view: DocumentView = {
     text: () => input.value,
     selection: () => {
@@ -412,6 +421,7 @@ export function mountSurface(
       input.setRangeText(insert, from, to, "preserve");
       input.setSelectionRange(Math.min(anchor, at), Math.max(anchor, at), at < anchor ? "backward" : "forward");
       changed();
+      closePopup();
     },
     announce: (label) => speakIn(spoken, label),
   };
@@ -585,13 +595,33 @@ export function mountSurface(
     renderPopup(before);
   }
 
+  function closePopup() {
+    show(caretMoved(popup, -1, false));
+  }
+
+  // A list the text has moved on from is taken down before the next frame is painted,
+  // unless the next answer has replaced it by then.
+  function outdatePopup() {
+    popup = outdate(popup, input.selectionEnd);
+    if (!popup.stale) return;
+    requestAnimationFrame(() => {
+      if (!popup.stale) return;
+      input.removeAttribute("aria-activedescendant");
+      if (popover.matches(":popover-open")) popover.hidePopover();
+    });
+  }
+
   function requestCompletion(explicit: boolean) {
-    if (input.selectionStart !== input.selectionEnd) return;
-    const caret = input.selectionEnd;
-    const asked = ask(popup);
+    const asked = question();
+    if (!asked) return;
+    popup = ask(popup);
+    const { ticket } = popup;
+    const { source, caret } = asked;
+    const answer = (found: Completions | null) =>
+      show(arrive(popup, { ticket, source, caret, explicit, ready: Boolean(completer), found }));
     // Typing a comment offers nothing, and asking would parse the whole program to say so.
-    const found = !explicit && inComment(colours, caret) ? null : (completer?.(input.value, caret) ?? null);
-    show(arrive(asked, { ticket: asked.ticket, source: input.value, caret, explicit, ready: Boolean(completer), found }));
+    if (!completer || (!explicit && inComment(colours, caret))) answer(null);
+    else completer.ask(asked, answer);
   }
 
   function acceptActive() {
@@ -632,6 +662,7 @@ export function mountSurface(
     found = mapDiagnostics(found, edit);
     text = next;
     starts = lineStarts(text);
+    outdatePopup();
     if (!requestColours()) colours = mapTokens(colours, edit);
     paint();
     renderBar();
@@ -655,6 +686,7 @@ export function mountSurface(
     if (input.value !== next) input.value = next;
     replacing = false;
     changed();
+    closePopup();
     link?.changed(group);
     select(anchor, at);
     focused?.focus();
@@ -687,6 +719,7 @@ export function mountSurface(
     else if (link?.active) {
       input.value = next;
       changed();
+      closePopup();
       link.changed("replace");
       select(0, 0);
     } else replace(next, "replace", 0, 0);
@@ -725,6 +758,8 @@ export function mountSurface(
     link?.compositionEnd();
   });
   input.addEventListener("keydown", (event) => {
+    // Escape also turns away an answer that is still on its way.
+    if (event.key === "Escape") popup = ask(popup);
     const plain = !event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing;
     const pressed = plain ? press(popup, event.key) : undefined;
     if (pressed?.handled) {
@@ -752,7 +787,7 @@ export function mountSurface(
     const moved = caretMoved(popup, input.selectionEnd, input.selectionStart === input.selectionEnd);
     if (moved !== popup) show(moved);
   });
-  input.addEventListener("blur", () => show(caretMoved(popup, -1, false)));
+  input.addEventListener("blur", closePopup);
   // mousedown, so the textarea keeps its focus; choosing a row accepts it.
   popover.addEventListener("mousedown", (event) => {
     event.preventDefault();
