@@ -1544,7 +1544,15 @@ impl<'a> Exporter<'a> {
         let trap = self.types.arrow(arg_t, t);
         let row = self.types.ext(label, trap, EMPTY);
         let group = self.types.record(row);
-        let (vt, vr) = self.quantify(group, &BTreeSet::new());
+        // A variable with no sort and no missing label holds as written, so it needs no second
+        // pass. Any other is grounded unless an enclosing binding quantifies it: the trap's
+        // type can be the program's own, which nothing generalizes.
+        let (mut vt, mut vr) = self.quantify(group, &BTreeSet::new());
+        vt.retain(|a| self.var_sort(*a) == Sort::Any);
+        vr.retain(|r| {
+            let kind = self.row_kind(*r);
+            kind.sort == Sort::Any && kind.lacks.is_empty()
+        });
         self.note_quantified(&vt, &vr);
         let call = |depth| Exp::Proj(bx(Exp::Bvar(depth)), label);
         let functions = vec![Field {

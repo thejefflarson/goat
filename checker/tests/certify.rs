@@ -50,6 +50,30 @@ fn a_computed_trap_message_certifies() {
 }
 
 #[test]
+fn a_trap_at_the_program_s_own_type_certifies() {
+    let pattern = "xs = [1, 2]\n[p, q] = xs;\n";
+    let spread = "f = program(x) do\n  a = {...x, v: \"s\"}\n  p\ndone\n";
+    let nested = "f = program(x) do\n  g = program(y) do\n    {...y, v: p}\n  done\n  g(x)\ndone\n";
+    let spreads =
+        "f = program(x, y) do\n  a = {...x, v: p}\n  b = {...y, w: q}\n  [a.v, b.w]\ndone\n";
+    for source in [
+        format!("{pattern}{spread}"),
+        format!("{pattern}{nested}"),
+        format!("{pattern}{spreads}"),
+        format!("{pattern}{spread}f({{}})"),
+        format!("{pattern}a = {{x: p}}\nb = {{...a, v: q}}\nb.v"),
+        format!("{pattern}f = program(a, b) do\n  if a == b then p else q done\ndone\n"),
+        format!("[p, ...q] = [1, 2, 3]\n{spread}"),
+        format!("{pattern}[r] = [\"a\"];\nf = program(x) do\n  {{...x, v: r, w: p}}\ndone\n"),
+        "f = program(x) do {...x, v: 1} done\nif true then f else trap(\"no\") done".to_string(),
+    ] {
+        if let Err(failure) = certified(&source) {
+            panic!("{source:?} does not certify: {failure}");
+        }
+    }
+}
+
+#[test]
 fn programs_that_print_certify() {
     for source in [
         "print(1)",

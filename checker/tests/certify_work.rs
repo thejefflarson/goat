@@ -31,6 +31,12 @@ fn a_program_with_a_variable_no_let_generalizes_is_typed_twice() {
     assert_eq!(work_of(source).exports, 2);
 }
 
+#[test]
+fn a_trap_whose_type_has_only_unconstrained_variables_is_typed_once() {
+    let source = "x = 1\ntrap(\"stop here\")";
+    assert_eq!(work_of(source).exports, 1);
+}
+
 fn methods_called(times: usize) -> String {
     let calls = (0..times)
         .map(|i| format!("c{} = c{i}.bump().bump()", i + 1))
