@@ -23,8 +23,7 @@ use goat_cert::{Mix, MixMap};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::BuildHasherDefault;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 /// Why a program has no verified certificate.
 #[derive(Debug)]
@@ -2057,33 +2056,4 @@ fn certify_here(checked: &Checked, work: &mut Work) -> Result<(), Failure> {
     };
     core.dismantle();
     outcome
-}
-
-/// Shadow mode (ADR 0045, decision 3): with `GOAT_CERT_SHADOW` set, every accepted program is
-/// also certified and the outcome counted. Nothing a user sees changes.
-static CERTIFIED: AtomicUsize = AtomicUsize::new(0);
-static UNCERTIFIED: AtomicUsize = AtomicUsize::new(0);
-
-fn shadow_enabled() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("GOAT_CERT_SHADOW").is_some())
-}
-
-pub(crate) fn shadow(checked: &Checked) {
-    if !shadow_enabled() {
-        return;
-    }
-    let counter = match certify(checked) {
-        Ok(()) => &CERTIFIED,
-        Err(_) => &UNCERTIFIED,
-    };
-    counter.fetch_add(1, Ordering::Relaxed);
-}
-
-/// How many accepted programs shadow mode certified, and how many it did not.
-pub fn shadow_counts() -> (usize, usize) {
-    (
-        CERTIFIED.load(Ordering::Relaxed),
-        UNCERTIFIED.load(Ordering::Relaxed),
-    )
 }

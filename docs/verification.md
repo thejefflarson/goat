@@ -8,7 +8,7 @@ where the detail lives. It links to those places and does not repeat them.
 | --- | --- | --- | --- |
 | 1. The calculus | A Rocq model: the typing rules, the semantics, soundness, and `vtyping_sound` | Rocq | `coq` |
 | 2. The real unifier and the certificate checker | The shipped Rust in `unify/` and `cert/` | Verus | `verus` |
-| 3. Certified acceptance | Every program the shipped checker accepts | `goat_cert` (layer 2) over `vtyping` (layer 1) | shadow mode, in tests |
+| 3. Certified acceptance | Every program the shipped checker accepts | `goat_cert` (layer 2) over `vtyping` (layer 1) | every check (enforced) |
 | 4. Differential testing | The shipped lexer and parser against the extracted Rocq ones | OCaml drivers | `coq` |
 | 5. The proof gate | The pairing of language changes with proof changes | a shell script | `proof-gate` |
 
@@ -141,15 +141,28 @@ gets that claim program by program.
 3. A Rocq theorem (`vtyping_sound`, layer 1) turns a `vtyping` derivation into a `typing_eq`
    derivation, and `typing_eq` is sound.
 
-**Status: shadow mode.** With `GOAT_CERT_SHADOW` set, `goat_checker::check` certifies every accepted
-program, counts the outcome (`export::shadow_counts`), and changes nothing a user sees. Nothing in
-CI sets that variable. A disagreement shows through the per-PR tests that call the certifier
-directly (`checker/tests/certify.rs`, `certify_scale.rs`); `certify.rs` also certifies every
-accepted program the other test directories quote. The corpus tool's `--certify` mode
-(`cargo run -p goat_testkit --bin corpus -- --certify`) runs on demand and adds them to its corpus. Enforcement,
-which would reject a program whose certificate fails with a diagnostic that says the compiler has
-a bug, is not on. The inventory of which HIR node maps to which rule is
+**Status: enforced.** `goat_checker::check` certifies every program it would accept, and accepts
+it only when `goat_cert` does (`checker/src/export/enforce.rs`). Every path that runs, builds or
+reports a program as fine goes through `check`: the CLI's `check`, `run` and `build`, the native
+and embedded targets, the web compiler and the Apple engine. Nothing turns it off. A certificate
+the verifier refuses, or one the exporter cannot write, is an error that says goat has a bug, the
+program is not at fault and to report it; the verifier's or exporter's own words follow as a note.
+It blames the whole program, because neither says where it failed. A program the checker rejects
+is not certified, and editor queries over a half-typed program (`goat_checker::query`) do not
+certify.
+
+`checker/tests/certified_paths.rs` and `goat/tests/certified_paths.rs` hold each path to one
+certification per check. `certify.rs` also certifies every accepted program the other test
+directories quote, and the corpus tool's `--certify` mode
+(`cargo run -p goat_testkit --bin corpus -- --certify`) counts the accepted and refused programs
+of its corpus. The inventory of which HIR node maps to which rule is
 [`docs/design/certified-acceptance-inventory.md`](design/certified-acceptance-inventory.md).
+
+Certifying may add 25 ms or a third of checking time, whichever is larger. No timed test holds it:
+check it by hand when the exporter or `cert/` changes. Three shapes are over it: about 8,000 second
+names for one value, about 400 or more functions that all call each other, and one function of more
+than about 2,000 parameters. A group of functions that all call each other also needs far more
+memory to certify than to check, so the browser compiles only about 8,000 of them.
 
 A certificate attests that the program's term is well typed, at the checker's types. Where the
 exporter's derivation of a node has another type than the checker gave that node, it writes a
@@ -179,9 +192,9 @@ Some nodes' types are not read at all: a `let` block's (its last value's is), a 
 declaration's (the certificate takes the declared signature), and that of the record of a tag's
 several values (each value's is).
 
-Some accepted programs have no certificate. The exporter gives up on a recursive type whose one
-spelling would pass 50,000 nodes (`checker/src/export/spelling.rs`). That every other accepted
-program has one is not proved.
+That every program the checker would accept has a certificate is not proved, and one without is
+refused. The exporter gives up on a recursive type whose one spelling would pass 50,000 nodes
+(`checker/src/export/spelling.rs`).
 
 What it does not cover: a program the checker rejects but `typing` accepts. Completeness of the
 checker is not scheduled; the differential tests, the fuzzers and the Verus unifier proof are the
@@ -214,7 +227,7 @@ driver skips. Beside these, per-PR property tests run in `parser`, `checker` and
 `checker/src/ty`, or `prelude/prelude.goat` MUST also change the calculus's rule or its soundness case or the certificate clause, all under
 `proofs/` (ADR 0037, 2026-12-19 amendment). The `proof-gate` check
 ([`.github/scripts/proof-gate.sh`](../.github/scripts/proof-gate.sh)) enforces it today as a change
-under `proofs/`; narrowing it to the calculus and `vtyping` lands with certificate enforcement.
+under `proofs/`; ADR 0037's narrowing of it to the calculus and `vtyping` is not done.
 
 - **Waiver.** A PR that touches a gated file but changes no typing rule, grammar or evaluation
   semantics (a diagnostic's wording, a performance change, a host-reason rejection outside the

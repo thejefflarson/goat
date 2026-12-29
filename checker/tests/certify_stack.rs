@@ -12,6 +12,9 @@ const CERTIFYING_STACK: usize = 2 << 20;
 /// Less than one call a field needs for a row of 2,000.
 const STACK_TOO_SMALL_FOR_A_CALL_A_FIELD: usize = 256 << 10;
 
+/// Less than one call an argument needs for a call of 8,000.
+const STACK_TOO_SMALL_FOR_A_CALL_AN_ARGUMENT: usize = 128 << 10;
+
 fn on_a_stack<T: Send>(bytes: usize, run: impl FnOnce() -> T + Send) -> T {
     std::thread::scope(|scope| {
         std::thread::Builder::new()
@@ -63,6 +66,16 @@ fn a_function_of_many_parameters_certifies_on_a_small_stack() {
     assert_certifies_on_a_small_stack(format!(
         "f = program({names}) do p0 + p3999 done\nf({arguments})"
     ));
+}
+
+#[test]
+fn a_call_of_many_arguments_inside_a_call_certifies_on_a_small_stack() {
+    let names = repeated(8_000, |i| format!("p{i}"), ", ");
+    let arguments = repeated(8_000, |i| i.to_string(), ", ");
+    assert_certifies_on_a_stack_of(
+        STACK_TOO_SMALL_FOR_A_CALL_AN_ARGUMENT,
+        format!("f = program({names}) do p0 + p7999 done\nprint(f({arguments}))"),
+    );
 }
 
 #[test]

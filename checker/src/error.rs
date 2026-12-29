@@ -16,6 +16,8 @@ pub enum ErrorKind {
     MethodFlag,
     /// A "program too complex" diagnostic: a resource bound, not a type error.
     ResourceLimit,
+    /// A program the checker accepts and certified acceptance (ADR 0045) refuses.
+    GoatBug,
     /// Two types that do not agree, or a type that is not the kind a position
     /// needs.
     Mismatch,

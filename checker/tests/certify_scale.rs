@@ -1,4 +1,4 @@
-//! Certifying an accepted program (what `GOAT_CERT_SHADOW` does after every check) takes time
+//! Certifying an accepted program (what every check does before it accepts) takes time
 //! that grows linearly with the program. Certification counts no work of its own, so the
 //! bound is one coarse wall-clock ceiling on the large program, set well above what it takes
 //! unloaded; the checker's own growth is held to counted work in `scale.rs`.

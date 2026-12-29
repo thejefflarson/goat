@@ -5,6 +5,7 @@
 mod binders;
 mod cert;
 mod dismantle;
+mod enforce;
 mod names;
 mod quotients;
 mod read;
@@ -14,8 +15,9 @@ mod slots;
 mod spelling;
 mod types;
 
-pub(crate) use cert::shadow;
-pub use cert::{Failure, Work, certify, certify_counting, certify_on_this_stack, shadow_counts};
+pub use cert::{Failure, Work, certify, certify_counting, certify_on_this_stack};
+pub use enforce::certifications;
+pub(crate) use enforce::require_certificate;
 pub use read::{HostSig, Reader};
 pub use sexp::{Core, GroupDecl, Meta};
 pub use slots::read_params;

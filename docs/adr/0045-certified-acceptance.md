@@ -181,3 +181,20 @@ types to make it verify, beyond the substitutions listed under "Layer 3" in
 [`docs/verification.md`](../verification.md). A program that would need one stays uncertified until
 the verifier's rules cover it.
 
+## Amendment (2026-12-29): enforcement is on
+
+Decision 3's last step is taken, on the owner's approval. `goat_checker::check` accepts a program
+only when `goat_cert` verifies its certificate, in every target, and shadow mode with its
+`GOAT_CERT_SHADOW` switch is gone. Nothing turns enforcement off.
+
+- A refused certificate and an exporter failure are one error: goat has a bug, the program is not
+  at fault, please report it. It blames the whole program, and a note carries the failure.
+- A program the checker rejects is not certified, so its errors are what they were. Editor queries
+  over a half-typed program do not certify.
+- No shipped code can force a refusal. The test of one builds a `Checked` with a wrong type inside
+  `goat_checker`.
+- The owner's limit on cost replaces the earlier 25%: certifying may add 25 ms or a third of
+  checking time, whichever is larger. About 8,000 second names for one value, about 400 or more
+  functions that all call each other, and one function of more than about 2,000 parameters are over
+  it.
+
