@@ -3,7 +3,7 @@
 //! bound is one coarse wall-clock ceiling on the large program, set well above what it takes
 //! unloaded; the checker's own growth is held to counted work in `scale.rs`.
 
-use goat_checker::export::certify;
+use goat_checker::export::{Work, certify, certify_counting};
 use goat_testkit::turtle::check;
 use std::time::{Duration, Instant};
 
@@ -77,4 +77,27 @@ fn a_run_of_recursive_functions_certifies_linearly() {
         });
         format!("{functions}\nf0(1)")
     });
+}
+
+/// The types and rows listed to certify `source`.
+fn listed_to_certify(source: String) -> usize {
+    let checked = check(&source).expect("the program is accepted");
+    let mut work = Work::default();
+    certify_counting(&checked, &mut work).expect("the program certifies");
+    work.listed
+}
+
+/// A projection writes the group's row with its member first, so writing each of those rows out
+/// would list half the square of the group.
+#[test]
+fn a_group_of_functions_that_call_each_other_lists_rows_in_proportion_to_its_size() {
+    let ring = |n: usize| {
+        let functions = repeated(n, |i| {
+            format!("f{i} = program(x) do f{}(x) done", (i + 1) % n)
+        });
+        format!("{functions}\n1")
+    };
+    let (small, large) = (listed_to_certify(ring(250)), listed_to_certify(ring(1_000)));
+
+    assert!(large < 6 * small, "{small} rows at 250, {large} at 1000");
 }

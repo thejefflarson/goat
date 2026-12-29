@@ -194,7 +194,12 @@ only when `goat_cert` verifies its certificate, in every target, and shadow mode
 - No shipped code can force a refusal. The test of one builds a `Checked` with a wrong type inside
   `goat_checker`.
 - The owner's limit on cost replaces the earlier 25%: certifying may add 25 ms or a third of
-  checking time, whichever is larger. About 8,000 second names for one value, about 400 or more
-  functions that all call each other, and one function of more than about 2,000 parameters are over
-  it.
+  checking time, whichever is larger. About 8,000 second names for one value and one function of
+  more than about 2,000 parameters are over it.
+- A group of functions that all call each other is within the limit. Projecting member `l` of the
+  group's record needs a row with `l` first, and writing each such row out costs the square of the
+  group: 1.4 GB at 8,000 functions. The exporter now shares the rows of the other members, and
+  `goat_cert` decides those conversions by a check proved sound against the same `converts`
+  specification. A ring of 8,000 takes 0.3 s of CPU and 138 MB, against 0.24 s and 106 MB without
+  certifying.
 

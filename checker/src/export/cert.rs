@@ -1038,7 +1038,7 @@ impl<'a> Exporter<'a> {
         let pattern = match field {
             None => scheme.body,
             Some(l) => match self.types.as_record(scheme.body) {
-                Some(r) => match self.types.entry_type(r, l) {
+                Some(r) => match self.field_type(r, l) {
                     Some(t) => t,
                     None => return internal("a group has no such member"),
                 },
@@ -1257,6 +1257,13 @@ impl<'a> Exporter<'a> {
         }
     }
 
+    fn field_type(&mut self, row: Id, label: Label) -> Option<Id> {
+        match self.types.projections(row) {
+            Some(by_label) => by_label.get(&label).map(|(t, _)| *t),
+            None => self.types.entry_type(row, label),
+        }
+    }
+
     fn proj(&mut self, d: &Denv, e: &'a Core, label: Label, want: Option<Id>) -> R<Out> {
         let (ee, ed, et) = match e {
             Core::Var(i) => self.var_use(*i as u32, Some(label), want)?,
@@ -1266,7 +1273,11 @@ impl<'a> Exporter<'a> {
         let Some(row) = self.types.as_record(et) else {
             return internal("a projection of a non-record");
         };
-        let Some((field, rest)) = rm(self.types, label, row) else {
+        let projected = match self.types.projections(row) {
+            Some(by_label) => by_label.get(&label).copied(),
+            None => rm(self.types, label, row),
+        };
+        let Some((field, rest)) = projected else {
             return internal("a projection of a missing field");
         };
         let row = self.types.ext(label, field, rest);

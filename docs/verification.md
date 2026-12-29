@@ -101,7 +101,11 @@ specifications mean, and the registry of trusted items.
   implements the Verus specification `vtyping` in `cert/src/spec/`, rule for rule. The audit table
   that maps each Rocq constructor to its Verus variant is
   [`docs/design/vtyping-audit.md`](design/vtyping-audit.md). A certificate lists each type once, so
-  verifying it costs what the table holds and not what its types come to written out.
+  verifying it costs what the table holds and not what its types come to written out. A call inside
+  a group of functions projects the group's record, and the projection rule wants that member's
+  field first. The exporter writes those rows so that they share their rests, `n log n` nodes for
+  `n` members, and `cert/src/table/groups.rs` checks each against the group's row in time linear in
+  its new nodes, without sorting it.
 
 Run them with `proofs/verus/install.sh` once, then `proofs/verus/run.sh unify` or
 `proofs/verus/run.sh cert`. A change to `unify/**` or `cert/**` needs the `verus` check green; the
@@ -159,10 +163,8 @@ of its corpus. The inventory of which HIR node maps to which rule is
 [`docs/design/certified-acceptance-inventory.md`](design/certified-acceptance-inventory.md).
 
 Certifying may add 25 ms or a third of checking time, whichever is larger. No timed test holds it:
-check it by hand when the exporter or `cert/` changes. Three shapes are over it: about 8,000 second
-names for one value, about 400 or more functions that all call each other, and one function of more
-than about 2,000 parameters. A group of functions that all call each other also needs far more
-memory to certify than to check, so the browser compiles only about 8,000 of them.
+check it by hand when the exporter or `cert/` changes. Two shapes are over it: about 8,000 second
+names for one value, and one function of more than about 2,000 parameters.
 
 A certificate attests that the program's term is well typed, at the checker's types. Where the
 exporter's derivation of a node has another type than the checker gave that node, it writes a
