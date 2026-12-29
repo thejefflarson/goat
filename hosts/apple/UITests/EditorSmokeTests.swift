@@ -206,7 +206,7 @@ final class CompletionTests: XCTestCase {
         editor.typeText("\nforw")
         let row = app.tables["suggestions"].cells.matching(NSPredicate(format: "label BEGINSWITH 'forward'"))
             .firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 60), "no suggestion")
+        XCTAssertTrue(row.waitForExistence(timeout: 60), "no suggestion in \(text(editor).debugDescription)")
         XCTAssertTrue(row.isHittable, "the list is covered")
         if app.keyboards.firstMatch.exists {
             XCTAssertLessThanOrEqual(row.frame.maxY, app.keyboards.firstMatch.frame.minY, "behind the keyboard")
@@ -226,9 +226,11 @@ final class CompletionTests: XCTestCase {
     func testTheListStaysAboveTheKeyboardForALineNearIt() {
         let editor = launch()
         editor.tap()
-        editor.typeText(String(repeating: "\n", count: 14) + "forw")
+        let typed = String(repeating: "\n", count: 14) + "forw"
+        editor.typeText(typed)
         let row = app.tables["suggestions"].cells.firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 60), "no suggestion")
+        XCTAssertTrue(row.waitForExistence(timeout: 60), "no suggestion in \(text(editor).debugDescription)")
+        XCTAssertTrue(text(editor).contains(typed), "typing was lost: \(text(editor).debugDescription)")
         XCTAssertTrue(row.isHittable, "the list is covered")
         let keyboard = app.keyboards.firstMatch
         let floor = keyboard.exists ? keyboard.frame.minY : app.windows.firstMatch.frame.maxY
@@ -242,7 +244,8 @@ final class CompletionTests: XCTestCase {
         editor.tap()
         let before = count("forward", in: editor)
         editor.typeText("\nforw")
-        XCTAssertTrue(app.tables["suggestions"].waitForExistence(timeout: 60), "no suggestions")
+        XCTAssertTrue(
+            app.tables["suggestions"].waitForExistence(timeout: 60), "no suggestions in \(text(editor).debugDescription)")
         editor.typeText("\n")
         wait(editor, "Return did not use the suggestion") {
             $0.components(separatedBy: "forward").count - 1 == before + 1

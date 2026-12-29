@@ -58,24 +58,24 @@ private final class DocumentBinding {
     }
 }
 
-/// The texts the SwiftUI binding and the text view have recently held. The binding
-/// catches up a moment after the view, so an update that carries one of them is an
-/// echo of an older keystroke, not an edit from outside.
+/// The texts the text view has held since the last one the SwiftUI binding handed back.
+/// The binding can lag by any number of keystrokes but never goes back, so an update
+/// that carries one of these is an echo of the view's own typing, not an edit from outside.
 struct BindingEcho {
-    private var seen: [Int]
-    private static let remembered = 16
+    private var pending: [Int]
 
-    init(_ text: String) { seen = [text.hashValue] }
+    init(_ text: String) { pending = [text.hashValue] }
 
-    mutating func record(_ text: String) {
-        seen.append(text.hashValue)
-        if seen.count > Self.remembered { seen.removeFirst() }
-    }
+    mutating func record(_ text: String) { pending.append(text.hashValue) }
 
     /// Whether `text`, handed in by the binding, is a change from outside the view.
     mutating func isExternal(_ text: String, viewText: String) -> Bool {
-        guard text != viewText, !seen.contains(text.hashValue) else { return false }
-        record(text)
+        if let passed = pending.firstIndex(of: text.hashValue) {
+            pending.removeFirst(passed)
+            return false
+        }
+        guard text != viewText else { return false }
+        pending = [text.hashValue]
         return true
     }
 }
