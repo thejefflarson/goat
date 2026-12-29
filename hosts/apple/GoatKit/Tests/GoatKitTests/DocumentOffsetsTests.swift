@@ -78,6 +78,22 @@ final class BindingEchoTests: XCTestCase {
         XCTAssertFalse(echo.isExternal("abc", viewText: "abc"))
     }
 
+    func testTheBindingMayBeAnyNumberOfKeystrokesBehind() {
+        let typed = (1...40).map { String(repeating: "a", count: $0) }
+        var echo = BindingEcho("")
+        for text in typed { echo.record(text) }
+        for text in [typed[0], typed[0], typed[20], typed[39]] {
+            XCTAssertFalse(echo.isExternal(text, viewText: typed[39]), "\(text.count) typed")
+        }
+    }
+
+    func testAnEarlierTextIsAnEditOnceTheBindingHasPassedIt() {
+        var echo = BindingEcho("a")
+        echo.record("ab")
+        XCTAssertFalse(echo.isExternal("ab", viewText: "ab"))
+        XCTAssertTrue(echo.isExternal("a", viewText: "ab"), "the file was reverted")
+    }
+
     func testATextNobodyTypedCameFromOutside() {
         var echo = BindingEcho("a")
         XCTAssertTrue(echo.isExternal("new", viewText: "a"))
