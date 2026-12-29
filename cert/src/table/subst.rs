@@ -895,7 +895,7 @@ impl Table {
 
         // A member's use of its own group instantiates nothing, and the walk below would read the
         // whole group's row to find that out.
-        if cs.len() == 0 && cr.len() == 0 {
+        if cs.is_empty() && cr.is_empty() {
             proof {
                 assert(insts(self.nodes@, cs@) =~= Seq::empty());
                 assert(rinsts(self.nodes@, cr@) =~= Seq::empty());
