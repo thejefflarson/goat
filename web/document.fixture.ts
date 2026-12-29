@@ -1,6 +1,7 @@
 // What the document link's thread test and its round-trip benchmark share: a widget held in
 // memory, and the document program on a real thread under the real supervisor.
 
+import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { Worker } from "node:worker_threads";
 import { DocumentLink, type DocumentRunner, type DocumentView, type Selection } from "./document.ts";
@@ -12,6 +13,14 @@ export const compiler = await WebAssembly.compile(
   readFileSync(new URL("../target/wasm32-unknown-unknown/release/goat_web.wasm", import.meta.url)),
 );
 export const documentSource = readFileSync(new URL("../editor/document.goat", import.meta.url), "utf8");
+
+export const until = async (predicate: () => boolean) => {
+  const deadline = Date.now() + 20_000;
+  while (!predicate()) {
+    assert.ok(Date.now() < deadline, "timed out");
+    await new Promise((wake) => setTimeout(wake, 5));
+  }
+};
 
 export class FakeView implements DocumentView {
   value: string;

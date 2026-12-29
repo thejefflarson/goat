@@ -1,10 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { CompletionContext } from "@codemirror/autocomplete";
-import { EditorState } from "@codemirror/state";
 import { createCompleter, decodeCompletions } from "./compile.ts";
-import { goatCompletions } from "./completion.ts";
+import { arrive, ask, closed } from "./popup.ts";
 
 const compiler = await WebAssembly.compile(
   readFileSync(new URL("../target/wasm32-unknown-unknown/release/goat_web.wasm", import.meta.url)),
@@ -136,26 +134,24 @@ test("an empty payload decodes to nothing", () => {
   assert.equal(decodeCompletions(new Uint8Array(), ""), null);
 });
 
+// The popup the editor shows for `doc` with the caret at its end, from the compiler's answer.
+function popupFor(doc: string, explicit: boolean) {
+  const asked = ask(closed);
+  const found = complete(doc, doc.length);
+  return arrive(asked, { ticket: asked.ticket, source: doc, caret: doc.length, explicit, ready: true, found });
+}
+
 test("typing a letter or a dot opens the list but an empty position needs Ctrl-Space", () => {
-  const source = goatCompletions(complete);
-  const ask = (doc: string, explicit: boolean) =>
-    source(new CompletionContext(EditorState.create({ doc }), doc.length, explicit)) as {
-      options: unknown[];
-      from: number;
-    } | null;
-  assert.ok(ask("fo", false)!.options.length > 0);
-  assert.ok(ask("p = {x: 1}\np.", false)!.options.length > 0);
-  assert.equal(ask("forward(10);\n", false), null);
-  assert.ok(ask("forward(10);\n", true)!.options.length > 0);
+  assert.equal(popupFor("fo", false).phase, "list");
+  assert.equal(popupFor("p = {x: 1}\np.", false).phase, "list");
+  assert.equal(popupFor("forward(10);\n", false).phase, "closed");
+  assert.equal(popupFor("forward(10);\n", true).phase, "list");
 });
 
-test("the editor receives the compiler's order and kinds, unfiltered", () => {
-  const doc = "p = {x: 1}\np.";
-  const result = goatCompletions(complete)(
-    new CompletionContext(EditorState.create({ doc }), doc.length, true),
-  ) as unknown as { options: { label: string; type: string; detail?: string }[]; filter: boolean };
-  assert.equal(result.filter, false);
-  assert.deepEqual(result.options, [{ label: "x", detail: "Number", type: "property" }]);
+test("the editor shows the compiler's order and kinds, unfiltered", () => {
+  assert.deepEqual(popupFor("p = {x: 1}\np.", true).options, [{ label: "x", detail: "Number", kind: "field" }]);
+  const doc = 'size = 40\nname = "goat"\nc = ';
+  assert.deepEqual(popupFor(doc, true).options, complete(doc, doc.length)!.options);
 });
 
 test("fields are offered before a `;`, in a list and in a loop, past wide characters", () => {

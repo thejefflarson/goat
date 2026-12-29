@@ -1,16 +1,15 @@
 // The goat formatter end to end in one process: the real worker core stands in
 // for the Web Worker behind the real supervisor, so an edit travels the whole
 // way (event, goat `update`, `draw`, `scene.edit`, message, validation, one
-// CodeMirror transaction).
+// replacement in the widget).
 
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
-import { history, undo } from "@codemirror/commands";
-import { EditorState } from "@codemirror/state";
-import { formatTransaction } from "./editor.ts";
+import { FakeView, openLink, threaded, until } from "./document.fixture.ts";
 import { GoatFormatter, type TextEdit, acceptEdits } from "./formatter.ts";
 import type { FromWorker, ToWorker } from "./protocol.ts";
+import { applyEdits, editBetween, mapThrough } from "./surface.ts";
 import { Supervisor, type WorkerLike } from "./supervisor.ts";
 import { createWorkerCore } from "./worker-core.ts";
 
@@ -51,14 +50,10 @@ async function formatter(): Promise<GoatFormatter> {
   return goat;
 }
 
-function apply(text: string, edits: TextEdit[]): string {
-  return edits.reduceRight((out, { from, to, insert }) => out.slice(0, from) + insert + out.slice(to), text);
-}
-
 test("the formatter program's edits lay the text out in the house style", async () => {
   const goat = await formatter();
   const text = "f = program(x) do\nx+1\ndone\n\n\n\ny   = [1,2]";
-  assert.equal(apply(text, await goat.format(text)), "f = program(x) do\n  x + 1\ndone\n\ny = [1, 2]\n");
+  assert.equal(applyEdits(text, await goat.format(text)), "f = program(x) do\n  x + 1\ndone\n\ny = [1, 2]\n");
   goat.stop();
 });
 
@@ -77,22 +72,52 @@ test("every example and the prelude are already formatted, so the formatter has 
 test("edits are in UTF-16 offsets, though the program counts bytes", async () => {
   const goat = await formatter();
   const text = 'a = "é"   +   1 # é\n';
-  assert.equal(apply(text, await goat.format(text)), 'a = "é" + 1 # é\n');
+  assert.equal(applyEdits(text, await goat.format(text)), 'a = "é" + 1 # é\n');
   goat.stop();
 });
 
-test("a formatted document is one undoable transaction", async () => {
+test("a format reaches the document as one change, so one undo takes it all back", async () => {
   const goat = await formatter();
   const doc = "f = program(x) do\nx+1\ndone\n\n\n\ny   = [1,2]";
   const edits = await goat.format(doc);
-  assert.ok(edits.length > 2, "several edits");
-  let state = EditorState.create({ doc, extensions: [history()] });
-  state = state.update(formatTransaction(edits)).state;
-  assert.equal(state.doc.toString(), "f = program(x) do\n  x + 1\ndone\n\ny = [1, 2]\n");
-  const dispatch = (transaction: { state: EditorState }) => void (state = transaction.state);
-  assert.equal(undo({ state, dispatch }), true);
-  assert.equal(state.doc.toString(), doc, "one undo restores the whole document");
   goat.stop();
+  assert.ok(edits.length > 2, "several edits");
+  const formatted = applyEdits(doc, edits);
+  assert.equal(formatted, "f = program(x) do\n  x + 1\ndone\n\ny = [1, 2]\n");
+
+  const view = new FakeView(doc);
+  const { runner, threads } = threaded(5000);
+  const link = openLink(view, runner);
+  try {
+    await link.start();
+    await until(() => link.active);
+    const { from, to, length } = editBetween(doc, formatted);
+    view.type(from, formatted.slice(from, from + length), to - from);
+    link.changed("format");
+    assert.equal(link.pressed("Mod-z"), true);
+    await until(() => view.value !== formatted);
+    assert.equal(view.value, doc, "one undo restores the whole document");
+  } finally {
+    link.stop();
+    await Promise.all(threads.map((thread) => thread.exited));
+  }
+});
+
+test("the caret keeps its place in the code through a format", () => {
+  const text = "x=1\ny=2";
+  const edits = [
+    { from: 1, to: 1, insert: " " },
+    { from: 2, to: 2, insert: " " },
+    { from: 3, to: 4, insert: "\n" },
+    { from: 5, to: 5, insert: " " },
+  ];
+  const formatted = applyEdits(text, edits);
+  for (const at of [0, 2, 4, 6, text.length]) {
+    const moved = mapThrough(at, edits);
+    assert.equal(formatted.slice(moved).replace(/\s/g, ""), text.slice(at).replace(/\s/g, ""), `caret at ${at}`);
+  }
+  assert.equal(mapThrough(3, [{ from: 1, to: 6, insert: " " }]), 2, "inside a replaced stretch");
+  assert.equal(mapThrough(7, []), 7);
 });
 
 test("an edit that is malformed, out of order or over more than whitespace is dropped", () => {

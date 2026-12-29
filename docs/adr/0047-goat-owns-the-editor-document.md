@@ -181,3 +181,21 @@ The Apple editor shows the commands the document program binds, the syntax colou
   default); `Highlighter::Goat` stays selectable so the benchmark can be rerun, and a test holds the two
   to the same spans. The theme is still a goat program, because it runs once. Nothing gates on these
   numbers, since a wall-clock gate has been flaky in CI.
+
+### Note (2026-12-29): the surface is the editor (M6)
+
+The browser editor is this surface alone: there is no `?editor=native` switch, and the four
+`@codemirror/*` packages and the bundling step are gone. An old link with the query still opens
+the page.
+
+- **Replacing the text.** Choosing an example or opening the theme is a change in the `replace`
+  group, so one undo brings back the text it replaced. A `Loaded` would have started the history
+  over.
+- **Format.** The widget keeps the caret with its code by carrying it through the formatter's
+  edits, and tells the program, which counts the format as one step.
+- **Large programs.** The overlay holds one block per line and rebuilds only the lines that
+  changed. Find in page skips it (`inert`), so a word is found once.
+- **Not carried over from CodeMirror.** Copy or cut with nothing selected takes no line; there is
+  no jump to the matching bracket or undo of a selection alone; the editor still virtualizes
+  nothing, so a very long program costs more per keystroke than CodeMirror did.
+
