@@ -3,7 +3,7 @@
 
 use goat_checker::export::certify;
 use goat_testkit::exact_type_or_error;
-use goat_testkit::turtle::{PRELUDE, check};
+use goat_testkit::turtle::{PRELUDE, check, unify_work};
 
 #[test]
 fn a_function_dividing_open_operands_takes_a_record_in_either_statement_order() {
@@ -326,4 +326,63 @@ fn a_fraction_in_a_field_a_divided_record_does_not_name_is_accepted() {
             "{source}"
         );
     }
+}
+
+#[test]
+fn a_quotient_of_a_record_that_contains_itself_is_refused() {
+    let quotients = [
+        "self.p / self",
+        "self / self.p",
+        "self.p.q / self",
+        "self / self.p.q",
+        "self / {a: self.p, b: self.p}",
+        "Some(self) / self.p",
+        "Link(self.p, Empty) / self",
+    ];
+    let around = [
+        "o = {over: program(self) do QUOTIENT done}",
+        "o = {over: program(self) do\n y = QUOTIENT\n z = self.p\n y\n done}",
+        "o = {over: program(self) do\n z = self.p\n y = QUOTIENT\n y\n done}",
+        "o = {over: program(self) do QUOTIENT done, p: program(self) do self done}",
+        "o = {p: program(self) do self done, over: program(self) do QUOTIENT done}",
+        "o = {over: program(self) do\n i = {m: program(me) do QUOTIENT done, p: self}\n self.p = 1\n i\n done}",
+        "o = {over: program(self) do\n self.p = Some(self)\n QUOTIENT\n done}",
+        "o = {over: program(self) do\n self.p = {q: Link(self, Empty), r: self}\n QUOTIENT\n done}",
+    ];
+    for (quotient, program) in quotients
+        .iter()
+        .flat_map(|q| around.iter().map(move |p| (q, p)))
+    {
+        let source = program.replace("QUOTIENT", quotient);
+        let errors = check(&source).err().expect(&source);
+        assert!(
+            errors.iter().all(|e| e.span.end > e.span.start),
+            "{source}: {errors:?}"
+        );
+    }
+}
+
+#[test]
+fn records_that_share_parts_divide_as_each_part_alone() {
+    let source = "a = {x: 1, y: 2}\nb = {l: a, r: a}\nc = {l: b, r: b}\nc / c";
+    let part = "{x: Float, y: Float}";
+    let pair = format!("{{l: {part}, r: {part}}}");
+    assert_eq!(
+        exact_type_or_error(PRELUDE, source),
+        Ok(format!("{{l: {pair}, r: {pair}}}"))
+    );
+}
+
+#[test]
+fn dividing_a_record_looks_once_at_a_part_it_shares() {
+    let levels: String = (1..=8)
+        .map(|i| format!("r{i} = {{l: r{below}, r: r{below}}}\n", below = i - 1))
+        .collect();
+    let work = |op| {
+        let source = format!("f = program(r0) do\n{levels}k = r0.x + 1.0\nr8 {op} r8\ndone\nf");
+        let (checked, work) = unify_work(PRELUDE, &source);
+        checked.expect("checks");
+        work
+    };
+    assert_eq!(work("/"), work("+"));
 }

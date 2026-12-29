@@ -412,22 +412,59 @@ impl Solver {
         Some(slot)
     }
 
+    /// Make each field of the divided type `ty` a `Float`, looking once at each part: a
+    /// record can contain itself (ADR 0032), and records can share parts.
     pub(super) fn require_float_fields(&mut self, ty: &Ty, span: Span) {
-        match self.resolve_head(ty) {
-            Ty::Record(row) => {
-                let mut cursor = row;
+        self.float_parts(ty, span, &mut Seen::new());
+    }
+
+    fn float_parts(&mut self, ty: &Ty, span: Span, seen: &mut Seen) {
+        match self.one_level(ty, seen) {
+            Some(Ty::Record(row)) => {
+                let mut cursor = self.u.resolve_spine(&row);
                 while let Row::Extend { field, rest, .. } | Row::Maybe { field, rest, .. } = cursor
                 {
-                    self.require_float_fields(&field, span);
+                    if seen
+                        .insert(Arc::as_ptr(&field), Arc::clone(&field))
+                        .is_none()
+                    {
+                        self.float_parts(&field, span, seen);
+                    }
                     cursor = Arc::unwrap_or_clone(rest);
                 }
                 // The fields the row does not name yet are divided too (ADR 0012).
                 self.require(&Ty::Record(cursor), Kind::Quot, BinOp::Div, span);
             }
-            _ => self.unify(ty, &Ty::Float, span),
+            Some(_) => self.unify(ty, &Ty::Float, span),
+            None => {}
+        }
+    }
+
+    /// The outermost constructor of `ty` with its parts left unresolved, so a part met twice
+    /// is the same allocation. `None` for a recursive type already in `seen`, whose every
+    /// unfolding builds its parts anew.
+    fn one_level(&self, ty: &Ty, seen: &mut Seen) -> Option<Ty> {
+        let mut head = ty.clone();
+        while let Ty::Var(var) = head {
+            let store = &self.u.store;
+            match store.subst.get(&var).or_else(|| store.self_defs.get(&var)) {
+                Some(next) => head = (**next).clone(),
+                None => break,
+            }
+        }
+        match &head {
+            Ty::Rec(_, body) => seen
+                .insert(Arc::as_ptr(body), Arc::clone(body))
+                .is_none()
+                .then(|| self.u.resolve(&head).unfold_head()),
+            _ => Some(head),
         }
     }
 }
+
+/// The types [`Solver::require_float_fields`] has looked at, by address, each kept alive so
+/// that no other type can take its address.
+type Seen = HashMap<*const Ty, Arc<Ty>>;
 
 fn float_into(var: TypeVar) -> Edge {
     Edge {
