@@ -65,9 +65,15 @@ private final class NativeStyle: @unchecked Sendable {
         var text = text
         text.withUTF8 { goat_style_edited(handle, ticket, $0.baseAddress, $0.count) }
     }
+
+    /// The engine copies the text before returning.
+    func complete(_ text: String, cursor: Int, ticket: UInt64) {
+        var text = text
+        text.withUTF8 { goat_style_complete(handle, ticket, $0.baseAddress, $0.count, cursor) }
+    }
 }
 
-/// Runs the theme and the highlighter on the style engine's thread, apart from the thread
+/// Runs the theme, the highlighter and completion on the style engine's thread, apart from the thread
 /// that runs the user's program and the one that runs the document program.
 @MainActor
 final class StyleEngineRunner: StyleRunner {
@@ -94,6 +100,10 @@ final class StyleEngineRunner: StyleRunner {
         native?.edited(text, ticket: ticket)
     }
 
+    func complete(_ text: String, cursor: Int, ticket: UInt64) {
+        native?.complete(text, cursor: cursor, ticket: ticket)
+    }
+
     fileprivate func drain(_ from: StyleMailbox) {
         guard from === mailbox else { return }
         for message in from.take() {
@@ -103,6 +113,7 @@ final class StyleEngineRunner: StyleRunner {
             case .theme(let swatches): events.theme(swatches)
             case .themeFailed(let reason): events.themeFailed(reason)
             case .spans(let ticket, let spans): events.spans(ticket, spans)
+            case .completions(let ticket, let found): events.completions(ticket, found)
             case .failed: events.failed()
             }
         }

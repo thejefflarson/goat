@@ -33,5 +33,9 @@ the trimmed set (`runtime`, `cranelift`, `pulley`, `std`) shows only when
   one second budget for each call, since it is our program, and the same heap cap. Events go in with tickets and each `doc` answer carries the
   ticket it answers. After a `failed` message that engine answers nothing; the host starts another.
 
+- The style engine (`goat_style_*`, `src/style.rs`) is a third: it runs the theme, colours the
+  text, and answers completion (`goat_style_complete`, `src/completion.rs`) from the checker's
+  `query::complete`, under the vocabulary the text uses.
+
 Tests are in `tests/`: `engine.rs` drives the Rust API with a recording sink,
 `c_api.rs` drives the C functions, and `editor.rs` drives the editor engine both ways.

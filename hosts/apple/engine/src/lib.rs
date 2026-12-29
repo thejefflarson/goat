@@ -3,6 +3,7 @@
 //! `include/goat_engine.h`. Native only; the compiler crates stay wasm32-clean
 //! and this one is not among them.
 
+mod completion;
 mod editor;
 mod engine;
 mod events;

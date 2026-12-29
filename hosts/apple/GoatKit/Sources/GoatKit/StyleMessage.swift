@@ -15,12 +15,27 @@ struct RawSwatch: Decodable, Equatable {
     var dark: String
 }
 
+/// A suggestion as the engine sent it.
+struct RawOption: Decodable, Equatable {
+    var kind: String
+    var label: String
+    var detail: String
+}
+
+/// What can be typed at a caret. `from` is the UTF-8 byte offset where the word being
+/// typed starts, nil where nothing completes.
+struct RawCompletions: Equatable {
+    var from: Int?
+    var options: [RawOption]
+}
+
 /// What the style engine (goat_engine.h, `goat_style_*`) reports.
 enum StyleMessage: Equatable {
     case ready
     case theme([RawSwatch])
     case themeFailed(String)
     case spans(ticket: UInt64, spans: [RawSpan])
+    case completions(ticket: UInt64, found: RawCompletions)
     case failed(String)
 
     static let maxBodyBytes = 8 * 1024 * 1024
@@ -34,7 +49,7 @@ enum StyleMessage: Equatable {
 
 extension StyleMessage: Decodable {
     private enum Keys: String, CodingKey {
-        case type, ticket, spans, swatches, message
+        case type, ticket, spans, swatches, message, from, options
     }
 
     init(from decoder: Decoder) throws {
@@ -50,6 +65,12 @@ extension StyleMessage: Decodable {
             self = .spans(
                 ticket: try values.decode(UInt64.self, forKey: .ticket),
                 spans: try values.decode([RawSpan].self, forKey: .spans))
+        case "completions":
+            self = .completions(
+                ticket: try values.decode(UInt64.self, forKey: .ticket),
+                found: RawCompletions(
+                    from: try values.decodeIfPresent(Int.self, forKey: .from),
+                    options: try values.decode([RawOption].self, forKey: .options)))
         case "failed":
             self = .failed(try values.decode(String.self, forKey: .message))
         case let other:

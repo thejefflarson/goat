@@ -28,6 +28,8 @@ hosts/apple/
     StyleLink.swift        the theme and the syntax spans (rendering attributes only); StyleEngine.swift: the C style engine's runner
     StyleAttributes.swift  paints spans as temporary attributes of the layout manager
     Theme.swift            the six style roles' colours, checked for contrast; ProblemRotor.swift: the "Problems" rotor
+    CompletionPopup.swift  the popup's state (web/popup.ts); CompletionController.swift: when it asks
+                           and what a key does; CompletionList.swift: the AppKit and UIKit lists
     EditorScreen.swift     editor + canvas + problems panel + toolbar
   Player/PlayerApp.swift  GoatPlayer-macOS: the engine and canvas without the editor, for exported apps
                          (also carries AppIcon.icns from native/appkit, the goat head)
@@ -344,3 +346,14 @@ Bundle id `com.thejefflarson.goat`, minimum macOS 13 / iOS 17, unsigned by defau
 Distribution signing is not set up. The macOS sandbox carries only app-sandbox and
 user-selected read-write files: the engine interprets (Pulley), so no JIT entitlement, and it
 never touches the network, so no network entitlement. Hardened Runtime is on for notarization.
+
+## Completion
+
+The editor suggests names as the web editor does, from the checker's `query::complete`
+(`goat_style_complete`, answered on the style engine's thread, so typing never waits). Typing a
+letter, a `.` or `::` opens the list; Ctrl-Space or Alt-backquote opens it anywhere. Up, Down,
+Page Up and Page Down move, Enter or a tap uses a suggestion, Escape closes it, and Tab is never
+taken. A suggestion used is one step of goat's undo (the `complete` change group). An answer for
+text or a caret that has since moved is dropped, and nothing shows while an input method is
+composing. VoiceOver hears the count, then each suggestion as it is reached. On macOS the list
+lies over the editor; on iOS over the window, clear of the on-screen keyboard.
