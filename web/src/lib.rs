@@ -1040,6 +1040,21 @@ mod tests {
     }
 
     #[test]
+    fn checking_and_compiling_certify_once_and_completion_does_not() {
+        use goat_checker::export::certifications;
+        let turtle = &host_of(HostKind::Turtle).interface;
+        type Entry = unsafe fn(*const u8, usize) -> *mut u8;
+        for entry in [check_at as Entry, compile_at, compile_live_at] {
+            let before = certifications();
+            assert_eq!(record_of(entry, b"forward(10)").0, TAG_OK);
+            assert_eq!(certifications() - before, 1);
+        }
+        let before = certifications();
+        assert!(!completion::complete(turtle, "x = 1\nx", 7).is_empty());
+        assert_eq!(certifications(), before, "completion");
+    }
+
+    #[test]
     fn good_source_yields_a_wasm_module() {
         let (tag, payload) = run(b"1 + 2 * 3");
         assert_eq!(tag, TAG_OK);
