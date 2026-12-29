@@ -416,7 +416,7 @@ impl Inferer {
                 slots.push(Err(Scheme::mono(Ty::Var(var))));
             } else {
                 slots.push(Ok(finished.len()));
-                finished.push(self.solver.u.finish(ty));
+                finished.push(self.finish_for_scheme(ty));
             }
         }
         let quantified =

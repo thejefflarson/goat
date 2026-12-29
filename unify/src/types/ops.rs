@@ -2,6 +2,7 @@
 //! of recursive types, and walking a row's entries.
 
 use super::ty::{METHOD, Row, Ty, TypeVar};
+use crate::budget::{MAX_TYPE_TERMS, WORTH_REMEMBERING};
 use crate::stats::walked_one;
 use crate::unifier::{FoldHasher, IdMap, IdSet, pair_hash};
 use std::cell::RefCell;
@@ -44,6 +45,10 @@ struct Recs<'a> {
     /// The mentions the terms being scanned hold outside any `Rec` inside them.
     open: Vec<usize>,
     searches: usize,
+    /// The mentions of each large part of a large type, by the part's address. A type's parts are
+    /// shared, and a scan of the tree they write out would double with each level of sharing.
+    scanned: PerBody<Vec<usize>>,
+    visits: usize,
 }
 
 struct Met<'a> {
@@ -58,7 +63,16 @@ impl<'a> Recs<'a> {
     /// Whether some sub-term of `ty` is the unfolding of a `Rec` inside that sub-term, in a part
     /// not scanned before.
     fn scan(&mut self, ty: &'a Ty) -> bool {
+        let part: *const Ty = ty;
+        if matches!(ty, Ty::Func(..) | Ty::Record(_) | Ty::Variant(_))
+            && let Some(mentions) = self.scanned.get(&part)
+        {
+            self.open.extend(mentions);
+            return false;
+        }
         let below = self.open.len();
+        let visited = self.visits;
+        self.visits += 1;
         let mut folds = false;
         if let Ty::Rec(binder, body) = ty {
             let key = (*binder, Arc::as_ptr(body));
@@ -82,7 +96,15 @@ impl<'a> Recs<'a> {
             return folds;
         }
         ty.for_each_child(|child| folds |= self.scan(child));
-        folds || self.any_unfolds_to(below, ty)
+        folds = folds || self.any_unfolds_to(below, ty);
+        if self.visits > MAX_TYPE_TERMS && self.visits - visited >= WORTH_REMEMBERING {
+            let mut mentions = self.open.split_off(below);
+            mentions.sort_unstable();
+            mentions.dedup();
+            self.open.extend(&mentions);
+            self.scanned.insert(part, mentions);
+        }
+        folds
     }
 
     /// Whether `ty`, whose mentions are `open[below..]`, is the unfolding of a `Rec` inside it.

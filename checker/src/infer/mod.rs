@@ -33,6 +33,7 @@ mod records;
 mod scheme;
 mod settle;
 mod shadow;
+mod stand_in;
 mod tasks;
 mod tries;
 mod wrapped;
@@ -50,7 +51,7 @@ use goat_unify::stats::Stats;
 use goat_unify::unifier::{Held, IdMap, Unifier};
 use scheme::infer_with_variable_markers;
 use settle::{Flows, Unsolved};
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -363,6 +364,8 @@ struct Inferer {
     /// the substitution no longer changes: a receiver mentioned at every
     /// method is finished once and shared.
     finished: RefCell<IdMap<TypeVar, Option<Ty>>>,
+    /// What every stand-in scheme type returns.
+    filler: OnceCell<Arc<Ty>>,
     scope: Scope,
     flows: Flows,
     dots: ProgramFacts,
