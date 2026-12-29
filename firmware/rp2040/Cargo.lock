@@ -395,6 +395,7 @@ dependencies = [
  "cortex-m",
  "cortex-m-rt",
  "critical-section",
+ "embedded-hal 1.0.0",
  "goat_board",
  "goat_wamr_build",
  "panic-halt",

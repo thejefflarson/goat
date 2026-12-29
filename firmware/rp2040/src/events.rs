@@ -6,6 +6,7 @@
 use core::cell::RefCell;
 
 use critical_section::Mutex;
+use embedded_hal::digital::InputPin;
 use goat_board::events::{Debounce, Handled, Kind, RING, TICK_MS};
 use hal::fugit::ExtU32;
 use hal::gpio::{FunctionSioInput, Interrupt as Edge, Pin, PullUp, bank0::Gpio9};
@@ -14,6 +15,8 @@ use hal::timer::{Alarm, Alarm0};
 use rp2040_hal as hal;
 
 pub const BUTTON_PIN: u32 = 9;
+/// About a millisecond at the 125 MHz system clock.
+const SETTLE_CYCLES: u32 = 125_000;
 
 type ButtonPin = Pin<Gpio9, FunctionSioInput, PullUp>;
 
@@ -48,9 +51,17 @@ fn schedule(alarm: &mut Alarm0) {
 pub fn listen(sources: Sources, handled: Handled) {
     critical_section::with(|cs| {
         if handled.button {
-            let pin = sources.button.into_pull_up_input();
+            let mut pin = sources.button.into_pull_up_input();
+            // The pull-up takes microseconds to raise the line, which is not an
+            // edge to count.
+            cortex_m::asm::delay(SETTLE_CYCLES);
+            pin.clear_interrupt(Edge::EdgeLow);
+            pin.clear_interrupt(Edge::EdgeHigh);
             pin.set_interrupt_enabled(Edge::EdgeLow, true);
-            BUTTON.replace(cs, Some((pin, Debounce::new())));
+            pin.set_interrupt_enabled(Edge::EdgeHigh, true);
+            // Read after enabling, so a later change has an edge to report it.
+            let debounce = Debounce::new(pin.is_low() == Ok(true));
+            BUTTON.replace(cs, Some((pin, debounce)));
             // SAFETY: the handler's state is in place, and no critical section
             // relies on this interrupt being masked at the controller.
             unsafe { pac::NVIC::unmask(pac::Interrupt::IO_IRQ_BANK0) };
@@ -81,11 +92,14 @@ fn TIMER_IRQ_0() {
 fn IO_IRQ_BANK0() {
     critical_section::with(|cs| {
         if let Some((pin, debounce)) = BUTTON.borrow_ref_mut(cs).as_mut()
-            && pin.interrupt_status(Edge::EdgeLow)
+            && (pin.interrupt_status(Edge::EdgeLow) || pin.interrupt_status(Edge::EdgeHigh))
         {
+            // Cleared before the read: an edge after the clear runs this
+            // handler again, so the last level read is the one the pin keeps.
             pin.clear_interrupt(Edge::EdgeLow);
+            pin.clear_interrupt(Edge::EdgeHigh);
             let now = now_ms();
-            if debounce.press(now) {
+            if debounce.edge(now, pin.is_low() == Ok(true)) {
                 RING.push(Kind::Button.record(now));
             }
         }

@@ -27,9 +27,12 @@
    consumer, built from atomic loads, stores and fences because RV32IMC and thumbv6m have no
    compare-and-swap. A full ring drops its oldest record. One producer means every handler that
    pushes runs at the same interrupt priority.
-5. **The button** is between GPIO9 and ground, pulled up, and counts falling edges at least 20 ms
-   after the last one that counted. While a program listens for it, `gpio.write` leaves the pin
-   alone.
+5. **The button** is between GPIO9 and ground, pulled up. A handler runs on both edges, clears
+   the interrupt and then reads the pin. A press counts at an edge that ends at least 20 ms
+   without edges, if the pin was last read high. The level read at that edge does not decide,
+   because a contact may have bounced back up before the read. So a bounce on release, after a
+   hold of any length, is not a press. While a program listens for the button, `gpio.write`
+   leaves the pin alone.
 6. **The vocabulary is chosen by the board, not guessed.** `goat build --board` and
    `goat check --board` use it. Without `--board`, a program's vocabulary is found as before, so
    a board event is refused. A run-once board program keeps the turtle declarations it had.

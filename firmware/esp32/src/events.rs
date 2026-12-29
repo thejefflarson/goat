@@ -7,6 +7,7 @@ use core::cell::RefCell;
 
 use critical_section::Mutex;
 use esp_hal::Blocking;
+use esp_hal::delay::Delay;
 use esp_hal::gpio::{AnyPin, Event, Input, InputConfig, Io, Pull};
 use esp_hal::handler;
 use esp_hal::peripherals::{IO_MUX, TIMG0};
@@ -17,6 +18,7 @@ use goat_board::events::{Debounce, Handled, Kind, RING, TICK_MS};
 
 /// The BOOT button on both devkits, which pulls the pin low when pressed.
 pub const BUTTON_PIN: u8 = 9;
+const SETTLE_MS: u32 = 1;
 
 static TICKER: Mutex<RefCell<Option<PeriodicTimer<'static, Blocking>>>> =
     Mutex::new(RefCell::new(None));
@@ -40,9 +42,15 @@ pub fn listen(sources: Sources, handled: Handled) {
         // SAFETY: `gpio_write` refuses this pin while the button listens.
         let pin = unsafe { AnyPin::steal(BUTTON_PIN) };
         let mut input = Input::new(pin, InputConfig::default().with_pull(Pull::Up));
+        // The pull-up takes microseconds to raise the line, which is not an edge
+        // to count.
+        Delay::new().delay_millis(SETTLE_MS);
         critical_section::with(|cs| {
-            input.listen(Event::FallingEdge);
-            BUTTON.replace(cs, Some((input, Debounce::new())));
+            input.clear_interrupt();
+            input.listen(Event::AnyEdge);
+            // Read after listening, so a later change has an edge to report it.
+            let debounce = Debounce::new(input.is_low());
+            BUTTON.replace(cs, Some((input, debounce)));
         });
     }
     if handled.tick || cfg!(feature = "rehearsal") {
@@ -86,9 +94,11 @@ fn button() {
         if let Some((input, debounce)) = BUTTON.borrow_ref_mut(cs).as_mut()
             && input.is_interrupt_set()
         {
+            // Cleared before the read: an edge after the clear runs this
+            // handler again, so the last level read is the one the pin keeps.
             input.clear_interrupt();
             let now = now_ms();
-            if debounce.press(now) {
+            if debounce.edge(now, input.is_low()) {
                 RING.push(Kind::Button.record(now));
             }
         }

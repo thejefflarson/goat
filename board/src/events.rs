@@ -16,8 +16,7 @@ pub static RING: Ring<64> = Ring::new();
 /// The time between ticks, about 60 a second as the other hosts send frames.
 pub const TICK_MS: u32 = 16;
 
-/// Contacts bounce for a few milliseconds; an edge this close to the last one
-/// is the same press.
+/// Contacts bounce for a few milliseconds, on the way down and on the way up.
 const DEBOUNCE_MS: u32 = 20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,24 +36,35 @@ impl Kind {
     }
 }
 
-/// Tells one press of a button from the bounces around it.
-#[derive(Clone, Copy, Debug, Default)]
+/// Tells one press of a button from the bounces around it. It is told of every
+/// edge, with the level the pin is read at afterwards.
+#[derive(Clone, Copy, Debug)]
 pub struct Debounce {
     last_edge: Option<u32>,
+    low: bool,
 }
 
 impl Debounce {
-    pub const fn new() -> Self {
-        Debounce { last_edge: None }
+    /// A button read `low` (held down) or not when its edges start to count.
+    pub const fn new(low: bool) -> Self {
+        Debounce {
+            last_edge: None,
+            low,
+        }
     }
 
-    /// Whether the falling edge at `at_ms` starts a press.
-    pub fn press(&mut self, at_ms: u32) -> bool {
-        let first = self
+    /// Whether the edge at `at_ms` starts a press: it ends a quiet spell that
+    /// the pin spent high. `low` is not asked, because a contact may have
+    /// bounced back up by the time the pin is read, and that bounce's own edge
+    /// is still to come.
+    pub fn edge(&mut self, at_ms: u32, low: bool) -> bool {
+        let quiet = self
             .last_edge
             .is_none_or(|last| at_ms.wrapping_sub(last) >= DEBOUNCE_MS);
+        let press = quiet && !self.low;
         self.last_edge = Some(at_ms);
-        first
+        self.low = low;
+        press
     }
 }
 
@@ -310,14 +320,54 @@ mod tests {
         );
     }
 
+    const DOWN: bool = true;
+    const UP: bool = false;
+
+    /// When each press counts, given the time and level read at every edge of a
+    /// button that starts released.
+    fn presses(edges: &[(u32, bool)]) -> Vec<u32> {
+        let mut button = Debounce::new(UP);
+        edges
+            .iter()
+            .filter(|&&(at, low)| button.edge(at, low))
+            .map(|&(at, _)| at)
+            .collect()
+    }
+
     #[test]
-    fn a_bouncing_contact_is_one_press() {
-        let mut button = Debounce::new();
-        let presses: Vec<bool> = [5, 7, 12, 31, 200]
-            .into_iter()
-            .map(|at| button.press(at))
-            .collect();
-        assert_eq!(presses, [true, false, false, false, true]);
+    fn a_clean_press_and_release_is_one_press() {
+        assert_eq!(presses(&[(100, DOWN), (180, UP)]), [100]);
+    }
+
+    #[test]
+    fn a_bounce_on_press_is_one_press() {
+        let edges = [(100, DOWN), (101, UP), (103, DOWN), (180, UP)];
+        assert_eq!(presses(&edges), [100]);
+    }
+
+    #[test]
+    fn a_bounce_on_release_after_a_long_hold_is_not_a_press() {
+        let edges = [(100, DOWN), (900, UP), (901, DOWN), (903, UP)];
+        assert_eq!(presses(&edges), [100]);
+    }
+
+    #[test]
+    fn two_quick_presses_are_two() {
+        let edges = [(100, DOWN), (140, UP), (170, DOWN), (210, UP)];
+        assert_eq!(presses(&edges), [100, 170]);
+    }
+
+    #[test]
+    fn a_press_that_has_bounced_back_up_when_read_still_counts() {
+        let edges = [(100, UP), (100, DOWN), (180, UP)];
+        assert_eq!(presses(&edges), [100]);
+    }
+
+    #[test]
+    fn releasing_a_button_held_from_the_start_is_not_a_press() {
+        let mut button = Debounce::new(DOWN);
+        assert!(!button.edge(500, UP));
+        assert!(button.edge(600, DOWN));
     }
 
     #[test]
