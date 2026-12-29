@@ -3,7 +3,7 @@
 //! programs the tests quote.
 
 use crate::turtle;
-use goat_checker::Checked;
+use goat_checker::{Checked, ErrorKind, GoatError};
 use goat_interface::{HostInterface, HostKind};
 use std::collections::HashMap;
 use std::fs;
@@ -188,8 +188,9 @@ pub fn other_test_programs() -> Vec<String> {
         .collect()
 }
 
-/// `source` as the first of the hosts that accepts it checks it, the turtle first.
-pub fn check_under_a_host(source: &str) -> Option<Checked> {
+/// `source` as the first of the hosts that accepts it checks it, the turtle first: `None` when
+/// every host rejects it, and the refusal when a host would accept it but for a bug in goat.
+pub fn check_under_a_host(source: &str) -> Option<Result<Checked, GoatError>> {
     static OTHERS: LazyLock<[HostInterface; 4]> = LazyLock::new(|| {
         [
             HostKind::Canvas,
@@ -199,9 +200,15 @@ pub fn check_under_a_host(source: &str) -> Option<Checked> {
         ]
         .map(HostInterface::of)
     });
-    turtle::check(source)
-        .ok()
-        .or_else(|| OTHERS.iter().find_map(|host| host.check(source).ok()))
+    let verdict = |checked: Result<Checked, Vec<GoatError>>| match checked {
+        Ok(checked) => Some(Ok(checked)),
+        Err(errors) => errors
+            .into_iter()
+            .find(|e| e.kind == ErrorKind::GoatBug)
+            .map(Err),
+    };
+    verdict(turtle::check(source))
+        .or_else(|| OTHERS.iter().find_map(|host| verdict(host.check(source))))
 }
 
 pub fn rust_sources() -> Vec<String> {

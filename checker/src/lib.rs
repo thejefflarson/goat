@@ -77,8 +77,7 @@ impl<'a> CheckOptions<'a> {
 
 /// Parse, name-resolve, and type-check `source` against the prelude and host
 /// vocabulary of `options`, adding what the unifier counted to `stats`, accepted
-/// or not. Every accepted program is also shown to certification shadowing
-/// ([`export::shadow`]).
+/// or not. A program is accepted only when its certificate verifies (ADR 0045).
 ///
 /// Returns every diagnostic found. Lowering (name resolution) and inference
 /// errors are reported together; parse errors are returned without the rest. The
@@ -99,7 +98,7 @@ pub fn check(
     if options.prune && shown && !kept_print {
         (checked, _) = check_keeping(prelude, source, options.prune, true, stats)?;
     }
-    export::shadow(&checked);
+    export::require_certificate(&checked, source).map_err(|refused| vec![refused])?;
     Ok(checked)
 }
 

@@ -2,6 +2,8 @@
 // units. The returned function converts the former to the latter for `source`,
 // clamping offsets past the end to the end.
 export function utf16Offsets(source: string): (byteOffset: number) => number {
+  // In ASCII the two count alike, and most programs are ASCII.
+  if (!/[^\x00-\x7f]/.test(source)) return (byteOffset) => Math.min(byteOffset, source.length);
   const toIndex: number[] = [];
   let index = 0;
   for (const char of source) {

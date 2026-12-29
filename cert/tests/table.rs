@@ -1,8 +1,9 @@
 //! The table of types and rows a certificate carries: what the checker refuses, and that a type
 //! is listed once however often it is written.
 
+use goat_cert::env::Denv;
 use goat_cert::syntax::*;
-use goat_cert::table::{Id, Node};
+use goat_cert::table::{Id, Node, Table};
 use goat_cert::{Cert, TreeCert, TreeDeriv, check};
 use std::sync::Arc;
 
@@ -148,4 +149,93 @@ fn a_type_is_listed_once_however_often_it_is_written() {
     .expect("the table has room");
     assert_eq!(cert.nodes.len(), steps + 2);
     assert_eq!(check(&cert), Ok(()));
+}
+
+/// A group's row of `n` members, labels ascending, and for each member the row that has it first
+/// and every other after it, the rows of the others sharing their rests.
+struct Group {
+    table: Table,
+    row: Id,
+    reordered: Vec<Id>,
+}
+
+const MEMBER: fn(u32) -> Node = Node::Var;
+
+fn group(n: u32) -> Group {
+    let mut table = Table::new();
+    let empty = table.intern(Node::Empty).unwrap();
+    let types: Vec<Id> = (0..n).map(|a| table.intern(MEMBER(a)).unwrap()).collect();
+    let mut row = empty;
+    for l in (0..n).rev() {
+        row = table.intern(Node::Ext(l, types[l as usize], row)).unwrap();
+    }
+    let mut reordered = vec![empty; n as usize];
+    leave_each_out(&mut table, &types, (0, n), empty, &mut reordered);
+    let row = table.intern(Node::Record(row)).unwrap();
+    Group {
+        table,
+        row,
+        reordered,
+    }
+}
+
+fn leave_each_out(
+    table: &mut Table,
+    types: &[Id],
+    (lo, hi): (u32, u32),
+    others: Id,
+    out: &mut [Id],
+) {
+    let entry = |table: &mut Table, l: u32, rest| {
+        table.intern(Node::Ext(l, types[l as usize], rest)).unwrap()
+    };
+    if hi - lo == 1 {
+        let row = entry(table, lo, others);
+        out[lo as usize] = table.intern(Node::Record(row)).unwrap();
+        return;
+    }
+    let mid = (lo + hi) / 2;
+    let without_left = (mid..hi).rev().fold(others, |r, l| entry(table, l, r));
+    leave_each_out(table, types, (lo, mid), without_left, out);
+    let without_right = (lo..mid).fold(others, |r, l| entry(table, l, r));
+    leave_each_out(table, types, (mid, hi), without_right, out);
+}
+
+#[test]
+fn rows_that_share_all_but_one_field_convert_without_listing_their_sorted_form() {
+    let mut group = group(1000);
+    let listed = group.table.nodes.len();
+    for &member in &group.reordered {
+        assert!(
+            group
+                .table
+                .converts(&Denv::default(), group.row, member)
+                .unwrap()
+        );
+    }
+    assert_eq!(group.table.nodes.len(), listed);
+    assert!(listed < 1000 * 20, "{listed} nodes");
+}
+
+#[test]
+fn a_reordered_row_converts_only_with_the_same_fields() {
+    let mut group = group(4);
+    let table = &mut group.table;
+    let empty = table.intern(Node::Empty).unwrap();
+    let types: Vec<Id> = (0..5).map(|a| table.intern(MEMBER(a)).unwrap()).collect();
+    let mut converts = |fields: &[(u32, u32)]| {
+        let mut row = empty;
+        for &(l, t) in fields.iter().rev() {
+            row = table.intern(Node::Ext(l, types[t as usize], row)).unwrap();
+        }
+        let record = table.intern(Node::Record(row)).unwrap();
+        table.converts(&Denv::default(), group.row, record).unwrap()
+    };
+    assert!(converts(&[(2, 2), (3, 3), (1, 1), (0, 0)]));
+    assert!(converts(&[(1, 1), (3, 3), (0, 0), (2, 2)]));
+    assert!(!converts(&[(2, 2), (3, 3), (1, 1), (0, 4)]));
+    assert!(!converts(&[(2, 2), (3, 3), (1, 1)]));
+    assert!(!converts(&[(2, 2), (3, 3), (1, 1), (0, 0), (4, 4)]));
+    assert!(!converts(&[(2, 2), (3, 3), (1, 1), (1, 1)]));
+    assert!(!converts(&[(0, 0), (0, 0), (1, 1), (2, 2), (3, 3)]));
 }

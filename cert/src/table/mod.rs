@@ -11,6 +11,7 @@ use vstd::prelude::*;
 
 mod conv;
 mod equal;
+mod groups;
 mod kinds;
 mod pairmap;
 mod rows;
@@ -435,6 +436,7 @@ pub struct Table {
     pub index: PairMap,
     pub canon: PairMap,
     pub unrolled: PairMap,
+    pub groups: groups::Groups,
 }
 
 fn mix(a: u32, b: u32) -> u32 {
@@ -520,6 +522,7 @@ impl Table {
             0 <= i < self.nodes@.len() ==> meta_ok(self.nodes@, i, #[trigger] self.metas@[i])
         &&& memo_ok(self.canon, self.nodes@, canon_ft(), canon_fr())
         &&& unrolled_ok(self.unrolled, self.nodes@)
+        &&& self.groups.ok(self.nodes@)
     }
 
     pub open spec fn typ(&self, i: u32) -> spec::STyp {
@@ -554,6 +557,7 @@ impl Table {
             index: PairMap::new(),
             canon: PairMap::new(),
             unrolled: PairMap::new(),
+            groups: groups::Groups::new(),
         }
     }
 
@@ -1005,12 +1009,15 @@ proof fn lemma_memos_extend(table: Table, old: Seq<Node>, new: Seq<Node>)
         extends(old, new),
         memo_ok(table.canon, old, canon_ft(), canon_fr()),
         unrolled_ok(table.unrolled, old),
+        table.groups.ok(old),
     ensures
         memo_ok(table.canon, new, canon_ft(), canon_fr()),
         unrolled_ok(table.unrolled, new),
+        table.groups.ok(new),
 {
     broadcast use group_table;
 
+    groups::lemma_groups_extend(table.groups, old, new);
     lemma_memo_extends(table.canon, old, new, canon_ft(), canon_fr());
     assert forall|a: u32, b: u32, v: u32| #[trigger] table.unrolled.has(a, b, v) implies typ_ok(
         new,
