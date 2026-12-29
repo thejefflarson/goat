@@ -151,3 +151,18 @@ fn a_type_error_is_reported_before_llc_runs() {
     let error = build(dir.path(), "c3", "1 + true").unwrap_err();
     assert!(error.contains("error(s)"), "{error}");
 }
+
+#[test]
+fn an_event_program_exports_a_table_in_place_of_goat_main() {
+    if !llc_present() {
+        return;
+    }
+    let source = include_str!("../../examples/board/button_counter.goat");
+    let dir = tempfile::tempdir().unwrap();
+    for board in ["c3", "c6", "rp2040"] {
+        let object = build(dir.path(), board, source).unwrap();
+        let names = |name: &str| object.windows(name.len()).any(|w| w == name.as_bytes());
+        assert!(names("\0goat_board_app\0"), "{board}");
+        assert!(!names("\0goat_main\0"), "{board}");
+    }
+}

@@ -148,6 +148,15 @@ jobs:
         if: env.RUST == 'true'
         run: cargo test --doc
 
+      # Every interleaving of an interrupt handler overrunning the main loop's
+      # drain (ADR 0052). loom replaces the atomics, so it has its own build.
+      - name: Model-check the interrupt ring
+        if: env.RUST == 'true'
+        env:
+          RUSTFLAGS: --cfg loom
+          CARGO_TARGET_DIR: target/loom
+        run: cargo test -p goat_board --release --lib ring
+
       # The wasmtime suites again on the Pulley interpreter (ADR 0043), which
       # iOS requires. It reuses the build above (the lane is a runtime switch,
       # so nothing recompiles) and covers only the packages that run wasm under
@@ -439,6 +448,8 @@ jobs:
           cargo build --release --locked --no-default-features --features native
           "$llc" $flags -filetype=obj -o "$GOAT_OBJECT" ../esp32/tests/atomics.ll
           cargo build --release --locked --no-default-features --features native
+          "$llc" $flags -filetype=obj -o "$GOAT_OBJECT" ../esp32/tests/events.ll
+          cargo build --release --locked --no-default-features --features native
 
       # The ESP32 firmware compiles WAMR with Espressif's riscv32-esp-elf
       # toolchain, which supplies the newlib it links, so the Debian riscv64
@@ -484,6 +495,10 @@ jobs:
           printf 'define i32 @goat_main(ptr %%h, ptr %%c, ptr %%i) {\n  ret i32 0\n}\n' |
             "$llc" -mtriple=riscv32-unknown-none-elf -mattr=+m,+c -target-abi=ilp32 \
               -filetype=obj -o "$GOAT_OBJECT"
+          cargo build --release --locked --no-default-features --target riscv32imc-unknown-none-elf \
+            --features c3,jtag,native
+          "$llc" -mtriple=riscv32-unknown-none-elf -mattr=+m,+c -target-abi=ilp32 \
+            -filetype=obj -o "$GOAT_OBJECT" tests/events.ll
           cargo build --release --locked --no-default-features --target riscv32imc-unknown-none-elf \
             --features c3,jtag,native
 
@@ -596,6 +611,11 @@ jobs:
           PROGRAM="$PWD/examples/tasks_stress.goat" PROGRAM_PRINTS=900 firmware/esp32/qemu.sh --release
           PROGRAM="$PWD/firmware/esp32/tests/failed_task.goat" PROGRAM_STOPS='a task failed' firmware/esp32/qemu.sh --release
           PROGRAM_WASM="$PWD/firmware/esp32/tests/atomics.wasm" firmware/esp32/qemu.sh
+          # Ticks from the chip's timer and scripted presses, as machine code and
+          # under WAMR.
+          export PROGRAM="$PWD/examples/board/button_counter.goat" REHEARSAL=1
+          PROGRAM_PRINTS='ten ticks;pressed;missed' firmware/esp32/qemu.sh --release
+          PROGRAM_PRINTS='ten ticks;pressed;missed' firmware/esp32/qemu.sh
 
   # Type-checks and builds the TypeScript web runtime, then runs it against
   # modules compiled by goat_web itself. The runner image's Node 24 executes .ts tests natively.

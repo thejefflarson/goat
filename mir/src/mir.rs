@@ -128,7 +128,9 @@ impl Program {
         if let Some(app) = &self.interactive {
             called.extend([app.update, app.draw]);
             called.extend(app.events.iter().map(|event| event.func));
-            called.extend([app.reload.snapshot, app.reload.refresh, app.reload.part]);
+            if let Some(reload) = &app.reload {
+                called.extend([reload.snapshot, reload.refresh, reload.part]);
+            }
         }
         called
     }
@@ -162,7 +164,8 @@ pub struct Interactive {
     /// The root record's slot of the closures `setup` makes for the methods a
     /// refreshed model can be rebound to (ADR 0035).
     pub sites_slot: usize,
-    pub reload: Reload,
+    /// Absent on the embedded profile, where a board does not swap programs.
+    pub reload: Option<Reload>,
 }
 
 /// The functions that carry a model across a reload (ADR 0035). Images are

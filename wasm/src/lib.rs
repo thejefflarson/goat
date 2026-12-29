@@ -50,10 +50,11 @@ const HOST_PROFILE: Profile = Profile::Desktop;
 /// none), and the custom section that maps each number to a source range. A
 /// host reads both when `goat.trap` fires to blame the user's call.
 const SITE_GLOBAL: u32 = 2;
-/// The embedded profile's count of calls waiting on a result. An embedded
-/// module is never interactive, so this shares an index with the first
-/// interactive-only global.
+/// The embedded profile's count of calls waiting on a result, which follows the
+/// site in a run-once module and the frame buffer's globals in an interactive
+/// one.
 const DEPTH_GLOBAL: u32 = 3;
+const INTERACTIVE_DEPTH_GLOBAL: u32 = frame::CAP_GLOBAL + 1;
 /// The module globals that hold an interactive program's `update` and `draw`
 /// closures, after the site.
 const UPDATE_GLOBAL: u32 = 3;

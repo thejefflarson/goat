@@ -32,25 +32,29 @@ impl<'a> Program<'a> {
         Ok(Program { file, source, host })
     }
 
-    /// Compiles for a board, which offers the turtle's vocabulary and no other.
+    /// Reads `file` for a board's vocabulary.
+    pub fn for_board(file: &'a str) -> Result<Self, String> {
+        Ok(Program {
+            file,
+            source: read(file)?,
+            host: HostKind::Board,
+        })
+    }
+
+    /// Compiles for a board, which offers its own vocabulary and no other.
     pub fn compile_for_board(
         file: &'a str,
         flags: &[String],
         target: Target,
     ) -> Result<Compiled, String> {
-        let turtle = Program {
-            file,
-            source: read(file)?,
-            host: HostKind::Turtle,
-        };
-        turtle
-            .compile(target)
-            .map_err(|errors| match Program::read(file, flags) {
+        Program::for_board(file)?.compile(target).map_err(|errors| {
+            match Program::read(file, flags) {
                 Ok(program) if program.host == HostKind::Canvas => format!(
                     "{file} is a canvas program, and canvas programs can't be built for a board yet"
                 ),
                 _ => errors,
-            })
+            }
+        })
     }
 
     /// Type-checks the program and prints its warnings.

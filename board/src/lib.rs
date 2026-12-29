@@ -14,11 +14,13 @@ use goat_abi::imports::{MODULE, RuntimeImport, Val};
 mod atomics;
 #[cfg(feature = "wamr")]
 pub mod driver;
+pub mod events;
 #[cfg(any(test, feature = "wamr"))]
 mod lock;
 pub mod native;
 #[cfg(feature = "wamr")]
 pub mod natives;
+pub mod ring;
 #[cfg(feature = "wamr")]
 pub mod runtime;
 #[cfg(feature = "wamr")]
@@ -118,4 +120,10 @@ pub trait Board {
     fn millis(&mut self) -> u32;
     /// Writes to the serial console, which is also where `print` goes.
     fn serial_write(&mut self, bytes: &[u8]);
+    /// Turns on the interrupts that push the events a program handles into
+    /// [`events::RING`].
+    fn listen(&mut self, handled: events::Handled);
+    /// Waits until an interrupt may have pushed a record; `pending` says
+    /// whether one already has. `false` ends the program.
+    fn sleep(&mut self, pending: &dyn Fn() -> bool) -> bool;
 }

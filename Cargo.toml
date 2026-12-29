@@ -27,7 +27,7 @@ members = [
 
 # Only lints that hold with zero violations today (ADR 0046).
 [workspace.lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(verus_keep_ghost)"] }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(verus_keep_ghost)", "cfg(loom)"] }
 
 [workspace.lints.clippy]
 dbg_macro = "deny"

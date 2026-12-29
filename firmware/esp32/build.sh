@@ -13,6 +13,9 @@
 # $PROGRAM_WASM (without --release) is a module WAMR runs in place of the compiled
 # program, for tests/atomics.wasm.
 #
+# $REHEARSAL, if set, builds a program with events to take scripted presses and to
+# end, as qemu.sh needs.
+#
 # $PROGRAM_LL (with --release) is LLVM IR assembled in place of a goat program, for
 # tests/atomics.ll. The program is examples/blink.goat (or $PROGRAM) with its pin 2 replaced by LED_PIN. The
 # console is USB-Serial-JTAG (the board's USB port) unless `uart` is given, which
@@ -35,6 +38,7 @@ if [ "$release" = 1 ]; then
   features="$chip,$console,native"
   image="goat_esp32_release.bin"
 fi
+[ -z "${REHEARSAL:-}" ] || features="$features,rehearsal"
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(dirname "$(dirname "$here")")"
 

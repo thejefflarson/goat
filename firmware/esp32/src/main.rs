@@ -6,6 +6,8 @@ use esp_hal::delay::Delay;
 esp_bootloader_esp_idf::esp_app_desc!();
 
 #[cfg(not(feature = "probe"))]
+mod events;
+#[cfg(not(feature = "probe"))]
 mod goat;
 #[cfg(feature = "probe")]
 mod probe;

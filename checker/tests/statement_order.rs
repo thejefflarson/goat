@@ -113,6 +113,7 @@ fn host_of(path: &Path, source: &str) -> HostKind {
         Some("document.goat") => HostKind::Document,
         Some("theme.goat") => HostKind::Theme,
         Some("format.goat" | "highlight.goat") => HostKind::Editor,
+        _ if path.parent().is_some_and(|dir| dir.ends_with("board")) => HostKind::Board,
         _ => detect(source).host().expect("one host").into(),
     }
 }
@@ -174,6 +175,7 @@ fn the_repositorys_programs_do_not_depend_on_statement_order() {
                 HostKind::Editor => "editor",
                 HostKind::Theme => "theme",
                 HostKind::Document => "document",
+                HostKind::Board => "board",
             })
             .or_insert_with(|| HostInterface::of(kind));
         let (expected, count, differs) = across_reorderings(&source, WHOLE_BLOCK, |s| {

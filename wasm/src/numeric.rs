@@ -381,33 +381,33 @@ impl<'p> FuncCx<'_, 'p> {
     }
 
     /// Emits `call`, which waits on a result: under a call-depth bound it also
-    /// counts the call in `DEPTH_GLOBAL` and traps past the bound.
+    /// counts the call and traps past the bound.
     pub(crate) fn bound_call(
         &mut self,
         call: Instruction<'static>,
         out: &mut Code,
     ) -> Result<(), EmitError> {
         use Instruction::*;
-        let Some(limit) = self.shared.call_depth else {
+        let Some(CallDepth { limit, global }) = self.shared.call_depth else {
             out.push(call);
             return Ok(());
         };
         out.extend([
-            GlobalGet(DEPTH_GLOBAL),
+            GlobalGet(global),
             I32Const(1),
             I32Add,
-            GlobalSet(DEPTH_GLOBAL),
-            GlobalGet(DEPTH_GLOBAL),
+            GlobalSet(global),
+            GlobalGet(global),
             I32Const(limit as i32),
             I32GtU,
         ]);
         self.trap_if(STACK_OVERFLOW, out)?;
         out.extend([
             call,
-            GlobalGet(DEPTH_GLOBAL),
+            GlobalGet(global),
             I32Const(1),
             I32Sub,
-            GlobalSet(DEPTH_GLOBAL),
+            GlobalSet(global),
         ]);
         Ok(())
     }

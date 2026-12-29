@@ -5,11 +5,21 @@
 #![no_std]
 #![no_main]
 
+mod events;
+
+use events::Sources;
 use goat_board::Board;
 #[cfg(feature = "wamr")]
 use goat_board::driver::{self, Layout};
+use goat_board::events::Handled;
+#[cfg(all(feature = "native", goat_events))]
+use goat_board::events::RING;
+#[cfg(all(feature = "native", goat_events))]
+use goat_board::native::BoardApp;
 #[cfg(feature = "native")]
-use goat_board::native::{self, GoatHost, GoatInstance, Layout};
+use goat_board::native::{self, Layout};
+#[cfg(all(feature = "native", not(goat_events)))]
+use goat_board::native::{GoatHost, GoatInstance};
 use hal::clocks::init_clocks_and_plls;
 use hal::pac;
 use hal::usb::UsbBus;
@@ -56,7 +66,13 @@ static mut HEAP: Heap = Heap([0; HEAP_BYTES]);
 static mut USB_BUS: Option<UsbBusAllocator<UsbBus>> = None;
 static mut FEATHER: Option<Feather> = None;
 
-#[cfg(feature = "native")]
+#[cfg(all(feature = "native", goat_events))]
+unsafe extern "C" {
+    /// The exports of a program with `init`, `update` and `draw`.
+    static goat_board_app: BoardApp;
+}
+
+#[cfg(all(feature = "native", not(goat_events)))]
 unsafe extern "C" {
     /// The program's export, from the object `goat build` wrote.
     fn goat_main(
@@ -75,6 +91,10 @@ struct Feather {
     usb: UsbDevice<'static, UsbBus>,
     serial: SerialPort<'static, UsbBus>,
     timer: Timer,
+    /// Taken when the program's events are turned on.
+    sources: Option<Sources>,
+    /// Whether the button pin is an input, which `gpio.write` then leaves alone.
+    button: bool,
 }
 
 impl Feather {
@@ -96,7 +116,7 @@ impl Feather {
 
 impl Board for Feather {
     fn gpio_write(&mut self, pin: u32, on: bool) {
-        if pin >= 30 {
+        if pin >= 30 || (self.button && pin == events::BUTTON_PIN) {
             return;
         }
         // SAFETY: `Pins::new` took the GPIO banks out of reset, and the interpreter
@@ -125,6 +145,22 @@ impl Board for Feather {
 
     fn millis(&mut self) -> u32 {
         (self.ticks() / 1000) as u32
+    }
+
+    fn listen(&mut self, handled: Handled) {
+        if let Some(sources) = self.sources.take() {
+            self.button = handled.button;
+            events::listen(sources, handled);
+        }
+    }
+
+    fn sleep(&mut self, pending: &dyn Fn() -> bool) -> bool {
+        // USB serial is polled, so the core spins rather than waits for an
+        // interrupt.
+        while !pending() {
+            self.poll();
+        }
+        true
     }
 
     fn serial_write(&mut self, mut bytes: &[u8]) {
@@ -176,13 +212,17 @@ fn main() -> ! {
     .ok()
     .unwrap();
     let sio = Sio::new(pac.SIO);
-    let _pins = hal::gpio::Pins::new(
+    let pins = hal::gpio::Pins::new(
         pac.IO_BANK0,
         pac.PADS_BANK0,
         sio.gpio_bank0,
         &mut pac.RESETS,
     );
-    let timer = Timer::new(pac.TIMER, &mut pac.RESETS, &clocks);
+    let mut timer = Timer::new(pac.TIMER, &mut pac.RESETS, &clocks);
+    let sources = timer.alarm_0().map(|alarm| Sources {
+        alarm,
+        button: pins.gpio9,
+    });
 
     // SAFETY: the only reference to this static, taken once before use.
     let bus = unsafe {
@@ -205,8 +245,15 @@ fn main() -> ! {
         .device_class(USB_CLASS_CDC)
         .build();
     // SAFETY: written once, here, and this is the only reference taken.
-    let feather =
-        unsafe { (*core::ptr::addr_of_mut!(FEATHER)).insert(Feather { usb, serial, timer }) };
+    let feather = unsafe {
+        (*core::ptr::addr_of_mut!(FEATHER)).insert(Feather {
+            usb,
+            serial,
+            timer,
+            sources,
+            button: false,
+        })
+    };
 
     feather.wait_for_terminal(8000);
     paint_stack();
@@ -235,6 +282,15 @@ fn main() -> ! {
         // SAFETY: as above.
         let heap =
             unsafe { core::slice::from_raw_parts_mut((&raw mut HEAP.0).cast::<u8>(), HEAP_BYTES) };
-        native::run(feather, Layout { heap, stack_peak }, goat_main)
+        #[cfg(not(goat_events))]
+        native::run(feather, Layout { heap, stack_peak }, goat_main);
+        #[cfg(goat_events)]
+        // SAFETY: the object `goat build` wrote defines it, laid out as `BoardApp`.
+        native::run_events(
+            feather,
+            Layout { heap, stack_peak },
+            unsafe { &goat_board_app },
+            &RING,
+        )
     }
 }

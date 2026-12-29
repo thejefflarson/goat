@@ -210,6 +210,10 @@ let stop: a
 let loop: (a) -> Unit
 type Unit
 
+== examples/board/button_counter.goat
+error user:623..636 Other: unknown tag `ButtonPressed`
+error user:800..806 Other: unknown tag `Missed`
+
 == examples/building_text.goat
 let digit: (Number) -> String
 let text_of: (Number) -> String

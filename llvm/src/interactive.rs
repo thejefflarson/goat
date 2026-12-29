@@ -17,6 +17,14 @@ use super::*;
 /// empty label: what the host subscribes to.
 pub const SUBSCRIPTIONS: &str = "goat_subscriptions";
 
+/// The constructors of the events in [`SUBSCRIPTIONS`], in its order.
+const EVENT_CTORS: &str = "goat_event_ctors";
+
+/// The exports a board's firmware calls, as `goat_board::native::BoardApp` lays
+/// them out. An embedded program's object defines it, so the firmware links one
+/// name whatever events the program handles.
+const BOARD_APP: &str = "goat_board_app";
+
 /// A parameter of an export after the instance: its LLVM type, its name and
 /// its MIR type.
 pub(crate) type Param = (&'static str, String, MTy);
@@ -152,6 +160,7 @@ impl<'a> Module<'a> {
         )?);
 
         let mut labels = String::new();
+        let mut ctors = Vec::new();
         for event in &interactive.events {
             let ctor = func(event.func)?;
             let mut params = Vec::new();
@@ -178,6 +187,7 @@ impl<'a> Module<'a> {
                     Val::Op(_, operand) => Some(operand),
                 })
             })?);
+            ctors.push(format!("ptr @{name}"));
             labels.push_str(&event.label);
             labels.push('\0');
         }
@@ -188,6 +198,9 @@ impl<'a> Module<'a> {
             labels.len(),
             escape_bytes(labels.as_bytes())
         );
+        if program.profile == Profile::Embedded {
+            out.push_str(&board_app(&ctors));
+        }
         Ok(out)
     }
 
@@ -266,6 +279,29 @@ impl<'a> Module<'a> {
             lower.allocas, lower.prologue, lower.body
         ))
     }
+}
+
+fn board_app(ctors: &[String]) -> String {
+    let count = ctors.len();
+    let table = match count {
+        0 => "zeroinitializer".to_string(),
+        _ => format!("[{}]", ctors.join(", ")),
+    };
+    let fields = [
+        "goat_setup",
+        "goat_update",
+        "goat_draw",
+        "goat_release_model",
+        "goat_shutdown",
+        SUBSCRIPTIONS,
+        EVENT_CTORS,
+    ];
+    let types = ["ptr"; 7].join(", ");
+    let values = fields.map(|name| format!("ptr @{name}")).join(", ");
+    format!(
+        "@{EVENT_CTORS} = constant [{count} x ptr] {table}\n\
+         @{BOARD_APP} = constant {{ {types} }} {{ {values} }}\n"
+    )
 }
 
 impl FuncLower<'_, '_> {

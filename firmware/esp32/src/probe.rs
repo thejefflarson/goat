@@ -14,6 +14,7 @@ const LED: u8 = 10;
 mod linked {
     use goat_board::Board;
     use goat_board::driver::{self, Layout};
+    use goat_board::events::Handled;
 
     struct Nop;
 
@@ -24,6 +25,10 @@ mod linked {
             0
         }
         fn serial_write(&mut self, _: &[u8]) {}
+        fn listen(&mut self, _: Handled) {}
+        fn sleep(&mut self, _: &dyn Fn() -> bool) -> bool {
+            false
+        }
     }
 
     static mut NOP: Nop = Nop;

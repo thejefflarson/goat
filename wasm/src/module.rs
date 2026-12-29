@@ -10,12 +10,6 @@ pub(crate) fn emit_module(
     let limits = options.limits;
     let profile = program.profile;
     let bounded = profile == Profile::Embedded;
-    if profile == Profile::Embedded && program.interactive.is_some() {
-        return Err(EmitError::Unsupported(
-            Backend::Wasm,
-            "an interactive program on the embedded profile",
-        ));
-    }
     let threads = options.threads;
     if threads && (hosted || bounded || program.interactive.is_some()) {
         return Err(EmitError::Unsupported(
@@ -134,7 +128,13 @@ pub(crate) fn emit_module(
         nullary: uses.nullary,
         record_cells,
         indirect: needs_drop,
-        call_depth: bounded.then_some(limits.call_depth),
+        call_depth: bounded.then_some(CallDepth {
+            limit: limits.call_depth,
+            global: match program.interactive {
+                Some(_) => INTERACTIVE_DEPTH_GLOBAL,
+                None => DEPTH_GLOBAL,
+            },
+        }),
         alloc_fn: runtime_base,
         drop_loop_fn: needs_drop.then_some(runtime_base + allocator::FUNCTIONS),
         hosted,
@@ -364,7 +364,8 @@ pub(crate) fn emit_module(
     // An interactive module's globals run on through `DATA_BASE_GLOBAL`
     // (unused unless hosted) to the three of the frame buffer.
     let site_and_closure_globals = match (&program.interactive, bounded) {
-        (Some(_), _) => 9,
+        (Some(_), true) => 10,
+        (Some(_), false) => 9,
         (None, true) => 2,
         (None, false) => 1,
     };
@@ -582,9 +583,10 @@ pub(crate) fn interactive_exports(
         },
         _ => return Err(EmitError::Malformed("interactive root is not a record")),
     };
-    let reload = &interactive.reload;
-    let node_kind = HeapKind::Variant(reload.node);
-    let outcome_kind = HeapKind::Variant(reload.outcome);
+    let node_kind = interactive
+        .reload
+        .as_ref()
+        .map(|reload| HeapKind::Variant(reload.node));
 
     let mut setup = Code::new();
     setup.extend([
@@ -649,86 +651,18 @@ pub(crate) fn interactive_exports(
         (UPDATE_GLOBAL, update_kind),
         (DRAW_GLOBAL, draw_kind),
         (SITES_GLOBAL, sites_kind),
-        (REASON_GLOBAL, node_kind),
     ] {
         release_global(shared, global, kind, &mut shutdown)?;
     }
-
-    // Consumes the model (ADR 0035): the snapshot takes it apart as it goes,
-    // so the host must not release it afterwards.
-    let mut snapshot = Code::new();
-    snapshot.extend([
-        Instruction::LocalGet(0),
-        Instruction::Call(imports + reload.snapshot.0),
-    ]);
-
-    // Borrows `image` no more than it must: the rebuilt model shares what it
-    // can, and the host keeps its own `fresh` for a reset.
-    let mut refresh = Code::new();
-    retain(shared.counting, 1, &mut refresh);
-    refresh.extend([
-        Instruction::GlobalGet(SITES_GLOBAL),
-        Instruction::LocalSet(2),
-    ]);
-    retain(shared.counting, 2, &mut refresh);
-    refresh.extend([
-        Instruction::LocalGet(0),
-        Instruction::LocalGet(1),
-        Instruction::LocalGet(2),
-        Instruction::Call(imports + reload.refresh.0),
-        Instruction::LocalSet(3),
-        Instruction::LocalGet(3),
-        Instruction::I32Load(memarg(layout::TAG, 2)),
-        Instruction::I32Eqz,
-        Instruction::If(BlockType::Result(ValType::I32)),
-        Instruction::LocalGet(3),
-        Instruction::I32Load(memarg(layout::slot(layout::PAYLOAD, 0), 2)),
-        Instruction::LocalSet(4),
-    ]);
-    retain(shared.counting, 4, &mut refresh);
-    release(shared, 3, outcome_kind, &mut refresh)?;
-    refresh.extend([Instruction::LocalGet(4), Instruction::Else]);
-    release_global(shared, REASON_GLOBAL, node_kind, &mut refresh)?;
-    refresh.extend([
-        Instruction::LocalGet(3),
-        Instruction::I32Load(memarg(layout::slot(layout::PAYLOAD, 0), 2)),
-        Instruction::LocalSet(4),
-    ]);
-    retain(shared.counting, 4, &mut refresh);
-    refresh.extend([
-        Instruction::LocalGet(4),
-        Instruction::GlobalSet(REASON_GLOBAL),
-    ]);
-    release(shared, 3, outcome_kind, &mut refresh)?;
-    refresh.extend([Instruction::I32Const(0), Instruction::End]);
-
-    // The `index`th part of the last failed refresh's reason, valid until the
-    // next refresh: the reason holds it.
-    let mut part = Code::new();
-    let wide = program.profile == Profile::Desktop;
-    part.extend([
-        Instruction::GlobalGet(REASON_GLOBAL),
-        Instruction::LocalSet(1),
-        Instruction::LocalGet(1),
-        Instruction::If(BlockType::Result(ValType::I32)),
-    ]);
-    retain(shared.counting, 1, &mut part);
-    part.push(Instruction::LocalGet(1));
-    part.push(Instruction::LocalGet(0));
-    if wide {
-        part.push(Instruction::I64ExtendI32U);
+    if let Some(kind) = node_kind {
+        release_global(shared, REASON_GLOBAL, kind, &mut shutdown)?;
     }
-    part.extend([
-        Instruction::Call(imports + reload.part.0),
-        Instruction::LocalSet(2),
-    ]);
-    release(shared, 2, HeapKind::Str, &mut part)?;
-    part.extend([
-        Instruction::LocalGet(2),
-        Instruction::Else,
-        Instruction::I32Const(0),
-        Instruction::End,
-    ]);
+
+    let [snapshot, refresh, part] = match &interactive.reload {
+        Some(reload) => reload_bodies(shared, reload, imports)?,
+        // A board keeps the program it started with, so nothing calls these.
+        None => std::array::from_fn(|_| vec![Instruction::Unreachable]),
+    };
 
     // Frees the block this module copied its strings, nullary cells and static
     // closures into. Once a refresh has rebuilt the model nothing points there.
@@ -767,6 +701,98 @@ pub(crate) fn interactive_exports(
     .into_iter()
     .map(|(locals, code)| assemble(Function::new([(locals, ValType::I32)]), &code))
     .collect())
+}
+
+/// The bodies of `goat_snapshot`, `goat_refresh` and `goat_reason_part`.
+fn reload_bodies(
+    shared: &mut Shared,
+    reload: &Reload,
+    imports: u32,
+) -> Result<[Code; 3], EmitError> {
+    let outcome_kind = HeapKind::Variant(reload.outcome);
+
+    // Consumes the model (ADR 0035): the snapshot takes it apart as it goes,
+    // so the host must not release it afterwards.
+    let mut snapshot = Code::new();
+    snapshot.extend([
+        Instruction::LocalGet(0),
+        Instruction::Call(imports + reload.snapshot.0),
+    ]);
+
+    // Borrows `image` no more than it must: the rebuilt model shares what it
+    // can, and the host keeps its own `fresh` for a reset.
+    let mut refresh = Code::new();
+    retain(shared.counting, 1, &mut refresh);
+    refresh.extend([
+        Instruction::GlobalGet(SITES_GLOBAL),
+        Instruction::LocalSet(2),
+    ]);
+    retain(shared.counting, 2, &mut refresh);
+    refresh.extend([
+        Instruction::LocalGet(0),
+        Instruction::LocalGet(1),
+        Instruction::LocalGet(2),
+        Instruction::Call(imports + reload.refresh.0),
+        Instruction::LocalSet(3),
+        Instruction::LocalGet(3),
+        Instruction::I32Load(memarg(layout::TAG, 2)),
+        Instruction::I32Eqz,
+        Instruction::If(BlockType::Result(ValType::I32)),
+        Instruction::LocalGet(3),
+        Instruction::I32Load(memarg(layout::slot(layout::PAYLOAD, 0), 2)),
+        Instruction::LocalSet(4),
+    ]);
+    retain(shared.counting, 4, &mut refresh);
+    release(shared, 3, outcome_kind, &mut refresh)?;
+    refresh.extend([Instruction::LocalGet(4), Instruction::Else]);
+    release_global(
+        shared,
+        REASON_GLOBAL,
+        HeapKind::Variant(reload.node),
+        &mut refresh,
+    )?;
+    refresh.extend([
+        Instruction::LocalGet(3),
+        Instruction::I32Load(memarg(layout::slot(layout::PAYLOAD, 0), 2)),
+        Instruction::LocalSet(4),
+    ]);
+    retain(shared.counting, 4, &mut refresh);
+    refresh.extend([
+        Instruction::LocalGet(4),
+        Instruction::GlobalSet(REASON_GLOBAL),
+    ]);
+    release(shared, 3, outcome_kind, &mut refresh)?;
+    refresh.extend([Instruction::I32Const(0), Instruction::End]);
+
+    // The `index`th part of the last failed refresh's reason, valid until the
+    // next refresh: the reason holds it.
+    let mut part = Code::new();
+    let wide = shared.program.profile == Profile::Desktop;
+    part.extend([
+        Instruction::GlobalGet(REASON_GLOBAL),
+        Instruction::LocalSet(1),
+        Instruction::LocalGet(1),
+        Instruction::If(BlockType::Result(ValType::I32)),
+    ]);
+    retain(shared.counting, 1, &mut part);
+    part.push(Instruction::LocalGet(1));
+    part.push(Instruction::LocalGet(0));
+    if wide {
+        part.push(Instruction::I64ExtendI32U);
+    }
+    part.extend([
+        Instruction::Call(imports + reload.part.0),
+        Instruction::LocalSet(2),
+    ]);
+    release(shared, 2, HeapKind::Str, &mut part)?;
+    part.extend([
+        Instruction::LocalGet(2),
+        Instruction::Else,
+        Instruction::I32Const(0),
+        Instruction::End,
+    ]);
+
+    Ok([snapshot, refresh, part])
 }
 
 /// Releases the reference a module global holds, if it holds one, and clears it.

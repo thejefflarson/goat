@@ -6,6 +6,9 @@
   development. The C6, C3 and RP2040 stay the boards, and the RP2040 is built
   natively with a trampoline for the tail calls Thumb-1 cannot make. A native board's heap is not limited to whole 64 KiB
   pages, so the presets below are revisited when native boards run.
+- Amended by [ADR 0052](0052-board-events-come-from-an-interrupt-ring.md) (2026-12-29):
+  decision 2 no longer holds for events. An interactive program runs on a board, which has a
+  host vocabulary for it.
 - Decision:
   1. **Two boards, two jobs.** The ESP32-C6 is the first *engineering* bring-up board:
      it has first-party WAMR support through ESP-IDF, and its 512 KB of SRAM holds the

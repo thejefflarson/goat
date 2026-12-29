@@ -23,6 +23,8 @@ tempfile = "3.27.0"
 wit-parser = { version = "0.264.0", default-features = false }
 
 [dev-dependencies]
+goat_abi = { path = "../abi" }
+goat_board = { path = "../board" }
 goat_checker = { path = "../checker" }
 goat_native_driver = { path = "../native_driver" }
 goat_testkit = { path = "../testkit" }

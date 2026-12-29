@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::{env, fs};
 
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(goat_events)");
     // Both chips are RV32 with the integer multiply; the C6 adds atomics.
     let cpu = if env::var("CARGO_FEATURE_C6").is_ok() {
         "-march=rv32imac_zicsr_zifencei"
@@ -68,4 +69,11 @@ fn link_program_object() {
     println!("cargo:rerun-if-env-changed=GOAT_OBJECT");
     println!("cargo:rerun-if-changed={}", object.display());
     println!("cargo:rustc-link-arg={}", object.display());
+    // A program with `init`, `update` and `draw` exports a table of them in
+    // place of `goat_main`, which the object's symbol names tell.
+    let bytes = fs::read(&object).expect("GOAT_OBJECT reads");
+    let name = b"\0goat_board_app\0";
+    if bytes.windows(name.len()).any(|window| window == name) {
+        println!("cargo:rustc-cfg=goat_events");
+    }
 }

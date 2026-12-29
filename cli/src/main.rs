@@ -1,6 +1,7 @@
 //! `goat` — the command-line driver.
 //!
 //! - `goat check [--turtle|--canvas] FILE`   parse and type-check, printing the program's type.
+//!   `--board c3|c6|rp2040` checks against a board's events instead.
 //! - `goat build [--turtle|--canvas] FILE [-o OUT]`  compile to a native
 //!   executable: LLVM IR linked by clang with `libgoat_native.a`, which this
 //!   executable carries; `$GOAT_NATIVE_LIB` or a copy beside it takes
@@ -22,8 +23,9 @@
 //!   RISC-V (Thumb-1 for the RP2040) object for that board, which its firmware
 //!   links with the board's natives (`firmware/{esp32,rp2040}/build.sh --release`).
 //!   It needs `llc` with the RISC-V and ARM targets: `rustup component add
-//!   llvm-tools`, or `$GOAT_LLC`. A board has the turtle's vocabulary only, so
-//!   a canvas program cannot be built for one, nor with `--wasm --target embedded`.
+//!   llvm-tools`, or `$GOAT_LLC`. A board has its own events only (`Tick`,
+//!   `ButtonPressed`, `Missed`) and draws nothing, so a canvas program cannot be
+//!   built for one, nor with `--wasm --target embedded`.
 //! - `goat build --wasm FILE [-o OUT]`  compile to a WebAssembly module, which
 //!   needs no clang. `--native` is accepted and changes nothing.
 //! - `goat run FILE [-o OUT.svg]`  compile and run under
@@ -75,7 +77,7 @@ fn main() -> ExitCode {
     }
 }
 
-const CHECK_USAGE: &str = "usage: goat check FILE [--turtle|--canvas]";
+const CHECK_USAGE: &str = "usage: goat check FILE [--turtle|--canvas|--board c3|c6|rp2040]";
 
 const BUILD_USAGE: &str = "usage: goat build FILE [-o OUT] [--turtle|--canvas] [--target ios-sim|ios [--xcode]] | goat build --target embedded --board c3|c6|rp2040 FILE [-o OUT.o] | goat build --wasm FILE [-o OUT] [--turtle|--canvas] [--target desktop|embedded] [--board c6|c3|rp2040]";
 
@@ -85,7 +87,14 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
         Some("check") => {
             let flags = &args[2..];
             let file = positional(flags).ok_or(CHECK_USAGE)?;
-            let checked = Program::read(file, flags)?.check()?;
+            let program = match board_name(flags) {
+                Some(name) => {
+                    BoardTarget::named(name)?;
+                    Program::for_board(file)?
+                }
+                None => Program::read(file, flags)?,
+            };
+            let checked = program.check()?;
             println!(
                 "{}",
                 goat_checker::ty::surface_text(checked.typed.root_ty.to_string())

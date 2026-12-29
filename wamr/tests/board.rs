@@ -29,11 +29,11 @@ fn signature(params: &[ValType], result: Option<ValType>) -> String {
 const BOARD_MODULES: [&str; 4] = ["goat", "gpio", "timer", "serial"];
 
 /// Checks the imports of `src` built for a board; false if it has no embedded build.
-fn check(label: &str, src: &str) -> bool {
+fn check(label: &str, src: &str, host: goat::HostKind) -> bool {
     let Ok((wasm, _)) = goat::compile(
         src,
         goat::Target::Wasm(Profile::Embedded),
-        &HostInterface::of(goat::HostKind::Turtle),
+        &HostInterface::of(host),
     )
     .map(|c| (c.code, c.warnings)) else {
         return false;
@@ -71,7 +71,7 @@ fn every_example_links_against_the_board_table() {
         let path = entry.unwrap().path();
         if path.extension().is_some_and(|x| x == "goat") {
             let src = fs::read_to_string(&path).unwrap();
-            if check(&path.display().to_string(), &src) {
+            if check(&path.display().to_string(), &src, goat::HostKind::Turtle) {
                 checked += 1;
             }
         }
@@ -83,11 +83,13 @@ fn every_example_links_against_the_board_table() {
 fn the_runtime_imports_a_program_always_has_are_in_the_table() {
     assert!(check(
         "print",
-        "print(1); print(1.5); print(true); print(\"s\")"
+        "print(1); print(1.5); print(true); print(\"s\")",
+        goat::HostKind::Turtle
     ));
     assert!(check(
         "millis",
-        "now = foreign \"timer\" \"millis\" () -> Int\nprint(now())"
+        "now = foreign \"timer\" \"millis\" () -> Int\nprint(now())",
+        goat::HostKind::Turtle
     ));
 }
 
@@ -191,4 +193,10 @@ fn a_failed_task_stops_a_board() {
     assert_eq!(finished.printed, Vec::<String>::new());
     let message = finished.result.expect_err("traps").message;
     assert_eq!(message, "a task failed");
+}
+
+#[test]
+fn the_event_example_links_against_the_board_table() {
+    let source = include_str!("../../examples/board/button_counter.goat");
+    assert!(check("button_counter", source, goat::HostKind::Board));
 }

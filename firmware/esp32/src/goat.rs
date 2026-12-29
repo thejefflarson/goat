@@ -7,12 +7,20 @@
 use esp_hal::delay::Delay;
 use esp_hal::gpio::{AnyPin, Level, Output, OutputConfig};
 use esp_hal::main;
-use esp_hal::time::Instant;
 use goat_board::Board;
 #[cfg(feature = "wamr")]
 use goat_board::driver::{self, Layout};
+use goat_board::events::Handled;
+#[cfg(all(feature = "native", goat_events))]
+use goat_board::events::RING;
+#[cfg(all(feature = "native", goat_events))]
+use goat_board::native::BoardApp;
 #[cfg(feature = "native")]
-use goat_board::native::{self, GoatHost, GoatInstance, Layout};
+use goat_board::native::{self, Layout};
+#[cfg(all(feature = "native", not(goat_events)))]
+use goat_board::native::{GoatHost, GoatInstance};
+
+use crate::events::{self, Sources};
 
 #[cfg(feature = "wamr")]
 const POOL_BYTES: usize = 280 * 1024;
@@ -54,7 +62,13 @@ struct Heap([u8; HEAP_BYTES]);
 #[cfg(feature = "native")]
 static mut HEAP: Heap = Heap([0; HEAP_BYTES]);
 
-#[cfg(feature = "native")]
+#[cfg(all(feature = "native", goat_events))]
+unsafe extern "C" {
+    /// The exports of a program with `init`, `update` and `draw`.
+    static goat_board_app: BoardApp;
+}
+
+#[cfg(all(feature = "native", not(goat_events)))]
 unsafe extern "C" {
     /// The program's export, from the object `goat build` wrote.
     fn goat_main(
@@ -81,11 +95,15 @@ fn stack_floor() -> usize {
 struct Chip {
     delay: Delay,
     pins: [Option<Output<'static>>; PINS],
+    /// Taken when the program's events are turned on.
+    sources: Option<Sources>,
+    /// Whether the button pin is an input, which `gpio.write` then leaves alone.
+    button: bool,
 }
 
 impl Board for Chip {
     fn gpio_write(&mut self, pin: u32, on: bool) {
-        if RESERVED_PINS.contains(&pin) {
+        if RESERVED_PINS.contains(&pin) || (self.button && pin == u32::from(events::BUTTON_PIN)) {
             return;
         }
         let Some(slot) = self.pins.get_mut(pin as usize) else {
@@ -107,11 +125,35 @@ impl Board for Chip {
     }
 
     fn millis(&mut self) -> u32 {
-        Instant::now().duration_since_epoch().as_millis() as u32
+        events::now_ms()
     }
 
     fn serial_write(&mut self, bytes: &[u8]) {
         esp_println::Printer::write_bytes(bytes);
+    }
+
+    fn listen(&mut self, handled: Handled) {
+        if let Some(sources) = self.sources.take() {
+            self.button = handled.button;
+            events::listen(sources, handled);
+        }
+    }
+
+    fn sleep(&mut self, pending: &dyn Fn() -> bool) -> bool {
+        // Interrupts are off from the check to the wait, so none can push
+        // between them; `wfi` still wakes on one that is pending, and it runs
+        // when the section ends.
+        critical_section::with(|_| {
+            if pending() {
+                return true;
+            }
+            #[cfg(feature = "rehearsal")]
+            if events::rehearsal::over() {
+                return false;
+            }
+            esp_hal::interrupt::wait_for_interrupt();
+            true
+        })
     }
 }
 
@@ -148,7 +190,7 @@ fn main() -> ! {
         OutputConfig::default(),
     ));
     esp_println::println!("goat: pre-init");
-    let _peripherals = esp_hal::init(esp_hal::Config::default());
+    let peripherals = esp_hal::init(esp_hal::Config::default());
     esp_println::println!(
         "goat: hello, stack {} bytes ({:#x}..{:#x})",
         (&raw const _stack_start) as usize - (&raw const _stack_end) as usize,
@@ -160,6 +202,11 @@ fn main() -> ! {
         (*core::ptr::addr_of_mut!(CHIP)).insert(Chip {
             delay: Delay::new(),
             pins: [const { None }; PINS],
+            sources: Some(Sources {
+                timg0: peripherals.TIMG0,
+                io_mux: peripherals.IO_MUX,
+            }),
+            button: false,
         })
     };
     paint_stack();
@@ -188,6 +235,15 @@ fn main() -> ! {
         // SAFETY: as above.
         let heap =
             unsafe { core::slice::from_raw_parts_mut((&raw mut HEAP.0).cast::<u8>(), HEAP_BYTES) };
-        native::run(chip, Layout { heap, stack_peak }, goat_main)
+        #[cfg(not(goat_events))]
+        native::run(chip, Layout { heap, stack_peak }, goat_main);
+        #[cfg(goat_events)]
+        // SAFETY: the object `goat build` wrote defines it, laid out as `BoardApp`.
+        native::run_events(
+            chip,
+            Layout { heap, stack_peak },
+            unsafe { &goat_board_app },
+            &RING,
+        )
     }
 }
