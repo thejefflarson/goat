@@ -11,6 +11,10 @@ use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+/// The checker recurses over the program, and a spawned thread's default stack
+/// is a quarter of a main thread's.
+pub(crate) const STACK_BYTES: usize = 8 << 20;
+
 /// Where the engine's messages go. Calls arrive one at a time from the
 /// delivery thread, and none arrives once the engine has been dropped.
 pub trait Sink: Send + 'static {
@@ -186,6 +190,7 @@ impl Engine {
         let worker_requests = Arc::clone(&requests);
         std::thread::Builder::new()
             .name("goat-engine".into())
+            .stack_size(STACK_BYTES)
             .spawn(move || {
                 worker::work(wasm, receiver, worker_requests, worker_outbox, budgets);
             })
