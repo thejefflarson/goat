@@ -3,9 +3,14 @@
 //! via `cargo bolero`.
 
 use bolero::check;
+use goat_testkit::assert_no_goat_bug;
 
 const ITERATIONS: usize = 2_000;
 const MAX_STRING_BYTES: usize = 4_096;
+
+fn check_one(source: &str) {
+    assert_no_goat_bug(source, &goat_testkit::turtle::check(source));
+}
 
 #[test]
 fn check_never_panics_on_utf8() {
@@ -14,7 +19,7 @@ fn check_never_panics_on_utf8() {
         .with_max_len(256)
         .for_each(|data: &[u8]| {
             if let Ok(source) = std::str::from_utf8(data) {
-                let _ = goat_testkit::turtle::check(source);
+                check_one(source);
             }
         });
 }
@@ -25,9 +30,7 @@ fn check_never_panics_on_strings() {
         .with_iterations(ITERATIONS)
         .with_max_len(MAX_STRING_BYTES)
         .with_type::<String>()
-        .for_each(|source| {
-            let _ = goat_testkit::turtle::check(source);
-        });
+        .for_each(|source| check_one(source));
 }
 
 fn assert_clean_error(source: &str) {
