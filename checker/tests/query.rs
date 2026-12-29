@@ -731,3 +731,133 @@ fn a_mistake_in_a_function_past_a_list_destructuring_leaves_the_rest_typed() {
     let found = analysis.type_of_span(at..at + 1);
     assert_eq!(analysis.show(&found.unwrap()), "Number");
 }
+
+/// The fields a completion offers, each with its type.
+fn fields(marked: &str) -> Vec<(String, String)> {
+    complete_at(marked)
+        .map_or_else(Vec::new, |found| found.items)
+        .into_iter()
+        .map(|i| (i.label, i.detail))
+        .collect()
+}
+
+const INIT: &str = "init = {x: 1, name: \"a\"};\n";
+const UPDATE: &str = "update = program(m, e) do {...m, x: m.x + 1} done;\n";
+const DRAW: &str = "draw = program(m) do [] done;\n";
+
+fn model_fields() -> [(String, String); 2] {
+    [pair("x", "Number"), pair("name", "String")]
+}
+
+#[test]
+fn draw_is_offered_the_model_the_contract_gives_it() {
+    for draw in [
+        "draw = program(m) do m.| done;",
+        "draw = program(m) do [circle(m.|)] done;",
+        "draw = program(m) do y = m.x; m.| done;",
+        "draw = program(world) do world.| done;",
+        "draw = program(m) do f = program() do m.| done; [] done;",
+    ] {
+        let marked = format!("{INIT}{UPDATE}{draw}");
+        assert_eq!(fields(&marked), model_fields(), "{draw}");
+    }
+    let inside = format!("{INIT}{UPDATE}draw = program(m) do init.| done;");
+    assert_eq!(fields(&inside), model_fields());
+}
+
+#[test]
+fn update_is_offered_the_model_the_contract_gives_it() {
+    for update in [
+        "update = program(m, e) do m.| done;",
+        "update = program(m, e) do {...m, x: m.|} done;",
+        "update = program(state, event) do {...state, x: state.|} done;",
+        "update = program(m, e) do y = m.x; m.| done;",
+    ] {
+        let marked = format!("{INIT}{update}\n{DRAW}");
+        assert_eq!(fields(&marked), model_fields(), "{update}");
+    }
+    let event = format!("{INIT}update = program(m, e) do e.| done;\n{DRAW}");
+    assert!(fields(&event).is_empty());
+}
+
+#[test]
+fn the_model_is_known_when_init_comes_last() {
+    for marked in [
+        format!("{UPDATE}draw = program(m) do m.| done;\n{INIT}"),
+        format!("update = program(m, e) do m.| done;\n{DRAW}{INIT}"),
+    ] {
+        assert_eq!(fields(&marked), model_fields(), "{marked}");
+    }
+}
+
+#[test]
+fn a_half_typed_window_program_still_offers_the_model() {
+    for marked in [
+        format!("{INIT}{UPDATE}draw = program(m) do m.|"),
+        format!("{INIT}{UPDATE}draw = program(m) do [circle(m.|"),
+        format!("{INIT}{UPDATE}draw = program(m) do m.na|"),
+        format!("{INIT}{DRAW}update = program(m, e) do {{...m, x: m.|"),
+        format!("{INIT}update = program(m, e) do {{...m, x: m.| done;\n{DRAW}"),
+        format!("{INIT}update = program(m, e) do\n    m.|\ndone;\n{DRAW}"),
+    ] {
+        let found = fields(&marked);
+        assert!(
+            found.contains(&pair("name", "String")),
+            "{marked}: {found:?}"
+        );
+    }
+}
+
+#[test]
+fn a_field_of_the_model_is_offered_its_own_fields() {
+    let init = "init = {ball: {at: {x: 1}, color: \"red\"}};\n";
+    let update = "update = program(m, e) do m done;\n";
+    let ball = format!("{init}{update}draw = program(m) do m.ball.| done;");
+    assert_eq!(
+        fields(&ball),
+        [pair("at", "{x: Number}"), pair("color", "String")]
+    );
+    let at = format!("{init}{update}draw = program(m) do m.ball.at.| done;");
+    assert_eq!(fields(&at), [pair("x", "Number")]);
+}
+
+#[test]
+fn a_model_holding_a_method_and_a_list_offers_both() {
+    let init = "init = {items: [1], twice: program(self, n) do n * 2 done};\n";
+    let marked = format!("{init}update = program(m, e) do m done;\ndraw = program(m) do m.| done;");
+    let found = labels(&marked);
+    assert_eq!(found, ["items", "twice"]);
+    assert_eq!(item(&marked, "items").detail, "List(Number)");
+}
+
+#[test]
+fn a_mistake_elsewhere_leaves_the_model_offered() {
+    for mistake in [
+        "bad = join_text(\"a\", 1);\n",
+        "bad = program() do 1 + \"a\" done;\n",
+    ] {
+        let marked = format!("{mistake}{INIT}{UPDATE}draw = program(m) do m.| done;");
+        assert_eq!(fields(&marked), model_fields(), "{mistake}");
+    }
+    let marked = format!("{INIT}update = program(m, e) do 1 done;\ndraw = program(m) do m.| done;");
+    assert_eq!(fields(&marked), model_fields());
+}
+
+#[test]
+fn without_all_three_a_parameter_has_only_what_its_body_uses() {
+    for marked in [
+        format!("{INIT}draw = program(m) do y = m.x; m.| done;"),
+        format!("{UPDATE}draw = program(m) do y = m.x; m.| done;"),
+        format!("{INIT}update = program(m, e) do y = m.x; m.| done;"),
+        format!("{INIT}{UPDATE}{DRAW}other = program(m) do y = m.x; m.| done;"),
+    ] {
+        let found = labels(&marked);
+        assert_eq!(found, ["x"], "{marked}");
+    }
+}
+
+#[test]
+fn a_model_of_no_known_shape_leaves_the_parameter_its_own_fields() {
+    let marked = format!("init = 1;\n{UPDATE}draw = program(m) do y = m.x; m.| done;");
+    assert_eq!(labels(&marked), ["x"]);
+}
