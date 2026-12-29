@@ -349,6 +349,27 @@ pub unsafe extern "C" fn goat_style_edited(
     }
 }
 
+/// Ask what can be typed at the byte `cursor` of the widget's `text`; the
+/// `completions` message that answers carries `ticket`. The text is copied
+/// before this returns, and nothing is handed back for the caller to free.
+///
+/// # Safety
+/// `style` came from `goat_style_new` and is not freed; `text` is valid for
+/// `len` bytes, or null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn goat_style_complete(
+    style: *const StyleEngine,
+    ticket: u64,
+    text_: *const u8,
+    len: usize,
+    cursor: usize,
+) {
+    // SAFETY: the caller guarantees both pointers.
+    if let Some(style) = unsafe { style.as_ref() } {
+        style.complete(ticket, &unsafe { text(text_, len) }, cursor);
+    }
+}
+
 /// Stop the style engine and free it. `closed` is called once before this
 /// returns, and no callback runs after. Do not call this from a callback.
 ///

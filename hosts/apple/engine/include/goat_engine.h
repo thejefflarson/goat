@@ -134,14 +134,16 @@ void goat_editor_pressed(const goat_editor *editor, uint64_t ticket, int64_t bas
 void goat_editor_free(goat_editor *editor);
 
 /*
- * The style engine: the editor's theme (editor/theme.goat) and highlighter
- * (editor/highlight.goat) on a thread of their own. Its callbacks are
+ * The style engine: the editor's theme (editor/theme.goat), highlighter
+ * (editor/highlight.goat) and completion on a thread of their own. Its callbacks are
  * goat_engine_callbacks; `frame` is never called. Control messages are JSON:
  *
  *   {"type":"theme","swatches":[{"role":"keyword","light":"#4a2fb8","dark":"#b4a3ff"}]}
  *   {"type":"theme_failed","message":"..."}
  *   {"type":"ready"}
  *   {"type":"spans","ticket":7,"spans":[{"from":0,"to":2,"kind":"keyword"}]}
+ *   {"type":"completions","ticket":8,"from":4,
+ *    "options":[{"kind":"function","label":"forward","detail":"(Number) -> Unit"}]}
  *   {"type":"failed","message":"..."}
  *
  * The theme runs once, before `ready`. Spans are 0-based UTF-8 byte offsets,
@@ -156,6 +158,18 @@ goat_style *goat_style_new(goat_engine_callbacks callbacks);
 
 /* The widget's text is now `text`; the spans message that answers carries `ticket`. */
 void goat_style_edited(const goat_style *style, uint64_t ticket, const uint8_t *text, size_t len);
+
+/*
+ * Asks what can be typed at byte `cursor` of UTF-8 `text`; the completions
+ * message that answers carries `ticket`. A cursor past `len` is the end, and one
+ * inside a character is its start. In the answer, `from` is the byte where the
+ * word being typed starts, or null with no options where nothing completes, and
+ * the options are best first, each of kind variable, function, keyword, tag or
+ * field. `text` is copied before this returns, and there is nothing to free. An
+ * ask that a newer one replaces before the engine reaches it is not answered.
+ */
+void goat_style_complete(const goat_style *style, uint64_t ticket, const uint8_t *text, size_t len,
+                         size_t cursor);
 
 /* Frees the style engine; `closed` is called once before this returns. Never call it from a callback. */
 void goat_style_free(goat_style *style);

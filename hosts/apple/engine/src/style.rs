@@ -1,5 +1,5 @@
-//! The style engine: the editor's theme (`editor/theme.goat`) and highlighter
-//! on a thread of their own, apart from the user's program and the document
+//! The style engine: the editor's theme (`editor/theme.goat`), highlighter and
+//! completion on a thread of their own, apart from the user's program and the document
 //! program (ADR 0047). The theme runs once, when the engine starts. The
 //! highlighter answers each text with its spans, carrying the ticket of the
 //! text it answers. It is the Rust lexer by default, because the goat
@@ -8,6 +8,7 @@
 //! under the editor's epoch budget, and what they say is untrusted:
 //! the host checks spans and colours before it paints them.
 
+use crate::completion::Completer;
 use crate::editor::EditorBudgets;
 use crate::engine::{Outbox, SharedSink, Sink, deliver, locked};
 use crate::worker::wasm_engine;
@@ -27,9 +28,21 @@ const THEME: &str = include_str!("../../../../editor/theme.goat");
 const MAX_SPANS: usize = 500_000;
 const MAX_SWATCHES: usize = 100;
 
+/// The checker recurses over the program, and a spawned thread's default stack
+/// is a quarter of a main thread's.
+const STACK_BYTES: usize = 8 << 20;
+
 pub(crate) enum Command {
     Edited(u64, String),
+    Complete(Asked),
     Shutdown,
+}
+
+/// A caret to complete at: the byte `cursor` of `text`.
+pub(crate) struct Asked {
+    ticket: u64,
+    text: String,
+    cursor: usize,
 }
 
 fn event(tag: &'static str, leaves: Vec<Leaf>) -> EventValue {
@@ -164,17 +177,29 @@ fn failed(message: &str) -> String {
     json!({"type": "failed", "message": message}).to_string()
 }
 
-/// The newest text among the waiting ones: a text that a later one has
-/// replaced is not worth scanning.
-fn newest(first: (u64, String), commands: &Receiver<Command>) -> Option<(u64, String)> {
-    let mut latest = first;
-    while let Ok(next) = commands.try_recv() {
-        match next {
-            Command::Edited(ticket, text) => latest = (ticket, text),
-            Command::Shutdown => return None,
+/// What is waiting to be answered. A text or a caret that a later one has
+/// replaced is not worth reading.
+#[derive(Default)]
+struct Waiting {
+    edited: Option<(u64, String)>,
+    asked: Option<Asked>,
+}
+
+impl Waiting {
+    /// Block for a command, then take every other one already sent. `None`
+    /// once the engine is told to shut down.
+    fn next(commands: &Receiver<Command>) -> Option<Waiting> {
+        let mut waiting = Waiting::default();
+        let first = commands.recv().ok()?;
+        for command in std::iter::once(first).chain(commands.try_iter()) {
+            match command {
+                Command::Edited(ticket, text) => waiting.edited = Some((ticket, text)),
+                Command::Complete(asked) => waiting.asked = Some(asked),
+                Command::Shutdown => return None,
+            }
         }
+        Some(waiting)
     }
-    Some(latest)
 }
 
 /// Highlight one text with the goat program: tell it the host's tags when they
@@ -220,18 +245,26 @@ pub(crate) fn work(
     };
     outbox.control(ready());
     let mut told = None;
-    while let Ok(Command::Edited(ticket, text)) = commands.recv() {
-        let Some((ticket, text)) = newest((ticket, text), &commands) else {
-            return;
-        };
-        let host = detect(&text).host().unwrap_or(DetectedHost::Turtle);
-        let spans = match program.as_mut() {
-            None => Ok(lexed_spans(&text, host)),
-            Some(program) => goat_spans(program, &mut told, text, host),
-        };
-        match spans {
-            Ok(spans) => outbox.control(spans_message(ticket, spans)),
-            Err(message) => return outbox.control(failed(&message)),
+    let mut completer = Completer::default();
+    while let Some(Waiting { edited, asked }) = Waiting::next(&commands) {
+        if let Some((ticket, text)) = edited {
+            let host = detect(&text).host().unwrap_or(DetectedHost::Turtle);
+            let spans = match program.as_mut() {
+                None => Ok(lexed_spans(&text, host)),
+                Some(program) => goat_spans(program, &mut told, text, host),
+            };
+            match spans {
+                Ok(spans) => outbox.control(spans_message(ticket, spans)),
+                Err(message) => return outbox.control(failed(&message)),
+            }
+        }
+        if let Some(Asked {
+            ticket,
+            text,
+            cursor,
+        }) = asked
+        {
+            outbox.control(completer.answer(ticket, &text, cursor));
         }
     }
 }
@@ -262,6 +295,7 @@ impl StyleEngine {
             (Arc::clone(&outbox), Arc::clone(&outbox), Arc::clone(&sink));
         std::thread::Builder::new()
             .name("goat-style".into())
+            .stack_size(STACK_BYTES)
             .spawn(move || work(receiver, worker_outbox, budgets, highlighter))
             .expect("spawn the style engine's thread");
         std::thread::Builder::new()
@@ -280,6 +314,17 @@ impl StyleEngine {
         let _ = self
             .commands
             .send(Command::Edited(ticket, text_.to_string()));
+    }
+
+    /// Ask what can be typed at the byte `cursor` of `text_`; the
+    /// `completions` that answer carry `ticket`. An ask a newer one replaces
+    /// before the thread reaches it is not answered.
+    pub fn complete(&self, ticket: u64, text_: &str, cursor: usize) {
+        let _ = self.commands.send(Command::Complete(Asked {
+            ticket,
+            text: text_.to_string(),
+            cursor,
+        }));
     }
 }
 

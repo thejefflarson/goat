@@ -55,6 +55,7 @@ struct StyleRunnerEvents {
     var theme: ([RawSwatch]) -> Void
     var themeFailed: (String) -> Void
     var spans: (_ ticket: UInt64, _ spans: [RawSpan]) -> Void
+    var completions: (_ ticket: UInt64, _ found: RawCompletions) -> Void
     var failed: () -> Void
 }
 
@@ -65,12 +66,13 @@ protocol StyleRunner: AnyObject {
     func start(_ events: StyleRunnerEvents)
     func stop()
     func edited(_ text: String, ticket: UInt64)
+    func complete(_ text: String, cursor: Int, ticket: UInt64)
 }
 
 /// The editor's colours and syntax spans. They are rendering attributes of the text view and
 /// never part of its text, so showing them registers nothing with an undo manager.
 @MainActor
-final class StyleLink: ObservableObject {
+final class StyleLink: ObservableObject, Completer {
     @Published private(set) var theme = Theme.standard
     /// The styled ranges of `styledText`; empty until the highlighter has answered, and for
     /// good if it dies.
@@ -88,6 +90,13 @@ final class StyleLink: ObservableObject {
     private var sent: UInt64 = 0
     private var requested: String?
     private var waiting: String?
+    var onCompletions: ((UInt64, RawCompletions) -> Void)?
+
+    var canComplete: Bool { ready }
+
+    func complete(_ text: String, cursor: Int, ticket: UInt64) {
+        if ready { runner.complete(text, cursor: cursor, ticket: ticket) }
+    }
 
     init(runner: StyleRunner) { self.runner = runner }
 
@@ -102,6 +111,7 @@ final class StyleLink: ObservableObject {
                     self?.log.error("the theme program stopped: \(message, privacy: .public)")
                 },
                 spans: { [weak self] ticket, spans in self?.answered(ticket, spans) },
+                completions: { [weak self] ticket, found in self?.onCompletions?(ticket, found) },
                 failed: { [weak self] in self?.failed() }))
     }
 
