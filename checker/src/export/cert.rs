@@ -8,6 +8,8 @@ use super::receiver::{field_of, receiver_tail};
 use super::sexp::{Core, GroupDecl};
 use super::slots::{group_slots, read_params, tags_before_tail, uncoded_slots};
 use super::spelling::Spellings;
+#[cfg(not(target_arch = "wasm32"))]
+use super::stack::{STACK_BYTES, on_a_stack_of};
 use super::types::{BOOL, EMPTY, FLOAT, INT, RowMap, STRING, TypeMap, Types, UNIT};
 use crate::Checked;
 use crate::hir::walk::for_each_node;
@@ -23,8 +25,7 @@ use goat_cert::{Mix, MixMap};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::BuildHasherDefault;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 /// Why a program has no verified certificate.
 #[derive(Debug)]
@@ -1037,7 +1038,7 @@ impl<'a> Exporter<'a> {
         let pattern = match field {
             None => scheme.body,
             Some(l) => match self.types.as_record(scheme.body) {
-                Some(r) => match self.types.entry_type(r, l) {
+                Some(r) => match self.field_type(r, l) {
                     Some(t) => t,
                     None => return internal("a group has no such member"),
                 },
@@ -1256,6 +1257,13 @@ impl<'a> Exporter<'a> {
         }
     }
 
+    fn field_type(&mut self, row: Id, label: Label) -> Option<Id> {
+        match self.types.projections(row) {
+            Some(by_label) => by_label.get(&label).map(|(t, _)| *t),
+            None => self.types.entry_type(row, label),
+        }
+    }
+
     fn proj(&mut self, d: &Denv, e: &'a Core, label: Label, want: Option<Id>) -> R<Out> {
         let (ee, ed, et) = match e {
             Core::Var(i) => self.var_use(*i as u32, Some(label), want)?,
@@ -1265,7 +1273,11 @@ impl<'a> Exporter<'a> {
         let Some(row) = self.types.as_record(et) else {
             return internal("a projection of a non-record");
         };
-        let Some((field, rest)) = rm(self.types, label, row) else {
+        let projected = match self.types.projections(row) {
+            Some(by_label) => by_label.get(&label).copied(),
+            None => rm(self.types, label, row),
+        };
+        let Some((field, rest)) = projected else {
             return internal("a projection of a missing field");
         };
         let row = self.types.ext(label, field, rest);
@@ -1979,9 +1991,6 @@ impl Certifying<'_> {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-const STACK: usize = 1 << 29;
-
 /// What certifying a program cost, apart from its size.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Work {
@@ -1995,8 +2004,8 @@ pub struct Work {
     pub bodies: usize,
 }
 
-/// Exports the certificate of `checked` and verifies it, on a thread with a stack deep enough
-/// for a long chain of bindings.
+/// Exports the certificate of `checked` and verifies it, natively on a thread with
+/// [`STACK_BYTES`] of stack.
 pub fn certify(checked: &Checked) -> Result<(), Failure> {
     certify_counting(checked, &mut Work::default())
 }
@@ -2005,14 +2014,8 @@ pub fn certify(checked: &Checked) -> Result<(), Failure> {
 pub fn certify_counting(checked: &Checked, work: &mut Work) -> Result<(), Failure> {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        std::thread::scope(|scope| {
-            std::thread::Builder::new()
-                .stack_size(STACK)
-                .spawn_scoped(scope, || certify_here(checked, work))
-                .map_err(|e| Failure::Internal(e.to_string()))?
-                .join()
-                .unwrap_or_else(|_| internal("the exporter panicked"))
-        })
+        on_a_stack_of(STACK_BYTES, || certify_here(checked, work))
+            .unwrap_or_else(|_| internal("the exporter panicked"))
     }
     #[cfg(target_arch = "wasm32")]
     certify_here(checked, work)
@@ -2057,33 +2060,4 @@ fn certify_here(checked: &Checked, work: &mut Work) -> Result<(), Failure> {
     };
     core.dismantle();
     outcome
-}
-
-/// Shadow mode (ADR 0045, decision 3): with `GOAT_CERT_SHADOW` set, every accepted program is
-/// also certified and the outcome counted. Nothing a user sees changes.
-static CERTIFIED: AtomicUsize = AtomicUsize::new(0);
-static UNCERTIFIED: AtomicUsize = AtomicUsize::new(0);
-
-fn shadow_enabled() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("GOAT_CERT_SHADOW").is_some())
-}
-
-pub(crate) fn shadow(checked: &Checked) {
-    if !shadow_enabled() {
-        return;
-    }
-    let counter = match certify(checked) {
-        Ok(()) => &CERTIFIED,
-        Err(_) => &UNCERTIFIED,
-    };
-    counter.fetch_add(1, Ordering::Relaxed);
-}
-
-/// How many accepted programs shadow mode certified, and how many it did not.
-pub fn shadow_counts() -> (usize, usize) {
-    (
-        CERTIFIED.load(Ordering::Relaxed),
-        UNCERTIFIED.load(Ordering::Relaxed),
-    )
 }

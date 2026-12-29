@@ -17,7 +17,7 @@ source text
 CST
   │  goat_checker       lower: name resolution to an owned tree (the HIR)
   │                     infer: Hindley-Milner inference, with goat_unify doing unification
-  │                     export::shadow: certificate for the accepted program (goat_cert)
+  │                     export: a program is accepted only if its certificate verifies (goat_cert)
   ▼
 HIR + types   ── every user-facing error comes from here, with a source span ──
   │  goat_mir           mono (monomorphization) → MIR, then rc, reuse, hoist, verify
@@ -182,7 +182,7 @@ Each large module is split along a responsibility it holds, not a size
 | `hir/`, `error.rs`, `ty.rs`, `kinds.rs` | The owned tree; diagnostics with spans; re-exports of `goat_unify`'s types with the plain-language messages added. |
 | `vocab.rs`, `query.rs`, `captures.rs`, `order.rs`, `flow.rs`, `invariant.rs` | Host vocabularies ([ADR 0020](adr/0020-host-vocabulary.md)); editor queries over a half-typed buffer; captures shared with mono; the evaluation-order check ([ADR 0003](adr/0003-binding-semantics.md)); the numeric-flow solver; the one place that states "this cannot be absent". |
 | `tries.rs` | Rewrites each `?` to a `match` after inference ([ADR 0051](adr/0051-question-mark-is-rewritten-to-match.md)). |
-| `export/` | The exporter from the HIR to the calculus's term: `read` (the reader the differential test uses), `cert` (the certificate builder `shadow` calls), `sexp`, `slots`. |
+| `export/` | The exporter from the HIR to the calculus's term: `read` (the reader the differential test uses), `cert` (the certificate builder), `enforce` (which `check` calls to refuse an unverified program), `sexp`, `slots`. |
 | `partition.rs` | A set of items split into groups, merged by joining two items (union-find); inference uses it for held equations. |
 
 ### `goat_cert` (`cert/src/`)
@@ -233,8 +233,8 @@ Each large module is split along a responsibility it holds, not a size
 - **Backends.** `mir/tests/` (interpreter, mono, reference counting), `wasm/tests/` and
   `llvm/tests/` (emission, with golden files).
 - **Examples.** Programs in [`examples/`](../examples/) are compiled and run by the suites.
-- **Proof-side tests.** `cert/tests/` (certificates), and `checker/tests/certify*.rs` (shadow
-  mode across the corpus). The differential tests are in [`verification.md`](verification.md#layer-4-differential-testing).
+- **Proof-side tests.** `cert/tests/` (certificates), and `checker/tests/certify*.rs` (certification
+  across the corpus). The differential tests are in [`verification.md`](verification.md#layer-4-differential-testing).
 
 ## CI structure and the structure lints
 

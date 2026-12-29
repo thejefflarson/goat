@@ -1149,10 +1149,10 @@ fn uncertified_test_programs() -> Vec<String> {
         .into_iter()
         .filter(|source| seen.insert(source.clone()))
         .filter_map(|source| {
-            let checked = check_under_a_host(&source)?;
+            let verdict = check_under_a_host(&source)?;
             accepted += 1;
-            let failure = certify(&checked).err()?;
-            Some(format!("{failure}\n{source}"))
+            let refused = verdict.err()?;
+            Some(format!("{}\n{source}", refused.labels[0].message))
         })
         .collect();
     assert!(accepted > 1_000, "only {accepted} programs were read");

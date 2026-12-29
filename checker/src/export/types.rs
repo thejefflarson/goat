@@ -46,6 +46,9 @@ pub(super) struct Free {
     pub(super) rows: Vec<Atom>,
 }
 
+/// For each label of a closed row of fields, its type and a row of the others.
+pub(super) type Projections = MixMap<Label, (Id, Id)>;
+
 #[derive(Default)]
 pub(super) struct Types {
     nodes: Vec<Node>,
@@ -57,6 +60,8 @@ pub(super) struct Types {
     /// of the same type again.
     free: MixMap<Id, Rc<Free>>,
     none_free: Rc<Free>,
+    /// Each closed row projected from, by label.
+    projections: MixMap<Id, Rc<Projections>>,
     /// The stack of `rebuild`, empty between its calls and kept for its room.
     pending: Vec<(Id, u32)>,
     /// Times the body of a checker's recursive type was read into this table.
@@ -194,6 +199,53 @@ impl Types {
             .into_iter()
             .rev()
             .fold(tail, |rest, (l, t)| self.ext(l, t, rest))
+    }
+
+    /// The projections of `row`, when it is fields alone with their labels ascending.
+    ///
+    /// The rows of the others share their rests, `n log n` nodes for `n` fields where taking
+    /// each field out of `row` in turn is `n` squared. Each rest of one of them leaves out a
+    /// single run of `row`'s fields, which is what `goat_cert` needs to compare it with `row`
+    /// in time linear in its new nodes.
+    pub(super) fn projections(&mut self, row: Id) -> Option<Rc<Projections>> {
+        if let Some(known) = self.projections.get(&row) {
+            return Some(Rc::clone(known));
+        }
+        let fields = self.ascending_fields(row)?;
+        let mut projections = Projections::default();
+        self.leave_each_out(&fields, EMPTY, &mut projections);
+        let projections = Rc::new(projections);
+        self.projections.insert(row, Rc::clone(&projections));
+        Some(projections)
+    }
+
+    fn ascending_fields(&self, mut row: Id) -> Option<Vec<(Label, Id)>> {
+        let mut fields: Vec<(Label, Id)> = Vec::new();
+        loop {
+            match *self.node(row) {
+                Node::Empty => return (!fields.is_empty()).then_some(fields),
+                Node::Ext(l, t, rest) if fields.last().is_none_or(|(last, _)| *last < l) => {
+                    fields.push((l, t));
+                    row = rest;
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    /// `others` holds every field of the row but `fields`, which are a run of it.
+    fn leave_each_out(&mut self, fields: &[(Label, Id)], others: Id, out: &mut Projections) {
+        if let [(label, t)] = *fields {
+            out.insert(label, (t, others));
+            return;
+        }
+        let (left, right) = fields.split_at(fields.len() / 2);
+        let without_left = self.row_of(right.iter().copied(), others);
+        self.leave_each_out(left, without_left, out);
+        let without_right = left
+            .iter()
+            .fold(others, |rest, &(l, t)| self.ext(l, t, rest));
+        self.leave_each_out(right, without_right, out);
     }
 
     /// `spine ts`: `(t0) -> (t1) -> ... -> Unit`, a group's parameters in its type.

@@ -485,6 +485,16 @@ draw = program(m) do [Line({x1: 0, y1: 0, x2: m.n, y2: 0, color: "red"})] done
 }
 
 #[test]
+fn a_program_nested_as_deeply_as_the_parser_allows_runs() {
+    const LOOPS: usize = 252;
+    let open: String = (0..LOOPS)
+        .map(|i| format!("for i{i} in [1] do\n"))
+        .collect();
+    let (_engine, log) = started(&format!("{open}forward(7)\n{}", "done\n".repeat(LOOPS)));
+    log.state("finished");
+}
+
+#[test]
 fn two_engines_run_side_by_side() {
     let (first, one) = started(&presses(1, ""));
     let (second, two) = started(&presses(100, ""));

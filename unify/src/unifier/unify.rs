@@ -42,11 +42,15 @@ impl Rest<'_> {
     }
 }
 
+// The plain unifier recurses once per level of a type, so a method inlined into it adds that
+// method's locals to every level. The ones that do real work stay out of line.
 impl Outside for Rest<'_> {
+    #[inline(never)]
     fn within_budget(&mut self, store: &mut Store, ty: &Ty) -> bool {
         spend_on_ty(store, &self.unifier.caches, ty, &Budget::for_unfolding()).is_some()
     }
 
+    #[inline(never)]
     fn binding(&mut self, store: &Store, var: TypeVar, ty: &Ty) {
         check_binding(&self.unifier.quantified, store, var, ty);
     }
@@ -59,10 +63,12 @@ impl Outside for Rest<'_> {
         self.unifier.bound.push(var);
     }
 
+    #[inline(never)]
     fn too_complex(&mut self, store: &mut Store) {
         report_too_complex(&mut self.unifier.report, store.mark(), self.span);
     }
 
+    #[inline(never)]
     fn clash(&mut self, store: &mut Store, a: &Ty, b: &Ty) {
         let failure = UnifyFailure::Mismatch {
             a: a.clone(),
@@ -71,6 +77,7 @@ impl Outside for Rest<'_> {
         self.raise(store, failure);
     }
 
+    #[inline(never)]
     fn not_number(&mut self, store: &mut Store, t: &Ty, found_is_number: bool) {
         let failure = UnifyFailure::NotNumber {
             ty: t.clone(),
@@ -79,6 +86,7 @@ impl Outside for Rest<'_> {
         self.raise(store, failure);
     }
 
+    #[inline(never)]
     fn method_flag(&mut self, store: &mut Store, label: &str) {
         let failure = UnifyFailure::MethodFlag {
             label: label.to_string(),
@@ -86,6 +94,7 @@ impl Outside for Rest<'_> {
         self.raise(store, failure);
     }
 
+    #[inline(never)]
     fn arity(&mut self, store: &mut Store, a: &Ty, b: &Ty) {
         let failure = UnifyFailure::Arity {
             a: a.clone(),
@@ -94,6 +103,7 @@ impl Outside for Rest<'_> {
         self.raise(store, failure);
     }
 
+    #[inline(never)]
     fn unexpected_label(
         &mut self,
         store: &mut Store,
@@ -110,6 +120,7 @@ impl Outside for Rest<'_> {
         self.raise(store, failure);
     }
 
+    #[inline(never)]
     fn missing_label(&mut self, store: &mut Store, label: &str, a: &Row, b: &Row, kind: RowKind) {
         let failure = UnifyFailure::Missing {
             kind,
@@ -119,14 +130,17 @@ impl Outside for Rest<'_> {
         self.raise(store, failure);
     }
 
+    #[inline(never)]
     fn within_row_budget(&mut self, store: &mut Store, row: &Row) -> bool {
         spend_on_row(store, &self.unifier.caches, row, &Budget::for_unfolding()).is_some()
     }
 
+    #[inline(never)]
     fn fields_clash(&mut self, store: &mut Store, a: &Ty, b: &Ty) -> bool {
         fields_clash(store, &self.unifier.caches, a, b)
     }
 
+    #[inline(never)]
     fn forced_absent(&mut self, store: &mut Store, label: &str, a: &Ty, b: &Ty) {
         let caches = &self.unifier.caches;
         let why = Forced::Clash {
@@ -144,6 +158,7 @@ impl Outside for Rest<'_> {
         self.unifier.report.settled
     }
 
+    #[inline(never)]
     fn entry_done(&mut self, start: usize, a: &Origin, b: &Origin) {
         let (span, report) = (self.span, &mut self.unifier.report);
         report.settled = report.raised.len();
@@ -155,6 +170,7 @@ impl Outside for Rest<'_> {
         }
     }
 
+    #[inline(never)]
     fn escape_row(&mut self, store: &mut Store, a: &Row, b: &Row, kind: RowKind) {
         if cfg!(debug_assertions) {
             let why = escape_reason(store, &self.unifier.caches, a, b);
@@ -172,6 +188,7 @@ impl Outside for Rest<'_> {
         self.unifier.stats.rows_finished(plain);
     }
 
+    #[inline(never)]
     fn assume(&mut self, a: &Ty, b: &Ty) -> Assume {
         let assumed = &mut self.unifier.run.assumed;
         if a == b {
@@ -185,6 +202,7 @@ impl Outside for Rest<'_> {
         }
     }
 
+    #[inline(never)]
     fn escape(&mut self, store: &mut Store, a: &Ty, b: &Ty) {
         if cfg!(debug_assertions) {
             let why = escape_reason_ty(store, a, b);

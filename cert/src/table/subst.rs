@@ -590,6 +590,43 @@ pub proof fn lemma_ap_row_ground(
     }
 }
 
+/// Instantiating no variable changes nothing.
+proof fn lemma_ap_none(t: spec::STyp)
+    ensures
+        spec::ap_typ(Seq::empty(), Seq::empty(), t) == t,
+    decreases t,
+{
+    match t {
+        spec::STyp::Arrow(a, b) => {
+            lemma_ap_none(*a);
+            lemma_ap_none(*b);
+        },
+        spec::STyp::Record(r) => lemma_ap_row_none(*r),
+        spec::STyp::Mu(b) => lemma_ap_none(*b),
+        spec::STyp::Grp(_, a) => lemma_ap_none(*a),
+        _ => {},
+    }
+}
+
+proof fn lemma_ap_row_none(r: spec::SRow)
+    ensures
+        spec::ap_row(Seq::empty(), Seq::empty(), r) == r,
+    decreases r,
+{
+    match r {
+        spec::SRow::Ext(_, t, rest) => {
+            lemma_ap_none(*t);
+            lemma_ap_row_none(*rest);
+        },
+        spec::SRow::Maybe(_, p, t, rest) => {
+            lemma_ap_none(*p);
+            lemma_ap_none(*t);
+            lemma_ap_row_none(*rest);
+        },
+        _ => {},
+    }
+}
+
 /// The type or row variables of a type or of a row.
 pub open spec fn vars(rows: bool, t: spec::STyp) -> Set<nat> {
     if rows {
@@ -856,6 +893,16 @@ impl Table {
     {
         broadcast use group_table;
 
+        // A member's use of its own group instantiates nothing, and the walk below would read the
+        // whole group's row to find that out.
+        if cs.is_empty() && cr.is_empty() {
+            proof {
+                assert(insts(self.nodes@, cs@) =~= Seq::empty());
+                assert(rinsts(self.nodes@, cr@) =~= Seq::empty());
+                lemma_ap_none(self.typ(i));
+            }
+            return Ok(i);
+        }
         let mut memo = PairMap::new();
         self.ap_in(cs, cr, i, &mut memo)
     }

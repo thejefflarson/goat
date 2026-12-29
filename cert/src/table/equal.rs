@@ -3,6 +3,8 @@
 
 #[cfg(verus_keep_ghost)]
 use super::conv::{nf_fr, nf_ft};
+#[cfg(verus_keep_ghost)]
+use super::groups::{keyed, lemma_keyed_teq};
 use super::*;
 use crate::env::Denv;
 
@@ -164,6 +166,44 @@ proof fn lemma_walk_extends(walk: Walk, d: spec::Denv, old: Seq<Node>, new: Seq<
 }
 
 impl Table {
+    /// Whether `a` and `b` are records seen to differ only in the order of their fields, which
+    /// makes them `teqD`. `false` says nothing.
+    fn reorders(&mut self, _d: &Denv, a: Id, b: Id) -> (r: bool)
+        requires
+            old(self).wf(),
+            old(self).is_typ(a),
+            old(self).is_typ(b),
+        ensures
+            final(self).wf(),
+            final(self).nodes@ == old(self).nodes@,
+            r ==> spec::teq_d(_d@, old(self).typ(a), old(self).typ(b)),
+    {
+        broadcast use group_table;
+
+        if a == b {
+            return false;
+        }
+        proof {
+            lemma_node(self.nodes@, a);
+            lemma_node(self.nodes@, b);
+        }
+        let &Node::Record(r) = self.node(a) else {
+            return false;
+        };
+        let &Node::Record(s) = self.node(b) else {
+            return false;
+        };
+        if !self.same_fields(r, s) {
+            return false;
+        }
+        proof {
+            let m = choose|m: Map<nat, spec::STyp>|
+                #[trigger] keyed(self.row(r), m) && keyed(self.row(s), m);
+            lemma_keyed_teq(_d@, self.row(r), self.row(s), m);
+        }
+        true
+    }
+
     /// Whether `a` and `b` are `teqD`, or equal by a set of pairs that is `checked`.
     pub fn converts(&mut self, d: &Denv, a: Id, b: Id) -> (r: Res<bool>)
         requires
@@ -182,7 +222,7 @@ impl Table {
         broadcast use group_table;
 
         let ghost start = self.nodes@;
-        if self.teq_d(d, a, b)? {
+        if self.reorders(d, a, b) || self.teq_d(d, a, b)? {
             assert(spec::checked(d@, Seq::empty()) && spec::agree(
                 d@,
                 Seq::empty(),
