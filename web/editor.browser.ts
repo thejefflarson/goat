@@ -171,6 +171,16 @@ async function alignment(browser: Driver, scale: number) {
   return { rows: compared, off: +off.toFixed(2), mass: +mass.toFixed(3) };
 }
 
+// Whether the first line drawn, of the text and of the gutter, is where the textarea has it.
+const PLACED = `(() => {
+  const input = ${EDITOR};
+  const number = document.querySelector(".goat-gutter-line");
+  const down = (Number(number.dataset.line) - 1) * parseFloat(getComputedStyle(input).lineHeight) - input.scrollTop;
+  const at = new DOMMatrix(getComputedStyle(document.querySelector(".goat-overlay")).transform);
+  const gutter = new DOMMatrix(getComputedStyle(document.querySelector(".goat-gutter > *")).transform);
+  return Math.abs(at.e + input.scrollLeft) < 0.5 && Math.abs(at.f - down) < 0.5 && Math.abs(gutter.f - down) < 0.5;
+})()`;
+
 const LINES = Array.from({ length: 600 }, (_, i) => `value_${i + 1} = ${i}  # líne ${i + 1} 日本 {[()]}\t|`).join("\n");
 const LONG = `short = 1\nlong = "${"abcdefghij0123456789 ".repeat(40)}END"\nafter = 2`;
 
@@ -194,12 +204,7 @@ async function aligned(browser: Driver) {
           ${scroll};
           return ${PAINTED};
         })()`);
-        const synced = await browser.evaluate<boolean>(`(() => {
-          const input = ${EDITOR};
-          const at = new DOMMatrix(getComputedStyle(document.querySelector(".goat-overlay")).transform);
-          const gutter = new DOMMatrix(getComputedStyle(document.querySelector(".goat-gutter > *")).transform);
-          return Math.abs(at.e + input.scrollLeft) < 0.5 && Math.abs(at.f + input.scrollTop) < 0.5 && Math.abs(gutter.f + input.scrollTop) < 0.5;
-        })()`);
+        const synced = await browser.evaluate<boolean>(PLACED);
         const found = await alignment(browser, scale);
         // Within one device pixel, or half a CSS pixel where the screen is finer than that.
         const ok = synced && found.rows > 0 && found.off <= Math.max(1, scale / 2) && found.mass < 0.05;
@@ -354,6 +359,100 @@ async function editing(browser: Driver, mod: "Meta" | "Control") {
   report("find in page does not also meet the painted copy of the text", hits <= 1, { matches: hits });
 }
 
+// Only the lines near what shows are drawn, so every scroll, jump and resize of a long
+// program has to bring its lines with it.
+async function long(browser: Driver) {
+  await open(browser);
+  const count = 10_000;
+  const text = Array.from({ length: count }, (_, i) => (i === 7000 ? 'forward("no")' : `v_${i} = ${i}  # line ${i} 日本`)).join("\n");
+  await fill(browser, text, 0);
+  await until(browser, `document.getElementById("problem-list").children.length > 0`, "the problem");
+
+  // Whether every line that shows is drawn, in both, at the textarea's place for it.
+  const covered = `(() => {
+    const input = ${EDITOR};
+    const height = parseFloat(getComputedStyle(input).lineHeight);
+    const top = Math.floor(Math.max(input.scrollTop - 8, 0) / height);
+    const bottom = Math.min(Math.ceil((input.scrollTop + input.clientHeight - 8) / height), input.value.split("\\n").length);
+    const numbers = [...document.querySelectorAll(".goat-gutter-line")].map((n) => Number(n.dataset.line));
+    const rows = document.querySelectorAll(".goat-line");
+    const lines = input.value.split("\\n");
+    let same = rows.length === numbers.length;
+    numbers.forEach((number, at) => { same &&= rows[at].textContent.replace("\\n", "") === lines[number - 1]; });
+    return { placed: ${PLACED}, same, rows: rows.length, covers: numbers[0] <= top + 1 && numbers.at(-1) >= bottom };
+  })()`;
+  type Cover = { placed: boolean; same: boolean; covers: boolean; rows: number };
+  const check = async (name: string, move: string) => {
+    // Read in the first frame the move could be seen in.
+    const at = await browser.evaluate<Cover>(`(async () => {
+      const input = ${EDITOR};
+      await new Promise((done) => { input.addEventListener("scroll", done, { once: true }); ${move}; });
+      return ${covered};
+    })()`);
+    report(`long program: ${name}`, at.placed && at.same && at.covers && at.rows < 200, at);
+  };
+  await check("scrolled to the middle", `input.scrollTop = 100_000`);
+  await check("scrolled a few lines on", `input.scrollTop += 70`);
+  await check("scrolled far in one step", `input.scrollTop = 190_000`);
+  await check("scrolled to the end", `input.scrollTop = 1e7`);
+  await check("scrolled back to the start", `input.scrollTop = 0`);
+
+  const fast = await browser.evaluate<number>(`(async () => {
+    const input = ${EDITOR};
+    let bare = 0;
+    for (let i = 0; i < 40; i++) {
+      input.scrollTop += 900 + i * 40;
+      await new Promise((done) => requestAnimationFrame(() => done()));
+      if (!${covered}.covers) bare++;
+    }
+    return bare;
+  })()`);
+  report("long program: scrolling fast leaves no frame bare", fast === 0, { bareFrames: fast });
+
+  await browser.evaluate(`(${EDITOR}.scrollTop = 0, ${EDITOR}.focus(), true)`);
+  await browser.press("F8");
+  await sleep(300);
+  const problem = await browser.evaluate<Cover & { underlined: boolean; marked: boolean }>(`(() => {
+    const line = /^Line (\\d+)/.exec(document.getElementById("problem-bar").textContent)?.[1];
+    return { ...${covered},
+      underlined: document.querySelector(".goat-overlay .problem-error") !== null,
+      marked: Number(line) > 7000 && document.querySelector('.goat-gutter-line.problem-line[data-line="' + line + '"]') !== null };
+  })()`);
+  report("long program: a jump to a problem draws it", problem.placed && problem.same && problem.covers && problem.underlined && problem.marked, problem);
+
+  await browser.evaluate(`(document.getElementById("source").style.height = "40rem", true)`);
+  await sleep(300);
+  const taller = await browser.evaluate<Cover>(covered);
+  report("long program: a taller editor draws the lines it gains", taller.placed && taller.same && taller.covers, taller);
+  await browser.viewport({ width: 500, height: 400, scale: 2 });
+  await sleep(300);
+  const narrow = await browser.evaluate<Cover>(covered);
+  report("long program: a resized window stays covered", narrow.placed && narrow.same && narrow.covers, narrow);
+  await browser.viewport({ ...BASE, scale: 1 });
+
+  await fill(browser, `option_1 = 1\n${text}\nopt`);
+  await browser.evaluate(`(${EDITOR}.scrollTop = 1e7, true)`);
+  await suggest(browser);
+  const popped = `(() => ({ open: document.querySelector(".goat-popup").matches(":popover-open"),
+    left: document.querySelector(".goat-popup").getBoundingClientRect().left, rows: document.querySelectorAll(".goat-line").length }))()`;
+  const near = await browser.evaluate<{ open: boolean; left: number; rows: number }>(popped);
+  await browser.evaluate(`(${EDITOR}.scrollTop = 0, true)`);
+  await sleep(300);
+  const away = await browser.evaluate<{ open: boolean; left: number; rows: number }>(popped);
+  report("long program: the popup keeps its place when its line scrolls away", near.open && away.open && Math.abs(near.left - away.left) < 1 && away.rows < 200, { near, away });
+
+  await browser.viewport({ ...BASE, scale: 1 });
+  await fill(browser, `${text}\n`, 0);
+  const hits = await browser.evaluate<number>(`(() => {
+    ${EDITOR}.blur();
+    getSelection().removeAllRanges();
+    let count = 0;
+    while (count < 10 && window.find("v_3 = 3")) count++;
+    return count;
+  })()`);
+  report("long program: find in page does not meet the drawn lines", hits <= 1, { matches: hits });
+}
+
 // Where scrollbars take room, the overlay leaves them clear.
 async function scrollbars(browser: Driver) {
   await open(browser);
@@ -503,7 +602,7 @@ try {
       continue;
     }
     console.log(`\n${name}`);
-    for (const [group, forcedColors] of [[aligned, false], [popup, false], [editing, false], [scrollbars, false], [selection, false], [forced, true], [unaided, false], [assisted, false]] as const) {
+    for (const [group, forcedColors] of [[aligned, false], [long, false], [popup, false], [editing, false], [scrollbars, false], [selection, false], [forced, true], [unaided, false], [assisted, false]] as const) {
       const browser = await DRIVERS[name](forcedColors);
       try {
         await browser.viewport({ ...BASE, scale: 1 });

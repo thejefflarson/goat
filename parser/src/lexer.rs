@@ -188,7 +188,7 @@ fn name(rest: &str) -> Option<usize> {
 /// One of `words` at the start of `rest`, not followed by an identifier
 /// character: `done` is a keyword, `doner` a name.
 fn word(rest: &str, words: &[&str]) -> Option<usize> {
-    words.iter().find_map(|w| {
+    starting_alike(rest, words).find_map(|w| {
         let after = rest.strip_prefix(w)?;
         (!after.chars().next().is_some_and(is_xid_continue)).then_some(w.len())
     })
@@ -196,10 +196,19 @@ fn word(rest: &str, words: &[&str]) -> Option<usize> {
 
 /// The first of `candidates` that `rest` starts with.
 fn prefix(rest: &str, candidates: &[&str]) -> Option<usize> {
+    starting_alike(rest, candidates)
+        .find(|c| rest.starts_with(c))
+        .map(str::len)
+}
+
+/// Those of `candidates` that share `rest`'s first byte. This runs for every token of
+/// every keystroke in an editor, and comparing one byte spares most string compares.
+fn starting_alike<'a>(rest: &str, candidates: &'a [&'a str]) -> impl Iterator<Item = &'a str> {
+    let first = rest.as_bytes().first().copied();
     candidates
         .iter()
-        .find(|c| rest.starts_with(**c))
-        .map(|c| c.len())
+        .copied()
+        .filter(move |c| c.as_bytes().first().copied() == first)
 }
 
 /// [`tokenize`], with each name that `source` or `known_tags` declares as a tag
