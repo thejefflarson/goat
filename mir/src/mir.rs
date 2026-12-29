@@ -567,11 +567,16 @@ impl Drop for Program {
 }
 
 impl Expr {
-    /// Drops a chain of `Let`s one link at a time, where dropping it whole would use
-    /// native stack for each.
-    pub fn drop_in_loop(mut self) {
-        while let Expr::Let(_, _, body) | Expr::TakeFields(_, _, body) = &mut self {
-            self = std::mem::replace(body, Expr::Const(Const::Unit));
+    /// Drops the tree with no stack proportional to its depth, where dropping it whole
+    /// would use native stack for each link of a long block, wherever the block sits.
+    pub fn drop_in_loop(self) {
+        let mut pending = vec![self];
+        while let Some(mut e) = pending.pop() {
+            let at = pending.len();
+            e.for_each_child_mut(&mut |c| {
+                pending.push(std::mem::replace(c, Expr::Const(Const::Unit)));
+            });
+            pending[at..].reverse();
         }
     }
 

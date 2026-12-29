@@ -1,5 +1,9 @@
 use super::*;
 
+/// The most bytes of locals and code an engine loads in one function
+/// (wasmparser's `MAX_WASM_FUNCTION_SIZE`; V8 and JavaScriptCore agree).
+const MAX_BODY_BYTES: usize = 7_654_321;
+
 pub(crate) fn lower_func(shared: &mut Shared, func: &Func) -> Result<Function, EmitError> {
     let mut cx = FuncCx {
         program: shared.program,
@@ -21,7 +25,15 @@ pub(crate) fn lower_func(shared: &mut Shared, func: &Func) -> Result<Function, E
     let mut code = Code::new();
     cx.lower(&func.body, &mut code)?;
     let slots = locals::share(params, &cx.declared, &mut code)?;
-    Ok(assemble(Function::new_with_locals_types(slots), &code))
+    let function = assemble(Function::new_with_locals_types(slots), &code);
+    if function.byte_len() > MAX_BODY_BYTES {
+        return Err(EmitError::Unsupported(
+            Backend::Wasm,
+            "a function or top level too long to load (over 7654321 bytes of code): \
+             move parts of it into smaller functions",
+        ));
+    }
+    Ok(function)
 }
 
 pub(crate) struct FuncCx<'a, 'p> {
