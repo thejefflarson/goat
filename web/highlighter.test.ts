@@ -1,14 +1,14 @@
 // The goat highlighter end to end in one process: the real worker core stands in
 // for the Web Worker behind the real supervisor, so a span travels the whole way
-// (event, goat `update`, `draw`, `scene.span`, message, validation, decoration).
+// (event, goat `update`, `draw`, `scene.span`, message, validation, painted run).
 // Threads and the wall-clock deadline are in highlighter.thread.test.ts.
 
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
 import { type Host, type Token, createTokenizer, hostTags } from "./compile.ts";
-import { tokenDecorations } from "./editor.ts";
 import { GoatHighlighter, type HighlightRunner, acceptSpans } from "./highlighter.ts";
+import { overlaySegments } from "./surface.ts";
 import type { FromWorker, ToWorker } from "./protocol.ts";
 import { type RunSink, Supervisor, type WorkerLike } from "./supervisor.ts";
 import { createWorkerCore } from "./worker-core.ts";
@@ -52,14 +52,8 @@ function inProcessSupervisor(): Supervisor {
   );
 }
 
-// The decorations CodeMirror would draw for `tokens`, as (from, to, class).
-function decorated(tokens: Token[]): Array<[number, number, string]> {
-  const found: Array<[number, number, string]> = [];
-  tokenDecorations(tokens).between(0, Number.MAX_SAFE_INTEGER, (from, to, value) => {
-    found.push([from, to, value.spec.class]);
-  });
-  return found;
-}
+// The coloured runs the editor paints for `tokens` over `text`.
+const painted = (text: string, tokens: Token[]) => overlaySegments(text, tokens, []);
 
 // A started highlighter, and `colors(text)`: the tokens it ends up with.
 async function highlighter(host: () => Host = () => "turtle", runner: HighlightRunner = inProcessSupervisor()) {
@@ -86,19 +80,19 @@ function goatFiles(directory: string): Array<[string, string]> {
     .map((name) => [name, readFileSync(new URL(name, `${dir.href}/`), "utf8")]);
 }
 
-test("the goat highlighter's decorations equal the built-in tokenizer's on every turtle example", async () => {
+test("the goat highlighter's colours match the built-in tokenizer's on every turtle example", async () => {
   const goat = await highlighter(() => "turtle");
   await goat.ready();
   const tokenize = createTokenizer(compiler, () => "turtle");
   const files = goatFiles("");
   assert.ok(files.length > 20);
   for (const [name, text] of files) {
-    assert.deepEqual(decorated(await goat.colors(text)), decorated(tokenize(text)), name);
+    assert.deepEqual(painted(text, await goat.colors(text)), painted(text, tokenize(text)), name);
   }
   goat.stop();
 });
 
-test("the goat highlighter's decorations equal the built-in tokenizer's on every canvas example, host tags included", async () => {
+test("the goat highlighter's colours match the built-in tokenizer's on every canvas example, host tags included", async () => {
   const goat = await highlighter(() => "canvas");
   await goat.ready();
   const tokenize = createTokenizer(compiler, () => "canvas");
@@ -106,7 +100,7 @@ test("the goat highlighter's decorations equal the built-in tokenizer's on every
   assert.ok(files.length >= 2);
   for (const [name, text] of files) {
     const tokens = await goat.colors(text);
-    assert.deepEqual(decorated(tokens), decorated(tokenize(text)), name);
+    assert.deepEqual(painted(text, tokens), painted(text, tokenize(text)), name);
     assert.ok(tokens.some((token) => token.kind === "tag"), `${name} has host tags`);
   }
   goat.stop();
@@ -123,7 +117,7 @@ test("the page's own examples color the same under both highlighters", async () 
   const tokenize = createTokenizer(compiler, () => host);
   for (const [name, text] of examples) {
     host = hosts[name]!;
-    assert.deepEqual(decorated(await goat.colors(text)), decorated(tokenize(text)), name);
+    assert.deepEqual(painted(text, await goat.colors(text)), painted(text, tokenize(text)), name);
   }
   goat.stop();
 });
@@ -135,11 +129,11 @@ test("switching hosts re-sends the tags, so the same word colors by the new host
   const text = "Dot Segment Frame KeyDown Empty";
   const tokenize = createTokenizer(compiler, () => host);
   const turtle = await goat.colors(text);
-  assert.deepEqual(decorated(turtle), decorated(tokenize(text)));
+  assert.deepEqual(painted(text, turtle), painted(text, tokenize(text)));
   host = "canvas";
   const canvas = await goat.colors(text);
-  assert.deepEqual(decorated(canvas), decorated(tokenize(text)));
-  assert.notDeepEqual(decorated(turtle), decorated(canvas));
+  assert.deepEqual(painted(text, canvas), painted(text, tokenize(text)));
+  assert.notDeepEqual(painted(text, turtle), painted(text, canvas));
   assert.ok(hostTags(compiler, "canvas").split(" ").includes("Segment"));
   goat.stop();
 });
@@ -149,7 +143,7 @@ test("a question mark colors the same under both highlighters", async () => {
   await goat.ready();
   const tokenize = createTokenizer(compiler, () => "turtle");
   const text = "f = program(a) do Some(g(a?)?.x?) done";
-  assert.deepEqual(decorated(await goat.colors(text)), decorated(tokenize(text)));
+  assert.deepEqual(painted(text, await goat.colors(text)), painted(text, tokenize(text)));
   goat.stop();
 });
 
@@ -159,7 +153,7 @@ test("offsets are UTF-16 positions in text with multi-byte and astral characters
   const tokenize = createTokenizer(compiler, () => "turtle");
   const text = "# café \u{1f410}\nx = \"é\u{1f410}\" + 12 # ☃\nif true then 1.5 done";
   const tokens = await goat.colors(text);
-  assert.deepEqual(decorated(tokens), decorated(tokenize(text)));
+  assert.deepEqual(painted(text, tokens), painted(text, tokenize(text)));
   assert.equal(text.slice(tokens[0]!.from, tokens[0]!.to), "# café \u{1f410}");
   goat.stop();
 });

@@ -40,7 +40,7 @@ test("the contrast function matches the WCAG reference values", () => {
 });
 
 test("editor fallbacks match the light-mode tokens", () => {
-  const editor = readFileSync(new URL("./editor.ts", import.meta.url), "utf8");
+  const editor = readFileSync(new URL("./surface.ts", import.meta.url), "utf8");
   for (const role of roles) {
     const fallback = editor.match(new RegExp(`var\\(--tok-${role}, (#[0-9a-fA-F]{6})\\)`))?.[1];
     assert.equal(fallback, light.get(`tok-${role}`), `tok-${role} fallback`);

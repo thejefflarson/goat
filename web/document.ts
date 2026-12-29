@@ -27,7 +27,7 @@ export const OVER_CAP = "Too much text: the editor holds up to 1 MB of code, so 
 const MAX_BINDS = 1000;
 const MAX_LABEL = 200;
 
-export type ChangeGroup = "type" | "paste" | "drop" | "ime" | "format" | "complete";
+export type ChangeGroup = "type" | "paste" | "drop" | "ime" | "format" | "complete" | "replace";
 
 // The bytes UTF-8 takes for the UTF-16 code units `start` to `end` of `text`. A lone
 // surrogate counts as the three bytes of U+FFFD, as `TextEncoder` writes it.
@@ -232,13 +232,10 @@ export class DocumentLink {
     this.#options.runner.stop();
   }
 
-  // The widget's text was replaced wholesale, as when an example is chosen.
-  loaded(): void {
-    if (this.#alive) this.#load();
-  }
-
   // The widget's text changed. Nothing is sent while an input method is composing.
   changed(group: ChangeGroup = "type"): void {
+    // A text over the cap was never loaded; one that fits again is.
+    if (this.#alive && !this.#settled && this.#loadTicket === -1 && !this.#composing) return this.#load();
     if (!this.active || this.#composing) return;
     const now = this.#options.view.text();
     const known = this.#known;
@@ -292,12 +289,16 @@ export class DocumentLink {
 
   #launch(): void {
     if (!this.#job || this.#stopped || this.#gaveUp) return;
-    this.#options.runner.start(this.#job, {
-      onReady: () => this.#ready(),
-      onOutput: () => {},
-      onDoc: (ticket, doc, binds) => this.#answer(ticket, doc, binds),
-      onFailed: () => this.#failed(),
-    });
+    try {
+      this.#options.runner.start(this.#job, {
+        onReady: () => this.#ready(),
+        onOutput: () => {},
+        onDoc: (ticket, doc, binds) => this.#answer(ticket, doc, binds),
+        onFailed: () => this.#failed(),
+      });
+    } catch {
+      this.#giveUp();
+    }
   }
 
   #ready(): void {

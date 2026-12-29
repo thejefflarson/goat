@@ -84,6 +84,25 @@ scripts and lockfiles), [`proofs/`](../proofs/) (Rocq and Verus, below), [`diffe
 and [`editor/`](../editor/) (goat source the compiler embeds), [`examples/`](../examples/), and
 [`web/`](../web/) beside its Rust crate (the editor's TypeScript).
 
+### The web editor
+
+goat's own editor is the only one, with no third-party editor library
+([ADR 0047](adr/0047-goat-owns-the-editor-document.md)). The page imports the compiled TypeScript
+modules directly, with no bundling step.
+
+- [`web/surface.ts`](../web/surface.ts) is the widget: a `<textarea>` that types and composes, an
+  overlay that paints the same text in colour with its underlines, one block per line so that a
+  keystroke rebuilds only the lines it changed, and a gutter.
+- [`web/document.ts`](../web/document.ts) links it to `editor/document.goat`, which owns the text,
+  the undo history and the editing commands, in a supervised worker. When that worker cannot run,
+  the textarea edits and undoes by itself.
+- [`web/popup.ts`](../web/popup.ts) is completion, [`web/problems.ts`](../web/problems.ts) and
+  [`web/problems-view.ts`](../web/problems-view.ts) are the problems list, and `formatter.ts`,
+  `highlighter.ts` and `theme.ts` run the other `editor/*.goat` programs.
+- [`web/editor.browser.ts`](../web/editor.browser.ts) checks alignment, popup placement, undo and
+  the rest of what only a browser shows, in headless Chrome and Firefox. It runs by hand, since CI's
+  runners have no browser.
+
 ### The web editor's printed output
 
 A run-once program's lines appear together, all of them, when it finishes or stops with an error.

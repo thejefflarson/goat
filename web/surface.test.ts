@@ -7,12 +7,15 @@ import {
   CODE_METRICS,
   SURFACE_CSS,
   applyEdits,
+  changedLines,
   editBetween,
   gutterLines,
+  lineAt,
   lineStarts,
   mapDiagnostics,
   mapOffset,
   mapTokens,
+  overlayLines,
   overlaySegments,
 } from "./surface.ts";
 
@@ -173,4 +176,38 @@ test("forced colours keep the textarea's own text and draw underlines only", () 
   assert.match(forced, /\.goat-code textarea \{[^}]*color: CanvasText/);
   assert.match(forced, /\.goat-overlay \{[^}]*color: transparent/);
   assert.match(forced, /\.problem-error, \.problem-note \{ text-decoration-color: CanvasText/);
+});
+
+test("text with no tokens is one plain run", () => {
+  assert.deepEqual(overlaySegments("x = 1", [], []), [{ text: "x = 1" }]);
+});
+
+test("the overlay's lines join back into the text, each line keeping its break", () => {
+  const text = "ab\n\ncd 😀\n";
+  const lines = overlayLines(overlaySegments(text, [{ kind: "string", from: 1, to: 6 }], []));
+  assert.deepEqual(
+    lines.map((line) => line.map((segment) => segment.text).join("")),
+    ["ab\n", "\n", "cd 😀\n", ""],
+  );
+  assert.ok(lines[1]![0]!.token === "string", "a token across lines colours each of them");
+});
+
+test("only the lines between the unchanged start and end are painted again", () => {
+  assert.deepEqual(changedLines([], ["a"]), { from: 0, kept: 0 });
+  assert.deepEqual(changedLines(["a", "b", "c"], ["a", "B", "c"]), { from: 1, kept: 1 });
+  assert.deepEqual(changedLines(["a", "b"], ["a", "new", "b"]), { from: 1, kept: 1 });
+  assert.deepEqual(changedLines(["a", "a"], ["a"]), { from: 1, kept: 0 });
+  assert.deepEqual(changedLines(["a", "b"], ["a", "b"]), { from: 2, kept: 0 });
+});
+
+test("many tokens colour their own runs, in order", () => {
+  const text = "1 2 3 4";
+  const tokens: Token[] = [0, 2, 4, 6].map((from) => ({ kind: "number", from, to: from + 1 }));
+  const numbers = overlaySegments(text, tokens, []).filter((segment) => segment.token === "number");
+  assert.deepEqual(numbers.map((segment) => segment.text), ["1", "2", "3", "4"]);
+});
+
+test("a position is on the last line that starts at or before it", () => {
+  const starts = lineStarts("ab\n\ncd");
+  assert.deepEqual([0, 2, 3, 4, 6].map((position) => lineAt(starts, position)), [0, 0, 1, 2, 2]);
 });
