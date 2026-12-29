@@ -3,6 +3,7 @@
 //! Like [`crate::subst::table`], this sits outside `verus!` and follows the verified store's style:
 //! plain structs, `Copy` values, no `Rc`, `RefCell` or `HashMap`.
 
+use crate::stats::walked_one;
 use crate::subst::store::Store;
 use crate::types::ty::{ABSENT, PRESENT, Row, Ty, TypeVar};
 use crate::unifier::{Caches, FoldHasher, IdMap, resolve};
@@ -428,9 +429,11 @@ impl Size {
     }
 }
 
-/// A row read through the substitution: each entry's label, presence and type, and the
-/// variable it ends in.
-type Entries<'t> = (Vec<(&'t str, Ty, &'t Ty)>, Option<TypeVar>);
+/// An entry's label, presence and type.
+type Entry<'t> = (&'t str, Ty, &'t Ty);
+
+/// A row read through the substitution: its entries, and the variable it ends in.
+type Entries<'t> = (Vec<Entry<'t>>, Option<TypeVar>);
 
 impl<'a> Extent<'a> {
     fn new(store: &'a Store, caches: &'a Caches, budget: &'a Budget, sizes: &'a mut Sizes) -> Self {
@@ -569,13 +572,36 @@ impl<'a> Extent<'a> {
         }
     }
 
-    fn same_row(&self, a: &Row, b: &Row) -> bool {
+    /// Two copies of a row nearly always list their entries in one order, so the rows are read
+    /// side by side. From the first label that differs, what is left of each is sorted.
+    fn same_row<'t>(&'t self, mut a: &'t Row, mut b: &'t Row) -> bool {
+        loop {
+            match (self.split(a), self.split(b)) {
+                (Ok((x, a_rest)), Ok((y, b_rest))) if x.0 == y.0 => {
+                    if !self.same_entry(x, y) {
+                        return false;
+                    }
+                    (a, b) = (a_rest, b_rest);
+                }
+                (Ok(_), Ok(_)) => return self.same_reordered(a, b),
+                (Err(a_tail), Err(b_tail)) => return a_tail == b_tail,
+                _ => return false,
+            }
+        }
+    }
+
+    fn same_reordered<'t>(&'t self, a: &'t Row, b: &'t Row) -> bool {
         let ((a, a_tail), (b, b_tail)) = (self.entries(a), self.entries(b));
         a_tail == b_tail
             && a.len() == b.len()
-            && a.iter()
-                .zip(&b)
-                .all(|(a, b)| a.0 == b.0 && a.1 == b.1 && (a.1 == ABSENT || self.same(a.2, b.2)))
+            && a.into_iter()
+                .zip(b)
+                .all(|(x, y)| x.0 == y.0 && self.same_entry(x, y))
+    }
+
+    /// Whether two entries with one label hold the same.
+    fn same_entry<'t>(&'t self, a: Entry<'t>, b: Entry<'t>) -> bool {
+        a.1 == b.1 && (a.1 == ABSENT || self.same(a.2, b.2))
     }
 
     /// What `ty` is, once the variables it stands for are followed.
@@ -588,32 +614,41 @@ impl<'a> Extent<'a> {
         ty
     }
 
-    /// The entries of `row` by label, those with one label in the order they are in.
-    fn entries<'t>(&'t self, mut row: &'t Row) -> Entries<'t> {
-        let mut entries = Vec::new();
-        let tail = loop {
+    /// The first entry of `row` read through the substitution and the row after it, or the
+    /// variable the row ends in.
+    fn split<'t>(&'t self, mut row: &'t Row) -> Result<(Entry<'t>, &'t Row), Option<TypeVar>> {
+        loop {
             match row {
-                Row::Empty => break None,
+                Row::Empty => return Err(None),
                 Row::Var(v) => match self.store.row_subst.get(v) {
                     Some(bound) => row = bound,
-                    None => break Some(*v),
+                    None => return Err(Some(*v)),
                 },
                 Row::Extend {
                     label, field, rest, ..
-                } => {
-                    entries.push((label.as_str(), PRESENT, &**field));
-                    row = rest;
-                }
+                } => return Ok(((label.as_str(), PRESENT, &**field), rest)),
                 Row::Maybe {
                     label,
                     pres,
                     field,
                     rest,
                     ..
-                } => {
-                    entries.push((label.as_str(), self.presence(*pres), &**field));
+                } => return Ok(((label.as_str(), self.presence(*pres), &**field), rest)),
+            }
+        }
+    }
+
+    /// The entries of `row` by label, those with one label in the order they are in.
+    fn entries<'t>(&'t self, mut row: &'t Row) -> Entries<'t> {
+        let mut entries = Vec::new();
+        let tail = loop {
+            match self.split(row) {
+                Ok((entry, rest)) => {
+                    walked_one();
+                    entries.push(entry);
                     row = rest;
                 }
+                Err(tail) => break tail,
             }
         };
         entries.sort_by_key(|(label, ..)| *label);
@@ -807,6 +842,106 @@ mod tests {
         let first = place(body("a"));
         assert_ne!(place(body("b")), first);
         assert_eq!(place(body("a")), first);
+    }
+
+    /// A row of `entries`, the first outermost, ending in `tail`.
+    fn row_of(entries: &[(&str, Option<TypeVar>, Ty)], tail: Row) -> Row {
+        entries
+            .iter()
+            .rev()
+            .fold(tail, |rest, (label, pres, field)| {
+                let (label, field) = (label.to_string(), Arc::new(field.clone()));
+                let method = Arc::new(crate::types::ty::PLAIN);
+                let rest = Arc::new(rest);
+                match *pres {
+                    Some(pres) => Row::Maybe {
+                        label,
+                        pres,
+                        field,
+                        method,
+                        rest,
+                    },
+                    None => Row::Extend {
+                        label,
+                        field,
+                        method,
+                        at: Default::default(),
+                        rest,
+                    },
+                }
+            })
+    }
+
+    #[test]
+    fn rows_read_side_by_side_answer_as_sorted_rows_do() {
+        let entry = |label, field| (label, None, field);
+        let (x, y) = (entry("x", Ty::Int), entry("y", Ty::Str));
+        let (x2, z) = (entry("x", Ty::Str), entry("z", Ty::Int));
+        // Presence variable 7 ends absent, so its field is no part of the row.
+        let (gone, gone_other) = (("g", Some(7), Ty::Int), ("g", Some(7), Ty::Str));
+        let entries = [
+            vec![],
+            vec![x.clone()],
+            vec![x.clone(), y.clone()],
+            vec![y.clone(), x.clone()],
+            vec![x.clone(), y.clone(), z.clone()],
+            vec![x.clone(), z.clone(), y.clone()],
+            vec![x.clone(), x2.clone(), y.clone()],
+            vec![x.clone(), y.clone(), x2.clone()],
+            vec![x2.clone(), x.clone(), y.clone()],
+            vec![x.clone(), gone, y.clone()],
+            vec![x.clone(), gone_other, y.clone()],
+        ];
+        let mut store = Store::default();
+        store.subst.insert(7, std::rc::Rc::new(ABSENT));
+        store
+            .row_subst
+            .insert(9, std::rc::Rc::new(row_of(&[z], Row::Empty)));
+        let (caches, budget) = (Caches::default(), Budget::for_type());
+        let mut sizes = Sizes::default();
+        let extent = Extent::new(&store, &caches, &budget, &mut sizes);
+        let rows: Vec<Row> = entries
+            .iter()
+            .flat_map(|entries| {
+                [Row::Empty, Row::Var(8), Row::Var(9)].map(|tail| row_of(entries, tail))
+            })
+            .collect();
+        let mut alike = 0;
+        for a in &rows {
+            for b in &rows {
+                let sorted = extent.same_reordered(a, b);
+                assert_eq!(extent.same_row(a, b), sorted, "{a:?} {b:?}");
+                alike += usize::from(sorted);
+            }
+        }
+        assert!(alike > rows.len() && alike < rows.len() * rows.len());
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn copies_in_one_order_are_compared_without_sorting_their_entries() {
+        let (store, caches) = (Store::default(), Caches::default());
+        let budget = Budget::for_type();
+        let mut sizes = Sizes::default();
+        let extent = Extent::new(&store, &caches, &budget, &mut sizes);
+        let sorted_entries = |a: &Row, b: &Row| {
+            let stats = crate::stats::Stats::default();
+            stats.step_walked();
+            let before = stats.steps();
+            assert!(extent.same_row(a, b));
+            stats.step_walked();
+            stats.steps() - before
+        };
+        let shared = record("a", 30, &Ty::Int);
+        let swapped = |first, second| {
+            row_of(
+                &[(first, None, Ty::Int), (second, None, Ty::Int)],
+                shared.clone(),
+            )
+        };
+        assert_eq!(sorted_entries(&shared, &record("a", 30, &Ty::Int)), 0);
+        // From the first label that differs, both rows are sorted.
+        assert_eq!(sorted_entries(&swapped("x", "y"), &swapped("y", "x")), 64);
     }
 
     #[test]

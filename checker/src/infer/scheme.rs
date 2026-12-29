@@ -146,7 +146,7 @@ pub(super) fn infer_with_variable_markers(
 }
 
 impl Inferer {
-    /// The types of everything inferred, written out. `ty` is the program's own.
+    /// The types of what was inferred, written out. `ty` is the program's own.
     fn typed(&self, ty: &Ty) -> Typed {
         let warnings = if self.solver.diag.errors.is_empty() {
             expr::unused_tag_warnings(&self.out)
@@ -154,10 +154,12 @@ impl Inferer {
             Vec::new()
         };
         let root_ty = self.finish_within_budget(ty).unwrap_or(Ty::Unit);
+        let reads = self.dots.reads.as_ref();
         let node_types = self
             .out
             .node_types
             .iter()
+            .filter(|(id, _)| reads.is_none_or(|reads| reads.contains(id)))
             .filter_map(|(id, t)| Some((*id, self.finish_within_budget(t)?)))
             .collect();
         let schemes = self

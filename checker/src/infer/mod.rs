@@ -127,6 +127,9 @@ pub struct ProgramFacts {
     pub known: Known,
     /// The tag values whose type is known before they are reached.
     tag_types: HashMap<At, TagValue>,
+    /// The expressions whose types the caller reads, so no other is written out. `None` reads
+    /// every one.
+    pub reads: Option<HashSet<ExprId>>,
 }
 
 impl ProgramFacts {
@@ -146,6 +149,7 @@ impl ProgramFacts {
             replaced: HashMap::new(),
             known: Known::default(),
             tag_types: HashMap::new(),
+            reads: None,
         }
     }
 }

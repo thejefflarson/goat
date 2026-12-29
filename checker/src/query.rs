@@ -13,7 +13,7 @@
 //! becomes such an expression too, one that holds its receiver.
 
 use crate::hir::walk::for_each_node;
-use crate::hir::{Builtin, Expr, ExprKind, FileId};
+use crate::hir::{Builtin, Expr, ExprId, ExprKind, FileId};
 use crate::infer::{ProgramFacts, Typed, infer_partial};
 use crate::lower::{PreludeLowered, RECEIVER_NAME, is_program_literal};
 use crate::ty::{Row, Scheme, Ty, surface_name};
@@ -89,6 +89,13 @@ impl Healed {
     }
 }
 
+/// Which expressions [`Analysis::type_of`] can be asked about.
+enum Asked {
+    Any,
+    /// The one at this span of the buffer, or none at all.
+    Only(Option<Range<usize>>),
+}
+
 pub struct Analysis {
     cst: Cst,
     healed: Healed,
@@ -104,6 +111,18 @@ impl Analysis {
     /// `prelude` source and its `lowered` form. `cursor` picks the half-typed
     /// word to set aside.
     pub fn new(prelude: &str, lowered: &PreludeLowered, cst: Cst, cursor: usize) -> Analysis {
+        Analysis::asking(prelude, lowered, cst, cursor, Asked::Any)
+    }
+
+    /// Writing a type out costs its whole size, so only those `asked` for are written, with the
+    /// ones the binders take theirs from.
+    fn asking(
+        prelude: &str,
+        lowered: &PreludeLowered,
+        cst: Cst,
+        cursor: usize,
+        asked: Asked,
+    ) -> Analysis {
         let vocab = lowered.vocab();
         let mut healed = heal(&cst, cursor);
         let user = lowered.lower_user(&healed.source).or_else(|_| {
@@ -116,6 +135,10 @@ impl Analysis {
             facts.groups = user.groups;
             let replaced = user.replaced.keys().cloned().collect();
             facts.replaced = user.replaced;
+            facts.reads = match asked {
+                Asked::Any => None,
+                Asked::Only(span) => Some(types_read(&user.root, &healed, span)),
+            };
             let (typed, _) = infer_partial(
                 &user.root,
                 user.interactive.as_ref(),
@@ -156,29 +179,8 @@ impl Analysis {
     /// [`Analysis::type_of`] for the expression at `span`.
     pub fn type_of_span(&self, span: Range<usize>) -> Option<Ty> {
         let program = self.program.as_ref()?;
-        let (start, end) = (
-            self.healed.map(span.start, false),
-            self.healed.map(span.end, true),
-        );
-        let slack = |to: usize| {
-            self.healed
-                .source
-                .get(end..to)
-                .is_some_and(|s| s.trim().is_empty())
-        };
-        let mut found = None;
-        for_each_node(&program.root, &mut |e| {
-            let at = e.span;
-            if found.is_none()
-                && at.file == FileId::User
-                && at.start == start
-                && at.end >= end
-                && slack(at.end)
-            {
-                found = Some(e.id);
-            }
-        });
-        program.typed.node_types.get(&found?).cloned()
+        let found = node_at(&program.root, &self.healed, span)?;
+        program.typed.node_types.get(&found).cloned()
     }
 
     /// `ty` as a kid reads it: a group by its name, a type variable as a letter.
@@ -235,6 +237,45 @@ impl Analysis {
     pub fn tags(&self) -> &[TagInfo] {
         &self.tags
     }
+}
+
+/// The expression of `root` that `span` of the buffer covers.
+fn node_at(root: &Expr, healed: &Healed, span: Range<usize>) -> Option<ExprId> {
+    let (start, end) = (healed.map(span.start, false), healed.map(span.end, true));
+    let slack = |to: usize| {
+        healed
+            .source
+            .get(end..to)
+            .is_some_and(|s| s.trim().is_empty())
+    };
+    let mut found = None;
+    for_each_node(root, &mut |e| {
+        let at = e.span;
+        if found.is_none()
+            && at.file == FileId::User
+            && at.start == start
+            && at.end >= end
+            && slack(at.end)
+        {
+            found = Some(e.id);
+        }
+    });
+    found
+}
+
+/// The expressions whose types an analysis reads: the functions, whose types give their
+/// parameters', and the one `asked` for.
+fn types_read(root: &Expr, healed: &Healed, asked: Option<Range<usize>>) -> HashSet<ExprId> {
+    let mut read: HashSet<ExprId> = asked
+        .and_then(|span| node_at(root, healed, span))
+        .into_iter()
+        .collect();
+    for_each_node(root, &mut |e| {
+        if e.span.file == FileId::User && matches!(e.kind, ExprKind::Func { .. }) {
+            read.insert(e.id);
+        }
+    });
+    read
 }
 
 /// A scheme's type for the editor: a quantified variable that can only be a
@@ -829,7 +870,12 @@ pub fn complete(
     if context.role == Role::Nothing && context.expected.is_empty() {
         return None;
     }
-    let analysis = Analysis::new(prelude, lowered, cst, at);
+    let asked = match &context.role {
+        Role::Field { base } => Some(base.clone()),
+        Role::ArmPattern { scrutinee, .. } => scrutinee.clone(),
+        _ => None,
+    };
+    let analysis = Analysis::asking(prelude, lowered, cst, at, Asked::Only(asked));
     let source = analysis.cst().source();
     let prefix = &source[context.prefix.clone()];
     let lowered = prefix.to_lowercase();
@@ -935,4 +981,25 @@ pub fn complete(
         from: offset - prefix.len(),
         items,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lower::lower_prelude;
+
+    #[test]
+    fn completion_writes_out_only_the_types_it_reads() {
+        let lowered = lower_prelude("", &Vocab::empty()).expect("an empty prelude lowers");
+        let source = "a = {x: 1, y: 2}\nf = program(p) do p.x + a.y done\nf(a)";
+        let written = |asked| {
+            let cst = parse_recovering(source).cst;
+            let analysis = Analysis::asking("", &lowered, cst, 0, asked);
+            analysis.program.expect("a program").typed.node_types.len()
+        };
+        let argument = source.len() - 2..source.len() - 1;
+        assert_eq!(written(Asked::Only(None)), 1, "the one function");
+        assert_eq!(written(Asked::Only(Some(argument))), 2);
+        assert!(written(Asked::Any) > 10);
+    }
 }
