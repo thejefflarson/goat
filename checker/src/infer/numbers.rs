@@ -1,7 +1,7 @@
 use super::bindings::swap_element;
 use super::quotient::is_quot;
 use super::settle::Flows;
-use super::{FLOAT_FOR_INT, Flow, Outputs, Solver};
+use super::{DividedFields, FLOAT_FOR_INT, Flow, Outputs, Solver};
 use crate::error::GoatError;
 use crate::flow;
 use crate::flow::{Edge, End, Scalar};
@@ -434,6 +434,15 @@ impl Solver {
                 }
                 // The fields the row does not name yet are divided too (ADR 0012).
                 self.require(&Ty::Record(cursor), Kind::Quot, BinOp::Div, span);
+            }
+            Some(Ty::Var(var)) if !self.u.is_scalar(var) => {
+                self.diag.divided_unknown_field = true;
+                match self.diag.divided_fields {
+                    DividedFields::Float => self.unify(ty, &Ty::Float, span),
+                    DividedFields::Numeric => {
+                        self.require(ty, Kind::Quot, BinOp::Div, span);
+                    }
+                }
             }
             Some(_) => self.unify(ty, &Ty::Float, span),
             None => {}

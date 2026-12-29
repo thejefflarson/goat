@@ -386,3 +386,56 @@ fn dividing_a_record_looks_once_at_a_part_it_shares() {
     };
     assert_eq!(work("/"), work("+"));
 }
+
+fn messages(source: &str) -> Vec<String> {
+    let Err(errors) = check(source) else {
+        panic!("accepted: {source}");
+    };
+    errors.into_iter().map(|error| error.message).collect()
+}
+
+#[test]
+fn dividing_a_record_that_holds_a_function_reads_as_adding_it_does() {
+    for source in [
+        "o = {over: program(self) do self / self done}",
+        "o = {x: 1.0, over: program(self) do self / self done}",
+        "o = {over: program(self, v) do v / self done}",
+        "o = {n: {over: program(self) do self / self done}}",
+        "o = {over: program(self) do {a: self} / {a: self} done}",
+        "o = {over: program(self) do self / self done}\no / o",
+        "o = {over: program(self) do self / self done, s: \"x\"}",
+        "o = {over: program(self) do self / self done, l: [1]}",
+        "d = program(a) do a / a done\nd({over: program(self) do self / self done})",
+        "d = program(a, b) do q = {f: a} / {f: b}\n a();\n q done",
+    ] {
+        let mut added = messages(&source.replace(" / ", " + "));
+        for message in &mut added {
+            *message = message.replace("`+`", "`/`");
+        }
+        assert_eq!(messages(source), added, "{source}");
+        assert!(
+            added[0].starts_with("arithmetic needs numbers or records of numbers"),
+            "{source}: {added:?}"
+        );
+    }
+}
+
+#[test]
+fn a_divided_function_is_refused_once_in_either_statement_order() {
+    for source in [
+        "d = program(a) do a / a done\no = {over: program(self) do d(self) done}",
+        "o = {over: program(self) do d(self) done}\nd = program(a) do a / a done",
+        "o = {over: program(self) do self / self done}",
+    ] {
+        let messages = messages(source);
+        assert_eq!(messages.len(), 1, "{source}: {messages:?}");
+        assert!(messages[0].starts_with("arithmetic needs"), "{messages:?}");
+    }
+}
+
+#[test]
+fn a_divided_field_used_as_a_record_is_still_a_mismatch() {
+    let source = "d = program(a, b) do q = {f: a} / {f: b}\n n = a.x\n q done";
+    let messages = messages(source);
+    assert!(messages[0].starts_with("type mismatch"), "{messages:?}");
+}

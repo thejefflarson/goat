@@ -113,6 +113,7 @@ pub(super) fn infer_with_variable_markers(
                 names: ty::Names::for_messages(&dots.groups),
                 replaced: dots.replaced.keys().cloned().collect(),
                 tag_types: dots.tag_types.clone(),
+                divided_fields: dots.divided_fields,
                 ..Diagnostics::default()
             },
             ..Solver::default()
