@@ -4,6 +4,7 @@
 //! (ADR 0033, 2026-12-11 amendment): all present when their equations hold
 //! together, else all absent.
 
+use goat_testkit::assert_no_goat_bug;
 use goat_testkit::turtle::check_with_prelude;
 use goat_unify::types::ty::{Row, Ty, TypeVar};
 use std::collections::BTreeMap;
@@ -11,7 +12,9 @@ use std::collections::BTreeMap;
 /// The verdict: the root type with its variables numbered by first appearance
 /// and each row's fields sorted by label, or a refusal.
 fn verdict(source: &str) -> Result<String, ()> {
-    match check_with_prelude("", source) {
+    let result = check_with_prelude("", source);
+    assert_no_goat_bug(source, &result);
+    match result {
         Ok(checked) => Ok(Canon::default().ty(&checked.typed.root_ty)),
         Err(_) => Err(()),
     }
