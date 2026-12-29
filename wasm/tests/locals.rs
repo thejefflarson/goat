@@ -52,6 +52,18 @@ fn a_long_function_loads() {
     });
 }
 
+/// Each line holds several temporaries of its own.
+#[test]
+fn a_long_run_of_destructurings_loads() {
+    on_a_stack(BUILDING_STACK, || {
+        let lines: String = (0..2500).map(|i| format!("[a{i}, b{i}] = xs\n")).collect();
+        let src = format!("xs = [1, 2]\n{lines}a2499 + b2499");
+        let checked = goat_testkit::turtle::check(&src).expect("type-checks");
+        let p = mono(&checked).expect("monomorphizes");
+        validate(&emit(&p).expect("program emits"));
+    });
+}
+
 #[test]
 fn a_function_with_too_many_values_in_use_at_once_is_refused() {
     on_a_stack(BUILDING_STACK, || {
