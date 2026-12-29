@@ -9,6 +9,8 @@ final class FakeStyleRunner: StyleRunner {
     var stops = 0
 
     func start(_ events: StyleRunnerEvents) { self.events = events }
+    var completions: [(text: String, cursor: Int, ticket: UInt64)] = []
+    func complete(_ text: String, cursor: Int, ticket: UInt64) { completions.append((text, cursor, ticket)) }
     func stop() { stops += 1 }
     func edited(_ text: String, ticket: UInt64) { sent.append((text, ticket)) }
 }

@@ -291,6 +291,25 @@ test("failures more than a minute apart each restart", async () => {
   assert.equal(l.made.active, true);
 });
 
+test("a worker that cannot be started leaves the widget to itself, and says so", async () => {
+  const l = link("abc");
+  l.runner.start = () => {
+    throw new Error("no workers here");
+  };
+  await l.made.start();
+  assert.equal(l.made.active, false);
+  assert.deepEqual(l.said, [SHORTCUTS_OFF]);
+  assert.equal(l.made.pressed("Mod-z"), false, "the key keeps its own effect");
+});
+
+test("a replaced text is one change in a group of its own, so undo takes it back", async () => {
+  const l = link("mine");
+  await l.open(1);
+  l.view.value = "an example";
+  l.made.changed("replace");
+  assert.equal((l.runner.last().event as { group: string }).group, "replace");
+});
+
 test("a malformed Doc counts as the program failing", async () => {
   const l = link("abc");
   await l.open(1);
@@ -319,23 +338,8 @@ test("a text over the cap is never handed to the program, which would refuse it 
   assert.equal(l.made.active, false);
   assert.equal(l.runner.sent.length, 0);
   l.view.value = "small";
-  l.made.loaded();
-  assert.deepEqual(l.runner.last().event, { kind: "Loaded", text: "small" });
-});
-
-test("choosing another text loads it, and typing before its answer is sent after", async () => {
-  const l = link("one");
-  await l.open(1);
-  l.view.value = "two";
-  l.made.loaded();
-  assert.deepEqual(l.runner.last().event, { kind: "Loaded", text: "two" });
-  const loadTicket = l.runner.last().ticket!;
-  l.view.type(3, "!");
   l.made.changed();
-  assert.equal(l.runner.last().event.kind, "Loaded", "the program has not answered yet");
-  l.runner.sink.onDoc!(loadTicket, doc(7, "two"), BINDS);
-  assert.deepEqual(l.runner.sent.at(-2)!.event, { kind: "Changed", base: 7, from: 3, to: 3, text: "!", group: "type", time: 0 });
-  assert.equal(l.view.value, "two!", "the Loaded answer never overwrites what was typed meanwhile");
+  assert.deepEqual(l.runner.last().event, { kind: "Loaded", text: "small" });
 });
 
 test("the widget's caret goes to the program after a load, and the program's does not move it", async () => {

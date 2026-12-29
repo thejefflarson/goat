@@ -280,7 +280,7 @@ Proof. intros x. apply mem_no. fsetdec. Qed.
 Lemma used_names : forall ls t n, List.In n (names ls) -> n `in` used ls t.
 Proof.
   intros ls t n H. unfold used.
-  induction (seq 0 (S (List.length ls))) as [| i is IH]; cbn [fold_right].
+  induction (seq 0 (S (List.length ls))) as [| i items IH]; cbn [fold_right].
   - apply in_atoms_of. exact H.
   - fsetdec.
 Qed.

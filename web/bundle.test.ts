@@ -48,7 +48,7 @@ test("every import, the wasm and the fetched sources in the page resolve inside 
 test("every import in a built module stays inside its own version directory", () => {
   const dist = `${outDir}/v/${build}/dist`;
   const root = `${outDir}/v/${build}`;
-  for (const name of readdirSync(dist).filter((n) => n.endsWith(".js") && !n.endsWith(".bundle.js"))) {
+  for (const name of readdirSync(dist).filter((n) => n.endsWith(".js"))) {
     for (const spec of relativeSpecifiers(readFileSync(`${dist}/${name}`, "utf8"))) {
       assert.match(spec, /^\.\.?\//, `${name} imports ${spec}`);
       const target = resolve(dist, spec);
@@ -107,9 +107,6 @@ async function servedClosure(entries: URL[]): Promise<Set<string>> {
     assert.equal(url.origin, origin);
     const response = await fetch(url);
     assert.equal(response.status, 200, url.href);
-    // A bundle has no imports left to follow, and its library text would only
-    // fool the scan.
-    if (url.pathname.endsWith(".bundle.js")) continue;
     for (const spec of relativeSpecifiers(await response.text())) {
       assert.match(spec, /^\.\.?\//, `${url.pathname} imports ${spec}`);
       queue.push(new URL(spec, url));
@@ -123,11 +120,16 @@ test("every module the page imports is served, transitively", async () => {
   assert.ok([...seen].some((href) => href.endsWith("/dist/runtime.js")));
 });
 
-test("the editor is one served bundle that imports nothing by package name", async () => {
-  assert.ok(relativeSpecifiers(html).includes(`${versionDir}dist/editor.bundle.js`));
-  const bundle = await (await fetch(new URL(`${versionDir}dist/editor.bundle.js`, page))).text();
-  assert.match(bundle, /export\s*\{[^}]*\bmountEditor\b/);
-  assert.doesNotMatch(bundle, /^\s*import[\s{*"']/);
+test("the editor is served as modules that import nothing by package name", async () => {
+  const entry = new URL(`${versionDir}dist/surface.js`, page);
+  assert.ok(relativeSpecifiers(html).includes(`${versionDir}dist/surface.js`));
+  const seen = await servedClosure([entry, new URL(`${versionDir}dist/document.js`, page)]);
+  assert.ok([...seen].some((href) => href.endsWith("/dist/problems-view.js")));
+});
+
+test("the page has one editor, whatever its address says", () => {
+  assert.doesNotMatch(html, /get\("editor"\)/);
+  assert.match(html, /mountSurface\(sourceHost/);
 });
 
 test("the worker the supervisor spawns is served with all it imports", async () => {

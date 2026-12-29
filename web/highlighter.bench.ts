@@ -1,19 +1,19 @@
-// Keystroke-to-decoration latency of the goat highlighter, on real threads:
+// Keystroke-to-colour latency of the goat highlighter, on real threads:
 //
 //   cargo build -p goat_web --target wasm32-unknown-unknown --release
 //   node web/highlighter.bench.ts
 //
 // Each iteration types one character into a 5 KB file and times the whole path
-// a keystroke takes once CodeMirror has the new document: request, structured
+// a keystroke takes once the textarea has the new text: request, structured
 // clone to the worker thread, goat `update` and `draw`, the span message back,
-// validation, byte-to-UTF-16 conversion, and building the decoration set.
+// validation, byte-to-UTF-16 conversion, and cutting the text into painted runs.
 // Browser layout and paint come after and are not measured here.
 
 import { readFileSync, readdirSync } from "node:fs";
 import { Worker } from "node:worker_threads";
 import { type Token, createTokenizer } from "./compile.ts";
-import { tokenDecorations } from "./editor.ts";
 import { GoatHighlighter } from "./highlighter.ts";
+import { overlaySegments } from "./surface.ts";
 import type { FromWorker, ToWorker } from "./protocol.ts";
 import { Supervisor, type WorkerLike } from "./supervisor.ts";
 
@@ -83,7 +83,7 @@ for (let i = 0; i < SAMPLES + WARMUP; i++) {
   const done = new Promise<Token[]>((resolve) => (arrived = resolve));
   const started = performance.now();
   goat.request(text);
-  tokenDecorations(await done);
+  overlaySegments(text, await done, []);
   if (i >= WARMUP) viaGoat.push(performance.now() - started);
 }
 goat.stop();
@@ -92,10 +92,11 @@ const tokenize = createTokenizer(compiler, () => "canvas");
 const viaBuiltIn: number[] = [];
 for (let i = 0; i < SAMPLES + WARMUP; i++) {
   const started = performance.now();
-  tokenDecorations(tokenize(`${file}${i % 2 === 0 ? "x" : ""}`));
+  const text = `${file}${i % 2 === 0 ? "x" : ""}`;
+  overlaySegments(text, tokenize(text), []);
   if (i >= WARMUP) viaBuiltIn.push(performance.now() - started);
 }
 
 console.log(`file: ${file.length} bytes, ${file.split("\n").length} lines`);
-summary("goat highlighter (worker round trip + scan + decorations)", viaGoat);
-summary("built-in gw_tokenize (+ decorations)", viaBuiltIn);
+summary("goat highlighter (worker round trip + scan + painted runs)", viaGoat);
+summary("built-in gw_tokenize (+ painted runs)", viaBuiltIn);

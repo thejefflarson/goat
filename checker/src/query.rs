@@ -12,6 +12,8 @@
 //! `trap("")`, an expression of any type. The unfinished access at the cursor
 //! becomes such an expression too, one that holds its receiver.
 
+mod model;
+
 use crate::hir::walk::for_each_node;
 use crate::hir::{Builtin, Expr, ExprId, ExprKind, FileId};
 use crate::infer::{ProgramFacts, Typed, infer_partial};
@@ -24,6 +26,7 @@ use goat_parser::lexer;
 use goat_parser::query::Role;
 use goat_parser::rule::Rule;
 use goat_unify::stats::Stats;
+use model::ModelRead;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
@@ -94,6 +97,8 @@ enum Asked {
     Any,
     /// The one at this span of the buffer, or none at all.
     Only(Option<Range<usize>>),
+    /// The record a field is being completed on, at this span.
+    Receiver(Range<usize>),
 }
 
 pub struct Analysis {
@@ -104,6 +109,8 @@ pub struct Analysis {
     binders: HashMap<(String, usize), Known>,
     prelude: Vec<Binding>,
     tags: Vec<TagInfo>,
+    /// The [`Asked::Receiver`]'s type, when it reads a window program's model.
+    model_receiver: Option<Ty>,
 }
 
 impl Analysis {
@@ -129,16 +136,28 @@ impl Analysis {
             healed = Healed::default();
             lowered.lower_user("")
         });
+        let mut model_receiver = None;
         let program = user.ok().map(|user| {
             let mut facts = ProgramFacts::new(user.dot_calls, user.takes, healed.source.clone());
             facts.known = user.known;
             facts.groups = user.groups;
             let replaced = user.replaced.keys().cloned().collect();
             facts.replaced = user.replaced;
+            let model = match (&asked, &user.interactive) {
+                (Asked::Receiver(span), Some(contract)) => {
+                    node_at(&user.root, &healed, span.clone())
+                        .and_then(|receiver| ModelRead::of(&user.root, contract, receiver))
+                }
+                _ => None,
+            };
             facts.reads = match asked {
                 Asked::Any => None,
                 Asked::Only(span) => Some(types_read(&user.root, &healed, span)),
+                Asked::Receiver(span) => Some(types_read(&user.root, &healed, Some(span))),
             };
+            if let (Some(reads), Some(model)) = (&mut facts.reads, &model) {
+                reads.insert(model.init);
+            }
             let (typed, _) = infer_partial(
                 &user.root,
                 user.interactive.as_ref(),
@@ -146,6 +165,7 @@ impl Analysis {
                 facts,
                 &mut Stats::default(),
             );
+            model_receiver = model.and_then(|model| model.record(&typed));
             Program {
                 interactive: user.interactive.is_some(),
                 root: user.root,
@@ -164,6 +184,7 @@ impl Analysis {
             program,
             binders,
             prelude: prelude_names,
+            model_receiver,
         }
     }
 
@@ -180,7 +201,7 @@ impl Analysis {
     pub fn type_of_span(&self, span: Range<usize>) -> Option<Ty> {
         let program = self.program.as_ref()?;
         let found = node_at(&program.root, &self.healed, span)?;
-        program.typed.node_types.get(&found).cloned()
+        program.typed.node_types.get(&found.id).cloned()
     }
 
     /// `ty` as a kid reads it: a group by its name, a type variable as a letter.
@@ -240,7 +261,7 @@ impl Analysis {
 }
 
 /// The expression of `root` that `span` of the buffer covers.
-fn node_at(root: &Expr, healed: &Healed, span: Range<usize>) -> Option<ExprId> {
+fn node_at<'a>(root: &'a Expr, healed: &Healed, span: Range<usize>) -> Option<&'a Expr> {
     let (start, end) = (healed.map(span.start, false), healed.map(span.end, true));
     let slack = |to: usize| {
         healed
@@ -257,7 +278,7 @@ fn node_at(root: &Expr, healed: &Healed, span: Range<usize>) -> Option<ExprId> {
             && at.end >= end
             && slack(at.end)
         {
-            found = Some(e.id);
+            found = Some(e);
         }
     });
     found
@@ -268,6 +289,7 @@ fn node_at(root: &Expr, healed: &Healed, span: Range<usize>) -> Option<ExprId> {
 fn types_read(root: &Expr, healed: &Healed, asked: Option<Range<usize>>) -> HashSet<ExprId> {
     let mut read: HashSet<ExprId> = asked
         .and_then(|span| node_at(root, healed, span))
+        .map(|e| e.id)
         .into_iter()
         .collect();
     for_each_node(root, &mut |e| {
@@ -871,11 +893,11 @@ pub fn complete(
         return None;
     }
     let asked = match &context.role {
-        Role::Field { base } => Some(base.clone()),
-        Role::ArmPattern { scrutinee, .. } => scrutinee.clone(),
-        _ => None,
+        Role::Field { base } => Asked::Receiver(base.clone()),
+        Role::ArmPattern { scrutinee, .. } => Asked::Only(scrutinee.clone()),
+        _ => Asked::Only(None),
     };
-    let analysis = Analysis::asking(prelude, lowered, cst, at, Asked::Only(asked));
+    let analysis = Analysis::asking(prelude, lowered, cst, at, asked);
     let source = analysis.cst().source();
     let prefix = &source[context.prefix.clone()];
     let lowered = prefix.to_lowercase();
@@ -883,7 +905,10 @@ pub fn complete(
     let mut items: Vec<Item> = Vec::new();
     match &context.role {
         Role::Field { base } => {
-            let ty = analysis.type_of_span(base.clone())?.unfold_head();
+            let ty = match &analysis.model_receiver {
+                Some(model) => model.clone(),
+                None => analysis.type_of_span(base.clone())?.unfold_head(),
+            };
             let Ty::Record(row) = ty else { return None };
             items.extend(
                 row_fields(&row)

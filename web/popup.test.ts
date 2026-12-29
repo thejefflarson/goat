@@ -13,7 +13,6 @@ import {
   announcement,
   arrive,
   ask,
-  caretCell,
   caretMoved,
   closed,
   dismiss,
@@ -176,12 +175,6 @@ test("only keywords and tags have a token colour of their own", () => {
   assert.equal(tokenClass("keyword"), "tok-keyword");
   assert.equal(tokenClass("tag"), "tok-tag");
   assert.equal(tokenClass("function"), null);
-});
-
-test("a caret's cell counts a tab to the next stop and starts over on each line", () => {
-  assert.deepEqual(caretCell("ab\n\tx", 5, 4), { line: 1, column: 5 });
-  assert.deepEqual(caretCell("a\tb", 2, 4), { line: 0, column: 4 });
-  assert.deepEqual(caretCell("abc", 0, 4), { line: 0, column: 0 });
 });
 
 test("the popup goes below the line, flips above when below is cramped, and stays in the viewport", () => {

@@ -181,3 +181,34 @@ The Apple editor shows the commands the document program binds, the syntax colou
   default); `Highlighter::Goat` stays selectable so the benchmark can be rerun, and a test holds the two
   to the same spans. The theme is still a goat program, because it runs once. Nothing gates on these
   numbers, since a wall-clock gate has been flaky in CI.
+
+### Note (2026-12-29): the surface is the editor (M6)
+
+The browser editor is this surface alone: there is no `?editor=native` switch, and the four
+`@codemirror/*` packages and the bundling step are gone. An old link with the query still opens
+the page.
+
+- **Replacing the text.** Choosing an example or opening the theme is a change in the `replace`
+  group, so one undo brings back the text it replaced. A `Loaded` would have started the history
+  over.
+- **Format.** The widget keeps the caret with its code by carrying it through the formatter's
+  edits, and tells the program, which counts the format as one step.
+- **Large programs.** The overlay and the gutter hold only the lines that show and 30 either
+  side, one block per line, and a change rebuilds only the blocks that differ. A scroll draws in
+  the same task that moves the overlay. The popup draws its line for the measurement when that
+  line is scrolled far away. Find in page skips the overlay (`inert`), so a word is found once.
+- **Not carried over from CodeMirror.** Copy or cut with nothing selected takes no line; there is
+  no jump to the matching bracket or undo of a selection alone.
+- **Cost per keystroke.** Main-thread CPU in headless Chrome on an Apple silicon Mac under load,
+  best of four runs, typing where nothing is accepted from the popup:
+
+  | Lines | In a comment | In code |
+  |---:|---:|---:|
+  | 500 | 2 ms | 12 ms |
+  | 2,000 | 4 ms | 16 ms |
+  | 10,000 | 13 ms | 37 ms |
+
+  What still grows with the program: the textarea's own layout (about 10 ms at 10,000 lines), the
+  tokenizer, which reads the whole text, and the completion list, which parses and checks the whole
+  program for each character typed in code. The check of problems runs after a pause, not per
+  keystroke. Nothing gates on these numbers, since a wall-clock gate has been flaky in CI.

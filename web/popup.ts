@@ -145,17 +145,6 @@ export function tokenClass(kind: OptionKind): `tok-${TokenKind}` | null {
   return kind === "keyword" ? "tok-keyword" : kind === "tag" ? "tok-tag" : null;
 }
 
-// The caret's cell in a monospace text: its line and its column, a tab running to the next stop.
-export function caretCell(text: string, caret: number, tabSize: number): { line: number; column: number } {
-  const before = text.slice(0, caret);
-  const line = before.split("\n").length - 1;
-  let column = 0;
-  for (const char of before.slice(before.lastIndexOf("\n") + 1)) {
-    column = char === "\t" ? column + tabSize - (column % tabSize) : column + 1;
-  }
-  return { line, column };
-}
-
 export interface Box {
   width: number;
   height: number;

@@ -2,7 +2,8 @@
 
 Status: brief approved by the owner on 2026-12-20, for #265. The decisions are recorded in
 [ADR 0047](../adr/0047-goat-owns-the-editor-document.md) and in the string-building amendment to
-[ADR 0009](../adr/0009-string-representation.md).
+[ADR 0009](../adr/0009-string-representation.md). The web surface is now the only web editor
+(milestone M6), so what the brief says CodeMirror does describes the editor it replaced.
 
 ## The idea
 
