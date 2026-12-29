@@ -13,6 +13,7 @@ mod receiver;
 mod sexp;
 mod slots;
 mod spelling;
+mod stack;
 mod types;
 
 pub use cert::{Failure, Work, certify, certify_counting, certify_on_this_stack};
@@ -21,3 +22,4 @@ pub(crate) use enforce::require_certificate;
 pub use read::{HostSig, Reader};
 pub use sexp::{Core, GroupDecl, Meta};
 pub use slots::read_params;
+pub use stack::STACK_BYTES;

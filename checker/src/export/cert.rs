@@ -8,6 +8,8 @@ use super::receiver::{field_of, receiver_tail};
 use super::sexp::{Core, GroupDecl};
 use super::slots::{group_slots, read_params, tags_before_tail, uncoded_slots};
 use super::spelling::Spellings;
+#[cfg(not(target_arch = "wasm32"))]
+use super::stack::{STACK_BYTES, on_a_stack_of};
 use super::types::{BOOL, EMPTY, FLOAT, INT, RowMap, STRING, TypeMap, Types, UNIT};
 use crate::Checked;
 use crate::hir::walk::for_each_node;
@@ -1978,9 +1980,6 @@ impl Certifying<'_> {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-const STACK: usize = 1 << 29;
-
 /// What certifying a program cost, apart from its size.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Work {
@@ -1994,8 +1993,8 @@ pub struct Work {
     pub bodies: usize,
 }
 
-/// Exports the certificate of `checked` and verifies it, on a thread with a stack deep enough
-/// for a long chain of bindings.
+/// Exports the certificate of `checked` and verifies it, natively on a thread with
+/// [`STACK_BYTES`] of stack.
 pub fn certify(checked: &Checked) -> Result<(), Failure> {
     certify_counting(checked, &mut Work::default())
 }
@@ -2004,14 +2003,8 @@ pub fn certify(checked: &Checked) -> Result<(), Failure> {
 pub fn certify_counting(checked: &Checked, work: &mut Work) -> Result<(), Failure> {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        std::thread::scope(|scope| {
-            std::thread::Builder::new()
-                .stack_size(STACK)
-                .spawn_scoped(scope, || certify_here(checked, work))
-                .map_err(|e| Failure::Internal(e.to_string()))?
-                .join()
-                .unwrap_or_else(|_| internal("the exporter panicked"))
-        })
+        on_a_stack_of(STACK_BYTES, || certify_here(checked, work))
+            .unwrap_or_else(|_| internal("the exporter panicked"))
     }
     #[cfg(target_arch = "wasm32")]
     certify_here(checked, work)
