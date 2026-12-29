@@ -14,6 +14,7 @@ import type { Formatter, TextEdit } from "./formatter.ts";
 import type { TokenSource } from "./highlighter.ts";
 import { type LintDiagnostic, lintDiagnostics } from "./lint.ts";
 import {
+  Grace,
   POPUP_CSS,
   accepted,
   afterAccept,
@@ -587,9 +588,14 @@ export function mountSurface(
     list.children[popup.active]?.scrollIntoView({ block: "nearest" });
   }
 
+  const grace = new Grace(() => {
+    if (popover.matches(":popover-open")) popover.hidePopover();
+  });
+
   function show(next: Popup) {
     const before = popup;
     popup = next;
+    grace.follow(popup);
     const message = announcement(before, next);
     if (message) speakIn(spoken, message);
     renderPopup(before);
@@ -599,16 +605,13 @@ export function mountSurface(
     show(caretMoved(popup, -1, false));
   }
 
-  // A list the text has moved on from is taken down before the next frame is painted,
-  // unless the next answer has replaced it by then.
-  function outdatePopup() {
-    popup = outdate(popup, input.selectionEnd);
-    if (!popup.stale) return;
-    requestAnimationFrame(() => {
-      if (!popup.stale) return;
-      input.removeAttribute("aria-activedescendant");
-      if (popover.matches(":popover-open")) popover.hidePopover();
-    });
+  // An outdated list stays painted for a moment, but no row of it is the textarea's.
+  function outdatePopup(changedFrom: number) {
+    const next = outdate(popup, text, changedFrom, input.selectionEnd);
+    if (!next.stale) return show(next);
+    popup = next;
+    grace.follow(popup);
+    input.removeAttribute("aria-activedescendant");
   }
 
   function requestCompletion(explicit: boolean) {
@@ -662,7 +665,7 @@ export function mountSurface(
     found = mapDiagnostics(found, edit);
     text = next;
     starts = lineStarts(text);
-    outdatePopup();
+    outdatePopup(edit.from);
     if (!requestColours()) colours = mapTokens(colours, edit);
     paint();
     renderBar();
@@ -742,10 +745,12 @@ export function mountSurface(
   });
   input.addEventListener("input", (event) => {
     if (replacing) return;
+    // Read before the change can close it: deleting a `.` closes one list and asks for another.
+    const open = popup.phase !== "closed";
     changed();
     link?.changed(groupOf((event as InputEvent).inputType));
     const typed = (event as InputEvent).inputType === "insertText";
-    if (typed || popup.phase !== "closed") requestCompletion(false);
+    if (typed || open) requestCompletion(false);
   });
   input.addEventListener("scroll", syncScroll);
   input.addEventListener("compositionstart", () => {
@@ -792,7 +797,7 @@ export function mountSurface(
   popover.addEventListener("mousedown", (event) => {
     event.preventDefault();
     const row = (event.target as Element).closest<HTMLElement>("[data-index]");
-    if (!row) return;
+    if (!row || popup.stale) return;
     popup = { ...popup, active: Number(row.dataset.index) };
     acceptActive();
   });

@@ -445,23 +445,28 @@ async function long(browser: Driver) {
 
   await browser.press("Escape");
   await fill(browser, `option_1 = 1\noz = 2\n${text}\n`);
-  // Looked at in the first frame after a letter: a list drawn for the word before it
-  // still offers `oz`.
-  const followed = await browser.evaluate<boolean>(`(async () => {
+  // Looked at in the task that typed, before any answer can arrive: the list drawn for the
+  // word before is still up, and a click on it takes nothing. A space ends the word.
+  const followed = await browser.evaluate<Record<string, boolean>>(`(async () => {
+    const input = ${EDITOR};
     const popup = document.querySelector(".goat-popup");
     const labels = () => [...popup.querySelectorAll(".goat-option-label")].map((n) => n.textContent);
     const type = (c) => document.execCommand("insertText", false, c);
-    const open = () => new Promise((done) => { const look = () => popup.matches(":popover-open") ? done() : setTimeout(look, 10); look(); });
+    const shown = () => popup.matches(":popover-open");
+    const until = (test) => new Promise((done) => { const look = () => test() ? done() : setTimeout(look, 10); look(); });
     type("o");
-    await open();
-    const offered = labels().includes("oz");
+    await until(() => shown() && labels().includes("oz"));
     type("p");
-    await new Promise((done) => requestAnimationFrame(() => setTimeout(done, 0)));
-    const stale = popup.matches(":popover-open") && labels().includes("oz");
-    await open();
-    return offered && !stale && labels().includes("option_1") && !labels().includes("oz");
+    const kept = shown() && labels().includes("oz") && !input.hasAttribute("aria-activedescendant");
+    const before = input.value;
+    popup.querySelector("[data-index]").dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    const untaken = input.value === before;
+    await until(() => shown() && !labels().includes("oz"));
+    const answered = labels().includes("option_1");
+    type(" ");
+    return { kept, untaken, answered, closedByASpace: !shown() };
   })()`);
-  report("long program: suggestions come from the worker and follow the typing", followed);
+  report("long program: suggestions come from the worker and follow the typing", Object.values(followed).every(Boolean), followed);
   await browser.press("Escape");
 
   await browser.viewport({ ...BASE, scale: 1 });

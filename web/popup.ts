@@ -5,6 +5,8 @@
 import type { CompletionOption, Completions, OptionKind, TokenKind } from "./compile.ts";
 
 export const MAX_ROWS = 8;
+// What a word holds; empty just after a `.` or `::`.
+const WORD = /^[\p{ID_Continue}]*$/u;
 export const STARTING = "goat is still starting…";
 export const NO_SUGGESTIONS = "No suggestions here";
 
@@ -83,9 +85,38 @@ export function arrive(popup: Popup, { ticket, source, caret, explicit, ready, f
   };
 }
 
-// The text changed, leaving the caret at `caret`; the next answer brings the popup up to date.
-export function outdate(popup: Popup, caret: number): Popup {
-  return popup.phase === "closed" ? popup : { ...popup, stale: true, caret };
+// How long a list the text has moved on from stays up, waiting for the next answer: long
+// enough that the list does not blink where an answer takes some tens of milliseconds.
+export const GRACE_MS = 100;
+
+// `text` replaced what was there from `changedFrom` on, leaving the caret at `caret`. A list
+// for a word that is still being typed waits, outdated, for the next answer; anything else
+// no longer fits and closes.
+export function outdate(popup: Popup, text: string, changedFrom: number, caret: number): Popup {
+  if (popup.phase === "closed") return popup;
+  const { phase, from } = popup;
+  const sameWord =
+    phase === "list" && changedFrom >= from && caret >= from && WORD.test(text.slice(from, caret)) && opensOnTyping(text, from, caret);
+  return sameWord ? { ...popup, stale: true, caret } : shut(popup);
+}
+
+// Takes an outdated list down if no answer brings it up to date within `GRACE_MS` of the
+// first change it missed. `follow` is told of every popup.
+export class Grace {
+  #takeDown: () => void;
+  #waiting = false;
+  #timer: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(takeDown: () => void) {
+    this.#takeDown = takeDown;
+  }
+
+  follow({ stale }: Popup): void {
+    if (stale === this.#waiting) return;
+    this.#waiting = stale;
+    clearTimeout(this.#timer);
+    if (stale) this.#timer = setTimeout(this.#takeDown, GRACE_MS);
+  }
 }
 
 export function dismiss(popup: Popup): Popup {

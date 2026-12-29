@@ -4,6 +4,8 @@ import test from "node:test";
 import { type CompletionOption, createCompleter, decodeCompletions } from "./compile.ts";
 import {
   type Answer,
+  GRACE_MS,
+  Grace,
   MAX_ROWS,
   NO_SUGGESTIONS,
   type Popup,
@@ -213,20 +215,77 @@ test("byte offsets from the compiler become UTF-16 positions after astral text",
   assert.equal(decodeCompletions(payload, source)?.from, source.length);
 });
 
+// `opened()` was drawn for "a"; a letter typed after it.
+const typedOn = (popup = opened()) => outdate(popup, "al", 1, 2);
+
 test("a list the text has moved on from can be dismissed but not used", () => {
-  const popup = outdate(opened(), 2);
+  const popup = typedOn();
+  assert.equal(popup.stale, true);
   assert.equal(accepted(popup), null);
   for (const key of ["Enter", "ArrowDown", "ArrowUp", "PageDown"]) assert.equal(press(popup, key).handled, false, key);
   assert.equal(press(popup, "Escape").popup.phase, "closed");
   assert.equal(caretMoved(popup, 2, true), popup, "typing moved the caret there");
   assert.equal(caretMoved(popup, 0, true).phase, "closed");
-  assert.equal(outdate(closed, 2), closed);
+  assert.equal(outdate(closed, "al", 1, 2), closed);
+});
+
+test("a list closes at once when the word it was for is gone", () => {
+  const list = answer(closed, "x = al", { from: 4, labels: ["alpha"] });
+  const after = (text: string, changedFrom: number, caret: number) => outdate(list, text, changedFrom, caret).phase;
+  assert.equal(after("x = alp", 6, 7), "list", "a letter more");
+  assert.equal(after("x = a", 5, 5), "list", "a letter less");
+  assert.equal(after("x = al ", 6, 7), "closed", "a space");
+  assert.equal(after("x = al\n", 6, 7), "closed", "a new line");
+  assert.equal(after("x = al.", 6, 7), "closed", "a dot");
+  assert.equal(after("x = ", 4, 4), "closed", "the word rubbed out");
+  assert.equal(after("\nx = al", 0, 7), "closed", "a change before the word");
+  const dotted = answer(closed, "p.", { from: 2, labels: ["x"] });
+  assert.equal(outdate(dotted, "p.x", 2, 3).phase, "list", "a member being typed");
+  assert.equal(outdate(dotted, "p", 1, 1).phase, "closed", "the dot rubbed out");
+  const note = answer(closed, "1", null, true);
+  assert.equal(outdate(note, "12", 1, 2).phase, "closed", "a note");
 });
 
 test("the next answer brings an outdated list up to date and keeps the chosen row", () => {
   const moved = press(opened(), "ArrowDown").popup;
-  const next = answer(outdate(moved, 2), "al", { from: 0, labels: ["alpha", "also"] });
+  const next = answer(typedOn(moved), "al", { from: 0, labels: ["alpha", "also"] });
   assert.equal(next.stale, false);
   assert.equal(next.active, 1);
   assert.deepEqual(accepted(next), { from: 0, to: 2, insert: "also" });
+});
+
+test("an outdated list is taken down once, and only if no answer comes in time", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let taken = 0;
+  const grace = new Grace(() => taken++);
+  const current = opened();
+  const stale = typedOn();
+
+  grace.follow(stale);
+  t.mock.timers.tick(GRACE_MS - 1);
+  grace.follow(current);
+  t.mock.timers.tick(GRACE_MS);
+  assert.equal(taken, 0, "answered in time");
+
+  grace.follow(stale);
+  t.mock.timers.tick(GRACE_MS / 2);
+  grace.follow(typedOn());
+  t.mock.timers.tick(GRACE_MS / 2);
+  assert.equal(taken, 1, "counted from the first letter missed");
+  t.mock.timers.tick(10 * GRACE_MS);
+  assert.equal(taken, 1, "one timer for the spell");
+
+  grace.follow(current);
+  grace.follow(stale);
+  t.mock.timers.tick(GRACE_MS / 2);
+  grace.follow(closed);
+  t.mock.timers.tick(GRACE_MS);
+  assert.equal(taken, 1, "closed in time");
+
+  grace.follow(stale);
+  t.mock.timers.tick(GRACE_MS / 2);
+  grace.follow(current);
+  grace.follow(stale);
+  t.mock.timers.tick(GRACE_MS / 2);
+  assert.equal(taken, 1, "an earlier spell's timer does not take a newer list down");
 });
