@@ -60,27 +60,27 @@
     end
     local.get 1
     i64.const 2
-    local.set 3
     local.set 2
-    local.get 2
+    local.set 3
+    local.get 3
     i64.eqz
     if (result i32) ;; label = @1
       i32.const 0
     else
-      local.get 2
+      local.get 3
       i64.const -1
       i64.eq
       if (result i32) ;; label = @2
-        local.get 3
+        local.get 2
         i64.const -9223372036854775808
         i64.eq
       else
-        local.get 2
         local.get 3
+        local.get 2
         i64.mul
-        local.get 2
-        i64.div_s
         local.get 3
+        i64.div_s
+        local.get 2
         i64.ne
       end
     end
@@ -89,8 +89,8 @@
       call 3
       unreachable
     end
-    local.get 2
     local.get 3
+    local.get 2
     i64.mul
   )
   (func (;6;) (type 4) (param i32 i64) (result i64)

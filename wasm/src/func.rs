@@ -17,12 +17,11 @@ pub(crate) fn lower_func(shared: &mut Shared, func: &Func) -> Result<Function, E
         cx.bind(local, ty);
     }
     cx.declared.clear();
+    let params = cx.next_local;
     let mut code = Code::new();
     cx.lower(&func.body, &mut code)?;
-    Ok(assemble(
-        Function::new_with_locals_types(cx.declared),
-        &code,
-    ))
+    let slots = locals::share(params, &cx.declared, &mut code)?;
+    Ok(assemble(Function::new_with_locals_types(slots), &code))
 }
 
 pub(crate) struct FuncCx<'a, 'p> {

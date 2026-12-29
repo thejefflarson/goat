@@ -14,6 +14,7 @@ mod allocator;
 mod float;
 mod frame;
 mod func;
+mod locals;
 mod module;
 mod numeric;
 mod runtime;

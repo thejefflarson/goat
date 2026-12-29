@@ -65,3 +65,11 @@ refusal ("fast interpreter offset overflow"). goat still emits no diagnostic for
 differential case `a_chain_of_thousands_of_bindings_runs` asserts the refusal under WAMR
 instead of a classic run; the wasmtime oracle still runs the chain. The function-splitting
 pass stays deferred on the terms above.
+
+## Amendment (2026-12-28): locals are shared
+
+The wasm backend gives bindings that are never in use together one local, so a function's
+frame grows with the values it holds at once, not with its length. A chain of thousands of
+bindings now loads and runs under WAMR, and
+`a_chain_of_thousands_of_bindings_runs` checks its output. The 32767-cell limit is unchanged;
+`differential::a_function_holding_thousands_of_values_at_once` checks the refusal under WAMR.

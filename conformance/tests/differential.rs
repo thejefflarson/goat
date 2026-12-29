@@ -1007,31 +1007,6 @@ fn a_literal_match_evaluates_its_scrutinee_once(runtime: Runtime) {
 
 const LONG_BLOCK: usize = 3000;
 
-/// `run(src)` must print `expected`. WAMR's fast interpreter addresses a
-/// function's frame with 16-bit offsets and refuses to load one that needs
-/// more than 32767 cells, which a chain this long does (ADR 0025). Under WAMR
-/// the driver must refuse it as a host limit, with no goat diagnostic.
-fn run_long_chain(runtime: Runtime, src: &str, expected: String) {
-    if runtime == Runtime::Wamr {
-        let wasm = goat::compile(
-            src,
-            goat::Target::Wasm(goat::Profile::Desktop),
-            &goat::HostInterface::of(goat::HostKind::Turtle),
-        )
-        .map(|c| c.code)
-        .expect("program compiles");
-        let refused = goat_wamr::run_to_end(&wasm, goat::NoHost)
-            .err()
-            .expect("the fast interpreter refuses the chain");
-        assert!(
-            refused.contains("fast interpreter offset overflow"),
-            "{refused}"
-        );
-    } else {
-        assert_eq!(run(runtime, src), expected);
-    }
-}
-
 fn a_block_of_thousands_of_statements_runs(runtime: Runtime) {
     let prints: Vec<String> = (0..LONG_BLOCK).map(|i| format!("print({i})")).collect();
     let expected: Vec<String> = (0..LONG_BLOCK).map(|i| i.to_string()).collect();
@@ -1046,7 +1021,7 @@ fn a_chain_of_thousands_of_bindings_runs(runtime: Runtime) {
         .map(|i| format!("a{i} = a{} + 1", i - 1))
         .collect();
     let src = format!("a0 = 0 {} a{}", bindings.join(" "), LONG_BLOCK - 1);
-    run_long_chain(runtime, &src, (LONG_BLOCK - 1).to_string());
+    assert_eq!(run(runtime, &src), (LONG_BLOCK - 1).to_string());
 }
 
 fn a_forward_reference_reaches_across_a_chain_of_thousands_of_bindings(runtime: Runtime) {
@@ -1058,7 +1033,39 @@ fn a_forward_reference_reaches_across_a_chain_of_thousands_of_bindings(runtime: 
         bindings.join(" "),
         LONG_BLOCK - 1
     );
-    run_long_chain(runtime, &src, (LONG_BLOCK - 1).to_string());
+    assert_eq!(run(runtime, &src), (LONG_BLOCK - 1).to_string());
 }
 
-conformance::suite!(Wasmtime Wamr Native; a_generalized_record_value_is_rematerialized_per_type a_generalized_value_is_read_at_each_of_its_types a_generalized_value_is_used_at_one_type_in_each_function a_generalized_value_is_used_at_two_types_in_one_function a_generalized_value_is_used_in_a_closure_inside_a_closure a_generalized_value_keeps_the_variables_it_names arithmetic numbers_print_without_exponent booleans let_bindings functions_and_recursion higher_order_functions identifier_may_start_with_a_keyword mutual_recursion_either_order a_value_between_group_members_does_not_pin_them shadowing_value_binding long_operator_chain an_operator_chain_at_the_depth_limit_runs a_chain_of_effects_runs_in_source_order boolean_chains_at_the_depth_limit_short_circuit a_chain_traps_where_its_arithmetic_does deep_tail_recursion_runs_in_constant_stack records multi_field_record deeply_nested_record row_polymorphic_field_access curried_capture recursive_closure_capturing_an_outer_parameter capturing_closures_through_a_polymorphic_apply record_of_capturing_functions closures_capture_closures_and_records mutual_recursion_spans_a_destructure nested_mutual_recursion_with_captures returned_closure_ignoring_its_parameter returned_closure_capturing_nothing returned_closure_ignoring_its_parameter_and_capturing_nothing recursive_closure_capturing_nothing ignored_parameter_closures_through_apply polymorphic_value_binding_captured_by_a_closure anonymous_closures_ignoring_their_parameter examples_print_the_expected_output string_literals_print_verbatim nullary_tags_pick_an_arm a_tag_carries_a_payload length_of_a_list size_of_a_tree map_over_a_list_shares_nothing_it_should_not a_closure_captures_a_pattern_binder a_multi_field_payload_drops_every_field a_million_link_chain_is_dropped_in_constant_stack a_million_link_list_is_counted_and_then_dropped a_deep_left_leaning_tree_is_dropped_in_constant_stack a_chain_through_a_second_type_is_dropped_in_constant_stack a_chain_through_records_and_closures_is_dropped_in_constant_stack variants_hold_closures_strings_records_and_other_variants two_types_may_refer_to_each_other a_list_changes_its_element_type_through_map tags_flow_through_branches_and_nested_matches a_tail_call_in_an_arm_runs_in_constant_stack a_tag_bound_once_and_matched_at_two_widths_still_runs spread_adds_and_overrides_fields spread_in_a_function_over_records_of_different_shapes spread_over_an_unknown_record_updates_or_extends spread_copies_heap_fields_and_the_original_survives spread_of_a_call_and_of_a_captured_record spread_update_in_a_loop spread_of_a_record_that_is_still_live_leaves_it_intact chained_spreads_reuse_and_free_every_field destructuring_binds_fields destructuring_parameters rest_binds_the_record_without_the_named_fields rest_and_spread_round_trip spread_and_destructuring_beside_variants list_literals_build_lists list_literals_are_the_link_and_empty_tags nested_and_heap_lists_drop_cleanly fixed_length_list_patterns a_list_pattern_with_an_else a_rest_pattern_alone_matches_anything a_list_pattern_matches_a_computed_scrutinee list_destructuring_and_parameters list_patterns_close_over_their_bindings a_semicolon_runs_one_thing_then_the_next a_semicolon_settles_the_postfix_call_ambiguity a_discarded_heap_value_is_freed and_and_or_skip_their_right_side_when_the_left_decides boolean_operators_follow_their_precedence repeat_runs_its_body_n_times for_counts_from_one_end_to_the_other for_walks_a_list loops_nest_and_capture a_loop_runs_in_constant_stack a_loop_is_a_unit_value long_boolean_chains long_statement_runs literal_patterns_match_scalars a_literal_match_evaluates_its_scrutinee_once a_block_of_thousands_of_statements_runs a_chain_of_thousands_of_bindings_runs a_forward_reference_reaches_across_a_chain_of_thousands_of_bindings);
+/// Past the 32767 cells of ADR 0025 at two cells for each `Int`.
+const HELD_AT_ONCE: usize = 17_000;
+
+/// WAMR's fast interpreter refuses to load this function. That is a limit of the host, so the
+/// driver must report it with no goat diagnostic.
+fn a_function_holding_thousands_of_values_at_once(runtime: Runtime) {
+    let bindings: String = (0..HELD_AT_ONCE)
+        .map(|i| format!("a{i} = x + {i}\n"))
+        .collect();
+    let prints: Vec<String> = (0..HELD_AT_ONCE).map(|i| format!("print(a{i})")).collect();
+    let src = format!("x = 0\n{bindings}{}; 0", prints.join(";\n"));
+    if runtime == Runtime::Wamr {
+        let wasm = goat::compile(
+            &src,
+            goat::Target::Wasm(goat::Profile::Desktop),
+            &goat::HostInterface::of(goat::HostKind::Turtle),
+        )
+        .map(|c| c.code)
+        .expect("program compiles");
+        let refused = goat_wamr::run_to_end(&wasm, goat::NoHost)
+            .err()
+            .expect("the fast interpreter refuses the function");
+        assert!(
+            refused.contains("fast interpreter offset overflow"),
+            "{refused}"
+        );
+    } else {
+        let expected: Vec<String> = (0..HELD_AT_ONCE).map(|i| i.to_string()).collect();
+        assert_eq!(run(runtime, &src), format!("{}\n0", expected.join("\n")));
+    }
+}
+
+conformance::suite!(Wasmtime Wamr Native; a_function_holding_thousands_of_values_at_once a_generalized_record_value_is_rematerialized_per_type a_generalized_value_is_read_at_each_of_its_types a_generalized_value_is_used_at_one_type_in_each_function a_generalized_value_is_used_at_two_types_in_one_function a_generalized_value_is_used_in_a_closure_inside_a_closure a_generalized_value_keeps_the_variables_it_names arithmetic numbers_print_without_exponent booleans let_bindings functions_and_recursion higher_order_functions identifier_may_start_with_a_keyword mutual_recursion_either_order a_value_between_group_members_does_not_pin_them shadowing_value_binding long_operator_chain an_operator_chain_at_the_depth_limit_runs a_chain_of_effects_runs_in_source_order boolean_chains_at_the_depth_limit_short_circuit a_chain_traps_where_its_arithmetic_does deep_tail_recursion_runs_in_constant_stack records multi_field_record deeply_nested_record row_polymorphic_field_access curried_capture recursive_closure_capturing_an_outer_parameter capturing_closures_through_a_polymorphic_apply record_of_capturing_functions closures_capture_closures_and_records mutual_recursion_spans_a_destructure nested_mutual_recursion_with_captures returned_closure_ignoring_its_parameter returned_closure_capturing_nothing returned_closure_ignoring_its_parameter_and_capturing_nothing recursive_closure_capturing_nothing ignored_parameter_closures_through_apply polymorphic_value_binding_captured_by_a_closure anonymous_closures_ignoring_their_parameter examples_print_the_expected_output string_literals_print_verbatim nullary_tags_pick_an_arm a_tag_carries_a_payload length_of_a_list size_of_a_tree map_over_a_list_shares_nothing_it_should_not a_closure_captures_a_pattern_binder a_multi_field_payload_drops_every_field a_million_link_chain_is_dropped_in_constant_stack a_million_link_list_is_counted_and_then_dropped a_deep_left_leaning_tree_is_dropped_in_constant_stack a_chain_through_a_second_type_is_dropped_in_constant_stack a_chain_through_records_and_closures_is_dropped_in_constant_stack variants_hold_closures_strings_records_and_other_variants two_types_may_refer_to_each_other a_list_changes_its_element_type_through_map tags_flow_through_branches_and_nested_matches a_tail_call_in_an_arm_runs_in_constant_stack a_tag_bound_once_and_matched_at_two_widths_still_runs spread_adds_and_overrides_fields spread_in_a_function_over_records_of_different_shapes spread_over_an_unknown_record_updates_or_extends spread_copies_heap_fields_and_the_original_survives spread_of_a_call_and_of_a_captured_record spread_update_in_a_loop spread_of_a_record_that_is_still_live_leaves_it_intact chained_spreads_reuse_and_free_every_field destructuring_binds_fields destructuring_parameters rest_binds_the_record_without_the_named_fields rest_and_spread_round_trip spread_and_destructuring_beside_variants list_literals_build_lists list_literals_are_the_link_and_empty_tags nested_and_heap_lists_drop_cleanly fixed_length_list_patterns a_list_pattern_with_an_else a_rest_pattern_alone_matches_anything a_list_pattern_matches_a_computed_scrutinee list_destructuring_and_parameters list_patterns_close_over_their_bindings a_semicolon_runs_one_thing_then_the_next a_semicolon_settles_the_postfix_call_ambiguity a_discarded_heap_value_is_freed and_and_or_skip_their_right_side_when_the_left_decides boolean_operators_follow_their_precedence repeat_runs_its_body_n_times for_counts_from_one_end_to_the_other for_walks_a_list loops_nest_and_capture a_loop_runs_in_constant_stack a_loop_is_a_unit_value long_boolean_chains long_statement_runs literal_patterns_match_scalars a_literal_match_evaluates_its_scrutinee_once a_block_of_thousands_of_statements_runs a_chain_of_thousands_of_bindings_runs a_forward_reference_reaches_across_a_chain_of_thousands_of_bindings);

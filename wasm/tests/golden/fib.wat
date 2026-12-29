@@ -25,7 +25,7 @@
     call 5
   )
   (func (;5;) (type 4) (param i64) (result i64)
-    (local i64 i64 i64 i64 i64 i64 i64 i64 i64)
+    (local i64 i64 i64)
     local.get 0
     i64.const 2
     i64.lt_s
@@ -34,16 +34,16 @@
     else
       local.get 0
       i64.const 1
-      local.set 2
       local.set 1
-      local.get 1
+      local.set 2
       local.get 2
+      local.get 1
       i64.sub
       local.set 3
-      local.get 1
       local.get 2
-      i64.xor
       local.get 1
+      i64.xor
+      local.get 2
       local.get 3
       i64.xor
       i64.and
@@ -58,17 +58,17 @@
       call 5
       local.get 0
       i64.const 2
-      local.set 5
-      local.set 4
-      local.get 4
-      local.get 5
+      local.set 3
+      local.set 2
+      local.get 2
+      local.get 3
       i64.sub
-      local.set 6
-      local.get 4
-      local.get 5
+      local.set 1
+      local.get 2
+      local.get 3
       i64.xor
-      local.get 4
-      local.get 6
+      local.get 2
+      local.get 1
       i64.xor
       i64.and
       i64.const 0
@@ -78,19 +78,19 @@
         call 3
         unreachable
       end
-      local.get 6
+      local.get 1
       call 5
-      local.set 8
-      local.set 7
-      local.get 7
-      local.get 8
+      local.set 1
+      local.set 2
+      local.get 2
+      local.get 1
       i64.add
-      local.set 9
-      local.get 7
-      local.get 9
+      local.set 3
+      local.get 2
+      local.get 3
       i64.xor
-      local.get 8
-      local.get 9
+      local.get 1
+      local.get 3
       i64.xor
       i64.and
       i64.const 0
@@ -100,7 +100,7 @@
         call 3
         unreachable
       end
-      local.get 9
+      local.get 3
     end
   )
   (func (;6;) (type 2)
