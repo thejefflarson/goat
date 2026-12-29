@@ -10,7 +10,7 @@
 
 use crate::completion::Completer;
 use crate::editor::EditorBudgets;
-use crate::engine::{Outbox, SharedSink, Sink, deliver, locked};
+use crate::engine::{Outbox, STACK_BYTES, SharedSink, Sink, deliver, locked};
 use crate::worker::wasm_engine;
 use goat::hosts::detect::{DetectedHost, detect};
 use goat::{EventValue, HostInterface, HostKind, Leaf, Payload, SceneSink, Target};
@@ -27,10 +27,6 @@ const THEME: &str = include_str!("../../../../editor/theme.goat");
 /// More spans or swatches than this in one frame are cut off: both are cosmetic.
 const MAX_SPANS: usize = 500_000;
 const MAX_SWATCHES: usize = 100;
-
-/// The checker recurses over the program, and a spawned thread's default stack
-/// is a quarter of a main thread's.
-const STACK_BYTES: usize = 8 << 20;
 
 pub(crate) enum Command {
     Edited(u64, String),
