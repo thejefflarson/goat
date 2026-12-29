@@ -370,15 +370,27 @@ impl Solver {
         if matches!(copied, Copied::Instance) {
             return self.unify(old, new, span);
         }
-        let (shown_old, shown_new) = (self.u.shown(old), self.u.shown(new));
+        let mark = self.u.mark();
         let before = self.diag.errors.len();
         self.unify(old, new, span);
+        if self.diag.errors.len() == before {
+            return;
+        }
+        // Writing the types out costs their whole size, so only a mismatch that can be put in
+        // the kid's terms does it, reading them as they stood before the failure.
+        self.u.view(mark);
+        let shown = (!self.has_unknown(old) && !self.has_unknown(new))
+            .then(|| (self.u.shown(old), self.u.shown(new)));
+        self.u.view_now();
         let known = |ty: &Ty| {
             let mut vars = BTreeSet::new();
             ty.free_vars(&mut vars);
             vars.is_empty()
         };
-        if self.diag.errors.len() > before && known(&shown_old) && known(&shown_new) {
+        if let Some((shown_old, shown_new)) = shown
+            && known(&shown_old)
+            && known(&shown_new)
+        {
             self.diag.errors.truncate(before);
             let remedy = match (&shown_old, &shown_new) {
                 (Ty::Int, Ty::Float) => "Make the new value whole with `round`, `floor` or `truncate`, or give it its own field.".to_string(),
@@ -405,6 +417,16 @@ impl Solver {
                 ),
             ));
         }
+    }
+
+    /// Whether part of `ty` is certainly still unknown, found without writing the type out. A
+    /// number's variable is shown as a number, and a receiver stands for a record that may hold
+    /// no unknown, so neither counts.
+    fn has_unknown(&self, ty: &Ty) -> bool {
+        let mut vars = BTreeSet::new();
+        self.u.resolve(ty).free_vars(&mut vars);
+        vars.iter()
+            .any(|var| !self.u.is_scalar(*var) && !self.u.store.self_defs.contains_key(var))
     }
 
     /// `row` with `label` set to a value of type `ty`, a method when `flag` is

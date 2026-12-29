@@ -1,8 +1,8 @@
 use super::numbers::default_numbers;
 use super::settle::Unsolved;
 use super::{
-    Carried, Diagnostics, Inferer, LateTagTypes, Outputs, ProgramFacts, RESOLVE_DEPTHS, Scope,
-    Solver, Typed, expr,
+    Carried, Diagnostics, Inferer, LateTagTypes, Outputs, ProgramFacts, RESOLVE_DEPTHS, Refused,
+    Scope, Solver, Typed, expr,
 };
 use crate::error::GoatError;
 use crate::hir::{Expr, ExprKind, Interactive, Span, Symbol};
@@ -101,7 +101,8 @@ pub(super) fn infer_with_variable_markers(
     vocab: &Vocab,
     dots: &mut ProgramFacts,
     stats: &mut Stats,
-) -> (Typed, Vec<GoatError>, LateTagTypes) {
+    refused: Refused,
+) -> (Option<Typed>, Vec<GoatError>, LateTagTypes) {
     let mut inf = Inferer {
         out: Outputs {
             matched: dots.pruned_matches.clone(),
@@ -136,95 +137,103 @@ pub(super) fn infer_with_variable_markers(
     default_numbers(&mut inf.solver.u, &inf.out);
     inf.check_takes();
     inf.report_outgrown_types();
-    let warnings = if inf.solver.diag.errors.is_empty() {
-        expr::unused_tag_warnings(&inf.out)
-    } else {
-        Vec::new()
-    };
-    let root_ty = inf.finish_within_budget(&ty).unwrap_or(Ty::Unit);
-    let node_types = inf
-        .out
-        .node_types
-        .iter()
-        .filter_map(|(id, t)| Some((*id, inf.finish_within_budget(t)?)))
-        .collect();
-    let schemes = inf
-        .out
-        .schemes
-        .iter()
-        .filter_map(|(symbol, s)| {
-            let scheme = Scheme {
-                vars: s.vars.clone(),
-                ty: inf.finish_within_budget(&s.ty)?,
-            };
-            Some((*symbol, scheme))
-        })
-        .collect();
-    let binder_types = inf
-        .out
-        .binders
-        .iter()
-        .filter_map(|(symbol, t)| Some((*symbol, inf.finish_within_budget(t)?)))
-        .collect();
-    let number_vars = inf
-        .solver
-        .u
-        .store
-        .kinds
-        .iter()
-        .filter(|(_, kinds)| kinds.is_scalar())
-        .map(|(var, _)| var)
-        .collect();
-    let var_kinds = inf
-        .solver
-        .u
-        .store
-        .kinds
-        .iter()
-        .map(|(v, k)| (v, *k))
-        .collect();
-    let row_var_kinds = inf
-        .solver
-        .u
-        .store
-        .row_kinds
-        .iter()
-        .map(|(v, k)| (v, *k))
-        .collect();
-    let row_lacks = inf
-        .solver
-        .u
-        .store
-        .lacks
-        .iter()
-        .map(|(v, labels)| (v, labels.clone()))
-        .collect();
-    let cycle_cuts = inf
-        .solver
-        .u
-        .report
-        .forced_absent
-        .iter()
-        .filter(|f| matches!(f.why, Forced::Cycle))
-        .count();
+    let typed =
+        (refused == Refused::Typed || inf.solver.diag.errors.is_empty()).then(|| inf.typed(&ty));
     *stats = std::mem::take(&mut inf.solver.u.stats);
-    let typed = Typed {
-        root_ty,
-        node_types,
-        schemes,
-        binder_types,
-        number_vars,
-        var_kinds,
-        row_var_kinds,
-        row_lacks,
-        warnings,
-        groups: Vec::new(),
-        cycle_cuts,
-        untyped_use: inf.out.untyped_use,
-    };
     *dots = inf.dots;
     let late = inf.solver.late_tag_types();
     (typed, inf.solver.diag.errors, late)
+}
+
+impl Inferer {
+    /// The types of everything inferred, written out. `ty` is the program's own.
+    fn typed(&self, ty: &Ty) -> Typed {
+        let warnings = if self.solver.diag.errors.is_empty() {
+            expr::unused_tag_warnings(&self.out)
+        } else {
+            Vec::new()
+        };
+        let root_ty = self.finish_within_budget(ty).unwrap_or(Ty::Unit);
+        let node_types = self
+            .out
+            .node_types
+            .iter()
+            .filter_map(|(id, t)| Some((*id, self.finish_within_budget(t)?)))
+            .collect();
+        let schemes = self
+            .out
+            .schemes
+            .iter()
+            .filter_map(|(symbol, s)| {
+                let scheme = Scheme {
+                    vars: s.vars.clone(),
+                    ty: self.finish_within_budget(&s.ty)?,
+                };
+                Some((*symbol, scheme))
+            })
+            .collect();
+        let binder_types = self
+            .out
+            .binders
+            .iter()
+            .filter_map(|(symbol, t)| Some((*symbol, self.finish_within_budget(t)?)))
+            .collect();
+        let number_vars = self
+            .solver
+            .u
+            .store
+            .kinds
+            .iter()
+            .filter(|(_, kinds)| kinds.is_scalar())
+            .map(|(var, _)| var)
+            .collect();
+        let var_kinds = self
+            .solver
+            .u
+            .store
+            .kinds
+            .iter()
+            .map(|(v, k)| (v, *k))
+            .collect();
+        let row_var_kinds = self
+            .solver
+            .u
+            .store
+            .row_kinds
+            .iter()
+            .map(|(v, k)| (v, *k))
+            .collect();
+        let row_lacks = self
+            .solver
+            .u
+            .store
+            .lacks
+            .iter()
+            .map(|(v, labels)| (v, labels.clone()))
+            .collect();
+        let cycle_cuts = self
+            .solver
+            .u
+            .report
+            .forced_absent
+            .iter()
+            .filter(|f| matches!(f.why, Forced::Cycle))
+            .count();
+        Typed {
+            root_ty,
+            node_types,
+            schemes,
+            binder_types,
+            number_vars,
+            var_kinds,
+            row_var_kinds,
+            row_lacks,
+            warnings,
+            groups: Vec::new(),
+            cycle_cuts,
+            untyped_use: self.out.untyped_use,
+        }
+    }
 }
 
 impl Scope {
