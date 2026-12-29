@@ -1863,14 +1863,14 @@ Section Totality.
   (* An operand: prefix [not]s, then a term. *)
   Lemma operand_den : forall cs,
     gen_shape (E_rule R__operand) cs -> Forall TotKind cs ->
-    exists is, Den_opd var_of tbl cs is /\ Opd is.
+    exists items, Den_opd var_of tbl cs items /\ Opd items.
   Proof.
     intros cs H Hkids.
     destruct (operand_shape cs H) as (nots & t & -> & Hnots & Hterm).
     revert Hkids.
     apply (gen_star_ind (E_rule R_not_op)
              (fun nots => Forall TotKind (nots ++ t) ->
-                          exists is, Den_opd var_of tbl (nots ++ t) is /\ Opd is));
+                          exists items, Den_opd var_of tbl (nots ++ t) items /\ Opd items));
       [ | | exact Hnots ].
     - intros Hk. simpl.
       destruct (chain_den t Hterm Hk) as (e & Hchain).
@@ -1878,8 +1878,8 @@ Section Totality.
     - intros ts1 ts2 Hnot IH Hk.
       destruct (gen_node_of Hnot eq_refl) as (c & -> & Hc). simpl in Hc. text_inv Hc. subst.
       simpl in Hk. inversion Hk as [| ? ? _ Hk']; subst.
-      destruct (IH Hk') as (is & Hden & Hopd).
-      exists (I_not :: is). simpl. split.
+      destruct (IH Hk') as (items & Hden & Hopd).
+      exists (I_not :: items). simpl. split.
       + apply (DO_not var_of tbl). exact Hden.
       + apply Opd_not. exact Hopd.
   Qed.
@@ -1889,17 +1889,17 @@ Section Totality.
     gen_shape (E_star (E_rule R__more_math)) tsm ->
     forall first,
       gen_shape (E_rule R__operand) first -> Forall TotKind (first ++ tsm) ->
-      exists is, Den_run var_of tbl (first ++ tsm) is /\ Run is.
+      exists items, Den_run var_of tbl (first ++ tsm) items /\ Run items.
   Proof.
     intros tsm H.
     apply (gen_star_ind (E_rule R__more_math)
              (fun tsm => forall first,
                 gen_shape (E_rule R__operand) first -> Forall TotKind (first ++ tsm) ->
-                exists is, Den_run var_of tbl (first ++ tsm) is /\ Run is));
+                exists items, Den_run var_of tbl (first ++ tsm) items /\ Run items));
       [ | | exact H ].
     - intros first Hfirst Hk. rewrite app_nil_r in *.
-      destruct (operand_den first Hfirst Hk) as (is & Hden & Hopd).
-      exists is. split; [ apply DR_one; exact Hden | apply Run_one; exact Hopd ].
+      destruct (operand_den first Hfirst Hk) as (items & Hden & Hopd).
+      exists items. split; [ apply DR_one; exact Hden | apply Run_one; exact Hopd ].
     - intros m1 m2 Hm1 IH first Hfirst Hk.
       destruct (more_math_shape _ Hm1) as (o & c2 & -> & Hne & Hc2).
       change (first ++ (lop_tree o :: c2) ++ m2) with (first ++ lop_tree o :: (c2 ++ m2)) in Hk.
@@ -1921,9 +1921,9 @@ Section Totality.
   Proof.
     intros cs H Hkids.
     split_seq H as (tso & tsm & -> & Hop & Hmore).
-    destruct (run_den tsm Hmore tso Hop Hkids) as (is & Hden & Hrun).
-    destruct (resolve_total is Hrun) as (e & Hres).
-    exists e. apply (DM_run var_of tbl _ is e); assumption.
+    destruct (run_den tsm Hmore tso Hop Hkids) as (items & Hden & Hrun).
+    destruct (resolve_total items Hrun) as (e & Hres).
+    exists e. apply (DM_run var_of tbl _ items e); assumption.
   Qed.
 
   Definition sequel_tree : tree := Node R_sequel [sym ";"].

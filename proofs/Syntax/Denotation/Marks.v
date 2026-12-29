@@ -526,8 +526,8 @@ Qed.
 Definition clean_item (i : item) : Prop :=
   match i with I_val e => bare e = false | _ => True end.
 
-Lemma clean_resolve : forall is e,
-  Forall clean_item is -> resolve is = Some e -> bare e = false.
+Lemma clean_resolve : forall items e,
+  Forall clean_item items -> resolve items = Some e -> bare e = false.
 Proof.
   assert (Hcombine : forall o xs xs',
             Forall (fun a => bare a = false) xs -> combine o xs = Some xs' ->
@@ -548,11 +548,11 @@ Proof.
       + destruct (combine top xs) as [xs1 |] eqn:Hc; [ | discriminate ].
         exact (IH p xs1 xs' ops' (Hcombine _ _ _ Hxs Hc) H).
       + injection H as <- <-. exact Hxs. }
-  assert (Hrun : forall is xs ops xs' ops',
-            Forall clean_item is -> Forall (fun a => bare a = false) xs ->
-            run_precedence (xs, ops) is = Some (xs', ops') ->
+  assert (Hrun : forall items xs ops xs' ops',
+            Forall clean_item items -> Forall (fun a => bare a = false) xs ->
+            run_precedence (xs, ops) items = Some (xs', ops') ->
             Forall (fun a => bare a = false) xs').
-  { induction is as [| it is IH]; intros xs ops xs' ops' His Hxs H; simpl in H.
+  { induction items as [| it items IH]; intros xs ops xs' ops' His Hxs H; simpl in H.
     - injection H as <- <-. exact Hxs.
     - inversion His as [| ? ? Hit His']; subst.
       destruct it as [e | | o]; simpl in H.
@@ -560,9 +560,9 @@ Proof.
       + exact (IH _ _ _ _ His' Hxs H).
       + destruct (pop_ge (prec o) xs ops) as [[xs1 ops1] |] eqn:Hp; [ | discriminate ].
         exact (IH _ _ _ _ His' (Hpop _ _ _ _ _ Hxs Hp) H). }
-  intros is e His H. unfold resolve in H.
-  destruct (run_precedence ([], []) is) as [[xs ops] |] eqn:Hr; [ | discriminate ].
-  pose proof (Hrun is [] [] xs ops His (Forall_nil _) Hr) as Hxs.
+  intros items e His H. unfold resolve in H.
+  destruct (run_precedence ([], []) items) as [[xs ops] |] eqn:Hr; [ | discriminate ].
+  pose proof (Hrun items [] [] xs ops His (Forall_nil _) Hr) as Hxs.
   destruct (pop_ge 0 xs ops) as [[xs' ops'] |] eqn:Hp; [ | discriminate ].
   pose proof (Hpop ops 0 xs xs' ops' Hxs Hp) as Hxs'.
   destruct xs' as [| x [| y xs'']]; try discriminate.
@@ -626,8 +626,8 @@ Lemma den_bare : forall `{TT : TagTable} var_of tbl,
   (forall fin cs ls t, Den_blk var_of tbl fin cs ls t ->
      tried cs = false -> bare fin = false -> Forall clean_link ls /\ bare t = false) /\
   (forall cs e, Den_math var_of tbl cs e -> tried cs = false -> bare e = false) /\
-  (forall cs is, Den_opd var_of tbl cs is -> tried cs = false -> Forall clean_item is) /\
-  (forall cs is, Den_run var_of tbl cs is -> tried cs = false -> Forall clean_item is) /\
+  (forall cs items, Den_opd var_of tbl cs items -> tried cs = false -> Forall clean_item items) /\
+  (forall cs items, Den_run var_of tbl cs items -> tried cs = false -> Forall clean_item items) /\
   (forall cs e, Den_chain var_of tbl cs e -> tried cs = false -> bare e = false) /\
   (forall e0 cs e, Den_posts var_of tbl e0 cs e ->
      tried cs = false -> bare e0 = false -> bare e = false) /\
@@ -773,12 +773,12 @@ Proof.
     intros fin ps xs ro vs semi v w tge tgl s d cs _ _ _ IHv _ _ _ _ _ H _.
     untried. feed. split; [ apply clean_chain_links; exact IHv | reflexivity ].
   - (* math *)
-    intros cs is e _ IH Hres H. exact (clean_resolve is e (IH H) Hres).
+    intros cs items e _ IH Hres H. exact (clean_resolve items e (IH H) Hres).
   - (* operand, chain *)
     intros cs e _ IH H. exact (Forall_cons (I_val e) (IH H) (Forall_nil _)).
   - (* operand, not *)
-    intros cs is _ IH H. untried. exact (Forall_cons I_not I (IH ltac:(assumption))).
-  - (* run, one *) intros cs is _ IH H. exact (IH H).
+    intros cs items _ IH H. untried. exact (Forall_cons I_not I (IH ltac:(assumption))).
+  - (* run, one *) intros cs items _ IH H. exact (IH H).
   - (* run, more *)
     intros c1 is1 o c2 is2 _ IH1 _ _ IH2 H. untried. feed.
     apply Forall_app. split; [ assumption | constructor; [ exact I | assumption ] ].

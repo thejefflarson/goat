@@ -2241,21 +2241,21 @@ Section Denotation.
           [Node R_destructure ([Node R_list_pattern ps; sym "="; Node R_value vs] ++ semi)]
           (chain_links var_of w tge tgl s cs d xs ro v) e_unit
   with Den_math : list tree -> exp -> Prop :=
-    | DM_run : forall cs is e,
-        Den_run cs is ->
-        resolve is = Some e ->
+    | DM_run : forall cs items e,
+        Den_run cs items ->
+        resolve items = Some e ->
         Den_math cs e
   with Den_opd : list tree -> list item -> Prop :=
     | DO_val : forall cs e,
         Den_chain cs e ->
         Den_opd cs [I_val e]
-    | DO_not : forall cs is,
-        Den_opd cs is ->
-        Den_opd (not_tree :: cs) (I_not :: is)
+    | DO_not : forall cs items,
+        Den_opd cs items ->
+        Den_opd (not_tree :: cs) (I_not :: items)
   with Den_run : list tree -> list item -> Prop :=
-    | DR_one : forall cs is,
-        Den_opd cs is ->
-        Den_run cs is
+    | DR_one : forall cs items,
+        Den_opd cs items ->
+        Den_run cs items
     | DR_more : forall c1 is1 o c2 is2,
         Den_opd c1 is1 ->
         o <> L_not ->
@@ -2507,8 +2507,8 @@ Lemma den_lc : forall `{TT : TagTable} var_of tbl,
   (forall fin cs ls t, Den_blk var_of tbl fin cs ls t -> lc fin ->
      Forall (fun l => lc (term l)) ls /\ lc t) /\
   (forall cs e, Den_math var_of tbl cs e -> lc e) /\
-  (forall cs is, Den_opd var_of tbl cs is -> Forall item_lc is) /\
-  (forall cs is, Den_run var_of tbl cs is -> Forall item_lc is) /\
+  (forall cs items, Den_opd var_of tbl cs items -> Forall item_lc items) /\
+  (forall cs items, Den_run var_of tbl cs items -> Forall item_lc items) /\
   (forall cs e, Den_chain var_of tbl cs e -> lc e) /\
   (forall e0 cs e, Den_posts var_of tbl e0 cs e -> lc e0 -> lc e) /\
   (forall cs es, Den_args var_of tbl cs es -> Forall lc es) /\
@@ -2663,13 +2663,13 @@ Proof.
     intros fin ps xs ro vs semi v w tge tgl s d cs Hpat Hsemi Hv IHv Hl1 Hl2 Hlit Hfresh Hlen Hfin.
     split; [ apply lc_chain_links; exact IHv | exact I ].
   - (* math: the run_precedence resolved *)
-    intros cs is e Hrun IH Hres. exact (resolve_lc is e IH Hres).
+    intros cs items e Hrun IH Hres. exact (resolve_lc items e IH Hres).
   - (* operand, a chain *)
     intros cs e Hchain IH. exact (Forall_cons (I_val e) IH (Forall_nil _)).
   - (* operand, behind a not *)
-    intros cs is Hopd IH. exact (Forall_cons I_not I IH).
+    intros cs items Hopd IH. exact (Forall_cons I_not I IH).
   - (* run_precedence, one operand *)
-    intros cs is Hopd IH. exact IH.
+    intros cs items Hopd IH. exact IH.
   - (* run_precedence, an operator and more *)
     intros c1 is1 o c2 is2 Hopd IH1 Hne Hrun IH2.
     apply Forall_app. split; [ exact IH1 | exact (Forall_cons (I_op o) I IH2) ].
