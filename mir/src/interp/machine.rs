@@ -671,6 +671,11 @@ impl<'p> Interp<'p> {
         index: usize,
         tag: Option<u32>,
     ) -> Result<Value, InterpError> {
+        let value = self.peek(addr, index, tag)?;
+        self.retain(value)
+    }
+
+    fn peek(&self, addr: Value, index: usize, tag: Option<u32>) -> Result<Value, InterpError> {
         let Value::Ptr(addr) = addr else {
             return Err(InterpError::Malformed("not a pointer"));
         };
@@ -681,7 +686,7 @@ impl<'p> Interp<'p> {
         }
         .copied()
         .ok_or(InterpError::Malformed("bad field access"))?;
-        self.retain(value)
+        Ok(value)
     }
 
     /// Moves the fields of the variant in `x` into `binds`. Out of line so
@@ -891,6 +896,11 @@ impl<'p> Interp<'p> {
                 let record = frame.get(*x)?;
                 self.field(record, *i, None)?
             }
+            Expr::Peek(load) => match **load {
+                Expr::Field(x, i) => self.peek(frame.get(x)?, i, None)?,
+                Expr::Payload(x, tag, i) => self.peek(frame.get(x)?, i, Some(tag))?,
+                _ => return Err(InterpError::Malformed("peek of no load")),
+            },
             Expr::AllocVariant(_, tag, fields) => {
                 let fields = self.values(fields, frame, depth)?;
                 self.alloc(Body::Variant(*tag, fields), 1)?

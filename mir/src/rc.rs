@@ -6,8 +6,8 @@
 //!
 //! - A pointer-typed local (parameter, `env`, `Let` or `Unpack` binder) owns one
 //!   reference. A by-value `Local(x)` use moves that reference.
-//! - A borrowed parameter owns none: the caller lends it a local that it
-//!   goes on using after the call (`borrow.rs`).
+//! - A borrowed local owns none: it is a parameter the caller lends a value it
+//!   holds past the call, or a `Peek` out of one (`borrow.rs`, `versions.rs`).
 //! - The last use of `x` on a path moves it; an earlier use is preceded by a
 //!   `Dup`. "Last" is decided by backward liveness, one function at a time.
 //! - `Field`, `Payload`, `Capture` and a `Switch` scrutinee borrow their
@@ -39,12 +39,8 @@
 
 use std::collections::BTreeSet;
 
-use crate::borrow::borrow_params;
-use crate::hoist::hoist_fields;
 use crate::mir::*;
-use crate::refill::refill_dead_records;
-use crate::reuse::reuse_dead_records;
-use crate::unpack::unpack_dead_variants;
+use crate::versions::{Versions, count_versions};
 
 type Set = BTreeSet<Local>;
 
@@ -54,20 +50,7 @@ type Set = BTreeSet<Local>;
 /// to the host, and so is an interactive program's, which holds its model and
 /// closures.
 pub fn insert_rc(program: &mut Program) {
-    reuse_dead_records(program);
-    hoist_fields(program);
-    refill_dead_records(program);
-    unpack_dead_variants(program);
-    borrow_params(program);
-    let bodies = rewrite_all(program);
-    for (func, body) in program.funcs.iter_mut().zip(bodies) {
-        assert_eq!(
-            effects(&func.body),
-            effects(&body),
-            "reference counting changed a function's effects"
-        );
-        std::mem::replace(&mut func.body, body).drop_in_loop();
-    }
+    count_versions(program);
     if program.interactive.is_none()
         && let Some(entry) = program.funcs.get_mut(program.entry.0 as usize)
         && entry.ret.is_discarded_root()
@@ -88,25 +71,15 @@ pub fn insert_rc(program: &mut Program) {
     }
 }
 
-/// Every function's body with its reference counting. A borrowed parameter that some call would
-/// have to release is given back to its function and the rewrite is run again.
-fn rewrite_all(program: &mut Program) -> Vec<Expr> {
-    loop {
-        let lent: Vec<Vec<bool>> = program.funcs.iter().map(Func::lent).collect();
-        let mut unkept = BTreeSet::new();
-        let bodies = program
-            .funcs
-            .iter()
-            .map(|func| Cx::new(func, &lent, &mut unkept).rewrite())
-            .collect();
-        if unkept.is_empty() {
-            return bodies;
-        }
-        for (f, i) in unkept {
-            let func = &mut program.funcs[f.0 as usize];
-            func.borrowed.remove(&func.params[i].0);
-        }
+/// `func`'s body with its reference counting, its direct calls renamed to the version of each
+/// callee that borrows what this call can lend.
+pub(crate) fn rewrite(func: &Func, versions: &mut Versions) -> Expr {
+    Cx {
+        func,
+        versions,
+        next: max_local(func) + 1,
     }
+    .rewrite()
 }
 
 pub(crate) fn max_local(func: &Func) -> u32 {
@@ -163,29 +136,13 @@ impl Parts {
     }
 }
 
-struct Cx<'p> {
-    func: &'p Func,
-    /// Which parameters of each function are borrowed.
-    lent: &'p [Vec<bool>],
-    /// The borrowed parameters some call here cannot lend to.
-    unkept: &'p mut BTreeSet<(FuncId, usize)>,
+struct Cx<'a, 'v> {
+    func: &'a Func,
+    versions: &'v mut Versions,
     next: u32,
 }
 
-impl<'p> Cx<'p> {
-    fn new(
-        func: &'p Func,
-        lent: &'p [Vec<bool>],
-        unkept: &'p mut BTreeSet<(FuncId, usize)>,
-    ) -> Cx<'p> {
-        Cx {
-            func,
-            lent,
-            unkept,
-            next: max_local(func) + 1,
-        }
-    }
-
+impl Cx<'_, '_> {
     fn rewrite(mut self) -> Expr {
         let func = self.func;
         let out = self.go(&func.body, &Set::new());
@@ -200,7 +157,11 @@ impl<'p> Cx<'p> {
     }
 
     fn owned(&self, x: Local) -> bool {
-        !self.func.borrowed.contains(&x) && self.func.local_ty(x).is_some_and(MTy::is_ptr)
+        !self.borrowed(x) && self.func.local_ty(x).is_some_and(MTy::is_ptr)
+    }
+
+    fn borrowed(&self, x: Local) -> bool {
+        self.func.borrowed.contains(&x)
     }
 
     fn fresh(&mut self) -> Local {
@@ -230,6 +191,13 @@ impl<'p> Cx<'p> {
     /// has finished (so a by-value use of one of them must `Dup` first).
     fn go(&mut self, e: &Expr, after: &Set) -> Out {
         match e {
+            Expr::Peek(load) => {
+                let out = self.go(load, after);
+                Out {
+                    expr: Expr::Peek(Box::new(out.expr)),
+                    ..out
+                }
+            }
             Expr::Const(_) | Expr::StrLit(_) | Expr::Trap(_) | Expr::Dup(_) | Expr::Site(..) => {
                 Out::new(e.clone())
             }
@@ -435,22 +403,21 @@ impl<'p> Cx<'p> {
     }
 
     /// A direct call. A local lent to a borrowed parameter stays with the caller, so it is live
-    /// while the other operands are evaluated. A parameter given anything else, or a local that
-    /// is dead after the call, is recorded as one that cannot be borrowed.
+    /// while the other operands are evaluated.
     fn call_direct(&mut self, f: FuncId, args: &[Expr], after: &Set) -> Out {
-        let lent = self.lent.get(f.0 as usize).map_or(&[][..], Vec::as_slice);
-        let is_lent = |i: usize| lent.get(i).is_some_and(|&l| l);
-        let mut held = Set::new();
-        for (i, arg) in args.iter().enumerate().filter(|&(i, _)| is_lent(i)) {
-            match arg {
-                Expr::Local(x) if after.contains(x) => {
-                    held.insert(*x);
-                }
-                _ => {
-                    self.unkept.insert((f, i));
-                }
-            }
-        }
+        let lent = self.versions.lendable(f, args, |x| {
+            self.borrowed(x) || (self.owned(x) && after.contains(&x))
+        });
+        let target = self.versions.of(f, &lent);
+        let is_lent = |i: usize| lent[i];
+        let held: Set = args
+            .iter()
+            .enumerate()
+            .filter_map(|(i, arg)| match arg {
+                Expr::Local(x) if is_lent(i) && self.owned(*x) => Some(*x),
+                _ => None,
+            })
+            .collect();
         let moved: Vec<&Expr> = args
             .iter()
             .enumerate()
@@ -460,7 +427,7 @@ impl<'p> Cx<'p> {
         for (i, arg) in args.iter().enumerate().filter(|&(i, _)| is_lent(i)) {
             parts.exprs.insert(i, arg.clone());
         }
-        let mut out = self.drop_before_call(parts, |args| Expr::CallDirect(f, args));
+        let mut out = self.drop_before_call(parts, |args| Expr::CallDirect(target, args));
         out.uses.extend(held);
         out
     }
@@ -521,7 +488,10 @@ impl<'p> Cx<'p> {
         };
         let (closure, parts) = self.call_parts(closure, args, after);
         let mut target = match (callee, closure) {
-            (Callee::Direct(f), _) => Callee::Direct(*f),
+            (Callee::Direct(f), _) => {
+                let lent = self.versions.lendable(*f, args, |x| self.borrowed(x));
+                Callee::Direct(self.versions.of(*f, &lent))
+            }
             (Callee::Closure(old), new) => {
                 Callee::Closure(Box::new(new.unwrap_or_else(|| (**old).clone())))
             }
@@ -544,6 +514,9 @@ impl<'p> Cx<'p> {
             bindings.push((t, std::mem::replace(&mut **c, Expr::Local(t))));
         }
         for arg in &mut args {
+            if matches!(arg, Expr::Local(x) if self.borrowed(*x)) {
+                continue;
+            }
             let t = self.fresh();
             bindings.push((t, std::mem::replace(arg, Expr::Local(t))));
         }

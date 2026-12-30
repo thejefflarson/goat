@@ -156,6 +156,7 @@ impl Infer<'_> {
                 self.all(fields);
                 Some(MTy::Ptr(HeapKind::Variant(*layout)))
             }
+            Expr::Peek(load) => self.ty(load),
             Expr::Payload(x, tag, i) => self.payload_tys(*x, *tag)?.get(*i).copied(),
             Expr::Unpack(x, tag, binds, body) => {
                 if let Some(payload) = self.payload_tys(*x, *tag) {

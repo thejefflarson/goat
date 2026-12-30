@@ -448,9 +448,9 @@ both({{a: link(1, [])}}, {{a: link(2, [])}}) * 10 + nested({{inner: {{a: link(3,
 fn lent_pairs(p: &Program) -> usize {
     p.funcs
         .iter()
-        .flat_map(|f| f.borrowed.iter().map(|&x| f.local_ty(x)))
-        .filter(|ty| {
-            matches!(ty, Some(MTy::Ptr(HeapKind::Record(l)))
+        .flat_map(|f| f.params.iter().filter(|p| f.borrowed.contains(&p.0)))
+        .filter(|(_, ty)| {
+            matches!(ty, MTy::Ptr(HeapKind::Record(l))
                 if matches!(&p.layouts[l.0 as usize], Layout::Record(fields)
                     if fields.len() == 2 && fields.iter().all(|f| !f.is_ptr())))
         })
@@ -476,36 +476,164 @@ f({{v: 1, w: 2}})"
 }
 
 #[test]
-fn one_call_that_would_have_to_release_keeps_the_parameter_owned() {
-    for (why, call) in [
+fn a_call_that_would_have_to_release_calls_the_owned_version() {
+    for (why, call, borrowing) in [
         (
             "dead after the call",
             "f = program(r) do 1 + norm(r) done\nf({v: 1, w: 2})",
+            0,
         ),
         (
-            "dead after the second call",
+            "kept after the first call and dead after the second",
             "f = program(r) do norm(r) + norm(r) done\nf({v: 1, w: 2})",
+            1,
         ),
         (
             "a computed argument",
             "f = program(n) do\n  a = norm({v: n, w: 0})\n  a + n\ndone\nf(3)",
+            0,
         ),
         (
             "kept by one caller and not by another",
             "f = program(r) do\n  a = norm(r)\n  a + r.v\ndone\n\
              g = program(r) do 1 + norm(r) done\nf({v: 1, w: 2}) + g({v: 3, w: 4})",
+            1,
         ),
         (
             "dead in one branch",
             "f = program(r, n) do\n  a = if n > 0 then norm(r) + r.v else norm(r) done\n  a + n\ndone\n\
              f({v: 1, w: 2}, 1)",
+            1,
         ),
     ] {
         let src = format!("{NORM}{call}");
         let p = lower(&src);
-        assert_eq!(lent_pairs(&p), 0, "{why}: {p:#?}");
+        assert_eq!(lent_pairs(&p), borrowing, "{why}: {p:#?}");
         outcome(&src);
     }
+}
+
+const WALKS: &str = "build = program(i, acc) do
+  if i == 0 then acc else build(i - 1, link(i, acc)) done
+done
+doubled_onto = program(xs, f, acc) do
+  match xs do
+    [x, ...later] then doubled_onto(later, f, link(f(x), acc))
+    [] then acc
+  done
+done
+total = program(xs, sum) do
+  match xs do
+    [x, ...later] then total(later, sum + x)
+    [] then sum
+  done
+done
+";
+
+fn borrowing(p: &Program) -> Vec<&Func> {
+    p.funcs.iter().filter(|f| !f.borrowed.is_empty()).collect()
+}
+
+fn peeks(p: &Program) -> usize {
+    count(p, |e| matches!(e, Expr::Peek(_)))
+}
+
+#[test]
+fn a_walk_of_a_list_its_caller_keeps_touches_no_count_of_the_list() {
+    let src = format!(
+        "{WALKS}f = program(n) do
+  xs = build(n, [])
+  a = doubled_onto(xs, program(x) do x * 2 done, [])
+  b = total(xs, 0)
+  total(a, 0) * 1000 + b + total(xs, 0)
+done
+f(10)"
+    );
+    let p = lower(&src);
+    let walks = borrowing(&p);
+    assert_eq!(walks.len(), 2, "{p:#?}");
+    for walk in walks {
+        walk.body.for_each_node(&mut |e| {
+            assert!(!matches!(e, Expr::Unpack(..) | Expr::Free(_)), "{walk:#?}");
+            if let Expr::Dup(x) | Expr::Drop(x) = e {
+                assert!(!walk.borrowed.contains(x), "{walk:#?}");
+            }
+        });
+    }
+    assert_eq!(peeks(&p), 2, "{p:#?}");
+    assert_eq!(unpacks(&p), 1, "the last walk owns the list: {p:#?}");
+    assert_eq!(outcome(&src).value, Value::Int(110_110));
+}
+
+#[test]
+fn a_walk_borrows_through_the_functions_it_passes_the_list_on_to() {
+    let src = format!(
+        "{WALKS}middle = program(xs) do total(xs, 0) done
+outer = program(xs) do middle(xs) + 1 done
+f = program(n) do
+  xs = build(n, [])
+  a = outer(xs)
+  a * 1000 + outer(xs)
+done
+f(10)"
+    );
+    let p = lower(&src);
+    assert_eq!(borrowing(&p).len(), 3, "{p:#?}");
+    assert_eq!(outcome(&src).value, Value::Int(56_056));
+}
+
+#[test]
+fn a_part_of_a_borrowed_value_that_is_kept_takes_its_own_reference() {
+    for (why, define, call) in [
+        (
+            "returned",
+            "tail = program(xs) do match xs do [x, ...later] then later [] then [] done done",
+            "total(tail(xs), 0)",
+        ),
+        (
+            "stored",
+            "tail = program(xs) do\n  match xs do [x, ...later] then {rest: later} [] then {rest: []} done\ndone",
+            "total(tail(xs).rest, 0)",
+        ),
+        (
+            "captured",
+            "tail = program(xs) do\n  match xs do [x, ...later] then program() do later done [] then program() do [] done done\ndone",
+            "total(tail(xs)(), 0)",
+        ),
+    ] {
+        let src = format!(
+            "{WALKS}{define}
+f = program(n) do
+  xs = build(n, [])
+  a = {call}
+  a * 1000 + total(xs, 0)
+done
+f(4)"
+        );
+        let p = lower(&src);
+        assert!(!borrowing(&p).is_empty(), "{why}: {p:#?}");
+        outcome(&src);
+    }
+}
+
+#[test]
+fn a_tail_call_that_cannot_lend_keeps_the_owned_version() {
+    let src = format!(
+        "{WALKS}rest = program(xs) do match xs do [x, ...later] then later [] then [] done done
+skip = program(xs, sum) do
+  match xs do
+    [x, ...later] then skip(rest(later), sum + x)
+    [] then sum
+  done
+done
+f = program(n) do
+  xs = build(n, [])
+  a = skip(xs, 0)
+  a * 1000 + total(xs, 0)
+done
+f(10)"
+    );
+    assert_eq!(outcome(&src).value, Value::Int(25_055));
 }
 
 #[test]
@@ -602,7 +730,7 @@ a + got.v"
 }
 
 #[test]
-fn a_function_that_is_tail_called_borrows_nothing() {
+fn a_tail_call_of_a_value_this_function_owns_lends_nothing() {
     for src in [
         "f = program(r) do norm(r) done\nf({v: 1, w: 2}) + norm({v: 3, w: 4})",
         "g = norm\ng({v: 1, w: 2}) + norm({v: 3, w: 4})",
@@ -633,7 +761,8 @@ c = norm(r)
 a + b + c + r.w - 2"
     );
     let p = lower(&src);
-    assert_eq!(lent_pairs(&p), 1, "{p:#?}");
+    assert_eq!(lent_pairs(&p), 4, "norm and the three loops: {p:#?}");
+    assert_eq!(dups(&p), 0, "{p:#?}");
     assert_eq!(outcome(&src).value, Value::Int(120_000 + 12 + 12));
 }
 
@@ -646,4 +775,22 @@ f({v: 1, w: 2})";
         run(&lower(src)),
         Err(InterpError::Trap("division by zero".to_string()))
     );
+}
+
+#[test]
+fn a_list_of_records_passed_on_whole_is_still_unpacked_around_its_record() {
+    let src = "make = program(i, acc) do
+  if i == 0 then acc else make(i - 1, link({p: {x: i}, n: i}, acc)) done
+done
+walk = program(ps, sum) do
+  match ps do
+    [q, ...later] then walk(later, sum + q.p.x + q.p.x)
+    [] then sum
+  done
+done
+walk(make(5, []), 0)";
+    let p = lower(src);
+    assert_eq!(unpacks(&p), 1, "{p:#?}");
+    assert!(takes(&p) > 0, "{p:#?}");
+    assert_eq!(outcome(src).value, Value::Int(30));
 }

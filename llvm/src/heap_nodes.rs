@@ -153,6 +153,33 @@ impl<'a> FuncLower<'_, 'a> {
         Ok(())
     }
 
+    /// A `Field` or `Payload` node's value; a pointer takes a reference when `retain` is set.
+    fn load(&mut self, e: &Expr, retain: bool) -> Result<Val, EmitError> {
+        match e {
+            Expr::Field(x, i) => {
+                let (object, kind) = self.pointer(*x)?;
+                let HeapKind::Record(l) = kind else {
+                    return Err(EmitError::Malformed("field of a non-record"));
+                };
+                let (ty, tys) = self.module.record_layout(l)?;
+                if *i >= tys.len() {
+                    return Err(EmitError::Malformed("field index"));
+                }
+                self.load_slot(&object, &ty, RECORD_BASE, tys, *i, retain)
+            }
+            Expr::Payload(x, tag, i) => {
+                let (object, kind) = self.pointer(*x)?;
+                let l = self.variant_layout_of(kind)?;
+                let (ty, tys) = self.module.variant_layout(l, *tag)?;
+                if *i >= tys.len() {
+                    return Err(EmitError::Malformed("payload index"));
+                }
+                self.load_slot(&object, &ty, VARIANT_BASE, tys, *i, retain)
+            }
+            _ => Err(EmitError::Malformed("peek of no load")),
+        }
+    }
+
     /// Loads slot `i`; a pointer is a fresh owned reference when `retain` is
     /// set, and the cell's own reference moved out when it is not.
     pub(crate) fn load_slot(
@@ -250,18 +277,8 @@ impl<'a> FuncLower<'_, 'a> {
             Expr::ReuseRecord(x, l, fields) => self.reuse_record(*x, *l, fields),
             Expr::RefillRecord(x, l, fields) => self.refill_record(*x, *l, fields),
             Expr::SetField(x, i, value) => self.set_field(*x, *i, value),
-            Expr::Field(x, i) => {
-                let (object, kind) = self.pointer(*x)?;
-                let HeapKind::Record(l) = kind else {
-                    return Err(EmitError::Malformed("field of a non-record"));
-                };
-                let (ty, tys) = self.module.record_layout(l)?;
-                if *i >= tys.len() {
-                    return Err(EmitError::Malformed("field index"));
-                }
-                self.load_slot(&object, &ty, RECORD_BASE, tys, *i, true)
-                    .map(Some)
-            }
+            Expr::Field(..) | Expr::Payload(..) => self.load(expr, true).map(Some),
+            Expr::Peek(load) => self.load(load, false).map(Some),
             Expr::AllocVariant(l, tag, fields) => {
                 let kind = HeapKind::Variant(*l);
                 let (ty, tys) = self.module.variant_layout(*l, *tag)?;
@@ -276,16 +293,6 @@ impl<'a> FuncLower<'_, 'a> {
                 self.store_tag(&object, *tag);
                 self.store_slots(&object, &ty, VARIANT_BASE, tys, &values)?;
                 Ok(Some(Val::Op(MTy::Ptr(kind), object)))
-            }
-            Expr::Payload(x, tag, i) => {
-                let (object, kind) = self.pointer(*x)?;
-                let l = self.variant_layout_of(kind)?;
-                let (ty, tys) = self.module.variant_layout(l, *tag)?;
-                if *i >= tys.len() {
-                    return Err(EmitError::Malformed("payload index"));
-                }
-                self.load_slot(&object, &ty, VARIANT_BASE, tys, *i, true)
-                    .map(Some)
             }
             Expr::ReuseVariant(x, l, tag, fields) => self.reuse_variant(*x, *l, *tag, fields),
             Expr::Free(x) => {

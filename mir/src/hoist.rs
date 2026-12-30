@@ -18,14 +18,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::mir::*;
 use crate::rc::max_local;
 
-/// Hoist the field reads of every eligible record in `program`.
-pub(crate) fn hoist_fields(program: &mut Program) {
-    let layouts = &program.layouts;
-    for func in &mut program.funcs {
-        let plan = plan(func, layouts);
-        if !plan.is_empty() {
-            apply(func, &plan);
-        }
+/// Hoist the field reads of every eligible record `func` owns.
+pub(crate) fn hoist_fields(func: &mut Func, layouts: &[Layout]) {
+    let plan = plan(func, layouts);
+    if !plan.is_empty() {
+        apply(func, &plan);
     }
 }
 
@@ -81,7 +78,10 @@ fn plan(func: &Func, layouts: &[Layout]) -> Plan {
     let mut plan = Plan::new();
     for (x, fields) in reads {
         let types = record(x).expect("a bound record has a record type");
-        if spoiled.contains(&x) || !fields.iter().any(|&i| types[i].is_ptr()) {
+        if spoiled.contains(&x)
+            || func.borrowed.contains(&x)
+            || !fields.iter().any(|&i| types[i].is_ptr())
+        {
             continue;
         }
         let loads = fields
@@ -188,6 +188,74 @@ pub(crate) fn mentioned(e: &Expr, f: &mut impl FnMut(Local)) {
         | Expr::TailCall(..)
         | Expr::MakeClosure(..)
         | Expr::Capture(_)
+        | Expr::Peek(_)
+        | Expr::AllocRecord(..)
+        | Expr::AllocVariant(..)
+        | Expr::StrLit(_)
+        | Expr::Write(Write::Number(_) | Write::Lit(_) | Write::End)
+        | Expr::Frame(FrameOp::Reset | FrameOp::Present)
+        | Expr::Trap(_)
+        | Expr::Site(..) => {}
+    }
+}
+
+/// [`mentioned`], handing `f` each name to change.
+pub(crate) fn mentioned_mut(e: &mut Expr, f: &mut impl FnMut(&mut Local)) {
+    match e {
+        Expr::Local(x)
+        | Expr::Field(x, _)
+        | Expr::Payload(x, ..)
+        | Expr::Free(x)
+        | Expr::StrLen(x)
+        | Expr::StrChars(x)
+        | Expr::TrapText(x)
+        | Expr::Addr(x)
+        | Expr::Shared(x)
+        | Expr::Retain(x, _)
+        | Expr::KeepStr(x)
+        | Expr::MethodKey(x)
+        | Expr::Write(Write::Str(x))
+        | Expr::Dup(x)
+        | Expr::Drop(x)
+        | Expr::Switch(x, ..)
+        | Expr::Unpack(x, ..)
+        | Expr::TakeFields(x, ..)
+        | Expr::ReuseVariant(x, ..)
+        | Expr::ReuseRecord(x, ..)
+        | Expr::RefillRecord(x, ..)
+        | Expr::SetField(x, ..) => f(x),
+        Expr::StrEq(a, b)
+        | Expr::HandleEq(a, b)
+        | Expr::StrByte(a, b)
+        | Expr::StrChar(a, b)
+        | Expr::StrJoin(a, b) => {
+            f(a);
+            f(b);
+        }
+        Expr::StrSlice(s, start, count) => {
+            f(s);
+            f(start);
+            f(count);
+        }
+        Expr::CallForeign(_, args) => args.iter_mut().for_each(f),
+        Expr::Frame(FrameOp::Put(items)) => items
+            .iter_mut()
+            .filter_map(FrameItem::local_mut)
+            .for_each(f),
+        Expr::Const(_)
+        | Expr::Let(..)
+        | Expr::BinInt(..)
+        | Expr::BinFloat(..)
+        | Expr::IntToFloat(_)
+        | Expr::FloatFn(..)
+        | Expr::Cmp(..)
+        | Expr::If(..)
+        | Expr::CallDirect(..)
+        | Expr::CallClosure(..)
+        | Expr::TailCall(..)
+        | Expr::MakeClosure(..)
+        | Expr::Capture(_)
+        | Expr::Peek(_)
         | Expr::AllocRecord(..)
         | Expr::AllocVariant(..)
         | Expr::StrLit(_)

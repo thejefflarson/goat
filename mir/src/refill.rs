@@ -19,37 +19,34 @@ use crate::hoist::{mentioned, record_fields};
 use crate::mir::*;
 use crate::rc::max_local;
 
-pub(crate) fn refill_dead_records(program: &mut Program) {
-    let layouts = &program.layouts;
-    for func in &mut program.funcs {
-        let next = max_local(func) + 1;
-        let mut body = std::mem::replace(&mut func.body, Expr::Const(Const::Unit));
-        let mut mentions = BTreeMap::new();
-        body.for_each_node(&mut |e| mentioned(e, &mut |y| *mentions.entry(y).or_default() += 1));
-        let mut cx = Cx {
-            mentions,
-            next,
-            units: Vec::new(),
-            func,
-            layouts,
-        };
-        for &(x, _) in &func.params {
-            cx.hand_over(x, &mut body);
-        }
-        body.for_each_node_mut(&mut |e| match e {
-            Expr::Let(x, _, rest) => cx.hand_over(*x, rest),
-            Expr::TakeFields(_, taken, rest) => {
-                for &(_, x) in taken.iter() {
-                    cx.hand_over(x, rest);
-                }
-            }
-            _ => {}
-        });
-        let units = cx.units;
-        func.body = body;
-        func.locals
-            .extend(units.into_iter().map(|x| (x, MTy::Unit)));
+pub(crate) fn refill_dead_records(func: &mut Func, layouts: &[Layout]) {
+    let next = max_local(func) + 1;
+    let mut body = std::mem::replace(&mut func.body, Expr::Const(Const::Unit));
+    let mut mentions = BTreeMap::new();
+    body.for_each_node(&mut |e| mentioned(e, &mut |y| *mentions.entry(y).or_default() += 1));
+    let mut cx = Cx {
+        mentions,
+        next,
+        units: Vec::new(),
+        func,
+        layouts,
+    };
+    for &(x, _) in &func.params {
+        cx.hand_over(x, &mut body);
     }
+    body.for_each_node_mut(&mut |e| match e {
+        Expr::Let(x, _, rest) => cx.hand_over(*x, rest),
+        Expr::TakeFields(_, taken, rest) => {
+            for &(_, x) in taken.iter() {
+                cx.hand_over(x, rest);
+            }
+        }
+        _ => {}
+    });
+    let units = cx.units;
+    func.body = body;
+    func.locals
+        .extend(units.into_iter().map(|x| (x, MTy::Unit)));
 }
 
 struct Cx<'a> {
@@ -77,6 +74,9 @@ impl Cx<'_> {
     /// only to load them in its leading loads, and either a record of its
     /// layout is built further down or one of those fields is a pointer.
     fn hand_over(&mut self, x: Local, body: &mut Expr) {
+        if self.func.borrowed.contains(&x) {
+            return;
+        }
         let ty = self.func.local_ty(x);
         let Some(MTy::Ptr(HeapKind::Record(layout))) = ty else {
             return;

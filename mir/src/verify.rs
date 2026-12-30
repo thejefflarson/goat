@@ -53,11 +53,12 @@ pub enum ErrorKind {
     BadEntry,
     /// A borrowed parameter the function consumes, or whose reference it adds to.
     ConsumedBorrow(Local),
-    /// A borrowed parameter that is no pointer parameter of a function called only by call nodes.
+    /// A borrowed local that is neither a pointer parameter of a function called only by call
+    /// nodes nor bound by a `Peek` out of a borrowed local, or a `Peek` that binds anything else.
     BadBorrow(Local),
     /// A borrowed parameter given something other than a local the caller holds.
     LentTemporary(FuncId),
-    /// A tail call to a function that borrows, after which nothing could release.
+    /// A tail call that lends what this frame owns, after which nothing could release it.
     TailCallBorrows(FuncId),
 }
 
@@ -67,8 +68,8 @@ pub fn verify(program: &Program) -> Result<(), Vec<VerifyError>> {
     for (i, func) in program.funcs.iter().enumerate() {
         let id = FuncId(i as u32);
         for &local in &func.borrowed {
-            let param = func.params.iter().any(|&(x, ty)| x == local && ty.is_ptr());
-            if !param || func.env.is_some() || host_called.contains(&id) {
+            let pointer = func.local_ty(local).is_some_and(MTy::is_ptr);
+            if !pointer || func.env.is_some() || host_called.contains(&id) {
                 errors.push(VerifyError {
                     func: id,
                     kind: ErrorKind::BadBorrow(local),
@@ -369,17 +370,10 @@ impl<'a> Checker<'a> {
         Some((func.params.iter().map(|p| p.1).collect(), func.ret))
     }
 
-    fn borrows(&self, f: FuncId) -> bool {
-        self.program
-            .funcs
-            .get(f.0 as usize)
-            .is_some_and(|func| !func.borrowed.is_empty())
-    }
-
     /// The moved arguments are evaluated first, so a lent local that one of them consumed is
     /// caught: the caller must still hold it when the call runs.
     #[inline(never)]
-    fn call_direct(&mut self, f: FuncId, args: &[Expr]) -> Ty {
+    fn call_direct(&mut self, f: FuncId, args: &[Expr], tail: bool) -> Ty {
         let Some((params, ret)) = self.direct_signature(f) else {
             self.args(args, None);
             return Ty::Bad;
@@ -396,7 +390,12 @@ impl<'a> Checker<'a> {
             let want = params.get(i).copied();
             if lent.get(i) == Some(&true) {
                 match arg {
-                    Expr::Local(x) => held.push((*x, want)),
+                    Expr::Local(x) => {
+                        if tail && self.own.get(x) != Some(&Own::Lent) {
+                            self.err(ErrorKind::TailCallBorrows(f));
+                        }
+                        held.push((*x, want));
+                    }
                     _ => {
                         self.err(ErrorKind::LentTemporary(f));
                     }
@@ -416,6 +415,16 @@ impl<'a> Checker<'a> {
             }
         }
         Ty::Val(ret)
+    }
+
+    /// The load under a `Peek`, which must read out of a borrowed local.
+    fn peek(&mut self, load: &Expr) -> Ty {
+        if let Expr::Field(x, _) | Expr::Payload(x, ..) = *load
+            && self.own.get(&x) != Some(&Own::Lent)
+        {
+            self.err(ErrorKind::BadBorrow(x));
+        }
+        self.expr(load, false)
     }
 
     fn closure_signature(&mut self, closure: &Expr) -> Option<(Vec<MTy>, MTy)> {
@@ -470,6 +479,12 @@ impl<'a> Checker<'a> {
 
     fn expr(&mut self, e: &Expr, tail: bool) -> Ty {
         match e {
+            Expr::Peek(load) => {
+                if let Expr::Field(x, _) | Expr::Payload(x, ..) = **load {
+                    self.err(ErrorKind::BadBorrow(x));
+                }
+                self.expr(load, false)
+            }
             Expr::Const(c) => Ty::Val(match c {
                 Const::Int(_) => MTy::Int,
                 Const::Float(_) => MTy::Float,
@@ -537,7 +552,7 @@ impl<'a> Checker<'a> {
                 branches.push(self.branch(default, tail, &before));
                 self.join(&before, branches)
             }
-            Expr::CallDirect(f, args) => self.call_direct(*f, args),
+            Expr::CallDirect(f, args) => self.call_direct(*f, args, false),
             Expr::CallClosure(closure, args) => {
                 let sig = self.closure_signature(closure);
                 self.call(sig, args)
@@ -546,16 +561,14 @@ impl<'a> Checker<'a> {
                 if !tail {
                     self.err(ErrorKind::TailCallNotInTail);
                 }
-                let sig = match callee {
-                    Callee::Direct(f) => {
-                        if self.borrows(*f) {
-                            self.err(ErrorKind::TailCallBorrows(*f));
-                        }
-                        self.direct_signature(*f)
+                let ret = match callee {
+                    Callee::Direct(f) => self.call_direct(*f, args, true),
+                    Callee::Closure(closure) => {
+                        let sig = self.closure_signature(closure);
+                        self.call(sig, args)
                     }
-                    Callee::Closure(closure) => self.closure_signature(closure),
                 };
-                if let Ty::Val(ret) = self.call(sig, args) {
+                if let Ty::Val(ret) = ret {
                     self.expect(Ty::Val(ret), self.func.ret);
                 }
                 Ty::Never
@@ -866,9 +879,21 @@ impl<'a> Checker<'a> {
             let start = bound.len();
             e = match e {
                 Expr::Let(x, value, body) => {
-                    let rhs = self.expr(value, false);
+                    let borrowed = self.func.borrowed.contains(x);
+                    let rhs = match value.as_ref() {
+                        Expr::Peek(load) if borrowed => self.peek(load),
+                        _ => {
+                            if borrowed {
+                                self.err(ErrorKind::BadBorrow(*x));
+                            }
+                            self.expr(value, false)
+                        }
+                    };
                     let Ty::Val(ty) = rhs else { break rhs };
                     self.bind(*x, ty);
+                    if borrowed && ty.is_ptr() {
+                        self.own.insert(*x, Own::Lent);
+                    }
                     bound.push(*x);
                     body
                 }

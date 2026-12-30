@@ -396,11 +396,50 @@ fn a_lent_argument_is_a_local_the_caller_still_holds() {
 }
 
 #[test]
-fn a_tail_call_cannot_lend() {
+fn a_tail_call_cannot_lend_what_its_frame_owns() {
     let tail = Expr::TailCall(Callee::Direct(FuncId(1)), vec![local(0)]);
     assert_eq!(
         kinds(&lending(tail, read(), takes_both())),
         [ErrorKind::TailCallBorrows(FuncId(1))]
+    );
+}
+
+#[test]
+fn a_tail_call_passes_on_what_is_already_borrowed() {
+    let body = let_(1, call(1, vec![local(0)]), release_then(0, local(1)));
+    let onward = Expr::TailCall(Callee::Direct(FuncId(1)), vec![local(0)]);
+    assert_eq!(verify(&lending(body, onward, takes_both())), Ok(()));
+}
+
+/// Function 1 borrows a list and runs `body`, whose binder 1 is borrowed too.
+fn peeking(body: Expr) -> Program {
+    let list = MTy::Ptr(HeapKind::List(LayoutId(0)));
+    let mut walk = func_with(vec![(0, list)], MTy::Int, body);
+    walk.borrowed.extend([Local(0), Local(1)]);
+    walk.locals.insert(Local(1), list);
+    let main = func(MTy::Int, int(0));
+    let mut p = program(vec![main, walk]);
+    p.layouts = vec![Layout::Variant(
+        [(0, vec![]), (1, vec![MTy::Int, list])].into(),
+    )];
+    p
+}
+
+fn peek(x: u32) -> Expr {
+    Expr::Peek(Box::new(Expr::Payload(Local(x), 1, 1)))
+}
+
+#[test]
+fn a_peek_reads_out_of_a_borrowed_local_into_one() {
+    assert_eq!(verify(&peeking(let_(1, peek(0), int(0)))), Ok(()));
+    let owned = let_(1, Expr::Payload(Local(0), 1, 1), int(0));
+    assert_eq!(kinds(&peeking(owned)), [ErrorKind::BadBorrow(Local(1))]);
+    let loose = let_(2, peek(0), int(0));
+    assert_eq!(kinds(&peeking(loose))[0], ErrorKind::BadBorrow(Local(0)));
+    let dropped = let_(1, peek(0), release_then(1, int(0)));
+    assert_eq!(
+        kinds(&peeking(dropped)),
+        [ErrorKind::ConsumedBorrow(Local(1))]
     );
 }
 

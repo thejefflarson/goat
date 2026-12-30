@@ -425,6 +425,15 @@ impl FrameItem {
             FrameItem::Byte(_) | FrameItem::Lit(_) => None,
         }
     }
+
+    pub(crate) fn local_mut(&mut self) -> Option<&mut Local> {
+        match self {
+            FrameItem::Int(x) | FrameItem::Float(x) | FrameItem::Bool(x) | FrameItem::Str(x) => {
+                Some(x)
+            }
+            FrameItem::Byte(_) | FrameItem::Lit(_) => None,
+        }
+    }
 }
 
 /// The buffer a frame's shapes are encoded into before the host sees them:
@@ -468,6 +477,9 @@ pub enum Expr {
     Field(Local, usize),
     AllocVariant(LayoutId, u32, Vec<Expr>),
     Payload(Local, u32, usize),
+    /// The `Field` or `Payload` load under it, taking no reference to what it loads: the value is
+    /// held by the cell it came from, which outlives it. It only binds a borrowed local.
+    Peek(Box<Expr>),
     Unpack(Local, u32, Vec<Local>, Box<Expr>),
     ReuseVariant(Local, LayoutId, u32, Vec<Expr>),
     /// A record of the same layout as the local, built from the field values:
@@ -583,6 +595,17 @@ impl Expr {
         }
     }
 
+    /// A copy that costs no stack per link of the block this expression starts.
+    pub(crate) fn clone_block(&self) -> Expr {
+        let mut links = Vec::new();
+        let mut rest = self;
+        while let Expr::Let(x, value, body) = rest {
+            links.push((*x, (**value).clone()));
+            rest = body;
+        }
+        Expr::lets(links, rest.clone())
+    }
+
     /// Nests `bindings` as `Let`s around `body`, the first binding outermost.
     pub fn lets(bindings: Vec<(Local, Expr)>, body: Expr) -> Expr {
         bindings.into_iter().rev().fold(body, |body, (l, value)| {
@@ -656,6 +679,7 @@ impl Expr {
             }
             Expr::Unpack(_, _, _, body) | Expr::TakeFields(_, _, body) => f(body),
             Expr::IntToFloat(value)
+            | Expr::Peek(value)
             | Expr::FloatFn(_, value)
             | Expr::SetField(_, _, value)
             | Expr::Write(Write::Number(value)) => f(value),
@@ -728,6 +752,7 @@ impl Expr {
             }
             Expr::Unpack(_, _, _, body) | Expr::TakeFields(_, _, body) => f(body),
             Expr::IntToFloat(value)
+            | Expr::Peek(value)
             | Expr::FloatFn(_, value)
             | Expr::SetField(_, _, value)
             | Expr::Write(Write::Number(value)) => f(value),

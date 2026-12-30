@@ -522,3 +522,19 @@ borrows such a parameter (ADR 0004, amendment 2026-12-24). Counts stay atomic.
    dying cells without one.
 2. **Borrowed closure environments, not taken.** Dropping every closure count, an unsound upper
    bound, moved cycles by under 1% on `particles` and `mandelbrot`.
+
+**Amendment (2026-12-30, #1326, M9d): a walk of a list its caller keeps borrows it.**
+
+A walk of a shared list retained each tail and released each cell, both atomic. Those were all but
+2,400 of the 2.4 million counted operations in `rc_list`, where one list is walked twice while its
+owner holds it. A leaf's borrowing (M9c) could not reach them: the walks go through functions that
+call others and tail-call themselves, and another caller gives the list away.
+
+1. **The rule.** ADR 0004, amendment 2026-12-30: a function that only reads a parameter, or passes
+   it on, is compiled a second time borrowing it, and only the calls that keep the value use that
+   version. A cell's tail is read without a reference there (`Peek`).
+2. **Bound, measured first.** Making native counts plain, not atomic, took 26% off `rc_list`'s
+   cycles, so removing them was worth at least that. `particles` did not move.
+3. **What the examples gain.** Counted operations fell in eleven of them and both list benchmarks,
+   and rose in none. None of the examples runs long enough for its counts to matter; the gain in
+   cycles is for programs that walk long lists they keep.
