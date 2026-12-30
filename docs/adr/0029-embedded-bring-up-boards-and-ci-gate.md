@@ -90,3 +90,31 @@
   - `goat build --wasm --target embedded` without `--board` is unrestricted, for custom firmware.
     A native (machine code) board build requires `--board`, so it has no unrestricted form.
   - `goat run --board` only sizes the module for the desktop turtle and is unrestricted.
+
+## Amendment (2026-12-30): the ESP32-C3 preset is 2 pages
+
+The owner approved lowering `EmbeddedLimits::C3` from 4 pages (256 KiB) to 2 pages (128 KiB),
+so that larger programs load. A 4-page module's linear memory takes nearly all of the
+firmware's 280 KiB WAMR pool, which also has to hold the loaded module. The C6 and RP2040
+presets are unchanged. Native builds are unchanged too: their heap is the firmware's 224 KiB
+static array, and `heap_bytes` does not apply to them.
+
+The cost: a program under WAMR has about 120 KiB of heap (`heap_bytes` is 122880) instead of
+248 KiB.
+
+Measured under Espressif's QEMU 9.2.2 (not on a board), with the examples that build for the
+C3, a 4 KiB operand stack and a 286720-byte pool:
+
+| | 4 pages | 2 pages |
+|---|---|---|
+| Pool highmark, blink (1043-byte module) | 271584 | 140512 |
+| Pool highmark, `examples/board/button_counter.goat` (4211 bytes, scripted presses) | 284144 | 153072 |
+| `examples/options.goat` (5962 bytes) | `instantiate failed` | runs |
+| Largest generated module that runs | 4603 bytes (5380 fails) | 6160 bytes |
+
+The pool is no longer what stops a larger program at 2 pages. The firmware copies the module
+into a static RAM array outside the pool, and the link fails once that leaves under 16 KiB of
+stack, at a module of about 6.3 KB. So the examples from 6.8 KB to 36 KB do not fit this image
+at either size. In a throwaway build with a 256 KiB pool, which this change does not make, the
+2-page modules of `options`, `ordering`, `stdlib`, `mines`, `tasks_stress`, `channels`,
+`creatures` and `results` (6 KB to 23 KB) all loaded, with a highmark of at most 219912 bytes.

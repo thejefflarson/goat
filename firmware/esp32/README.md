@@ -31,17 +31,16 @@ Flash `target/firmware/esp32c3/goat_esp32.bin` with `espflash write-bin 0x0`.
 
 ## Evidence (ESP32-C3 under QEMU 9.2.2)
 
-    goat: boot, module 1029 bytes, pool 286720 bytes
+    goat: boot, module 1043 bytes, pool 286720 bytes
     goat: blinking
-    goat: pool used init=256 load=3784 instance+env=271256 highmark=271272 of 286720
-    goat: first run Ok(0) (operand stack 4096 bytes), c-stack peak 2056 bytes
-    goat: cycle 1 Ok(0) pool-highmark=271272 c-stack-peak=2056
+    goat: module 1043 bytes, pool used init=416 load=4056 instance+env=140496 highmark=140512 of 286720
+    goat: first run Ok(0) (operand stack 4096 bytes); cycle 0 Ok(0), c-stack peak 1996 bytes
 
-`Ok(0)` is `goat_live_allocs()`. The 4-page (256 KiB) module plus about 9 KB of
-runtime fits a 280 KiB pool because bare-metal RAM is not shared with ESP-IDF,
-whose largest free block limited the C3 to 2 pages in the ESP-IDF build. This
-firmware's pool is a static array, so the preset is bounded by RAM alone. The C3
-preset is unchanged; a board has since confirmed it (below).
+`Ok(0)` is `goat_live_allocs()`. The C3 preset is a 2-page (128 KiB) module
+(ADR 0029), which leaves the rest of the 280 KiB pool for loading a larger one.
+In this image the largest module is about 6 KB, because the firmware also keeps a
+copy of the module in RAM outside the pool: above that the link fails with
+`stack under 16 KiB`.
 
 ## Release build: machine code, no interpreter
 
@@ -193,7 +192,8 @@ because a panic in the first milliseconds fires before a USB host has attached.
 
 The 4-page module peaks at 271,272 of the 286,720-byte pool (15 KB to spare),
 `goat_live_allocs` is 0 every cycle, and the C stack peaks at 2,072 of 23,888
-bytes, so the C3 preset stays at 4 pages (ADR 0029).
+bytes. The preset was 4 pages then; it is 2 pages now (ADR 0029), which no board has
+run.
 
 The `probe-a`, `probe-b`, `probe-c` and `probe-led` images are kept as a bring-up
 tool: they bisect a silent board without WAMR (a), with the pool (b), with WAMR

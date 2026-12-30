@@ -26,8 +26,8 @@ use crate::events::{self, Sources};
 const POOL_BYTES: usize = 280 * 1024;
 #[cfg(feature = "wamr")]
 const OPERAND_STACK_BYTES: u32 = 4096;
-/// The 4-page ESP32-C3 preset's heap (`EmbeddedLimits::C3`) less 24 KiB, which
-/// leaves the stack the call-depth bound needs: the link asserts 64 KiB.
+/// The heap of a native build, which ignores the board preset's heap size. It leaves
+/// the stack the call-depth bound needs: the link asserts 64 KiB.
 #[cfg(feature = "native")]
 const HEAP_BYTES: usize = 224 * 1024;
 const STACK_PAINT: u8 = 0x5a;

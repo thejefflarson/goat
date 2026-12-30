@@ -171,10 +171,9 @@ impl EmbeddedLimits {
 
     /// ESP32-C6: 512 KB of SRAM holds a 4-page (256 KiB) arena.
     pub const C6: EmbeddedLimits = Self::in_pages(4, 1024);
-    /// ESP32-C3: the same 4-page arena as the C6. Measured on an ESP32-C3-DevKit-RUST-2
-    /// (2026-12-06): a 4-page module peaks at 271272 bytes of the firmware's 280 KiB pool
-    /// (286720), and the C stack at 2072 of its 23888 bytes.
-    pub const C3: EmbeddedLimits = Self::in_pages(4, 1024);
+    /// ESP32-C3: 2 pages, so that the firmware's 280 KiB pool has room left to load a larger
+    /// program (ADR 0029). Native builds take the heap the firmware gives instead.
+    pub const C3: EmbeddedLimits = Self::in_pages(2, 1024);
     /// RP2040: measured on an Adafruit Feather RP2040, a 2-page module peaks at
     /// 140200 bytes of the firmware's 160 KiB pool; a third page would not fit.
     pub const RP2040: EmbeddedLimits = Self::in_pages(2, 256);
