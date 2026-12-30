@@ -31,17 +31,18 @@ Flash `target/firmware/esp32c3/goat_esp32.bin` with `espflash write-bin 0x0`.
 
 ## Evidence (ESP32-C3 under QEMU 9.2.2)
 
-    goat: boot, module 1029 bytes, pool 286720 bytes
+    goat: boot, module 1043 bytes, pool 286720 bytes
     goat: blinking
-    goat: pool used init=256 load=3784 instance+env=271256 highmark=271272 of 286720
-    goat: first run Ok(0) (operand stack 4096 bytes), c-stack peak 2056 bytes
-    goat: cycle 1 Ok(0) pool-highmark=271272 c-stack-peak=2056
+    goat: module 1043 bytes, pool used init=440 load=4080 instance+env=140520 highmark=140536 of 286720
+    goat: first run Ok(0) (operand stack 4096 bytes); cycle 0 Ok(0), c-stack peak 2188 bytes
 
-`Ok(0)` is `goat_live_allocs()`. The 4-page (256 KiB) module plus about 9 KB of
-runtime fits a 280 KiB pool because bare-metal RAM is not shared with ESP-IDF,
-whose largest free block limited the C3 to 2 pages in the ESP-IDF build. This
-firmware's pool is a static array, so the preset is bounded by RAM alone. The C3
-preset is unchanged; a board has since confirmed it (below).
+`Ok(0)` is `goat_live_allocs()`. The C3 preset is a 2-page (128 KiB) module
+(ADR 0029), which leaves the rest of the 280 KiB pool for loading a larger one.
+The loader rewrites a copy of the module, kept in the RAM the bootloader hands
+back, so it takes neither stack nor pool. Under QEMU the largest module that ran
+was 42 KB; a bigger one stops with `goat: load failed` or `goat: instantiate
+failed` when the pool runs out. One over 66,320 bytes on the C3 (65,536 on the
+C6) fails the link: `section '.dram2_uninit' will not fit in region 'dram2_seg'`.
 
 ## Release build: machine code, no interpreter
 
@@ -215,7 +216,7 @@ https://www.espressif.com/sites/default/files/documentation/esp32-c6_datasheet_e
 Each boot stage prints a `goat: stage ...` line (after `goat: pre-init`
 and `goat: hello`), so the last line seen is where a hang stopped. The link
 fails if the stack left after the static WAMR pool is under 16 KiB (the c3
-leaves about 23 KiB with the 280 KiB pool).
+leaves about 22 KiB with the 280 KiB pool).
 
 `build.sh c3 10 jtag probe-a` and `probe-b` build bring-up images that run no
 WAMR (`src/probe.rs`): the LED on GPIO10 lights before `esp_hal::init`, then
@@ -235,7 +236,8 @@ because a panic in the first milliseconds fires before a USB host has attached.
 
 The 4-page module peaks at 271,272 of the 286,720-byte pool (15 KB to spare),
 `goat_live_allocs` is 0 every cycle, and the C stack peaks at 2,072 of 23,888
-bytes, so the C3 preset stays at 4 pages (ADR 0029).
+bytes. The preset was 4 pages then; it is 2 pages now (ADR 0029), which no board has
+run.
 
 The `probe-a`, `probe-b`, `probe-c` and `probe-led` images are kept as a bring-up
 tool: they bisect a silent board without WAMR (a), with the pool (b), with WAMR

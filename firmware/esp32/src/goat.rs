@@ -4,6 +4,9 @@
 //! serial are `goat_board` natives; the shared driver reports the measured
 //! memory budget over the console.
 
+#[cfg(feature = "wamr")]
+use core::mem::MaybeUninit;
+
 use esp_hal::delay::Delay;
 use esp_hal::gpio::{AnyPin, Level, Output, OutputConfig};
 use esp_hal::main;
@@ -31,8 +34,8 @@ use crate::lights::Lights;
 const POOL_BYTES: usize = 280 * 1024;
 #[cfg(feature = "wamr")]
 const OPERAND_STACK_BYTES: u32 = 4096;
-/// The 4-page ESP32-C3 preset's heap (`EmbeddedLimits::C3`) less 24 KiB, which
-/// leaves the stack the call-depth bound needs: the link asserts 64 KiB.
+/// The heap of a native build, which ignores the board preset's heap size. It leaves
+/// the stack the call-depth bound needs: the link asserts 64 KiB.
 #[cfg(feature = "native")]
 const HEAP_BYTES: usize = 224 * 1024;
 const STACK_PAINT: u8 = 0x5a;
@@ -60,8 +63,14 @@ struct Pool([u8; POOL_BYTES]);
 
 #[cfg(feature = "wamr")]
 static mut POOL: Pool = Pool([0; POOL_BYTES]);
+/// The copy of the module the loader rewrites, in the 64 KiB the bootloader hands back
+/// (`dram2_seg`), so that it costs no stack or pool. That region is free by the time
+/// `main` runs: it ends where ROM data begins (0x3fcde710 on the C3, 0x4087e610 on the
+/// C6), and the startup stack in it is abandoned when the runtime sets `sp` (ESP-IDF
+/// v5.5 `bootloader.ld`, read 2026-12-30). A module that does not fit fails the link.
 #[cfg(feature = "wamr")]
-static mut MODULE_RAM: [u8; MODULE.len()] = [0; MODULE.len()];
+#[esp_hal::ram(reclaimed)]
+static mut MODULE_RAM: MaybeUninit<[u8; MODULE.len()]> = MaybeUninit::uninit();
 
 #[cfg(feature = "native")]
 #[repr(align(8))]
@@ -259,11 +268,14 @@ fn main() -> ! {
     #[cfg(feature = "wamr")]
     {
         // SAFETY: as above.
-        let (pool, module_ram) = unsafe {
-            (
-                core::slice::from_raw_parts_mut((&raw mut POOL).cast::<u8>(), POOL_BYTES),
-                core::slice::from_raw_parts_mut((&raw mut MODULE_RAM).cast::<u8>(), MODULE.len()),
-            )
+        let pool =
+            unsafe { core::slice::from_raw_parts_mut((&raw mut POOL).cast::<u8>(), POOL_BYTES) };
+        // SAFETY: as above. Reclaimed memory is not zeroed, so it is filled before the
+        // slice is made, in place rather than through a stack temporary.
+        let module_ram = unsafe {
+            let start = (&raw mut MODULE_RAM).cast::<u8>();
+            start.write_bytes(0, MODULE.len());
+            core::slice::from_raw_parts_mut(start, MODULE.len())
         };
         driver::run(
             chip,

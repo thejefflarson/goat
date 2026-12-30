@@ -100,3 +100,37 @@
   - `goat build --wasm --target embedded` without `--board` is unrestricted, for custom firmware.
     A native (machine code) board build requires `--board`, so it has no unrestricted form.
   - `goat run --board` only sizes the module for the desktop turtle and is unrestricted.
+
+## Amendment (2026-12-30): the ESP32-C3 preset is 2 pages
+
+The owner approved lowering `EmbeddedLimits::C3` from 4 pages (256 KiB) to 2 pages (128 KiB),
+so that larger programs load. A 4-page module's linear memory takes nearly all of the
+firmware's 280 KiB WAMR pool, which also has to hold the loaded module. The C6 and RP2040
+presets are unchanged. Native builds are unchanged too: their heap is the firmware's 224 KiB
+static array, and `heap_bytes` does not apply to them.
+
+The cost: a program under WAMR has about 120 KiB of heap (`heap_bytes` is 122880) instead of
+248 KiB.
+
+Two pages alone are not enough. The loader rewrites a copy of the module, and a copy kept
+beside the stack fails the link's 16 KiB stack floor above about 6 KB. On the C3 and the C6
+the copy therefore sits in the RAM the bootloader hands back (`dram2_seg`, 66320 and 65536
+bytes), which costs neither stack nor pool. The pool stays 280 KiB.
+
+Measured under Espressif's QEMU 9.2.2, not on a board, with a 4 KiB operand stack and a
+286720-byte pool. "Highmark" is the peak pool use.
+
+| | 4 pages, copy beside the stack | 2 pages, copy in `dram2_seg` |
+|---|---|---|
+| Highmark, blink (1043-byte module) | 271584 | 140536 |
+| Highmark, `examples/board/button_counter.goat` (4211 bytes, scripted presses) | 284144 | 153096 |
+| Largest generated module that runs | 4603 bytes (5380 fails) | 42191 bytes (42390 fails) |
+
+At 2 pages every example that `--board c3` accepts loads, up to `dict` (36190 bytes, highmark
+270384). `examples/board/rainbow.goat` loads and then stalls at its first `strip.show`, because
+QEMU does not model the RMT peripheral. The 4-page column was measured before the firmware
+gained LED strips, which moved the 2-page highmarks by 24 bytes and not the largest module.
+
+The pool is what stops a larger module: the board reports `load failed` or `instantiate
+failed`, which the linker cannot foresee. A module that does not fit `dram2_seg` fails the
+link.
