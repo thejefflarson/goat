@@ -45,6 +45,9 @@ links it with the `native` feature and no interpreter, giving `goat_rp2040_relea
 in place of a goat program. Tail calls that are not loops bounce through the trampoline (ADR 0042),
 so they run in constant stack, up to 7 words of arguments.
 
+With `--board`, a program may name only the `foreign` functions this firmware registers
+(`goat_board::TABLE`); naming another, such as the turtle's `forward`, is a compile error.
+
 ### Critical section
 
 WAMR's lock (taken on an atomic access to a shared memory) is a critical section: `goat_board`'s

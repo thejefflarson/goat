@@ -14,6 +14,7 @@ path = "src/bin/goat-canvas.rs"
 
 [dependencies]
 goat = { version = "0.1.0", path = "../goat" }
+goat_board = { version = "0.1.0", path = "../board" }
 goat_checker = { version = "0.1.0", path = "../checker" }
 goat_mir = { version = "0.1.0", path = "../mir" }
 goat_native = { version = "0.1.0", path = "../native" }
@@ -24,7 +25,6 @@ wit-parser = { version = "0.264.0", default-features = false }
 
 [dev-dependencies]
 goat_abi = { path = "../abi" }
-goat_board = { path = "../board" }
 goat_checker = { path = "../checker" }
 goat_native_driver = { path = "../native_driver" }
 goat_testkit = { path = "../testkit" }

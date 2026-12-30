@@ -74,3 +74,19 @@
     the board's budget; `goat build` does not yet warn about it.
   - The ESP-IDF build of the C6 uses Espressif's WAMR component, not `firmware/`. The
     CI cross-build covers the architecture, not that port.
+- Amended (2026-12-30): with `--board`, the checker refuses a program that names a `foreign`
+  function the board does not provide, with a span on the name ("this board has no `forward`").
+  Without it such a program builds and traps on the board at the first call, because WAMR leaves
+  the import unlinked.
+  - What a board provides is `goat_board::TABLE`, less the runtime's own imports. A declaration
+    must also have the signature the native has. The compiler's `math` and `text` functions are
+    not imports and are always available. A program's own `foreign` declarations are held to the
+    same rule.
+  - "Names" covers a call, a function passed or stored as a value, and a use inside a function
+    nothing calls, so the verdict depends on neither reachability nor statement order. A
+    declaration nothing names is accepted, except as the last statement of an inner block, which
+    hands the function on without naming it.
+  - The check runs after type checking, so a program refused for another reason keeps that error.
+  - `goat build --wasm --target embedded` without `--board` is unrestricted, for custom firmware.
+    A native (machine code) board build requires `--board`, so it has no unrestricted form.
+  - `goat run --board` only sizes the module for the desktop turtle and is unrestricted.

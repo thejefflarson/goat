@@ -130,6 +130,9 @@ button on the C3 and C6 devkits) and ground, and `Missed` when `update` falls
 behind. `examples/board/button_counter.goat` uses all three; check it with
 `goat check --board c3`.
 
+With `--board`, a program may name only the `foreign` functions this firmware registers
+(`goat_board::TABLE`); naming another, such as the turtle's `forward`, is a compile error.
+
 QEMU 9.2.2 does not model the interrupt status registers esp-hal dispatches
 through, or edge interrupts, so `REHEARSAL=1` builds a test firmware that takes
 the timer interrupt directly and pushes scripted presses from it:
