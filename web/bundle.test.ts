@@ -89,6 +89,16 @@ test("a build id that is not 12 hex digits is refused", () => {
   }
 });
 
+// The board flasher is run from a checkout and never deployed with the editor (ADR 0053).
+test("the deployed image holds nothing of the board flasher", () => {
+  const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
+  const served = readdirSync(outDir, { recursive: true }) as string[];
+  assert.deepEqual(served.filter((file) => file.includes("flash") || file.endsWith(".bin")), []);
+  assert.match(read("Dockerfile.dockerignore"), /^web\/flash$/m);
+  assert.doesNotMatch(read("Dockerfile"), /--features|flash/);
+  assert.doesNotMatch(read("tsconfig.json"), /flash/);
+});
+
 test("the page references only relative paths", () => {
   assert.equal(compilerUrl, `${versionDir}goat_web.wasm`);
   for (const spec of [...relativeSpecifiers(html), compilerUrl]) {

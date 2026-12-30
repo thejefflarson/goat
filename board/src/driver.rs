@@ -11,10 +11,9 @@ use crate::runtime::{self, ErrorText, Export, Running};
 
 /// What a chip's firmware supplies besides its [`Board`].
 pub struct Layout {
-    /// The compiled goat module, in flash.
-    pub module: &'static [u8],
-    /// RAM the loader may rewrite the module in, as large as `module`.
-    pub module_ram: &'static mut [u8],
+    /// The compiled goat module, in RAM: WAMR rewrites it as it loads it and
+    /// keeps reading it.
+    pub module: &'static mut [u8],
     /// WAMR's heap, which also holds the module's linear memory.
     pub pool: &'static mut [u8],
     /// Bytes of C stack used so far, from a painted stack.
@@ -53,7 +52,6 @@ fn pool_used() -> u32 {
 pub fn run(board: &'static mut dyn Board, layout: Layout) -> ! {
     let Layout {
         module,
-        module_ram,
         pool,
         stack_peak,
         operand_stack,
@@ -75,13 +73,10 @@ pub fn run(board: &'static mut dyn Board, layout: Layout) -> ! {
         halt("native registration failed", "");
     }
     natives::stage("load");
-    say!(
-        "goat: boot, module {} bytes, pool {pool_bytes} bytes",
-        module.len()
-    );
-    module_ram.copy_from_slice(module);
+    let module_bytes = module.len();
+    say!("goat: boot, module {module_bytes} bytes, pool {pool_bytes} bytes");
     let after_init = pool_used();
-    let loaded = runtime::load(module_ram).unwrap_or_else(|e| halt("load failed", e));
+    let loaded = runtime::load(module).unwrap_or_else(|e| halt("load failed", e));
     let after_load = pool_used();
 
     let running =
@@ -97,8 +92,7 @@ pub fn run(board: &'static mut dyn Board, layout: Layout) -> ! {
     // mid-line still sees it complete on the next one.
     let report = |cycle: u32, outcome: &Result<u32, runtime::ErrorText>| {
         say!(
-            "goat: module {} bytes, pool used init={after_init} load={after_load} instance+env={env_used} highmark={} of {pool_bytes}",
-            module.len(),
+            "goat: module {module_bytes} bytes, pool used init={after_init} load={after_load} instance+env={env_used} highmark={} of {pool_bytes}",
             runtime::pool_info().highmark
         );
         say!(

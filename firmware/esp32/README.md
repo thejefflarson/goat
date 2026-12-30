@@ -21,6 +21,7 @@ image, with its bootloader), and a built CLI (`cargo build -p goat_cli`):
 
     firmware/esp32/build.sh c3|c6 [LED_PIN] [jtag|uart]
     firmware/esp32/qemu.sh                        # c3 only
+    LOADER=1 firmware/esp32/build.sh c3           # no program: web/flash stores one
 
 `build.sh` copies `examples/blink.goat` with its pin 2 replaced by `LED_PIN`, so
 pass the board's LED pin. An addressable RGB LED (the WS2812 on many C3 and C6
@@ -43,6 +44,13 @@ back, so it takes neither stack nor pool. Under QEMU the largest module that ran
 was 42 KB; a bigger one stops with `goat: load failed` or `goat: instantiate
 failed` when the pool runs out. One over 66,320 bytes on the C3 (65,536 on the
 C6) fails the link: `section '.dram2_uninit' will not fit in region 'dram2_seg'`.
+
+## The loader, for flashing from a web page
+
+`LOADER=1` builds `goat_esp32_loader.bin`, the interpreter firmware with no program in it. It
+runs whatever module is stored at 0x200000 (`src/stored.rs`), and with none, or a damaged one,
+says so on the console. `web/flash/serve.sh` serves a page that writes both from Chrome
+(ADR 0053, `web/flash/README.md`).
 
 ## Release build: machine code, no interpreter
 

@@ -13,7 +13,7 @@ name = "goat-canvas"
 path = "src/bin/goat-canvas.rs"
 
 [dependencies]
-goat = { version = "0.1.0", path = "../goat" }
+goat = { version = "0.1.0", path = "../goat", features = ["board"] }
 goat_board = { version = "0.1.0", path = "../board" }
 goat_checker = { version = "0.1.0", path = "../checker" }
 goat_mir = { version = "0.1.0", path = "../mir" }

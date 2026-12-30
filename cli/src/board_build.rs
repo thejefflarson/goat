@@ -5,9 +5,8 @@
 //! firmware crate links the object.
 
 use goat::{Abi, EmbeddedLimits, Target};
-use goat_board::{Chip, Native, TABLE};
+use goat_board::{Chip, Native};
 use goat_checker::board::BoardFunction;
-use goat_checker::hir::Boundary;
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -65,26 +64,12 @@ impl BoardTarget {
 
     /// What the board's firmware registers, which is all a module may import.
     pub fn natives(&self) -> impl Iterator<Item = Native> {
-        let chip = self.chip;
-        TABLE.into_iter().filter(move |native| native.on(chip))
+        goat_board::natives(self.chip)
     }
 
     /// The `foreign` functions a program for this board may name.
     pub fn functions(&self) -> Vec<BoardFunction> {
-        self.natives()
-            .filter_map(|native| {
-                let (params, ret) = native.declared()?;
-                Some(BoardFunction {
-                    module: native.module().to_string(),
-                    name: native.name().to_string(),
-                    params: params
-                        .iter()
-                        .map(|name| Boundary::named(name))
-                        .collect::<Option<_>>()?,
-                    ret: Boundary::named(ret)?,
-                })
-            })
-            .collect()
+        goat::hosts::board::functions(self.chip)
     }
 
     /// What the compiler emits for this board.

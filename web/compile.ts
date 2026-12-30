@@ -132,7 +132,7 @@ export function orTooLarge<T>(call: () => T, tooLarge: T): T {
   }
 }
 
-async function compileFor(
+export async function compileFor(
   compiler: WebAssembly.Module,
   source: string,
   host: number,

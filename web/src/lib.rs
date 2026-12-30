@@ -73,6 +73,11 @@ pub const TARGET_PLAIN: u32 = 0;
 pub const TARGET_LIVE: u32 = 1;
 pub const TARGET_THREADS: u32 = 2;
 pub const TARGET_PAGE: u32 = 3;
+// The ESP32-C3's vocabulary and module, only in a build for flashing a board.
+#[cfg(feature = "board")]
+pub const HOST_BOARD: u32 = 16;
+#[cfg(feature = "board")]
+pub const TARGET_BOARD_C3: u32 = 16;
 
 pub const TOKEN_COMMENT: u8 = 0;
 pub const TOKEN_KEYWORD: u8 = 1;
@@ -164,6 +169,8 @@ fn host_kind(code: u32) -> Result<HostKind, String> {
         HOST_EDITOR => Ok(HostKind::Editor),
         HOST_THEME => Ok(HostKind::Theme),
         HOST_DOCUMENT => Ok(HostKind::Document),
+        #[cfg(feature = "board")]
+        HOST_BOARD => Ok(HostKind::Board),
         _ => Err(format!("unknown host {code}")),
     }
 }
@@ -174,6 +181,8 @@ fn target(code: u32) -> Result<Target, String> {
         TARGET_LIVE => Ok(Target::Live),
         TARGET_THREADS => Ok(Target::WasmThreads),
         TARGET_PAGE => Ok(Target::WasmPage),
+        #[cfg(feature = "board")]
+        TARGET_BOARD_C3 => Ok(Target::Embedded(goat::EmbeddedLimits::C3)),
         _ => Err(format!("unknown target {code}")),
     }
 }
@@ -328,7 +337,17 @@ fn compile(
     target: Target,
     source: &str,
 ) -> Result<Vec<u8>, Vec<goat_checker::GoatError>> {
-    goat::compile(source, target, &HostInterface::of(host)).map(|compiled| compiled.code)
+    goat::compile(source, target, &compiling(host)).map(|compiled| compiled.code)
+}
+
+/// `host` as a module is compiled for it: a board's also names what its firmware provides.
+fn compiling(host: HostKind) -> HostInterface {
+    #[cfg(feature = "board")]
+    if host == HostKind::Board {
+        use goat::hosts::board;
+        return HostInterface::of(host).providing(board::functions(board::Chip::C3));
+    }
+    HostInterface::of(host)
 }
 
 /// Address-width-neutral core of `gw_compile`, so host tests can call it with
@@ -595,6 +614,30 @@ mod tests {
     use super::*;
 
     const PLAIN: Target = Target::Wasm(Profile::Desktop);
+
+    #[cfg(feature = "board")]
+    fn for_c3(source: &str) -> Result<Vec<u8>, Vec<goat_checker::GoatError>> {
+        let target = target(TARGET_BOARD_C3).unwrap();
+        compile(host_kind(HOST_BOARD).unwrap(), target, source)
+    }
+
+    #[cfg(feature = "board")]
+    #[test]
+    fn a_board_program_compiles_for_the_c3() {
+        let strip = include_str!("../../examples/board/rainbow.goat");
+        assert!(for_c3(strip).unwrap().starts_with(b"\0asm"));
+    }
+
+    #[cfg(feature = "board")]
+    #[test]
+    fn a_board_program_may_not_name_what_the_board_lacks() {
+        let errors = for_c3("forward(10)").unwrap_err();
+        let messages: Vec<String> = errors.iter().map(|e| e.to_string()).collect();
+        assert!(
+            messages.join(" ").contains("this board has no `forward`"),
+            "{messages:?}"
+        );
+    }
 
     unsafe fn compile_at(ptr: *const u8, len: usize) -> *mut u8 {
         // SAFETY: forwarded from the caller's contract.

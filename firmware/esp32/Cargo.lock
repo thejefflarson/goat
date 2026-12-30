@@ -780,6 +780,7 @@ dependencies = [
  "esp-bootloader-esp-idf",
  "esp-hal",
  "esp-println",
+ "esp-storage",
  "goat_board",
  "goat_wamr_build",
 ]

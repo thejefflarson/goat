@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="content-security-policy"
+      content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; style-src 'unsafe-inline'"
+    />
+    <title>Put a goat program on an ESP32-C3</title>
+    <style>
+      body { font: 16px/1.5 system-ui, sans-serif; max-width: 48rem; margin: 2rem auto; padding: 0 1rem; color-scheme: light dark; }
+      textarea, pre { font: 13px/1.4 ui-monospace, monospace; width: 100%; box-sizing: border-box; }
+      pre { height: 20rem; overflow: auto; border: 1px solid; padding: 0.5rem; white-space: pre-wrap; }
+      progress { width: 100%; }
+      #status { font-weight: 600; }
+      #status.failed { color: light-dark(#b00020, #ff8a80); }
+    </style>
+    <script type="module" src="flash/page.js"></script>
+  </head>
+  <body>
+    <h1>Put a goat program on an ESP32-C3</h1>
+    <p>
+      <label
+        >Example
+        <select id="example">
+          <option value="hello">Say hello</option>
+          <option value="blink">Blink the red LED</option>
+          <option value="rainbow">Rainbow on the RGB LED</option>
+          <option value="button_counter">Count presses of the BOOT button</option>
+          <option value="dict">A dictionary (a big program)</option>
+        </select></label
+      >
+    </p>
+    <textarea id="source" rows="14" spellcheck="false" aria-label="Your program"></textarea>
+    <p>
+      <button id="flash" disabled>Flash</button>
+      <button id="stop" disabled>Disconnect</button>
+      <button id="forget" disabled>Choose another board</button>
+    </p>
+    <p id="status" role="status">Loading</p>
+    <progress id="progress" max="1" value="0" hidden></progress>
+    <ol id="steps"></ol>
+    <h2>Board console</h2>
+    <pre id="console" aria-label="Board console"></pre>
+  </body>
+</html>

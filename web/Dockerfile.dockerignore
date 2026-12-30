@@ -30,4 +30,5 @@
 web/node_modules
 web/dist
 web/site
+web/flash
 **/target

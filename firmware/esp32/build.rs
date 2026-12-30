@@ -25,7 +25,9 @@ fn main() {
         // newlib's own stack protector and esp-hal both define `__stack_chk_fail`;
         // esp-hal's, which comes first, is the one wanted.
         println!("cargo:rustc-link-arg=-zmuldefs");
-        link_module();
+        if env::var("CARGO_FEATURE_LOADER").is_err() {
+            link_module();
+        }
     }
 
     // The pool or heap is a static array, so a bigger one shrinks the stack that

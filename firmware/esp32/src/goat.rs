@@ -4,7 +4,7 @@
 //! serial are `goat_board` natives; the shared driver reports the measured
 //! memory budget over the console.
 
-#[cfg(feature = "wamr")]
+#[cfg(all(feature = "wamr", not(feature = "loader")))]
 use core::mem::MaybeUninit;
 
 use esp_hal::delay::Delay;
@@ -54,7 +54,7 @@ const RESERVED_PINS: &[u32] = &[11, 12, 13, 14, 15, 16, 17, 18, 19];
 #[cfg(feature = "c6")]
 const RESERVED_PINS: &[u32] = &[12, 13, 24, 25, 26, 27, 28, 29, 30];
 
-#[cfg(feature = "wamr")]
+#[cfg(all(feature = "wamr", not(feature = "loader")))]
 static MODULE: &[u8] = include_bytes!(env!("GOAT_WASM_PATH"));
 
 #[cfg(feature = "wamr")]
@@ -68,7 +68,7 @@ static mut POOL: Pool = Pool([0; POOL_BYTES]);
 /// `main` runs: it ends where ROM data begins (0x3fcde710 on the C3, 0x4087e610 on the
 /// C6), and the startup stack in it is abandoned when the runtime sets `sp` (ESP-IDF
 /// v5.5 `bootloader.ld`, read 2026-12-30). A module that does not fit fails the link.
-#[cfg(feature = "wamr")]
+#[cfg(all(feature = "wamr", not(feature = "loader")))]
 #[esp_hal::ram(reclaimed)]
 static mut MODULE_RAM: MaybeUninit<[u8; MODULE.len()]> = MaybeUninit::uninit();
 
@@ -270,18 +270,20 @@ fn main() -> ! {
         // SAFETY: as above.
         let pool =
             unsafe { core::slice::from_raw_parts_mut((&raw mut POOL).cast::<u8>(), POOL_BYTES) };
+        #[cfg(not(feature = "loader"))]
         // SAFETY: as above. Reclaimed memory is not zeroed, so it is filled before the
         // slice is made, in place rather than through a stack temporary.
-        let module_ram = unsafe {
+        let module = unsafe {
             let start = (&raw mut MODULE_RAM).cast::<u8>();
-            start.write_bytes(0, MODULE.len());
+            start.copy_from_nonoverlapping(MODULE.as_ptr(), MODULE.len());
             core::slice::from_raw_parts_mut(start, MODULE.len())
         };
+        #[cfg(feature = "loader")]
+        let module = crate::stored::module(peripherals.FLASH);
         driver::run(
             chip,
             Layout {
-                module: MODULE,
-                module_ram,
+                module,
                 pool,
                 stack_peak,
                 operand_stack: OPERAND_STACK_BYTES,
