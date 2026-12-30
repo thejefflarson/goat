@@ -1513,7 +1513,7 @@ struct Memo {
 
 /// How many bodies of one binder are compared. Copies of a type share its binder and can number
 /// thousands, so comparing them all is quadratic; a body mentioned twice is mentioned close by.
-const BODIES_COMPARED: u32 = 32;
+pub(crate) const BODIES_COMPARED: u32 = 32;
 
 spec fn var_read_right(store: &Store, v: u32, e: Ends) -> bool {
     &&& bound(store, v) is Some
@@ -1645,7 +1645,7 @@ fn bound_shields(store: &Store, stack: &[u32], from: usize) -> (r: Vec<u32>)
 }
 
 /// Adds to `out` each of `ends` that no binder on the stack removes.
-fn add_unbound(ends: &[u32], stack: &[u32], out: &mut BTreeSet<u32>)
+pub(crate) fn add_unbound(ends: &[u32], stack: &[u32], out: &mut BTreeSet<u32>)
     ensures
         final(out)@ == old(out)@.union(ends@.to_set().difference(stack@.to_set())),
 {

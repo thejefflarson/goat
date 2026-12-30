@@ -233,9 +233,11 @@ variable of its own and an equation from that variable to the renamed field is a
 caller's list, with ids taken in the order the checker mints them. Outside: origins, spans, which
 equations a scheme carries, and the choice of the variables.
 
-**Generalization and groups (`scheme/quantify.rs`, `rec.rs`).** `quantify_group` gives every member of a
-recursive group the same withheld answer, so none depends on the order members are taken in;
-`lemma_members_row` ties this to the calculus (quantifying the group as one record quantifies what the
+**Generalization and groups (`scheme/quantify.rs`, `rec.rs`).** `quantify_ty` returns the free
+variables of the type it is given that the checker did not hold. It collects them first, reading a
+recursive body with nothing bound and keeping what it found for the next mention, then asks the
+checker about each. `quantify_group` gives every member of a recursive group the same withheld
+answer, so none depends on the order members are taken in; `lemma_members_row` ties this to the calculus (quantifying the group as one record quantifies what the
 members' sets together do). `close_rec(binder, receiver, body)` is `Rec(binder, sub_typ(body, receiver,
 binder))`. Outside: which members form a group, `solve_flows`, the held equations, the receiver's
 budget checks, and that the binder is fresh (the contract of `Store::take_id`).

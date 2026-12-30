@@ -419,9 +419,8 @@ impl Inferer {
                 finished.push(self.finish_for_scheme(ty));
             }
         }
-        let mentions: Vec<Ty> = finished.iter().map(mentions).collect();
         let quantified =
-            quantify::quantify_group(&mentions, &mut Unquantifiable::new(self, open_literals));
+            quantify::quantify_group(&finished, &mut Unquantifiable::new(self, open_literals));
         slots
             .into_iter()
             .map(|slot| match slot {
@@ -468,15 +467,6 @@ impl Inferer {
             cursor = rest.as_deref();
         }
     }
-}
-
-/// A type with the free variables of `ty` and one mention of each, for [`quantify`]. That looks
-/// for each recursive body in a list of those it has added, and walks it again under other
-/// binders, so a type with many copies of its bodies costs their number squared.
-fn mentions(ty: &Ty) -> Ty {
-    let mut vars = BTreeSet::new();
-    ty.free_vars(&mut vars);
-    Ty::func(vars.into_iter().map(Ty::Var).collect(), Ty::Unit)
 }
 
 /// Whether `ty` has an entry whose presence variable is in `vars`.
