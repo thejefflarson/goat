@@ -50,8 +50,8 @@ preset is unchanged; a board has since confirmed it (below).
 `goat_board::native` (the `native` feature, `--no-default-features`), producing
 `goat_esp32_release.bin`. There is no WAMR and no module: the image for blink is
 115 KB, of which the program is about 1 KB. It needs `llc` with the RISC-V target
-(`rustup component add llvm-tools`). The development build above is unchanged and
-still takes new wasm modules over serial.
+(`rustup component add llvm-tools`). The development build above is unchanged: its
+wasm module is part of the image, so a new program means flashing again (#119).
 
     firmware/esp32/qemu.sh --release              # c3 only
 
