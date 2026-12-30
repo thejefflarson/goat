@@ -181,6 +181,23 @@ fn circles_of_records_that_hold_the_next_function_in_lists() {
     assert!(steps <= 5_000_000, "{steps} unifier steps");
 }
 
+/// Binding the recursive type of such a circle keeps the parts that were shared, past the parts
+/// it rebuilds first. Writing the type out asks for four times as much for each function more.
+#[test]
+fn binding_a_circle_in_lists_does_not_write_its_type_out() {
+    let (asked, _) = work_to_refuse(&circle_in_lists(8));
+    assert!(asked <= 256 * MIB, "{asked} bytes");
+}
+
+/// Quantifying a type that holds many copies of its recursive bodies reads its free variables,
+/// not the copies.
+#[test]
+fn quantifying_a_circle_in_lists_does_not_remember_every_copy() {
+    let source = circle_in_lists(10);
+    let asked = asked_by(|| assert!(check_with_prelude(PRELUDE, &source).is_err()));
+    assert!(asked <= 36 * MIB, "{asked} bytes");
+}
+
 /// Two circles of functions that each hold the next one twice, the last of the first spreading
 /// its argument.
 fn circles_with_a_spread(length: usize) -> String {
