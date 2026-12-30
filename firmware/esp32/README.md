@@ -33,14 +33,16 @@ Flash `target/firmware/esp32c3/goat_esp32.bin` with `espflash write-bin 0x0`.
 
     goat: boot, module 1043 bytes, pool 286720 bytes
     goat: blinking
-    goat: module 1043 bytes, pool used init=416 load=4056 instance+env=140496 highmark=140512 of 286720
-    goat: first run Ok(0) (operand stack 4096 bytes); cycle 0 Ok(0), c-stack peak 1996 bytes
+    goat: module 1043 bytes, pool used init=440 load=4080 instance+env=140520 highmark=140536 of 286720
+    goat: first run Ok(0) (operand stack 4096 bytes); cycle 0 Ok(0), c-stack peak 2188 bytes
 
 `Ok(0)` is `goat_live_allocs()`. The C3 preset is a 2-page (128 KiB) module
 (ADR 0029), which leaves the rest of the 280 KiB pool for loading a larger one.
-In this image the largest module is about 6 KB, because the firmware also keeps a
-copy of the module in RAM outside the pool: above that the link fails with
-`stack under 16 KiB`.
+The loader rewrites a copy of the module, kept in the RAM the bootloader hands
+back, so it takes neither stack nor pool. Under QEMU the largest module that ran
+was 42 KB; a bigger one stops with `goat: load failed` or `goat: instantiate
+failed` when the pool runs out. One over 66,320 bytes on the C3 (65,536 on the
+C6) fails the link: `section '.dram2_uninit' will not fit in region 'dram2_seg'`.
 
 ## Release build: machine code, no interpreter
 
@@ -214,7 +216,7 @@ https://www.espressif.com/sites/default/files/documentation/esp32-c6_datasheet_e
 Each boot stage prints a `goat: stage ...` line (after `goat: pre-init`
 and `goat: hello`), so the last line seen is where a hang stopped. The link
 fails if the stack left after the static WAMR pool is under 16 KiB (the c3
-leaves about 23 KiB with the 280 KiB pool).
+leaves about 22 KiB with the 280 KiB pool).
 
 `build.sh c3 10 jtag probe-a` and `probe-b` build bring-up images that run no
 WAMR (`src/probe.rs`): the LED on GPIO10 lights before `esp_hal::init`, then

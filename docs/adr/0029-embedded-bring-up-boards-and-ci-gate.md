@@ -112,19 +112,25 @@ static array, and `heap_bytes` does not apply to them.
 The cost: a program under WAMR has about 120 KiB of heap (`heap_bytes` is 122880) instead of
 248 KiB.
 
-Measured under Espressif's QEMU 9.2.2 (not on a board), with the examples that build for the
-C3, a 4 KiB operand stack and a 286720-byte pool:
+Two pages alone are not enough. The loader rewrites a copy of the module, and a copy kept
+beside the stack fails the link's 16 KiB stack floor above about 6 KB. On the C3 and the C6
+the copy therefore sits in the RAM the bootloader hands back (`dram2_seg`, 66320 and 65536
+bytes), which costs neither stack nor pool. The pool stays 280 KiB.
 
-| | 4 pages | 2 pages |
+Measured under Espressif's QEMU 9.2.2, not on a board, with a 4 KiB operand stack and a
+286720-byte pool. "Highmark" is the peak pool use.
+
+| | 4 pages, copy beside the stack | 2 pages, copy in `dram2_seg` |
 |---|---|---|
-| Pool highmark, blink (1043-byte module) | 271584 | 140512 |
-| Pool highmark, `examples/board/button_counter.goat` (4211 bytes, scripted presses) | 284144 | 153072 |
-| `examples/options.goat` (5962 bytes) | `instantiate failed` | runs |
-| Largest generated module that runs | 4603 bytes (5380 fails) | 6160 bytes |
+| Highmark, blink (1043-byte module) | 271584 | 140536 |
+| Highmark, `examples/board/button_counter.goat` (4211 bytes, scripted presses) | 284144 | 153096 |
+| Largest generated module that runs | 4603 bytes (5380 fails) | 42191 bytes (42390 fails) |
 
-The pool is no longer what stops a larger program at 2 pages. The firmware copies the module
-into a static RAM array outside the pool, and the link fails once that leaves under 16 KiB of
-stack, at a module of about 6.3 KB. So the examples from 6.8 KB to 36 KB do not fit this image
-at either size. In a throwaway build with a 256 KiB pool, which this change does not make, the
-2-page modules of `options`, `ordering`, `stdlib`, `mines`, `tasks_stress`, `channels`,
-`creatures` and `results` (6 KB to 23 KB) all loaded, with a highmark of at most 219912 bytes.
+At 2 pages every example that `--board c3` accepts loads, up to `dict` (36190 bytes, highmark
+270384). `examples/board/rainbow.goat` loads and then stalls at its first `strip.show`, because
+QEMU does not model the RMT peripheral. The 4-page column was measured before the firmware
+gained LED strips, which moved the 2-page highmarks by 24 bytes and not the largest module.
+
+The pool is what stops a larger module: the board reports `load failed` or `instantiate
+failed`, which the linker cannot foresee. A module that does not fit `dram2_seg` fails the
+link.
