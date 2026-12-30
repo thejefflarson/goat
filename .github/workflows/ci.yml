@@ -128,6 +128,16 @@ jobs:
         if: env.RUST == 'true'
         run: cargo clippy --all-targets -- -D warnings
 
+      # The compiler web/flash builds has a feature the editor's does not (ADR 0053):
+      # it is linted and tested here, and the editor's build must not link the board table.
+      - name: The board flasher's compiler, and not the editor's
+        if: env.RUST == 'true'
+        run: |
+          cargo clippy -p goat_web --all-targets --features board -- -D warnings
+          cargo nextest run --profile ci -p goat_web --features board
+          tree=$(cargo tree -p goat_web -e normal --prefix none)
+          ! grep -q '^goat_board ' <<<"$tree"
+
       # The runner image bakes a pinned cargo-nextest (see the goat-runners
       # Dockerfile); fail loudly rather than silently falling back to serial
       # `cargo test`.
@@ -358,6 +368,9 @@ jobs:
           cargo build -p goat_parser -p goat_checker -p goat_mir -p goat_wasm -p goat_llvm
           -p goat -p goat_interface -p goat_unify -p goat_cert -p goat_web --target wasm32-unknown-unknown
 
+      - name: Build the board flasher's compiler for wasm32
+        run: cargo build -p goat_web --features board --target wasm32-unknown-unknown
+
       - name: Build and record the compiler artifact
         run: |
           cargo build -p goat_web --target wasm32-unknown-unknown --release
@@ -481,6 +494,9 @@ jobs:
           printf '\0asm\1\0\0\0' > "$GOAT_WASM"
           cargo build --release --locked --target riscv32imc-unknown-none-elf --features c3,jtag
           cargo build --release --locked --target riscv32imac-unknown-none-elf --features c6,jtag
+          # The loader, which holds no program (ADR 0053).
+          cargo build --release --locked --target riscv32imc-unknown-none-elf --features c3,jtag,loader
+          cargo build --release --locked --target riscv32imac-unknown-none-elf --features c6,jtag,loader
 
       # The release firmware links the machine code `goat build --target embedded
       # --board` writes. A stub that defines `goat_main` stands in for the
@@ -598,9 +614,14 @@ jobs:
           sudo apt-get -o Acquire::Retries=5 update
           sudo apt-get -o Acquire::Retries=5 install -y libslirp0 libsdl2-2.0-0 libgcrypt20
 
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
       - name: Add the Rust targets
         run: |
-          rustup target add riscv32imc-unknown-none-elf
+          rustup target add riscv32imc-unknown-none-elf wasm32-unknown-unknown
           rustup component add llvm-tools
 
       - name: Run the ESP32-C3 under QEMU
@@ -611,6 +632,9 @@ jobs:
           PROGRAM="$PWD/examples/tasks_stress.goat" PROGRAM_PRINTS=900 firmware/esp32/qemu.sh --release
           PROGRAM="$PWD/firmware/esp32/tests/failed_task.goat" PROGRAM_STOPS='a task failed' firmware/esp32/qemu.sh --release
           PROGRAM_WASM="$PWD/firmware/esp32/tests/atomics.wasm" firmware/esp32/qemu.sh
+          # A module over 30 KB, which the interpreter loads from RAM the bootloader
+          # hands back.
+          PROGRAM="$PWD/examples/dict.goat" firmware/esp32/qemu.sh
           PROGRAM="$PWD/firmware/esp32/tests/strip.goat" PROGRAM_PRINTS=painted firmware/esp32/qemu.sh --release
           PROGRAM="$PWD/firmware/esp32/tests/strip.goat" PROGRAM_PRINTS=painted firmware/esp32/qemu.sh
           # Ticks from the chip's timer and scripted presses, as machine code and
@@ -618,6 +642,15 @@ jobs:
           export PROGRAM="$PWD/examples/board/button_counter.goat" REHEARSAL=1
           PROGRAM_PRINTS='ten ticks;pressed;missed' firmware/esp32/qemu.sh --release
           PROGRAM_PRINTS='ten ticks;pressed;missed' firmware/esp32/qemu.sh
+
+      # The page in web/flash, in the runner's headless Chrome, flashing QEMU in its
+      # ROM download mode (ADR 0053).
+      - name: Flash the ESP32-C3 from the page
+        run: |
+          export PATH="$HOME/esp-toolchain/riscv32-esp-elf/bin:$HOME/qemu-esp/qemu/bin:$HOME/qemu-esp/bin:$PATH"
+          npm ci --prefix web
+          web/flash/build.sh uart
+          GOAT_CHROME="$(command -v google-chrome)" node web/flash/e2e.ts
 
   # Type-checks and builds the TypeScript web runtime, then runs it against
   # modules compiled by goat_web itself. The runner image's Node 24 executes .ts tests natively.
@@ -666,7 +699,7 @@ jobs:
         run: npm run typecheck --prefix web
 
       - name: Test the browser runtime
-        run: node --test web/*.test.ts
+        run: node --test web/*.test.ts web/flash/*.test.ts
 
       # The document program's round trip, on a real thread: 50 warm-up and 500 timed
       # keystrokes into a 5 KB file and into a 1 MiB file (ADR 0047). A wall-clock bound belongs

@@ -136,6 +136,11 @@ impl Native {
     }
 }
 
+/// What `chip`'s firmware registers, which is all a module for it may import.
+pub fn natives(chip: Chip) -> impl Iterator<Item = Native> {
+    TABLE.into_iter().filter(move |native| native.on(chip))
+}
+
 /// Grouped by module, because registration is one call per module.
 pub static TABLE: [Native; 15] = [
     Native::Runtime(RuntimeImport::PrintNumber),

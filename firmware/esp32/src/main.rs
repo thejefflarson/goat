@@ -13,6 +13,8 @@ mod goat;
 mod lights;
 #[cfg(feature = "probe")]
 mod probe;
+#[cfg(all(feature = "loader", not(feature = "probe")))]
+mod stored;
 
 /// Prints the panic once a second, because it usually fires in the first
 /// milliseconds, before a host has attached to the USB console to read it.

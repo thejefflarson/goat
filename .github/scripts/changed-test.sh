@@ -41,6 +41,10 @@ expect firmware/rp2040/src/main.rs firmware=true rust=false
 expect firmware/wamr-defines.txt firmware=true rust=true
 expect firmware/esp32/qemu.sh qemu=true firmware=true rust=false
 expect examples/tasks_stress.goat qemu=true rust=true firmware=false
+expect examples/dict.goat qemu=true
+expect web/flash/rom.ts qemu=true rust=true editor=true
+expect web/src/lib.rs qemu=true
+expect web/document.ts qemu=false
 expect mir/src/mono/tasks.rs qemu=true
 expect docs/adr/0001-x.md qemu=false
 expect bench/workloads/particles.goat rust=true native=false

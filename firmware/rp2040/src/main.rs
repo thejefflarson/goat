@@ -271,11 +271,11 @@ fn main() -> ! {
                 core::slice::from_raw_parts_mut((&raw mut MODULE_RAM).cast::<u8>(), MODULE.len()),
             )
         };
+        module_ram.copy_from_slice(MODULE);
         driver::run(
             feather,
             Layout {
-                module: MODULE,
-                module_ram,
+                module: module_ram,
                 pool,
                 stack_peak,
                 operand_stack: OPERAND_STACK_BYTES,

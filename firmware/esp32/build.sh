@@ -13,6 +13,10 @@
 # $PROGRAM_WASM (without --release) is a module WAMR runs in place of the compiled
 # program, for tests/atomics.wasm.
 #
+# $LOADER, if set (without --release), builds the image that runs whatever module
+# is flashed at 0x200000 (src/stored.rs), with no program of its own and so no
+# LED_PIN or goat CLI, as goat_esp32_loader.bin. web/flash uses it.
+#
 # $REHEARSAL, if set, builds a program with events to take scripted presses and to
 # end, as qemu.sh needs.
 #
@@ -39,6 +43,11 @@ if [ "$release" = 1 ]; then
   image="goat_esp32_release.bin"
 fi
 [ -z "${REHEARSAL:-}" ] || features="$features,rehearsal"
+if [ -n "${LOADER:-}" ]; then
+  [ "$release" = 0 ] && [ -z "$probe" ] || { echo "the loader runs modules: drop --release and the probe" >&2; exit 2; }
+  features="$features,loader"
+  image="goat_esp32_loader.bin"
+fi
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(dirname "$(dirname "$here")")"
 
@@ -57,7 +66,9 @@ out="$root/target/firmware/esp32$chip"
 goat="${GOAT:-$root/target/debug/goat}"
 mkdir -p "$out"
 sed "s/(2, /($led, /" "${PROGRAM:-$root/examples/blink.goat}" > "$out/blink.goat"
-if [ "$release" = 1 ]; then
+if [ -n "${LOADER:-}" ]; then
+  (cd "$here" && cargo build --release --target "$rust_target" --features "$features")
+elif [ "$release" = 1 ]; then
   if [ -n "${PROGRAM_LL:-}" ]; then
     llc="${GOAT_LLC:-$(ls "$(rustc --print sysroot)"/lib/rustlib/*/bin/llc | head -1)}"
     case "$chip" in c3) attrs=+m,+c,+zicsr,+zifencei ;; c6) attrs=+m,+a,+c,+zicsr,+zifencei ;; esac
