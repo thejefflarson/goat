@@ -531,8 +531,8 @@ owner holds it. A leaf's borrowing (M9c) could not reach them: the walks go thro
 call others and tail-call themselves, and another caller gives the list away.
 
 1. **The rule.** ADR 0004, amendment 2026-12-30: a function that only reads a parameter, or passes
-   it on, is compiled a second time borrowing it, and only the calls that keep the value use that
-   version. A cell's tail is read without a reference there (`Peek`).
+   it on, is compiled a second time borrowing it, at most once, and only calls that keep the value
+   use that version. A cell's tail is read without a reference there (`Peek`).
 2. **Bound, measured first.** Making native counts plain, not atomic, took 26% off `rc_list`'s
    cycles, so removing them was worth at least that. `particles` did not move.
 3. **What the examples gain.** Counted operations fell in eleven of them and both list benchmarks,

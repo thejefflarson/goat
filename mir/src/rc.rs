@@ -349,10 +349,11 @@ impl Cx<'_, '_> {
         out
     }
 
-    /// A by-value use of `x`: a `Dup` first when `x` is still needed after.
+    /// A by-value use of `x`: a `Dup` first when `x` is still needed after, or is not this
+    /// frame's to give away.
     fn local(&mut self, x: Local, after: &Set) -> Out {
         let mut out = self.consumed(Expr::Local(x), x);
-        if out.uses.contains(&x) && after.contains(&x) {
+        if self.borrowed(x) || (out.uses.contains(&x) && after.contains(&x)) {
             out.expr = Expr::Let(
                 self.fresh(),
                 Box::new(Expr::Dup(x)),
@@ -388,48 +389,39 @@ impl Cx<'_, '_> {
         parts
     }
 
-    /// A call's operands: the callee (when it is an expression) is evaluated
-    /// before the arguments.
-    fn call_parts(
-        &mut self,
-        callee: Option<&Expr>,
-        args: &[Expr],
-        after: &Set,
-    ) -> (Option<Expr>, Parts) {
-        let items: Vec<&Expr> = callee.into_iter().chain(args).collect();
-        let mut parts = self.seq(&items, after);
-        let callee = callee.map(|_| parts.exprs.remove(0));
-        (callee, parts)
-    }
-
     /// A direct call. A local lent to a borrowed parameter stays with the caller, so it is live
     /// while the other operands are evaluated.
     fn call_direct(&mut self, f: FuncId, args: &[Expr], after: &Set) -> Out {
-        let lent = self.versions.lendable(f, args, |x| {
+        let lendable = self.versions.lendable(f, args, |x| {
             self.borrowed(x) || (self.owned(x) && after.contains(&x))
         });
-        let target = self.versions.of(f, &lent);
-        let is_lent = |i: usize| lent[i];
+        let (target, lent) = self.versions.serving(f, lendable);
         let held: Set = args
             .iter()
-            .enumerate()
-            .filter_map(|(i, arg)| match arg {
-                Expr::Local(x) if is_lent(i) && self.owned(*x) => Some(*x),
+            .zip(&lent)
+            .filter_map(|(arg, &lent)| match arg {
+                Expr::Local(x) if lent && self.owned(*x) => Some(*x),
                 _ => None,
             })
             .collect();
-        let moved: Vec<&Expr> = args
-            .iter()
-            .enumerate()
-            .filter_map(|(i, arg)| (!is_lent(i)).then_some(arg))
-            .collect();
-        let mut parts = self.seq(&moved, &(after | &held));
-        for (i, arg) in args.iter().enumerate().filter(|&(i, _)| is_lent(i)) {
-            parts.exprs.insert(i, arg.clone());
-        }
+        let parts = self.moved_args(args, &lent, &(after | &held));
         let mut out = self.drop_before_call(parts, |args| Expr::CallDirect(target, args));
         out.uses.extend(held);
         out
+    }
+
+    /// The operands of a direct call, the lent ones left as they are.
+    fn moved_args(&mut self, args: &[Expr], lent: &[bool], after: &Set) -> Parts {
+        let moved: Vec<&Expr> = args
+            .iter()
+            .zip(lent)
+            .filter_map(|(arg, &lent)| (!lent).then_some(arg))
+            .collect();
+        let mut parts = self.seq(&moved, after);
+        for (i, arg) in args.iter().enumerate().filter(|&(i, _)| lent[i]) {
+            parts.exprs.insert(i, arg.clone());
+        }
+        parts
     }
 
     /// A call whose operands borrow a local for the last time releases it
@@ -482,18 +474,18 @@ impl Cx<'_, '_> {
     }
 
     fn tail_call(&mut self, callee: &Callee, args: &[Expr], after: &Set) -> Out {
-        let closure = match callee {
-            Callee::Closure(c) => Some(&**c),
-            Callee::Direct(_) => None,
-        };
-        let (closure, parts) = self.call_parts(closure, args, after);
-        let mut target = match (callee, closure) {
-            (Callee::Direct(f), _) => {
-                let lent = self.versions.lendable(*f, args, |x| self.borrowed(x));
-                Callee::Direct(self.versions.of(*f, &lent))
+        let (mut target, parts) = match callee {
+            Callee::Direct(f) => {
+                let lendable = self.versions.lendable(*f, args, |x| self.borrowed(x));
+                let (f, lent) = self.versions.serving(*f, lendable);
+                (Callee::Direct(f), self.moved_args(args, &lent, after))
             }
-            (Callee::Closure(old), new) => {
-                Callee::Closure(Box::new(new.unwrap_or_else(|| (**old).clone())))
+            Callee::Closure(closure) => {
+                // The callee is evaluated before the arguments.
+                let items: Vec<&Expr> = std::iter::once(&**closure).chain(args).collect();
+                let mut parts = self.seq(&items, after);
+                let closure = parts.exprs.remove(0);
+                (Callee::Closure(Box::new(closure)), parts)
             }
         };
         let mut args = parts.exprs;

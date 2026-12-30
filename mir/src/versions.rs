@@ -1,8 +1,9 @@
-//! The reference-count pass over a whole program, which compiles a function once for each set of
-//! parameters some call lends it (`borrow.rs`). A function no call reaches in its owned form is
-//! compiled only in the borrowing one, in its own place.
+//! The reference-count pass over a whole program, which compiles a function a second time when a
+//! call can lend it a value (`borrow.rs`). One borrowing version at most, so the program no more
+//! than doubles. A function no call reaches in its owned form is compiled only in the borrowing
+//! one, in its own place.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use crate::alias::merge_aliases;
 use crate::borrow::Borrowable;
@@ -20,7 +21,9 @@ pub(crate) struct Versions {
     /// The borrowing versions, numbered from the count of functions in the order they were asked
     /// for, each with the function it is a version of.
     made: Vec<(FuncId, Func)>,
-    ids: BTreeMap<(FuncId, Vec<bool>), FuncId>,
+    /// Each function's borrowing version and the parameters it borrows: those the first call
+    /// that could lend it anything offered.
+    borrowing: BTreeMap<FuncId, (FuncId, Vec<bool>)>,
     functions: usize,
 }
 
@@ -40,25 +43,30 @@ impl Versions {
             .collect()
     }
 
-    /// The version of `f` that borrows the parameters `lent` marks.
-    pub(crate) fn of(&mut self, f: FuncId, lent: &[bool]) -> FuncId {
+    /// The form of `f` for a call that can lend the arguments `lent` marks, and the ones it does
+    /// lend. That is the borrowing version when the call can lend all it borrows, the call
+    /// giving it owned references for the rest, and `f` itself otherwise.
+    pub(crate) fn serving(&mut self, f: FuncId, lent: Vec<bool>) -> (FuncId, Vec<bool>) {
+        let owned = vec![false; lent.len()];
         if !lent.contains(&true) {
-            return f;
+            return (f, owned);
         }
-        if let Some(&id) = self.ids.get(&(f, lent.to_vec())) {
-            return id;
+        if !self.borrowing.contains_key(&f) {
+            let id = FuncId((self.functions + self.made.len()) as u32);
+            let mut func = copy(&self.originals[&f]);
+            self.borrowable.lend(&mut func, &lent);
+            self.borrowing.insert(f, (id, lent.clone()));
+            self.made.push((f, func));
         }
-        let id = FuncId((self.functions + self.made.len()) as u32);
-        let mut func = copy(&self.originals[&f]);
-        self.borrowable.lend(&mut func, lent);
-        self.ids.insert((f, lent.to_vec()), id);
-        self.made.push((f, func));
-        id
-    }
-
-    fn has_version(&self, f: FuncId) -> bool {
-        let first = self.ids.range((f, Vec::new())..).next();
-        first.is_some_and(|((of, _), _)| *of == f)
+        let (version, borrows) = &self.borrowing[&f];
+        if borrows
+            .iter()
+            .zip(&lent)
+            .any(|(&borrows, &lent)| borrows && !lent)
+        {
+            return (f, owned);
+        }
+        (*version, borrows.clone())
     }
 }
 
@@ -116,7 +124,7 @@ pub(crate) fn count_versions(program: &mut Program) {
         borrowable,
         originals,
         made: Vec::new(),
-        ids: BTreeMap::new(),
+        borrowing: BTreeMap::new(),
         functions,
     };
     for func in &mut program.funcs {
@@ -145,7 +153,7 @@ pub(crate) fn count_versions(program: &mut Program) {
                 .drop_in_loop();
             compiled += 1;
         } else if let Some(f) =
-            unreached.find(|&f| !reached[f.0 as usize] && !versions.has_version(f))
+            unreached.find(|&f| !reached[f.0 as usize] && !versions.borrowing.contains_key(&f))
         {
             pending.push(f);
         } else {
@@ -155,15 +163,14 @@ pub(crate) fn count_versions(program: &mut Program) {
     lay_out(program, versions, &reached);
 }
 
-/// Puts the first version of each function that was never reached in its place, the others after
-/// the functions, and renames the calls to match.
+/// Puts the version of each function that was never reached in its place, the others after the
+/// functions, and renames the calls to match.
 fn lay_out(program: &mut Program, versions: Versions, reached: &[bool]) {
     let functions = program.funcs.len();
-    let mut placed = BTreeSet::new();
     let mut ids = Vec::new();
     for (of, func) in versions.made {
         let slot = of.0 as usize;
-        if !reached[slot] && placed.insert(slot) {
+        if !reached[slot] {
             ids.push(of);
             std::mem::replace(&mut program.funcs[slot], func)
                 .body

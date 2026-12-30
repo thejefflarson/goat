@@ -794,3 +794,131 @@ walk(make(5, []), 0)";
     assert!(takes(&p) > 0, "{p:#?}");
     assert_eq!(outcome(src).value, Value::Int(30));
 }
+
+/// `go` calls itself with its lists rotated and with the first one replaced, so its calls can
+/// lend every set of them.
+fn rotating(k: usize) -> String {
+    let ps: Vec<String> = (0..k).map(|i| format!("p{i}")).collect();
+    let all = ps.join(", ");
+    let rotated = [&ps[1..], &ps[..1]].concat().join(", ");
+    let fresh = [&["[n]".to_string()], &ps[1..]].concat().join(", ");
+    let reads: Vec<String> = ps.iter().map(|p| format!("size({p})")).collect();
+    format!(
+        "size = program(xs) do
+  match xs do
+    [x, ...later] then 1 + size(later)
+    [] then 0
+  done
+done
+go = program(n, {all}) do
+  if n < 1 then {reads} else if n == 3 then go(n - 1, {fresh}) else go(n - 1, {rotated}) done done
+done
+xs = [1, 2, 3]
+go(2 * {k}, {xs}) * 10 + size(xs)
+",
+        reads = reads.join(" + "),
+        xs = vec!["xs"; k].join(", "),
+    )
+}
+
+#[test]
+fn borrowing_versions_grow_with_the_program_and_not_with_the_sets_a_call_can_lend() {
+    let measure = |k| {
+        let p = lower(&rotating(k));
+        (p.funcs.len(), count(&p, |_| true))
+    };
+    let (funcs, small) = measure(4);
+    let (more_funcs, large) = measure(12);
+    assert_eq!(more_funcs, funcs, "one borrowing version at most");
+    assert!(large < 4 * small, "{small} nodes at 4 lists, {large} at 12");
+    outcome(&rotating(12));
+}
+
+/// `main` lends `both` its two lists, so the borrowing version borrows both. A call that can
+/// lend only the first therefore calls the owned form, and gives the borrowed one away.
+#[test]
+fn a_borrowed_value_given_to_an_owned_parameter_takes_its_own_reference() {
+    let prelude = "size = program(xs, sum) do
+  match xs do
+    [x, ...later] then size(later, sum + x)
+    [] then sum
+  done
+done
+both = program(xs, ys) do size(xs, 0) * 10 + size(ys, 0) done
+";
+    for (why, part) in [
+        (
+            "a parameter",
+            "f = program(xs, n) do 1 + both(xs, [n]) + size(xs, 0) done
+xs = [1, 2, 3]
+print(both(xs, xs));
+f(xs, 1) * 100 + size(xs, 0)",
+        ),
+        (
+            "a parameter, in a tail call",
+            "f = program(xs, n) do both(xs, [n]) done
+xs = [1, 2, 3]
+print(both(xs, xs));
+f(xs, 1) * 100 + size(xs, 0)",
+        ),
+        (
+            "a part read out of a parameter",
+            "f = program(xss, n) do
+  match xss do
+    [xs, ...later] then 1 + both(xs, [n]) + size(xs, 0)
+    [] then 0
+  done
+done
+xss = [[1, 2, 3]]
+a = head(xss)
+print(both(a, a));
+print(size(a, 0));
+f(xss, 1) * 100 + f(xss, 1)",
+        ),
+        (
+            "a part read out of a parameter, in a tail call",
+            "f = program(xss, n) do
+  match xss do
+    [xs, ...later] then both(xs, [n])
+    [] then 0
+  done
+done
+xss = [[1, 2, 3]]
+a = head(xss)
+print(both(a, a));
+print(size(a, 0));
+f(xss, 1) * 100 + f(xss, 1)",
+        ),
+    ] {
+        let part = if part.contains("head(") {
+            format!(
+                "head = program(xss) do
+  match xss do
+    [xs, ...later] then xs
+    [] then []
+  done
+done
+{part}"
+            )
+        } else {
+            part.to_string()
+        };
+        let src = format!("{prelude}{part}");
+        let p = lower(&src);
+        assert!(
+            p.funcs
+                .iter()
+                .filter(|f| !f.borrowed.is_empty())
+                .any(retains_a_borrowed_local),
+            "{why}: {p:#?}"
+        );
+        outcome(&src);
+    }
+}
+
+fn retains_a_borrowed_local(f: &Func) -> bool {
+    let mut found = false;
+    f.body
+        .for_each_node(&mut |e| found |= matches!(e, Expr::Dup(x) if f.borrowed.contains(x)));
+    found
+}

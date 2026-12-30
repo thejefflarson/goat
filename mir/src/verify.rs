@@ -51,7 +51,7 @@ pub enum ErrorKind {
     MissingEnv(FuncId),
     EnvSigMismatch(SigId),
     BadEntry,
-    /// A borrowed parameter the function consumes, or whose reference it adds to.
+    /// A borrowed local consumed more often than a `Dup` added a reference to it.
     ConsumedBorrow(Local),
     /// A borrowed local that is neither a pointer parameter of a function called only by call
     /// nodes nor bound by a `Peek` out of a borrowed local, or a `Peek` that binds anything else.
@@ -105,8 +105,8 @@ pub fn verify(program: &Program) -> Result<(), Vec<VerifyError>> {
 #[derive(Clone, Copy, PartialEq)]
 enum Own {
     Live(u32),
-    /// A borrowed parameter: usable, and never consumed.
-    Lent,
+    /// Borrowed: usable, and consumed only as far as this many references a `Dup` added.
+    Lent(u32),
     Token,
     Dropped,
     Moved,
@@ -115,8 +115,8 @@ enum Own {
 impl Own {
     fn agrees_with(self, other: Own) -> bool {
         match (self, other) {
-            (Own::Live(a), Own::Live(b)) => a == b,
-            (Own::Token, Own::Token) | (Own::Lent, Own::Lent) => true,
+            (Own::Live(a), Own::Live(b)) | (Own::Lent(a), Own::Lent(b)) => a == b,
+            (Own::Token, Own::Token) => true,
             (Own::Live(_) | Own::Token, _) | (_, Own::Live(_) | Own::Token) => false,
             _ => true,
         }
@@ -169,7 +169,7 @@ impl<'a> Checker<'a> {
         for &(local, ty) in &self.func.params {
             self.bind(local, ty);
             if ty.is_ptr() && self.func.borrowed.contains(&local) {
-                self.own.insert(local, Own::Lent);
+                self.own.insert(local, Own::Lent(0));
             }
         }
         let body = self.expr(&self.func.body, true);
@@ -182,7 +182,10 @@ impl<'a> Checker<'a> {
     fn report_leaks(&mut self, locals: &mut [Local]) {
         locals.sort();
         for &local in &*locals {
-            if matches!(self.own.get(&local), Some(Own::Live(_) | Own::Token)) {
+            if matches!(
+                self.own.get(&local),
+                Some(Own::Live(_) | Own::Token | Own::Lent(1..))
+            ) {
                 self.err(ErrorKind::Leak(local));
             }
         }
@@ -262,12 +265,18 @@ impl<'a> Checker<'a> {
 
     fn consume(&mut self, local: Local, how: Own) -> Option<MTy> {
         let ty = self.borrow(local)?;
-        if self.own.get(&local) == Some(&Own::Lent) {
-            self.err(ErrorKind::ConsumedBorrow(local));
-        }
-        if let Some(Own::Live(n)) = self.own.get(&local).copied() {
-            let next = if n > 1 { Own::Live(n - 1) } else { how };
-            self.own.insert(local, next);
+        match self.own.get(&local).copied() {
+            Some(Own::Lent(0)) => {
+                self.err(ErrorKind::ConsumedBorrow(local));
+            }
+            Some(Own::Lent(n)) => {
+                self.own.insert(local, Own::Lent(n - 1));
+            }
+            Some(Own::Live(n)) => {
+                let next = if n > 1 { Own::Live(n - 1) } else { how };
+                self.own.insert(local, next);
+            }
+            _ => {}
         }
         Some(ty)
     }
@@ -391,7 +400,7 @@ impl<'a> Checker<'a> {
             if lent.get(i) == Some(&true) {
                 match arg {
                     Expr::Local(x) => {
-                        if tail && self.own.get(x) != Some(&Own::Lent) {
+                        if tail && !self.lent(*x) {
                             self.err(ErrorKind::TailCallBorrows(f));
                         }
                         held.push((*x, want));
@@ -417,10 +426,14 @@ impl<'a> Checker<'a> {
         Ty::Val(ret)
     }
 
+    fn lent(&self, local: Local) -> bool {
+        matches!(self.own.get(&local), Some(Own::Lent(_)))
+    }
+
     /// The load under a `Peek`, which must read out of a borrowed local.
     fn peek(&mut self, load: &Expr) -> Ty {
         if let Expr::Field(x, _) | Expr::Payload(x, ..) = *load
-            && self.own.get(&x) != Some(&Own::Lent)
+            && !self.lent(x)
         {
             self.err(ErrorKind::BadBorrow(x));
         }
@@ -834,11 +847,14 @@ impl<'a> Checker<'a> {
                 if self.borrow_ptr(*x).is_none() {
                     return Ty::Bad;
                 }
-                if self.own.get(x) == Some(&Own::Lent) {
-                    return self.err(ErrorKind::ConsumedBorrow(*x));
-                }
-                if let Some(Own::Live(n)) = self.own.get(x).copied() {
-                    self.own.insert(*x, Own::Live(n + 1));
+                match self.own.get(x).copied() {
+                    Some(Own::Live(n)) => {
+                        self.own.insert(*x, Own::Live(n + 1));
+                    }
+                    Some(Own::Lent(n)) => {
+                        self.own.insert(*x, Own::Lent(n + 1));
+                    }
+                    _ => {}
                 }
                 Ty::Val(MTy::Unit)
             }
@@ -892,7 +908,7 @@ impl<'a> Checker<'a> {
                     let Ty::Val(ty) = rhs else { break rhs };
                     self.bind(*x, ty);
                     if borrowed && ty.is_ptr() {
-                        self.own.insert(*x, Own::Lent);
+                        self.own.insert(*x, Own::Lent(0));
                     }
                     bound.push(*x);
                     body

@@ -370,10 +370,33 @@ fn a_borrowed_parameter_is_never_consumed() {
         kinds(&lending(body(), release_then(0, int(0)), takes_both())),
         consumed
     );
-    let retained = let_(1, Expr::Dup(Local(0)), read());
-    assert_eq!(kinds(&lending(body(), retained, takes_both())), consumed);
     let moved = let_(1, local(0), release_then(1, int(0)));
     assert_eq!(kinds(&lending(body(), moved, takes_both())), consumed);
+}
+
+/// A borrowed function gives its parameter to function 2, which owns both of its own.
+fn handing_on(refs: u32) -> Program {
+    let give = call(2, vec![local(0), local(0)]);
+    let lender = (0..refs).fold(give, |then, i| let_(10 + i, Expr::Dup(Local(0)), then));
+    lending(
+        let_(1, call(1, vec![local(0)]), release_then(0, local(1))),
+        lender,
+        takes_both(),
+    )
+}
+
+#[test]
+fn a_borrowed_local_is_given_away_only_as_often_as_it_is_retained() {
+    assert_eq!(verify(&handing_on(2)), Ok(()));
+    assert_eq!(kinds(&handing_on(1)), [ErrorKind::ConsumedBorrow(Local(0))]);
+    assert_eq!(
+        kinds(&handing_on(0)),
+        [
+            ErrorKind::ConsumedBorrow(Local(0)),
+            ErrorKind::ConsumedBorrow(Local(0))
+        ]
+    );
+    assert_eq!(kinds(&handing_on(3)), [ErrorKind::Leak(Local(0))]);
 }
 
 #[test]
