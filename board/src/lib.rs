@@ -23,6 +23,7 @@ pub mod natives;
 pub mod ring;
 #[cfg(feature = "wamr")]
 pub mod runtime;
+pub mod strip;
 #[cfg(feature = "wamr")]
 mod stubs;
 
@@ -35,6 +36,16 @@ pub enum Native {
     TimerDelay,
     TimerMillis,
     SerialPrint,
+    StripSet,
+    StripShow,
+}
+
+/// The chips goat has firmware for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Chip {
+    C3,
+    C6,
+    Rp2040,
 }
 
 impl Native {
@@ -44,6 +55,19 @@ impl Native {
             Native::GpioWrite => "gpio",
             Native::TimerDelay | Native::TimerMillis => "timer",
             Native::SerialPrint => "serial",
+            Native::StripSet | Native::StripShow => "strip",
+        }
+    }
+
+    /// Whether a board on `chip` backs this native.
+    pub const fn on(self, chip: Chip) -> bool {
+        match self {
+            Native::Runtime(_)
+            | Native::GpioWrite
+            | Native::TimerDelay
+            | Native::TimerMillis
+            | Native::SerialPrint => true,
+            Native::StripSet | Native::StripShow => matches!(chip, Chip::C3 | Chip::C6),
         }
     }
 
@@ -54,6 +78,8 @@ impl Native {
             Native::TimerDelay => "delay",
             Native::TimerMillis => "millis",
             Native::SerialPrint => "print",
+            Native::StripSet => "set",
+            Native::StripShow => "show",
         }
     }
 
@@ -65,6 +91,8 @@ impl Native {
             Native::TimerDelay => &[Val::I64],
             Native::TimerMillis => &[],
             Native::SerialPrint => &[Val::I32],
+            Native::StripSet => &[Val::I64; 4],
+            Native::StripShow => &[Val::I64],
         }
     }
 
@@ -95,7 +123,7 @@ impl Native {
 }
 
 /// Grouped by module, because registration is one call per module.
-pub static TABLE: [Native; 13] = [
+pub static TABLE: [Native; 15] = [
     Native::Runtime(RuntimeImport::PrintNumber),
     Native::Runtime(RuntimeImport::PrintBool),
     Native::Runtime(RuntimeImport::PrintInt),
@@ -109,9 +137,11 @@ pub static TABLE: [Native; 13] = [
     Native::TimerDelay,
     Native::TimerMillis,
     Native::SerialPrint,
+    Native::StripSet,
+    Native::StripShow,
 ];
 
-/// The hardware behind `gpio`, `timer` and `serial`, one implementation per
+/// The hardware behind `gpio`, `timer`, `serial` and `strip`, one implementation per
 /// board. Everything the natives need from a chip goes through here.
 pub trait Board {
     fn gpio_write(&mut self, pin: u32, on: bool);
@@ -120,10 +150,26 @@ pub trait Board {
     fn millis(&mut self) -> u32;
     /// Writes to the serial console, which is also where `print` goes.
     fn serial_write(&mut self, bytes: &[u8]);
+    /// `None` on a board without the hardware that times a strip's pulses.
+    fn strip(&mut self) -> Option<&mut dyn strip::Strip>;
     /// Turns on the interrupts that push the events a program handles into
     /// [`events::RING`].
     fn listen(&mut self, handled: events::Handled);
     /// Waits until an interrupt may have pushed a record; `pending` says
     /// whether one already has. `false` ends the program.
     fn sleep(&mut self, pending: &dyn Fn() -> bool) -> bool;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_esp32_boards_have_a_strip() {
+        for native in TABLE {
+            let strip = native.module() == "strip";
+            assert!(native.on(Chip::C3) && native.on(Chip::C6), "{native:?}");
+            assert_eq!(native.on(Chip::Rp2040), !strip, "{native:?}");
+        }
+    }
 }

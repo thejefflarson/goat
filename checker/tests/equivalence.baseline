@@ -214,6 +214,16 @@ type Unit
 error user:623..636 Other: unknown tag `ButtonPressed`
 error user:800..806 Other: unknown tag `Missed`
 
+== examples/board/rainbow.goat
+let paint: (Number, Number, Number, Number) -> Unit
+let shine: (Number) -> Unit
+let delay: (Number) -> Unit
+let wheel: (a) -> {red: a, green: a, blue: a}
+let start: a
+let stop: a
+let loop: (Number) -> Unit
+type Unit
+
 == examples/building_text.goat
 let digit: (Number) -> String
 let text_of: (Number) -> String

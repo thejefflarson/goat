@@ -1,0 +1,26 @@
+# A rainbow on the light built into an ESP32-C3-DevKit-RUST-2, a WS2812
+# ("NeoPixel") on GPIO 2. `paint` colours one light of a strip, counting from 0,
+# with red, green and blue from 0 to 255. `shine` sends the colours to a pin.
+paint = foreign "strip" "set" (Int, Int, Int, Int) -> Unit
+shine = foreign "strip" "show" (Int) -> Unit
+delay = foreign "timer" "delay" (Int) -> Unit
+
+# Step 0 is red, 85 green and 170 blue. The values stay low: full is dazzling.
+wheel = program(at) do
+  if at < 85 then
+    {red: 85 - at, green: at, blue: 0}
+  else
+    if at < 170 then
+      {red: 0, green: 170 - at, blue: at - 85}
+    else
+      {red: at - 170, green: 0, blue: 255 - at}
+    done
+  done
+done
+
+for step from 0 to 254 do
+  colour = wheel(step);
+  paint(0, colour.red, colour.green, colour.blue);
+  shine(2);
+  delay(20)
+done

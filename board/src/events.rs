@@ -192,6 +192,9 @@ mod tests {
             100
         }
         fn serial_write(&mut self, _: &[u8]) {}
+        fn strip(&mut self) -> Option<&mut dyn crate::strip::Strip> {
+            None
+        }
         fn listen(&mut self, handled: Handled) {
             self.listened = Some(handled);
         }

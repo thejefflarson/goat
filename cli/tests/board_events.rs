@@ -91,6 +91,9 @@ impl Board for Script<'_> {
         0
     }
     fn serial_write(&mut self, _: &[u8]) {}
+    fn strip(&mut self) -> Option<&mut dyn goat_board::strip::Strip> {
+        None
+    }
     fn listen(&mut self, _: Handled) {}
     fn sleep(&mut self, _: &dyn Fn() -> bool) -> bool {
         let Some(batch) = self.batches.next() else {

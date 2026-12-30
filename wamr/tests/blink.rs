@@ -1,9 +1,10 @@
-//! The embedded `blink` example against a recording host: a board's gpio,
-//! timer and serial are host functions, so a host that notes each call shows
+//! The embedded board examples against a recording host: a board's gpio,
+//! timer, serial and strip are host functions, so a host that notes each call shows
 //! exactly what the board would have been told, under WAMR's fast interpreter.
 
 use goat::Boundary::{Bool, Int, Str, Unit};
 use goat::{Boundary, Host, HostInterface, HostValue, Profile};
+use goat_board::strip::{self, Rgb, Strip};
 use goat_wamr::run_to_end;
 
 #[derive(Debug, PartialEq)]
@@ -11,11 +12,28 @@ enum Call {
     Write(i64, bool),
     Delay(i64),
     Print(String),
+    Paint(usize, Rgb),
+    Show(u32),
+}
+
+/// What a board is told to do with a strip, after the range checks every
+/// board shares.
+#[derive(Default)]
+struct Lights(Vec<Call>);
+
+impl Strip for Lights {
+    fn set(&mut self, index: usize, color: Rgb) {
+        self.0.push(Call::Paint(index, color));
+    }
+    fn show(&mut self, pin: u32) {
+        self.0.push(Call::Show(pin));
+    }
 }
 
 #[derive(Default)]
 struct Recording {
     calls: Vec<Call>,
+    lights: Lights,
     clock: i64,
 }
 
@@ -48,6 +66,8 @@ impl Host for Recording {
             ("timer", "delay") => (vec![Int], Unit),
             ("timer", "millis") => (vec![], Int),
             ("serial", "print") => (vec![Str], Unit),
+            ("strip", "set") => (vec![Int; 4], Unit),
+            ("strip", "show") => (vec![Int], Unit),
             _ => return None,
         })
     }
@@ -67,6 +87,16 @@ impl Host for Recording {
             ("timer", "millis", []) => V::Int(self.clock),
             ("serial", "print", [V::Str(text)]) => {
                 self.calls.push(Call::Print(text.clone()));
+                V::Unit
+            }
+            ("strip", "set", [V::Int(index), V::Int(red), V::Int(green), V::Int(blue)]) => {
+                strip::set(&mut self.lights, *index, *red, *green, *blue);
+                self.calls.append(&mut self.lights.0);
+                V::Unit
+            }
+            ("strip", "show", [V::Int(pin)]) => {
+                strip::show(&mut self.lights, *pin);
+                self.calls.append(&mut self.lights.0);
                 V::Unit
             }
             _ => return Err(format!("bad call to {module}.{name}")),
@@ -114,6 +144,29 @@ fn the_feather_blink_drives_the_red_led_on_pin_13() {
     assert_eq!(host.writes(), on_off.repeat(3));
     assert_eq!(host.serial(), ["blinking"]);
     assert_eq!(host.clock, 1500);
+}
+
+#[test]
+fn the_rainbow_paints_and_shows_the_boards_light_on_pin_2() {
+    let (printed, host) = record(include_str!("../../examples/board/rainbow.goat"));
+    assert!(printed.is_empty());
+    let steps: Vec<_> = host.calls.chunks(3).collect();
+    assert_eq!(steps.len(), 255);
+    for step in &steps {
+        let [
+            Call::Paint(0, [red, green, blue]),
+            Call::Show(2),
+            Call::Delay(20),
+        ] = step
+        else {
+            panic!("a step paints, shows and waits: {step:?}");
+        };
+        let total = u32::from(*red) + u32::from(*green) + u32::from(*blue);
+        assert_eq!(total, 85, "one brightness all the way round");
+    }
+    assert_eq!(steps[0][0], Call::Paint(0, [85, 0, 0]));
+    assert_eq!(steps[85][0], Call::Paint(0, [0, 85, 0]));
+    assert_eq!(steps[170][0], Call::Paint(0, [0, 0, 85]));
 }
 
 #[test]

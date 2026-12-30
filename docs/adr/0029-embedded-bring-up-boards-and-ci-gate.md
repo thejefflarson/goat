@@ -54,6 +54,16 @@
   confirmed, with 15 KB of pool to spare. Bringing it up found that `esp_hal::init` arms a
   hardware watchpoint on the stack guard word, so a stack painter that writes it panics on
   silicon but not under QEMU, which has no watchpoints.
+- Amended (2026-12-30): LED strips, still foreign-first. `strip.set(index, red, green, blue)`
+  paints one WS2812 light of a frame, counting from 0, and `strip.show(pin)` sends the frame to
+  a pin. The pulses are timed by hardware, never by goat: the RMT peripheral on the ESP32-C3 and
+  C6. A frame is 64 lights (192 bytes of static RAM). RMT reads pulse codes from memory and a
+  gap between lights would latch a strip half sent, so `show` expands the frame into codes (96
+  bytes a light, 6 KB) on the stack. A static code buffer does not fit: the C3 interpreter image
+  has about 5 KB of stack above its 16 KiB link floor. A light
+  from 64 up, a colour outside 0 to 255, or a pin `gpio.write` would not drive, changes nothing.
+  `Native::on` records which chips back a native. The RP2040 has no strip (it would take PIO), and
+  a call traps there.
 - Context: Phase 12 (`docs/plan.md` "Microcontrollers"), ADR 0019 (WAMR on device, with
   a feature floor of tail calls and bulk memory), ADR 0025 (the host driver's two
   interpreters) and ADR 0026 (the fixed arena). Before any board runs goat, the build
