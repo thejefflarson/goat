@@ -611,6 +611,8 @@ jobs:
           PROGRAM="$PWD/examples/tasks_stress.goat" PROGRAM_PRINTS=900 firmware/esp32/qemu.sh --release
           PROGRAM="$PWD/firmware/esp32/tests/failed_task.goat" PROGRAM_STOPS='a task failed' firmware/esp32/qemu.sh --release
           PROGRAM_WASM="$PWD/firmware/esp32/tests/atomics.wasm" firmware/esp32/qemu.sh
+          PROGRAM="$PWD/firmware/esp32/tests/strip.goat" PROGRAM_PRINTS=painted firmware/esp32/qemu.sh --release
+          PROGRAM="$PWD/firmware/esp32/tests/strip.goat" PROGRAM_PRINTS=painted firmware/esp32/qemu.sh
           # Ticks from the chip's timer and scripted presses, as machine code and
           # under WAMR.
           export PROGRAM="$PWD/examples/board/button_counter.goat" REHEARSAL=1

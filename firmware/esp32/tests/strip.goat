@@ -1,0 +1,8 @@
+# What QEMU can run of a strip: the calls reach the board. QEMU does not model
+# the RMT peripheral, so `show` names a pin the c3 refuses and sends nothing.
+paint = foreign "strip" "set" (Int, Int, Int, Int) -> Unit
+shine = foreign "strip" "show" (Int) -> Unit
+paint(0, 1, 2, 3);
+paint(64, 0, 0, 0);
+shine(11);
+print("painted")

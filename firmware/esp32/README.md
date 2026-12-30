@@ -122,6 +122,48 @@ console), pass the board's LED pin, and read the console after each step (`espfl
 5. On the C6 only, also confirm step 1 prints no `__atomic_*` link error at build time: the C6
    has the A extension and uses `amo*` instructions, which no QEMU machine has run.
 
+## LED strips
+
+A program drives WS2812 ("NeoPixel") lights with two calls (ADR 0029):
+
+    paint = foreign "strip" "set" (Int, Int, Int, Int) -> Unit   # index, red, green, blue
+    shine = foreign "strip" "show" (Int) -> Unit                 # pin
+
+`paint` colours one light of a frame, counting from 0, and nothing lights up until `shine` sends
+the frame to a pin. Red, green and blue run from 0 to 255. A frame holds 64 lights, which covers
+an 8 by 8 panel or a metre of 60; lights past the 64th keep what they showed. A `shine` uses 6 KB
+of stack while it sends. An index from 64 up, a colour outside 0 to 255, or a pin that
+`gpio.write` would refuse changes nothing. The frame is shared, so two strips are painted and
+shown one after the other. A pin that `shine` last used ignores `gpio.write`. The RMT peripheral
+times the pulses (about 2 ms a `shine`). Only the C3 has a strip: `--board c6` and
+`--board rp2040` refuse a program that names one.
+
+Wiring: the strip's DIN to the GPIO, its ground to the board's ground, and its power to 5 V.
+A few lights at low brightness can run from the board's 5 V pin; each light can draw about 60 mA
+at full white, so a longer strip needs its own 5 V supply, sharing ground. The C3 drives 3.3 V,
+which many strips powered at 5 V accept; if yours flickers, add a level shifter (74AHCT125).
+The DevKit-RUST-2 has its own WS2812 on GPIO 2, so it needs no wiring: the schematic Rev 2.0
+(below) shows D9 with DIN on IO2 and power from 3.3 V, and Espressif's user guide reads
+"Addressable RGB LED, driven by GPIO2"
+(https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32c3/esp32-c3-devkit-rust-2/user_guide.html).
+It is a second light, apart from the red one on GPIO 10.
+
+`examples/board/rainbow.goat` fades that light round a rainbow, about 5 seconds a turn:
+
+    PROGRAM="$PWD/examples/board/rainbow.goat" firmware/esp32/build.sh --release c3 10 jtag
+    espflash write-bin 0x0 target/firmware/esp32c3/goat_esp32_release.bin
+    espflash monitor
+
+QEMU does not model the RMT peripheral, so a program stops at its first `shine` there;
+`tests/strip.goat` checks only that the calls reach the board. Nothing here has been seen on a
+real light. To check it on a DevKit-RUST-2:
+
+1. Build, flash and monitor as above. The RGB LED (not the red one) should fade red, green, blue and back to red.
+2. The order matters: it starts at red. If it starts at green, the light takes another byte order.
+3. The console should print `goat: first run Ok(0)`, then a `cycle` line about every 7 seconds,
+   and no `goat: strip:` line.
+4. Drop `--release` to check the interpreter build the same way.
+
 ## Events
 
 A program with `init`, `update` and `draw` runs on the board's events (ADR 0052):

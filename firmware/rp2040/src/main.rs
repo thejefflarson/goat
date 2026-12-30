@@ -20,6 +20,7 @@ use goat_board::native::BoardApp;
 use goat_board::native::{self, Layout};
 #[cfg(all(feature = "native", not(goat_events)))]
 use goat_board::native::{GoatHost, GoatInstance};
+use goat_board::strip::Strip;
 use hal::clocks::init_clocks_and_plls;
 use hal::pac;
 use hal::usb::UsbBus;
@@ -134,6 +135,10 @@ impl Board for Feather {
                 sio.gpio_out_clr().write(|w| w.bits(1 << pin));
             }
         }
+    }
+
+    fn strip(&mut self) -> Option<&mut dyn Strip> {
+        None
     }
 
     fn delay_ms(&mut self, ms: u32) {

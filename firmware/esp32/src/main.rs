@@ -9,6 +9,8 @@ esp_bootloader_esp_idf::esp_app_desc!();
 mod events;
 #[cfg(not(feature = "probe"))]
 mod goat;
+#[cfg(all(feature = "c3", not(feature = "probe")))]
+mod lights;
 #[cfg(feature = "probe")]
 mod probe;
 

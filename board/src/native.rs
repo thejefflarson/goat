@@ -20,6 +20,7 @@ use goat_abi::layout::HOST_VERSION;
 use crate::Board;
 use crate::events::{self, App, Event, Handled};
 use crate::ring::Ring;
+use crate::strip;
 
 /// The program's export: `(host, ctx, instance) -> status`, 0 when the table
 /// and the instance are as new as the code needs.
@@ -200,6 +201,14 @@ unsafe fn call_native(
             board.serial_write(line);
             board.serial_write(b"\n");
         }
+        (b"strip", b"set", [index, red, green, blue]) => strip::set(
+            board.strip()?,
+            integer(index)?,
+            integer(red)?,
+            integer(green)?,
+            integer(blue)?,
+        ),
+        (b"strip", b"show", [pin]) => strip::show(board.strip()?, integer(pin)?),
         _ => return None,
     }
     Some(())
@@ -228,6 +237,9 @@ unsafe extern "C" fn foreign(
         a: 0,
         b: 0,
     };
+    if module == b"strip" && host.board.strip().is_none() {
+        halt(host, b"this board has no strip");
+    }
     if unsafe { call_native(&mut *host.board, module, name, args, result) }.is_none() {
         let _ = writeln!(
             Serial(&mut *host.board),
@@ -534,6 +546,17 @@ mod tests {
         serial: Vec<u8>,
         pins: Vec<(u32, bool)>,
         delays: Vec<u32>,
+        lights: Vec<(usize, strip::Rgb)>,
+        shown: Vec<u32>,
+    }
+
+    impl strip::Strip for Recorder {
+        fn set(&mut self, index: usize, color: strip::Rgb) {
+            self.lights.push((index, color));
+        }
+        fn show(&mut self, pin: u32) {
+            self.shown.push(pin);
+        }
     }
 
     impl Board for Recorder {
@@ -548,6 +571,9 @@ mod tests {
         }
         fn serial_write(&mut self, bytes: &[u8]) {
             self.serial.extend_from_slice(bytes);
+        }
+        fn strip(&mut self) -> Option<&mut dyn strip::Strip> {
+            Some(self)
         }
         fn listen(&mut self, _: Handled) {}
         fn sleep(&mut self, _: &dyn Fn() -> bool) -> bool {
@@ -650,10 +676,16 @@ mod tests {
         call("gpio", "write", &[int(2), on]);
         call("timer", "delay", &[int(500)]);
         call("serial", "print", &[string("blinking")]);
+        call("strip", "set", &[int(3), int(1), int(2), int(255)]);
+        call("strip", "set", &[int(3), int(300), int(0), int(0)]);
+        call("strip", "show", &[int(2)]);
+        call("strip", "show", &[int(-2)]);
         let millis = call("timer", "millis", &[]);
         assert_eq!((millis.tag, millis.a), (VALUE_INT, 1234));
         assert_eq!(rig.board().pins, [(2, true)]);
         assert_eq!(rig.board().delays, [500]);
+        assert_eq!(rig.board().lights, [(3, [1, 2, 255])]);
+        assert_eq!(rig.board().shown, [2]);
         assert_eq!(rig.serial(), "goat: blinking\n");
     }
 
@@ -668,6 +700,7 @@ mod tests {
         assert!(refused(b"gpio", b"write", &[int(2)]));
         assert!(refused(b"gpio", b"write", &[int(-1), int(1)]));
         assert!(refused(b"timer", b"delay", &[int(-5)]));
+        assert!(refused(b"strip", b"set", &[int(0), int(1), int(2)]));
         assert!(board.pins.is_empty() && board.delays.is_empty());
     }
 
