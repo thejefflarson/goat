@@ -26,7 +26,7 @@ fn signature(params: &[ValType], result: Option<ValType>) -> String {
 
 /// Board modules are the ones a firmware backs; any other import (the turtle's
 /// `scene`, say) belongs to a different host.
-const BOARD_MODULES: [&str; 4] = ["goat", "gpio", "timer", "serial"];
+const BOARD_MODULES: [&str; 5] = ["goat", "gpio", "timer", "serial", "strip"];
 
 /// Checks the imports of `src` built for a board; false if it has no embedded build.
 fn check(label: &str, src: &str, host: goat::HostKind) -> bool {
@@ -199,4 +199,10 @@ fn a_failed_task_stops_a_board() {
 fn the_event_example_links_against_the_board_table() {
     let source = include_str!("../../examples/board/button_counter.goat");
     assert!(check("button_counter", source, goat::HostKind::Board));
+}
+
+#[test]
+fn the_strip_example_links_against_the_board_table() {
+    let source = include_str!("../../examples/board/rainbow.goat");
+    assert!(check("rainbow", source, goat::HostKind::Turtle));
 }

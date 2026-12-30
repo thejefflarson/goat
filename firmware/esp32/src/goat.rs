@@ -22,8 +22,13 @@ use goat_board::native::BoardApp;
 use goat_board::native::{self, Layout};
 #[cfg(all(feature = "native", not(goat_events)))]
 use goat_board::native::{GoatHost, GoatInstance};
+#[cfg(feature = "c3")]
+use goat_board::strip::Rgb;
+use goat_board::strip::Strip;
 
 use crate::events::{self, Sources};
+#[cfg(feature = "c3")]
+use crate::lights::Lights;
 
 #[cfg(feature = "wamr")]
 const POOL_BYTES: usize = 280 * 1024;
@@ -34,7 +39,10 @@ const OPERAND_STACK_BYTES: u32 = 4096;
 #[cfg(feature = "native")]
 const HEAP_BYTES: usize = 224 * 1024;
 const STACK_PAINT: u8 = 0x5a;
-const PINS: usize = 32;
+#[cfg(feature = "c3")]
+const PINS: usize = 22;
+#[cfg(feature = "c6")]
+const PINS: usize = 31;
 
 /// Pins goat programs may not drive: the SPI flash, VDD_SPI and the native USB,
 /// which would hang the chip or drop the console. From the ESP32-C3 datasheet
@@ -108,16 +116,42 @@ struct Chip {
     sources: Option<Sources>,
     /// Whether the button pin is an input, which `gpio.write` then leaves alone.
     button: bool,
+    #[cfg(feature = "c3")]
+    lights: Lights,
+}
+
+impl Chip {
+    /// Whether a program may drive `pin`.
+    fn drives(&self, pin: u32) -> bool {
+        (pin as usize) < PINS
+            && !RESERVED_PINS.contains(&pin)
+            && !(self.button && pin == u32::from(events::BUTTON_PIN))
+    }
+}
+
+#[cfg(feature = "c3")]
+impl Strip for Chip {
+    fn set(&mut self, index: usize, color: Rgb) {
+        self.lights.set(index, color);
+    }
+
+    fn show(&mut self, pin: u32) {
+        if self.drives(pin) {
+            self.lights.show(pin, &self.delay);
+        }
+    }
 }
 
 impl Board for Chip {
     fn gpio_write(&mut self, pin: u32, on: bool) {
-        if RESERVED_PINS.contains(&pin) || (self.button && pin == u32::from(events::BUTTON_PIN)) {
+        if !self.drives(pin) {
             return;
         }
-        let Some(slot) = self.pins.get_mut(pin as usize) else {
+        #[cfg(feature = "c3")]
+        if self.lights.pin() == Some(pin) {
             return;
-        };
+        }
+        let slot = &mut self.pins[pin as usize];
         // SAFETY: the interpreter is the only code that uses a pin it names.
         let output = slot.get_or_insert_with(|| {
             Output::new(
@@ -127,6 +161,16 @@ impl Board for Chip {
             )
         });
         output.set_level(if on { Level::High } else { Level::Low });
+    }
+
+    #[cfg(feature = "c3")]
+    fn strip(&mut self) -> Option<&mut dyn Strip> {
+        Some(self)
+    }
+
+    #[cfg(feature = "c6")]
+    fn strip(&mut self) -> Option<&mut dyn Strip> {
+        None
     }
 
     fn delay_ms(&mut self, ms: u32) {
@@ -216,6 +260,8 @@ fn main() -> ! {
                 io_mux: peripherals.IO_MUX,
             }),
             button: false,
+            #[cfg(feature = "c3")]
+            lights: Lights::new(peripherals.RMT),
         })
     };
     paint_stack();

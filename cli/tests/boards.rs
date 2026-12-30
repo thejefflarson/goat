@@ -149,7 +149,7 @@ fn missing_imports(wasm: &[u8], board: &BoardTarget) -> Vec<String> {
             let ExternType::Func(ty) = import.ty() else {
                 return true;
             };
-            !board.natives().iter().any(|native| {
+            !board.natives().any(|native| {
                 native.module() == import.module()
                     && native.name() == import.name()
                     && ty.params().map(letter).eq(native.params().iter().copied())
@@ -186,10 +186,10 @@ fn a_board_refuses_exactly_the_examples_that_use_what_it_lacks() {
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("p.wasm");
     let (mut accepted, mut refused) = (0, 0);
-    for path in examples()
-        .into_iter()
-        .chain([example("board/button_counter.goat")])
-    {
+    for path in examples().into_iter().chain([
+        example("board/button_counter.goat"),
+        example("board/rainbow.goat"),
+    ]) {
         if !build_wasm(&path, &out, None).status.success() {
             continue;
         }
