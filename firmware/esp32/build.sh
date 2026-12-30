@@ -4,8 +4,8 @@
 #
 #   firmware/esp32/build.sh [--release] c3|c6 [LED_PIN] [jtag|uart] [probe-a|probe-b]
 #
-# Without --release the program is a wasm module that WAMR interprets, the
-# development build that takes new modules over serial. With --release it is
+# Without --release the program is a wasm module in the image that WAMR
+# interprets, the development build. With --release it is
 # machine code: `goat build --target embedded --board` writes a RISC-V object
 # and the firmware links it in, with no interpreter (goat_esp32_release.bin).
 # That needs llc with the RISC-V target (`rustup component add llvm-tools`).

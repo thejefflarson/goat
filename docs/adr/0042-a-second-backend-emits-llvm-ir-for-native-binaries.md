@@ -89,7 +89,8 @@ pop them on return.
 7. **Targets.** Native covers macOS and Linux desktop first, then the ESP32-C6
    and C3, the RP2040 and the RP2350. A board runs a native build for release
    and WAMR's interpreter for hot-swap development: the board is flashed once
-   with WAMR, then takes new wasm modules over serial without reflashing (#119).
+   with WAMR, then takes new wasm modules over serial without reflashing (#119, not built as of
+   2026-12-30: the module is part of the image).
    WAMR AOT (ADR 0019, ticket E4) is dropped, since native release builds replace
    it. So goat runs three ways: wasm for development, native for release, and
    WAMR for hot-swap development on boards. Two backends serve all three.
