@@ -219,10 +219,14 @@ fn main() -> ! {
                 core::slice::from_raw_parts_mut((&raw mut MODULE_RAM).cast::<u8>(), MODULE.len()),
             )
         };
+        #[cfg(not(feature = "loader"))]
+        let module = MODULE;
+        #[cfg(feature = "loader")]
+        let (module, module_ram) = crate::stored::module_or(peripherals.FLASH, MODULE, module_ram);
         driver::run(
             chip,
             Layout {
-                module: MODULE,
+                module,
                 module_ram,
                 pool,
                 stack_peak,

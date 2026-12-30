@@ -7,6 +7,10 @@ edition = "2024"
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+# The vocabulary and target web/flash compiles with; the shipped page has neither.
+board = []
+
 [dependencies]
 goat = { path = "../goat" }
 goat_checker = { path = "../checker" }

@@ -13,6 +13,9 @@
 # $PROGRAM_WASM (without --release) is a module WAMR runs in place of the compiled
 # program, for tests/atomics.wasm.
 #
+# $LOADER, if set (without --release), builds the image that runs a module
+# flashed at 0x200000 (src/stored.rs), as goat_esp32_loader.bin.
+#
 # $REHEARSAL, if set, builds a program with events to take scripted presses and to
 # end, as qemu.sh needs.
 #
@@ -39,6 +42,11 @@ if [ "$release" = 1 ]; then
   image="goat_esp32_release.bin"
 fi
 [ -z "${REHEARSAL:-}" ] || features="$features,rehearsal"
+if [ -n "${LOADER:-}" ]; then
+  [ "$release" = 0 ] || { echo "the loader runs modules: drop --release" >&2; exit 2; }
+  features="$features,loader"
+  image="goat_esp32_loader.bin"
+fi
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(dirname "$(dirname "$here")")"
 
