@@ -57,6 +57,18 @@ impl Native {
         }
     }
 
+    /// The signature a `foreign` declaration of this hardware native writes, as
+    /// `(parameter types, result type)`; `None` for a runtime import.
+    pub const fn declared(self) -> Option<(&'static [&'static str], &'static str)> {
+        match self {
+            Native::Runtime(_) => None,
+            Native::GpioWrite => Some((&["Int", "Bool"], "Unit")),
+            Native::TimerDelay => Some((&["Int"], "Unit")),
+            Native::TimerMillis => Some((&[], "Int")),
+            Native::SerialPrint => Some((&["String"], "Unit")),
+        }
+    }
+
     /// A goat `Int` is an `i64`, a `Bool` or a `String` an `i32`.
     pub const fn params(self) -> &'static [Val] {
         match self {
@@ -126,4 +138,33 @@ pub trait Board {
     /// Waits until an interrupt may have pushed a record; `pending` says
     /// whether one already has. `false` ends the program.
     fn sleep(&mut self, pending: &dyn Fn() -> bool) -> bool;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Without this, a declaration could type-check and still not link.
+    #[test]
+    fn each_declared_signature_has_the_natives_wasm_types() {
+        let val = |name: &str| match name {
+            "Int" => Some(Val::I64),
+            "Bool" | "String" => Some(Val::I32),
+            "Unit" => None,
+            other => panic!("no board type {other}"),
+        };
+        for native in TABLE {
+            let Some((params, ret)) = native.declared() else {
+                assert!(matches!(native, Native::Runtime(_)));
+                continue;
+            };
+            assert!(
+                params
+                    .iter()
+                    .filter_map(|p| val(p))
+                    .eq(native.params().iter().copied())
+            );
+            assert_eq!(val(ret), native.result());
+        }
+    }
 }

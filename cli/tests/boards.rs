@@ -3,10 +3,12 @@
 //! that fits the board's budget. No board is involved.
 
 use goat::{EmbeddedLimits, HostInterface};
+use goat_abi::imports::Val;
+use goat_cli::board_build::BoardTarget;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use wasmtime::{Engine, ExternType, Module};
+use std::process::{Command, Output};
+use wasmtime::{Engine, ExternType, Module, ValType};
 
 const PAGE: u64 = 65536;
 
@@ -25,6 +27,12 @@ fn examples() -> Vec<PathBuf> {
         .collect();
     files.sort();
     files
+}
+
+fn example(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../examples")
+        .join(name)
 }
 
 /// The module's (minimum, maximum) memory pages, after validating it.
@@ -130,4 +138,124 @@ fn a_board_needs_the_embedded_target() {
         .output()
         .unwrap();
     assert!(String::from_utf8_lossy(&out.stderr).contains("--board takes c6, c3 or rp2040"));
+}
+
+/// What the unrestricted module imports that the board's table does not register.
+fn missing_imports(wasm: &[u8], board: &BoardTarget) -> Vec<String> {
+    let module = Module::new(&Engine::default(), wasm).expect("module validates");
+    module
+        .imports()
+        .filter(|import| {
+            let ExternType::Func(ty) = import.ty() else {
+                return true;
+            };
+            !board.natives().iter().any(|native| {
+                native.module() == import.module()
+                    && native.name() == import.name()
+                    && ty.params().map(letter).eq(native.params().iter().copied())
+                    && ty.results().map(letter).eq(native.result())
+            })
+        })
+        .map(|import| format!("{}.{}", import.module(), import.name()))
+        .collect()
+}
+
+fn letter(ty: ValType) -> Val {
+    match ty {
+        ValType::I32 => Val::I32,
+        ValType::I64 => Val::I64,
+        ValType::F64 => Val::F64,
+        other => panic!("{other} crosses no board boundary"),
+    }
+}
+
+fn build_wasm(source: &Path, out: &Path, board: Option<&str>) -> Output {
+    let mut goat = Command::new(env!("CARGO_BIN_EXE_goat"));
+    goat.args(["build", "--wasm", "--target", "embedded"])
+        .arg(source)
+        .arg("-o")
+        .arg(out);
+    if let Some(board) = board {
+        goat.args(["--board", board]);
+    }
+    goat.output().unwrap()
+}
+
+#[test]
+fn a_board_refuses_exactly_the_examples_that_use_what_it_lacks() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("p.wasm");
+    let (mut accepted, mut refused) = (0, 0);
+    for path in examples()
+        .into_iter()
+        .chain([example("board/button_counter.goat")])
+    {
+        if !build_wasm(&path, &out, None).status.success() {
+            continue;
+        }
+        let unrestricted = fs::read(&out).unwrap();
+        for (name, _) in BOARDS {
+            let board = BoardTarget::named(name).unwrap();
+            let missing = missing_imports(&unrestricted, &board);
+            let built = build_wasm(&path, &out, Some(name));
+            let stderr = String::from_utf8_lossy(&built.stderr);
+            assert_eq!(
+                built.status.success(),
+                missing.is_empty(),
+                "{} for {name}, missing {missing:?}: {stderr}",
+                path.display()
+            );
+            if built.status.success() {
+                assert_eq!(
+                    missing_imports(&fs::read(&out).unwrap(), &board),
+                    Vec::<String>::new()
+                );
+                accepted += 1;
+            } else {
+                assert!(stderr.contains("this board has no `"), "{stderr}");
+                refused += 1;
+            }
+        }
+    }
+    assert!(accepted >= 60, "only {accepted} builds accepted");
+    assert!(refused >= 9, "only {refused} builds refused");
+}
+
+#[test]
+fn check_and_both_builds_refuse_a_turtle_call_on_every_board() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("p.o");
+    let spiral = example("spiral.goat");
+    let goat = |args: &[&str]| {
+        let run = Command::new(env!("CARGO_BIN_EXE_goat"))
+            .args(args)
+            .arg(&spiral)
+            .arg("-o")
+            .arg(&out)
+            .output()
+            .unwrap();
+        (
+            run.status.success(),
+            String::from_utf8_lossy(&run.stderr).into_owned(),
+        )
+    };
+    for (name, _) in BOARDS {
+        for args in [
+            &["build", "--target", "embedded", "--board", name][..],
+            &["build", "--wasm", "--target", "embedded", "--board", name],
+        ] {
+            let (ok, stderr) = goat(args);
+            assert!(!ok, "{args:?}");
+            assert!(stderr.contains("this board has no `forward`"), "{stderr}");
+        }
+        let checked = Command::new(env!("CARGO_BIN_EXE_goat"))
+            .args(["check", "--board", name])
+            .arg(&spiral)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&checked.stderr);
+        assert!(stderr.contains("this board has no `forward`"), "{stderr}");
+    }
+    let (ok, stderr) = goat(&["build", "--wasm", "--target", "embedded"]);
+    assert!(ok, "{stderr}");
 }

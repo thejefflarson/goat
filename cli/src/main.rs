@@ -1,7 +1,7 @@
 //! `goat` — the command-line driver.
 //!
 //! - `goat check [--turtle|--canvas] FILE`   parse and type-check, printing the program's type.
-//!   `--board c3|c6|rp2040` checks against a board's events instead.
+//!   `--board c3|c6|rp2040` checks against that board's events and functions instead.
 //! - `goat build [--turtle|--canvas] FILE [-o OUT]`  compile to a native
 //!   executable: LLVM IR linked by clang with `libgoat_native.a`, which this
 //!   executable carries; `$GOAT_NATIVE_LIB` or a copy beside it takes
@@ -49,7 +49,8 @@
 //! `build --wasm` and `run` take `--target desktop|embedded` (default `desktop`):
 //! `embedded` makes an `Int` an `i32` and a `Float` an `f32`; with it,
 //! `--board c6|c3|rp2040` sizes the heap arena and call depth for that board
-//! (ADR 0029).
+//! (ADR 0029). With `--board`, naming a `foreign` function the board does not
+//! provide is an error.
 
 use goat::{EmbeddedLimits, HostKind, Profile, Target};
 use goat_cli::board_build::BoardTarget;
@@ -88,10 +89,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             let flags = &args[2..];
             let file = positional(flags).ok_or(CHECK_USAGE)?;
             let program = match board_name(flags) {
-                Some(name) => {
-                    BoardTarget::named(name)?;
-                    Program::for_board(file)?
-                }
+                Some(name) => Program::for_board(file, Some(BoardTarget::named(name)?))?,
                 None => Program::read(file, flags)?,
             };
             let checked = program.check()?;
@@ -221,7 +219,7 @@ fn build_board(file: &str, flags: &[String]) -> Result<ExitCode, String> {
     let name = board_name(flags)
         .ok_or("--target embedded needs --board c3|c6|rp2040 for machine code (or add --wasm for a WebAssembly module)")?;
     let board = BoardTarget::named(name)?;
-    let ll = Program::compile_for_board(file, flags, board.target())?.into_text();
+    let ll = Program::compile_for_board(file, flags, Some(board), board.target())?.into_text();
     let object = goat_cli::board_build::compile_object(&ll, &board)?;
     let out = parse_out_flag(flags).unwrap_or_else(|| Path::new(file).with_extension("o"));
     fs::write(&out, object).map_err(|e| format!("cannot write {}: {e}", out.display()))?;
@@ -284,7 +282,8 @@ fn build_wasm(file: &str, flags: &[String]) -> Result<ExitCode, String> {
     let profile = parse_target_flag(flags)?;
     let target = wasm_target(profile, parse_board_flag(flags)?, Runtime::Anywhere)?;
     let compiled = if profile == Profile::Embedded {
-        Program::compile_for_board(file, flags, target)?
+        let board = board_name(flags).map(BoardTarget::named).transpose()?;
+        Program::compile_for_board(file, flags, board, target)?
     } else {
         Program::read(file, flags)?.compile(target)?
     };

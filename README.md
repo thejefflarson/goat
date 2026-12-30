@@ -73,6 +73,8 @@ saves the last picture.
 `check`, `build` and `run` read from the names a program uses whether it is written for the turtle or
 the canvas, `--turtle` and `--canvas` choose instead, and all of them print the same warnings on
 stderr. Boards have no canvas, so a canvas program cannot be built with `--target embedded`.
+With `--board c3|c6|rp2040`, `check` and `build` also refuse a call to a `foreign` function that board
+does not provide, such as the turtle's `forward`.
 
 ## Layout
 
