@@ -87,8 +87,10 @@ const chooseExample = (browser: Driver, name: string) =>
     return true;
   })()`);
 
+// The answer comes from a worker, so this waits for it.
 async function suggest(browser: Driver) {
   await browser.press(" ", ["Control"]);
+  await until(browser, `document.querySelector(".goat-popup").matches(":popover-open")`, "the suggestions");
   await sleep(300);
 }
 
@@ -440,6 +442,32 @@ async function long(browser: Driver) {
   await sleep(300);
   const away = await browser.evaluate<{ open: boolean; left: number; rows: number }>(popped);
   report("long program: the popup keeps its place when its line scrolls away", near.open && away.open && Math.abs(near.left - away.left) < 1 && away.rows < 200, { near, away });
+
+  await browser.press("Escape");
+  await fill(browser, `option_1 = 1\noz = 2\n${text}\n`);
+  // Looked at in the task that typed, before any answer can arrive: the list drawn for the
+  // word before is still up, and a click on it takes nothing. A space ends the word.
+  const followed = await browser.evaluate<Record<string, boolean>>(`(async () => {
+    const input = ${EDITOR};
+    const popup = document.querySelector(".goat-popup");
+    const labels = () => [...popup.querySelectorAll(".goat-option-label")].map((n) => n.textContent);
+    const type = (c) => document.execCommand("insertText", false, c);
+    const shown = () => popup.matches(":popover-open");
+    const until = (test) => new Promise((done) => { const look = () => test() ? done() : setTimeout(look, 10); look(); });
+    type("o");
+    await until(() => shown() && labels().includes("oz"));
+    type("p");
+    const kept = shown() && labels().includes("oz") && !input.hasAttribute("aria-activedescendant");
+    const before = input.value;
+    popup.querySelector("[data-index]").dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    const untaken = input.value === before;
+    await until(() => shown() && !labels().includes("oz"));
+    const answered = labels().includes("option_1");
+    type(" ");
+    return { kept, untaken, answered, closedByASpace: !shown() };
+  })()`);
+  report("long program: suggestions come from the worker and follow the typing", Object.values(followed).every(Boolean), followed);
+  await browser.press("Escape");
 
   await browser.viewport({ ...BASE, scale: 1 });
   await fill(browser, `${text}\n`, 0);

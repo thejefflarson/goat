@@ -96,7 +96,8 @@ modules directly, with no bundling step.
 - [`web/document.ts`](../web/document.ts) links it to `editor/document.goat`, which owns the text,
   the undo history and the editing commands, in a supervised worker. When that worker cannot run,
   the textarea edits and undoes by itself.
-- [`web/popup.ts`](../web/popup.ts) is completion, [`web/problems.ts`](../web/problems.ts) and
+- [`web/popup.ts`](../web/popup.ts) is completion, which [`web/completer.ts`](../web/completer.ts)
+  asks of a worker. [`web/problems.ts`](../web/problems.ts) and
   [`web/problems-view.ts`](../web/problems-view.ts) are the problems list, and `formatter.ts`,
   `highlighter.ts` and `theme.ts` run the other `editor/*.goat` programs.
 - [`web/editor.browser.ts`](../web/editor.browser.ts) checks alignment, popup placement, undo and

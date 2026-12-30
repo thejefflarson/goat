@@ -140,6 +140,14 @@ test("the worker the supervisor spawns is served with all it imports", async () 
   assert.ok(readFileSync(`${outDir}/v/${build}/dist/browser.js`, "utf8").includes('"./worker.js"'));
 });
 
+test("the completer's worker is served with all it imports", async () => {
+  const workerUrl = new URL(`${versionDir}dist/complete-worker.js`, page);
+  const seen = await servedClosure([workerUrl]);
+  assert.ok(seen.has(workerUrl.href));
+  assert.ok([...seen].some((href) => href.endsWith("/dist/completer.js")));
+  assert.ok(readFileSync(`${outDir}/v/${build}/dist/surface.js`, "utf8").includes('"./complete-worker.js"'));
+});
+
 test("every response carries the headers that cross-origin isolate the page", async () => {
   for (const path of ["/", `${versionDir.slice(1)}dist/worker.js`, `${versionDir.slice(1)}goat_web.wasm`, "/missing"]) {
     const response = await fetch(new URL(path, origin));
