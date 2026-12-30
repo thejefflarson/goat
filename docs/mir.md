@@ -132,12 +132,17 @@ takes the block under a lock when several threads share a heap (ADR 0048).
 ## Ownership convention
 
 A callee consumes the pointers it is passed (Perceus's **owned parameters**), except those
-it borrows: `Func::borrowed` names the parameters the caller keeps (ADR 0004,
-`mir/src/borrow.rs`). The caller of a borrowing function passes a local it goes on using after
-the call, and the callee never consumes it. The verifier rejects a borrowed parameter that is
-moved, dropped, duplicated or taken apart, a lent argument that is not a local the caller still
-holds, a tail call to a function that borrows, and a borrowing function that a host or a closure
-value calls.
+it borrows: `Func::borrowed` names the locals the function reads and does not own (ADR 0004,
+`mir/src/borrow.rs`). A function that only reads a pointer parameter, or passes it on to one
+that does, is compiled a second time borrowing it (`mir/src/versions.rs`), once at most, and a
+call that goes on using the value calls that version if it can lend all it borrows. The verifier
+rejects a borrowed local that is moved, dropped or taken apart without a `Dup` adding the
+reference given away, a lent argument that is not a local the caller still holds, a tail call
+that lends a local the frame owns, and a borrowing function that a host or a closure value calls.
+
+`Peek(load)` is a `Field` or `Payload` that takes no reference. It binds only a borrowed local,
+out of a borrowed local, so the cell it reads holds the value for as long as the frame runs. No
+record that any `SetField` overwrites is peeked into.
 
 RC operations are explicit nodes inserted by a dedicated pass (#Phase 6), not
 implicit:

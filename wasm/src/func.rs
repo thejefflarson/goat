@@ -56,6 +56,12 @@ pub(crate) fn expect_operand(found: Ty, want: MTy) -> Result<(), EmitError> {
     }
 }
 
+struct Slot {
+    ptr: u32,
+    ty: MTy,
+    offset: u32,
+}
+
 impl<'p> FuncCx<'_, 'p> {
     pub(crate) fn scratch(&mut self, vt: ValType) -> u32 {
         let index = self.next_local;
@@ -130,6 +136,37 @@ impl<'p> FuncCx<'_, 'p> {
                     store,
                 ]);
             }
+        }
+    }
+
+    /// Where the value a `Field` or `Payload` node reads is held.
+    fn slot_of(&mut self, e: &Expr) -> Result<Slot, EmitError> {
+        match e {
+            Expr::Field(x, i) => {
+                let (ptr, kind) = self.pointer(*x)?;
+                let HeapKind::Record(l) = kind else {
+                    return Err(EmitError::Malformed("field of a non-record"));
+                };
+                let Some(Layout::Record(types)) = self.program.layouts.get(l.0 as usize) else {
+                    return Err(EmitError::Malformed("record layout"));
+                };
+                let ty = *types.get(*i).ok_or(EmitError::Malformed("field index"))?;
+                let offset = layout::slot(layout::HEADER, *i);
+                Ok(Slot { ptr, ty, offset })
+            }
+            Expr::Payload(x, tag, i) => {
+                let (ptr, kind) = self.pointer(*x)?;
+                let (HeapKind::Variant(l) | HeapKind::List(l)) = kind else {
+                    return Err(EmitError::Malformed("payload of a non-variant"));
+                };
+                let ty = *self
+                    .payload_types(l, *tag)?
+                    .get(*i)
+                    .ok_or(EmitError::Malformed("payload index"))?;
+                let offset = layout::slot(layout::PAYLOAD, *i);
+                Ok(Slot { ptr, ty, offset })
+            }
+            _ => Err(EmitError::Malformed("peek of no load")),
         }
     }
 
@@ -711,17 +748,17 @@ impl<'p> FuncCx<'_, 'p> {
             Expr::ReuseRecord(x, l, fields) => self.reuse_record(*x, *l, fields, out),
             Expr::RefillRecord(x, l, fields) => self.refill_record(*x, *l, fields, out),
             Expr::SetField(x, i, value) => self.set_field(*x, *i, value, out),
-            Expr::Field(x, i) => {
-                let (ptr, kind) = self.pointer(*x)?;
-                let HeapKind::Record(l) = kind else {
-                    return Err(EmitError::Malformed("field of a non-record"));
-                };
-                let Some(Layout::Record(types)) = self.program.layouts.get(l.0 as usize) else {
-                    return Err(EmitError::Malformed("record layout"));
-                };
-                let ty = *types.get(*i).ok_or(EmitError::Malformed("field index"))?;
-                self.load_slot(ptr, ty, layout::slot(layout::HEADER, *i), out);
-                Ok(Some(ty))
+            Expr::Field(..) | Expr::Payload(..) => {
+                let slot = self.slot_of(expr)?;
+                self.load_slot(slot.ptr, slot.ty, slot.offset, out);
+                Ok(Some(slot.ty))
+            }
+            Expr::Peek(load_of) => {
+                let slot = self.slot_of(load_of)?;
+                if let Some(load) = load(self.program.profile, slot.ty, slot.offset) {
+                    out.extend([Instruction::LocalGet(slot.ptr), load]);
+                }
+                Ok(Some(slot.ty))
             }
             Expr::Dup(x) => {
                 let (ptr, _) = self.pointer(*x)?;
@@ -781,18 +818,6 @@ impl<'p> FuncCx<'_, 'p> {
                 self.fill(ptr, &slots, layout::PAYLOAD, out);
                 out.push(Instruction::LocalGet(ptr));
                 Ok(result)
-            }
-            Expr::Payload(x, tag, i) => {
-                let (ptr, kind) = self.pointer(*x)?;
-                let (HeapKind::Variant(l) | HeapKind::List(l)) = kind else {
-                    return Err(EmitError::Malformed("payload of a non-variant"));
-                };
-                let ty = *self
-                    .payload_types(l, *tag)?
-                    .get(*i)
-                    .ok_or(EmitError::Malformed("payload index"))?;
-                self.load_slot(ptr, ty, layout::slot(layout::PAYLOAD, *i), out);
-                Ok(Some(ty))
             }
             Expr::ReuseVariant(x, l, tag, fields) => self.reuse_variant(*x, *l, *tag, fields, out),
             Expr::Free(token) => {

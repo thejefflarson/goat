@@ -170,7 +170,8 @@ fn a_branch_that_consumes_a_local_does_not_drop_it() {
 
 #[test]
 fn a_local_needed_after_a_branch_is_dupped_where_the_branch_consumes_it() {
-    let moved = let_(1, local(0), Expr::Field(Local(1), 0));
+    let rebuilt = Expr::ReuseRecord(Local(0), RECORD, vec![int(5)]);
+    let moved = let_(1, rebuilt, Expr::Field(Local(1), 0));
     let consume = func_with(vec![(0, record_ty())], MTy::Int, moved);
     let body = let_(
         0,
@@ -341,7 +342,8 @@ fn total(p: &Program, f: impl Fn(&Expr) -> usize) -> usize {
 
 #[test]
 fn mono_output_dups_a_record_passed_twice() {
-    let p = from_source("r = {a: 2}\nget = program(x) do x.a done\nget(r) * get(r)");
+    let p =
+        from_source("r = {a: 2}\nkeep = program(x) do {of: x} done\nkeep(r).of.a * keep(r).of.a");
     assert_eq!(total(&p, dups), 1);
     assert_eq!(run_clean(&p).value, Value::Int(4));
 }
@@ -473,4 +475,58 @@ fn a_foreign_call_in_each_branch_is_kept_in_each_branch() {
     );
     let out = run_with_host(&p, &mut Recorder::default()).expect("runs");
     assert_eq!((out.value, out.live_allocations), (Value::Int(1), 0));
+}
+
+/// `main` builds a record holding a list and hands it to a function that loads the list and only
+/// matches on it, twice over so the caller keeps the record. `written` adds a function that
+/// overwrites a field of a record of the same layout.
+fn reading_a_list_out_of_a_record(written: bool) -> Program {
+    let list = MTy::Ptr(HeapKind::Variant(LayoutId(1)));
+    let record = MTy::Ptr(HeapKind::Record(LayoutId(0)));
+    let empty = || Expr::AllocVariant(LayoutId(1), 0, vec![]);
+    let body = let_(
+        0,
+        Expr::AllocRecord(LayoutId(0), vec![empty()]),
+        let_(
+            1,
+            call(1, vec![local(0)]),
+            let_(2, call(1, vec![local(0)]), add(local(1), local(2))),
+        ),
+    );
+    let mut main = func(MTy::Int, body);
+    main.locals.extend([(Local(0), record)]);
+    let load = Expr::Field(Local(0), 0);
+    let matched = Expr::Switch(Local(1), vec![(0, int(1))], Box::new(int(2)));
+    let mut reader = func_with(vec![(0, record)], MTy::Int, let_(1, load, matched));
+    reader.locals.insert(Local(1), list);
+    let mut funcs = vec![main, reader];
+    if written {
+        let write = Expr::SetField(Local(0), 0, Box::new(empty()));
+        let unit = let_(1, write, int(0));
+        let mut writer = func_with(vec![(0, record)], MTy::Int, unit);
+        writer.locals.insert(Local(1), MTy::Unit);
+        funcs.push(writer);
+    }
+    let mut p = program(funcs);
+    p.layouts = vec![
+        Layout::Record(vec![list]),
+        Layout::Variant([(0, vec![])].into()),
+    ];
+    insert_rc(&mut p);
+    assert_eq!(verify(&p), Ok(()), "{p:#?}");
+    p
+}
+
+#[test]
+fn a_value_loaded_out_of_a_record_that_is_written_takes_its_own_reference() {
+    let peeks = |p: &Program| {
+        let mut n = 0;
+        for f in &p.funcs {
+            f.body
+                .for_each_node(&mut |e| n += usize::from(matches!(e, Expr::Peek(_))));
+        }
+        n
+    };
+    assert_eq!(peeks(&reading_a_list_out_of_a_record(false)), 1);
+    assert_eq!(peeks(&reading_a_list_out_of_a_record(true)), 0);
 }

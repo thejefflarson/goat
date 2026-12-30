@@ -65,3 +65,41 @@ cost a retain before the call and a release inside it, both atomic (ADR 0048).
   one to release it but the body. A closure with no captures is a static immortal cell, so
   retaining it writes nothing.
 The verifier checks the rule (`docs/mir.md`, "Ownership convention").
+
+## Amendment (2026-12-30): a function that only reads is compiled once to own and once to borrow
+
+This replaces the leaf rule and the "every caller keeps it" rule of the 2026-12-24 amendment. A
+walk of a list its caller keeps still paid a retain of the tail and a release of the cell for
+every element (all but 2,400 of `rc_list`'s 2.4 million counted operations). Ending that needs
+borrowing through functions that call others and tail-call themselves, for only the callers that
+keep the list.
+
+- A parameter **can be borrowed** when its function has no `env` and every mention of it reads
+  through it or passes it to a parameter of a direct call that can be borrowed.
+- A **call lends** each such argument that is a local it goes on using afterwards, or one it
+  borrows itself. A tail call lends only what is already borrowed, since nothing runs after it to
+  release anything else. So stack frames and lifetimes are still those of the owned convention.
+- A function has **at most one borrowing version**. It borrows the parameters that the first call
+  able to lend it anything offers, in the order the reference-count pass reaches calls. A call
+  that can lend all of those uses it and gives the other arguments owned references, adding one
+  (`Dup`) to any it only borrows itself. Any other call uses the owned form. A function no call
+  reaches in its owned form is compiled only in the borrowing one, so a function whose callers
+  all keep their values has one body, as before. A function a host or a closure value calls
+  always keeps its owned form.
+- Inside a version, a value loaded out of a borrowed cell that is itself only read or lent is
+  borrowed too (`Peek`): the tail a walk recurses on costs no count. A load out of a record that
+  any `SetField` overwrites (a channel's queue) takes its reference as before, because the write
+  can release the value while the walk is reading it.
+- A local bound to another pointer local is merged with it first, so that a value passed as a
+  temporary is seen to be the one the caller keeps.
+- **Cost.** Versions at most double the program's functions, so generated code grows linearly
+  with the source. A version for each set of parameters some call lends would save more counts
+  but grows exponentially: a function can ask for every subset of its parameters. On 2,000
+  generated programs that pass several lists to the same function, counted operations fall from
+  580,000 with owned calls only to 362,000 with one version and 326,000 with one per set. Other
+  choices of the one set (the most-asked, the one covering most calls, their intersection, every
+  borrowable parameter) counted between 368,000 and 381,000. The examples and benchmarks ask
+  only one set of any function.
+
+Closures still own their `env`, and counts stay atomic.
+

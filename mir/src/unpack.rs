@@ -11,6 +11,9 @@
 //! leaves the token unconsumed. The new variant has the same layout and tag,
 //! so the cell is the right size.
 //!
+//! The loads of an arm may have a payload record taken apart between them (`refill.rs`), which
+//! `Unpack` goes ahead of.
+//!
 //! When no such allocation exists, the arm still unpacks and frees the token at
 //! once. A cell held once then hands its fields over and is freed without the
 //! retain of each pointer field and the matching release the cell's death would
@@ -24,22 +27,19 @@ use crate::mir::*;
 use crate::rc::max_local;
 use crate::refill::{free_first, rewrite_first};
 
-pub(crate) fn unpack_dead_variants(program: &mut Program) {
-    let layouts = &program.layouts;
-    for func in &mut program.funcs {
-        let next = max_local(func) + 1;
-        let mut body = std::mem::replace(&mut func.body, Expr::Const(Const::Unit));
-        let mut cx = Cx {
-            func,
-            layouts,
-            next,
-            fresh: Vec::new(),
-        };
-        cx.tails(&mut body);
-        let fresh = cx.fresh;
-        func.body = body;
-        func.locals.extend(fresh);
-    }
+pub(crate) fn unpack_dead_variants(func: &mut Func, layouts: &[Layout]) {
+    let next = max_local(func) + 1;
+    let mut body = std::mem::replace(&mut func.body, Expr::Const(Const::Unit));
+    let mut cx = Cx {
+        func,
+        layouts,
+        next,
+        fresh: Vec::new(),
+    };
+    cx.tails(&mut body);
+    let fresh = cx.fresh;
+    func.body = body;
+    func.locals.extend(fresh);
 }
 
 struct Cx<'a> {
@@ -103,21 +103,28 @@ impl<'a> Cx<'a> {
         let Some((layout, tags)) = self.tags(x) else {
             return;
         };
+        if self.func.borrowed.contains(&x) {
+            return;
+        }
         let Some(payload) = tags.get(&tag).filter(|p| !p.is_empty()) else {
             return;
         };
         let mut binds: Vec<Option<Local>> = vec![None; payload.len()];
         let mut loads = 0;
         let mut rest = &mut *arm;
-        while let Some(i) =
-            payload_load(rest, x, tag).filter(|&i| binds.get(i).is_some_and(Option::is_none))
-        {
-            let Expr::Let(bound, _, below) = rest else {
-                unreachable!("checked above")
-            };
-            binds[i] = Some(*bound);
-            loads += 1;
-            rest = below;
+        loop {
+            if let Some(i) =
+                payload_load(rest, x, tag).filter(|&i| binds.get(i).is_some_and(Option::is_none))
+            {
+                let Expr::Let(bound, ..) = rest else {
+                    unreachable!("checked above")
+                };
+                binds[i] = Some(*bound);
+                loads += 1;
+            } else if !hands_over_another(rest, x) {
+                break;
+            }
+            rest = below(rest);
         }
         let mut named = false;
         rest.for_each_node(&mut |e| mentioned(e, &mut |y| named |= y == x));
@@ -133,13 +140,8 @@ impl<'a> Cx<'a> {
             return;
         }
         let reused = rewrite_first(rest, reuse);
+        remove_loads(arm, loads, x, tag);
         let mut inner = std::mem::replace(arm, Expr::Const(Const::Unit));
-        for _ in 0..loads {
-            let Expr::Let(_, _, below) = inner else {
-                unreachable!("counted above")
-            };
-            inner = *below;
-        }
         let binds = binds
             .into_iter()
             .zip(payload)
@@ -168,5 +170,35 @@ fn payload_load(e: &Expr, x: Local, tag: u32) -> Option<usize> {
             _ => None,
         },
         _ => None,
+    }
+}
+
+/// Whether `e` takes apart, or frees, a record other than `x` among the loads of `x`, as the
+/// refill pass leaves a payload that is a record.
+fn hands_over_another(e: &Expr, x: Local) -> bool {
+    match e {
+        Expr::TakeFields(y, ..) => *y != x,
+        Expr::Let(_, value, _) => matches!(**value, Expr::Free(y) if y != x),
+        _ => false,
+    }
+}
+
+fn below(e: &mut Expr) -> &mut Expr {
+    let (Expr::Let(_, _, body) | Expr::TakeFields(_, _, body)) = e else {
+        unreachable!("a link of the loads")
+    };
+    body
+}
+
+/// Removes the first `loads` payload loads of `x` from the chain at the head of `e`.
+fn remove_loads(mut e: &mut Expr, mut loads: usize, x: Local, tag: u32) {
+    while loads > 0 {
+        if payload_load(e, x, tag).is_some() {
+            let rest = std::mem::replace(below(e), Expr::Const(Const::Unit));
+            *e = rest;
+            loads -= 1;
+        } else {
+            e = below(e);
+        }
     }
 }

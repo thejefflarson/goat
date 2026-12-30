@@ -16,21 +16,18 @@ use crate::mir::*;
 
 type Set = BTreeSet<Local>;
 
-pub(crate) fn reuse_dead_records(program: &mut Program) {
-    let layouts = &program.layouts;
-    for func in &mut program.funcs {
-        let candidates = candidates(func, layouts);
-        if candidates.is_empty() {
-            continue;
-        }
-        let mut body = std::mem::replace(&mut func.body, Expr::Const(Const::Unit));
-        let mut cx = Cx {
-            candidates,
-            claimed: Set::new(),
-        };
-        cx.visit(&mut body, &Set::new(), &mut Vec::new());
-        func.body = body;
+pub(crate) fn reuse_dead_records(func: &mut Func, layouts: &[Layout]) {
+    let candidates = candidates(func, layouts);
+    if candidates.is_empty() {
+        return;
     }
+    let mut body = std::mem::replace(&mut func.body, Expr::Const(Const::Unit));
+    let mut cx = Cx {
+        candidates,
+        claimed: Set::new(),
+    };
+    cx.visit(&mut body, &Set::new(), &mut Vec::new());
+    func.body = body;
 }
 
 /// The scalar records `func` binds that are only ever read through `Field`.
@@ -50,6 +47,7 @@ fn candidates(func: &Func, layouts: &[Layout]) -> BTreeMap<Local, LayoutId> {
         .iter()
         .map(|p| p.0)
         .chain(func.locals.keys().copied())
+        .filter(|x| !func.borrowed.contains(x))
         .filter_map(|x| scalar_record(x).map(|l| (x, l)))
         .collect();
     func.body.for_each_node(&mut |e| {
