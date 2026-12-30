@@ -1,5 +1,6 @@
 //! A program file and the host it is written for, as every subcommand that compiles one sees it.
 
+use crate::board_build::BoardTarget;
 use goat::hosts::detect::detect;
 use goat::{Compiled, GoatError, HostInterface, HostKind, Target};
 use goat_checker::Checked;
@@ -9,6 +10,8 @@ pub struct Program<'a> {
     pub file: &'a str,
     pub source: String,
     pub host: HostKind,
+    /// The board `--board` names, which limits the `foreign` functions.
+    pub board: Option<BoardTarget>,
 }
 
 impl<'a> Program<'a> {
@@ -29,15 +32,21 @@ impl<'a> Program<'a> {
                 }
             },
         };
-        Ok(Program { file, source, host })
+        Ok(Program {
+            file,
+            source,
+            host,
+            board: None,
+        })
     }
 
-    /// Reads `file` for a board's vocabulary.
-    pub fn for_board(file: &'a str) -> Result<Self, String> {
+    /// Reads `file` for a board's vocabulary; with a `board`, for its functions too.
+    pub fn for_board(file: &'a str, board: Option<BoardTarget>) -> Result<Self, String> {
         Ok(Program {
             file,
             source: read(file)?,
             host: HostKind::Board,
+            board,
         })
     }
 
@@ -45,21 +54,23 @@ impl<'a> Program<'a> {
     pub fn compile_for_board(
         file: &'a str,
         flags: &[String],
+        board: Option<BoardTarget>,
         target: Target,
     ) -> Result<Compiled, String> {
-        Program::for_board(file)?.compile(target).map_err(|errors| {
-            match Program::read(file, flags) {
+        Program::for_board(file, board)?
+            .compile(target)
+            .map_err(|errors| match Program::read(file, flags) {
                 Ok(program) if program.host == HostKind::Canvas => format!(
                     "{file} is a canvas program, and canvas programs can't be built for a board yet"
                 ),
                 _ => errors,
-            }
-        })
+            })
     }
 
     /// Type-checks the program and prints its warnings.
     pub fn check(&self) -> Result<Checked, String> {
-        let checked = HostInterface::of(self.host)
+        let checked = self
+            .interface()
             .check(&self.source)
             .map_err(|errors| self.render(&errors))?;
         self.warn(&checked.typed.warnings);
@@ -68,10 +79,18 @@ impl<'a> Program<'a> {
 
     /// Compiles the program for `target` and prints its warnings.
     pub fn compile(&self, target: Target) -> Result<Compiled, String> {
-        let compiled = goat::compile(&self.source, target, &HostInterface::of(self.host))
+        let compiled = goat::compile(&self.source, target, &self.interface())
             .map_err(|errors| self.render(&errors))?;
         self.warn(&compiled.warnings);
         Ok(compiled)
+    }
+
+    fn interface(&self) -> HostInterface {
+        let host = HostInterface::of(self.host);
+        match &self.board {
+            Some(board) => host.providing(board.functions()),
+            None => host,
+        }
     }
 
     pub fn render(&self, errors: &[GoatError]) -> String {

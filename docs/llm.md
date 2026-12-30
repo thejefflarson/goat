@@ -37,6 +37,14 @@ goat build game.goat -o Game.app # a signed macOS app bundle (interactive progra
 written for the turtle or the canvas; `--turtle` and `--canvas` choose instead.
 All of them print the same warnings on stderr, and a warning changes no exit
 status. A canvas program cannot be built for a board (`--target embedded`).
+With `--board c3|c6|rp2040`, `check` and `build` refuse a program that names a `foreign` function
+the board does not provide: the turtle's `forward`, or a `foreign` line of your own for hardware the
+board does not have ("this board has no `forward`"). Declaring one without naming it is fine. The
+boards provide `gpio` `write` `(Int, Bool) -> Unit`, `timer` `delay` `(Int) -> Unit`, `timer`
+`millis` `() -> Int` and `serial` `print` `(String) -> Unit`. The c3 also provides `strip` `set`
+`(Int, Int, Int, Int) -> Unit` and `strip` `show` `(Int) -> Unit` for a WS2812 ("NeoPixel") strip:
+`set(index, red, green, blue)` colours one light of 64, counting from 0, with colours from 0 to
+255, and `show(pin)` sends them all to the strip on that pin. A value out of range changes nothing.
 
 `goat build` emits LLVM IR and has clang link it with `libgoat_native.a`,
 which the `goat` binary carries (`cargo build -p goat_cli` builds it in; a copy

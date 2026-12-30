@@ -4,12 +4,9 @@
 //! serial are `goat_board` natives; the shared driver reports the measured
 //! memory budget over the console.
 
-use esp_hal::Blocking;
 use esp_hal::delay::Delay;
 use esp_hal::gpio::{AnyPin, Level, Output, OutputConfig};
 use esp_hal::main;
-use esp_hal::rmt::{Channel, PulseCode, Rmt, Tx, TxChannelConfig, TxChannelCreator};
-use esp_hal::time::Rate;
 use goat_board::Board;
 #[cfg(feature = "wamr")]
 use goat_board::driver::{self, Layout};
@@ -22,9 +19,13 @@ use goat_board::native::BoardApp;
 use goat_board::native::{self, Layout};
 #[cfg(all(feature = "native", not(goat_events)))]
 use goat_board::native::{GoatHost, GoatInstance};
-use goat_board::strip::{self, Frame, Rgb, Strip};
+#[cfg(feature = "c3")]
+use goat_board::strip::Rgb;
+use goat_board::strip::Strip;
 
 use crate::events::{self, Sources};
+#[cfg(feature = "c3")]
+use crate::lights::Lights;
 
 #[cfg(feature = "wamr")]
 const POOL_BYTES: usize = 280 * 1024;
@@ -106,11 +107,8 @@ struct Chip {
     sources: Option<Sources>,
     /// Whether the button pin is an input, which `gpio.write` then leaves alone.
     button: bool,
-    frame: Frame,
-    /// `None` only while a frame is being sent.
-    sender: Option<Channel<'static, Blocking, Tx>>,
-    /// The pin the sender drives, which `gpio.write` then leaves alone.
-    strip_pin: Option<u32>,
+    #[cfg(feature = "c3")]
+    lights: Lights,
 }
 
 impl Chip {
@@ -122,45 +120,26 @@ impl Chip {
     }
 }
 
+#[cfg(feature = "c3")]
 impl Strip for Chip {
     fn set(&mut self, index: usize, color: Rgb) {
-        self.frame.set(index, color);
+        self.lights.set(index, color);
     }
 
-    /// Out of line, so only a `show` pays for the pulse codes on the stack.
-    #[inline(never)]
     fn show(&mut self, pin: u32) {
-        if !self.drives(pin) {
-            return;
+        if self.drives(pin) {
+            self.lights.show(pin, &self.delay);
         }
-        let Some(mut sender) = self.sender.take() else {
-            return;
-        };
-        if self.strip_pin != Some(pin) {
-            // SAFETY: `gpio_write` leaves the strip's pin alone.
-            sender = sender.with_pin(unsafe { AnyPin::steal(pin as u8) });
-            self.strip_pin = Some(pin);
-        }
-        let mut codes = [PulseCode::end_marker(); strip::CODES];
-        self.frame.encode(&mut codes);
-        let outcome = match sender.transmit(&codes) {
-            Ok(sending) => sending.wait(),
-            Err(refused) => Err(refused),
-        };
-        self.sender = Some(match outcome {
-            Ok(sender) => sender,
-            Err((error, sender)) => {
-                esp_println::println!("goat: strip: {error}");
-                sender
-            }
-        });
-        self.delay.delay_micros(strip::LATCH_US);
     }
 }
 
 impl Board for Chip {
     fn gpio_write(&mut self, pin: u32, on: bool) {
-        if !self.drives(pin) || self.strip_pin == Some(pin) {
+        if !self.drives(pin) {
+            return;
+        }
+        #[cfg(feature = "c3")]
+        if self.lights.pin() == Some(pin) {
             return;
         }
         let slot = &mut self.pins[pin as usize];
@@ -175,8 +154,14 @@ impl Board for Chip {
         output.set_level(if on { Level::High } else { Level::Low });
     }
 
+    #[cfg(feature = "c3")]
     fn strip(&mut self) -> Option<&mut dyn Strip> {
         Some(self)
+    }
+
+    #[cfg(feature = "c6")]
+    fn strip(&mut self) -> Option<&mut dyn Strip> {
+        None
     }
 
     fn delay_ms(&mut self, ms: u32) {
@@ -256,19 +241,6 @@ fn main() -> ! {
         (&raw const _stack_end) as usize,
         (&raw const _stack_start) as usize,
     );
-    // Two of the channel memory's blocks, so a refill has 60 microseconds to
-    // spare rather than 30.
-    let sender = Rmt::new(peripherals.RMT, Rate::from_hz(strip::TICK_HZ))
-        .expect("the RMT clock")
-        .channel0
-        .configure_tx(
-            &TxChannelConfig::default()
-                .with_clk_divider(1)
-                .with_idle_output(true)
-                .with_idle_output_level(Level::Low)
-                .with_memsize(2),
-        )
-        .expect("an RMT channel");
     // SAFETY: the only references to these statics, taken once before use.
     let chip = unsafe {
         (*core::ptr::addr_of_mut!(CHIP)).insert(Chip {
@@ -279,9 +251,8 @@ fn main() -> ! {
                 io_mux: peripherals.IO_MUX,
             }),
             button: false,
-            frame: Frame::new(),
-            sender: Some(sender),
-            strip_pin: None,
+            #[cfg(feature = "c3")]
+            lights: Lights::new(peripherals.RMT),
         })
     };
     paint_stack();

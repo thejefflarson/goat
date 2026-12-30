@@ -5,6 +5,9 @@
 //! firmware crate links the object.
 
 use goat::{Abi, EmbeddedLimits, Target};
+use goat_board::{Chip, Native, TABLE};
+use goat_checker::board::BoardFunction;
+use goat_checker::hir::Boundary;
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -13,6 +16,7 @@ use std::process::{Command, Stdio};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BoardTarget {
     pub name: &'static str,
+    chip: Chip,
     pub limits: EmbeddedLimits,
     pub abi: Abi,
     triple: &'static str,
@@ -22,6 +26,7 @@ pub struct BoardTarget {
 /// RV32IMC, the ESP32-C3.
 const C3: BoardTarget = BoardTarget {
     name: "c3",
+    chip: Chip::C3,
     limits: EmbeddedLimits::C3,
     abi: Abi::RISCV32,
     triple: "riscv32-unknown-none-elf",
@@ -31,6 +36,7 @@ const C3: BoardTarget = BoardTarget {
 /// RV32IMAC, the ESP32-C6.
 const C6: BoardTarget = BoardTarget {
     name: "c6",
+    chip: Chip::C6,
     limits: EmbeddedLimits::C6,
     cpu_flags: &["-mattr=+m,+a,+c,+zicsr,+zifencei", "-target-abi=ilp32"],
     ..C3
@@ -39,6 +45,7 @@ const C6: BoardTarget = BoardTarget {
 /// Thumb-1 with no FPU, the RP2040's Cortex-M0+.
 const RP2040: BoardTarget = BoardTarget {
     name: "rp2040",
+    chip: Chip::Rp2040,
     limits: EmbeddedLimits::RP2040,
     abi: Abi::THUMBV6M,
     triple: "thumbv6m-none-eabi",
@@ -54,6 +61,30 @@ impl BoardTarget {
             "rp2040" => Ok(RP2040),
             _ => Err("--board takes c6, c3 or rp2040".to_string()),
         }
+    }
+
+    /// What the board's firmware registers, which is all a module may import.
+    pub fn natives(&self) -> impl Iterator<Item = Native> {
+        let chip = self.chip;
+        TABLE.into_iter().filter(move |native| native.on(chip))
+    }
+
+    /// The `foreign` functions a program for this board may name.
+    pub fn functions(&self) -> Vec<BoardFunction> {
+        self.natives()
+            .filter_map(|native| {
+                let (params, ret) = native.declared()?;
+                Some(BoardFunction {
+                    module: native.module().to_string(),
+                    name: native.name().to_string(),
+                    params: params
+                        .iter()
+                        .map(|name| Boundary::named(name))
+                        .collect::<Option<_>>()?,
+                    ret: Boundary::named(ret)?,
+                })
+            })
+            .collect()
     }
 
     /// What the compiler emits for this board.

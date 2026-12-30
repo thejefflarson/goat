@@ -56,14 +56,14 @@
   silicon but not under QEMU, which has no watchpoints.
 - Amended (2026-12-30): LED strips, still foreign-first. `strip.set(index, red, green, blue)`
   paints one WS2812 light of a frame, counting from 0, and `strip.show(pin)` sends the frame to
-  a pin. The pulses are timed by hardware, never by goat: the RMT peripheral on the ESP32-C3 and
-  C6. A frame is 64 lights (192 bytes of static RAM). RMT reads pulse codes from memory and a
+  a pin. The pulses are timed by hardware, never by goat: the RMT peripheral on the ESP32-C3. A frame is 64 lights (192 bytes of static RAM). RMT reads pulse codes from memory and a
   gap between lights would latch a strip half sent, so `show` expands the frame into codes (96
   bytes a light, 6 KB) on the stack. A static code buffer does not fit: the C3 interpreter image
   has about 5 KB of stack above its 16 KiB link floor. A light
   from 64 up, a colour outside 0 to 255, or a pin `gpio.write` would not drive, changes nothing.
-  `Native::on` records which chips back a native. The RP2040 has no strip (it would take PIO), and
-  a call traps there.
+  `Native::on` records which chips back a native, and `--board` refuses a call the chip does not.
+  Only the C3 has a strip: nothing has run a C6, and the RP2040 would take PIO. A module built
+  without `--board` that calls one there traps.
 - Context: Phase 12 (`docs/plan.md` "Microcontrollers"), ADR 0019 (WAMR on device, with
   a feature floor of tail calls and bulk memory), ADR 0025 (the host driver's two
   interpreters) and ADR 0026 (the fixed arena). Before any board runs goat, the build
@@ -84,3 +84,19 @@
     the board's budget; `goat build` does not yet warn about it.
   - The ESP-IDF build of the C6 uses Espressif's WAMR component, not `firmware/`. The
     CI cross-build covers the architecture, not that port.
+- Amended (2026-12-30): with `--board`, the checker refuses a program that names a `foreign`
+  function the board does not provide, with a span on the name ("this board has no `forward`").
+  Without it such a program builds and traps on the board at the first call, because WAMR leaves
+  the import unlinked.
+  - What a board provides is `goat_board::TABLE`, less the runtime's own imports. A declaration
+    must also have the signature the native has. The compiler's `math` and `text` functions are
+    not imports and are always available. A program's own `foreign` declarations are held to the
+    same rule.
+  - "Names" covers a call, a function passed or stored as a value, and a use inside a function
+    nothing calls, so the verdict depends on neither reachability nor statement order. A
+    declaration nothing names is accepted, except as the last statement of an inner block, which
+    hands the function on without naming it.
+  - The check runs after type checking, so a program refused for another reason keeps that error.
+  - `goat build --wasm --target embedded` without `--board` is unrestricted, for custom firmware.
+    A native (machine code) board build requires `--board`, so it has no unrestricted form.
+  - `goat run --board` only sizes the module for the desktop turtle and is unrestricted.

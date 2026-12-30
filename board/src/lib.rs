@@ -67,7 +67,7 @@ impl Native {
             | Native::TimerDelay
             | Native::TimerMillis
             | Native::SerialPrint => true,
-            Native::StripSet | Native::StripShow => matches!(chip, Chip::C3 | Chip::C6),
+            Native::StripSet | Native::StripShow => matches!(chip, Chip::C3),
         }
     }
 
@@ -80,6 +80,20 @@ impl Native {
             Native::SerialPrint => "print",
             Native::StripSet => "set",
             Native::StripShow => "show",
+        }
+    }
+
+    /// The signature a `foreign` declaration of this hardware native writes, as
+    /// `(parameter types, result type)`; `None` for a runtime import.
+    pub const fn declared(self) -> Option<(&'static [&'static str], &'static str)> {
+        match self {
+            Native::Runtime(_) => None,
+            Native::GpioWrite => Some((&["Int", "Bool"], "Unit")),
+            Native::TimerDelay => Some((&["Int"], "Unit")),
+            Native::TimerMillis => Some((&[], "Int")),
+            Native::SerialPrint => Some((&["String"], "Unit")),
+            Native::StripSet => Some((&["Int", "Int", "Int", "Int"], "Unit")),
+            Native::StripShow => Some((&["Int"], "Unit")),
         }
     }
 
@@ -165,11 +179,36 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_the_esp32_boards_have_a_strip() {
+    fn only_the_c3_has_a_strip() {
         for native in TABLE {
             let strip = native.module() == "strip";
-            assert!(native.on(Chip::C3) && native.on(Chip::C6), "{native:?}");
+            assert!(native.on(Chip::C3), "{native:?}");
+            assert_eq!(native.on(Chip::C6), !strip, "{native:?}");
             assert_eq!(native.on(Chip::Rp2040), !strip, "{native:?}");
+        }
+    }
+
+    /// Without this, a declaration could type-check and still not link.
+    #[test]
+    fn each_declared_signature_has_the_natives_wasm_types() {
+        let val = |name: &str| match name {
+            "Int" => Some(Val::I64),
+            "Bool" | "String" => Some(Val::I32),
+            "Unit" => None,
+            other => panic!("no board type {other}"),
+        };
+        for native in TABLE {
+            let Some((params, ret)) = native.declared() else {
+                assert!(matches!(native, Native::Runtime(_)));
+                continue;
+            };
+            assert!(
+                params
+                    .iter()
+                    .filter_map(|p| val(p))
+                    .eq(native.params().iter().copied())
+            );
+            assert_eq!(val(ret), native.result());
         }
     }
 }

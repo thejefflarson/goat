@@ -2,6 +2,7 @@
 //! The goat type checker: parse → lower (name resolution) → Hindley-Milner
 //! inference. The entry point is [`check`].
 
+pub mod board;
 pub mod captures;
 pub mod error;
 pub mod export;

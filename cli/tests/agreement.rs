@@ -233,7 +233,7 @@ fn a_board_build_says_it_cannot_take_a_canvas_program() {
 }
 
 #[test]
-fn a_board_still_takes_a_turtle_program_that_spells_a_canvas_name() {
+fn an_embedded_build_takes_a_turtle_program_that_spells_a_canvas_name() {
     let dir = tempfile::tempdir().unwrap();
     let file = write(dir.path(), "p = {Label: 1}\nforward(p.Label)");
     let out = dir.path().join("p.wasm");
@@ -245,8 +245,6 @@ fn a_board_still_takes_a_turtle_program_that_spells_a_canvas_name() {
         out.to_str().unwrap(),
         "--target",
         "embedded",
-        "--board",
-        "c3",
     ]);
     assert_eq!(built.status.code(), Some(0), "{}", stderr(&built));
 }
