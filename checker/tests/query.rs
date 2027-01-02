@@ -409,6 +409,37 @@ fn declared_tags_are_offered_ahead_of_the_hosts() {
 }
 
 #[test]
+fn the_librarys_internal_tags_are_offered_only_to_a_match_on_a_value_with_them() {
+    for marked in [
+        "x = |",
+        "x = Dict|",
+        "f = program(t) do\n  match t do\n    |\ndone",
+        "f = program(t) do\n  match t do\n    Dict|\ndone",
+    ] {
+        let found = labels(marked);
+        assert!(
+            !found.iter().any(|l| l == "DictLeaf" || l == "DictNode"),
+            "{marked:?}"
+        );
+    }
+    assert!(labels("x = Val|").contains(&"ValNumber".to_string()));
+    for marked in [
+        "d = dict()\nmatch d.tree do\n  |",
+        "d = dict()\nmatch d.tree do\n  Dict|",
+    ] {
+        let found = labels(marked);
+        assert!(found.contains(&"DictLeaf".to_string()), "{marked:?}");
+        assert!(found.contains(&"DictNode".to_string()), "{marked:?}");
+    }
+}
+
+#[test]
+fn a_programs_own_tag_of_an_internal_name_is_offered() {
+    let found = labels("tag Own = DictLeaf | DictNode\nx = Dict|");
+    assert_eq!(found, ["dict_by", "dict", "DictLeaf", "DictNode"]);
+}
+
+#[test]
 fn a_prefix_narrows_the_list_and_a_complete_word_is_not_offered_again() {
     let found = labels("size = 4\nx = si|");
     assert_eq!(found[0], "size");

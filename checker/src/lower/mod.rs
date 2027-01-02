@@ -31,6 +31,7 @@ mod lists;
 mod loops;
 mod matches;
 pub(crate) use matches::is_program_literal;
+pub(crate) use suggest::is_internal_tag;
 mod nested;
 pub mod payload;
 mod prune;

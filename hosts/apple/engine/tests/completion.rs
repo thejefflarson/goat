@@ -131,7 +131,14 @@ fn the_librarys_helpers_are_left_out_under_either_vocabulary() {
         let report = ask(source, source.len());
         let found = labels(&report);
         assert!(found.contains(&"sort"));
-        for helper in ["dict_rotate_left", "sort_onto", "key_of", "canvas_key_of"] {
+        for helper in [
+            "dict_rotate_left",
+            "sort_onto",
+            "key_of",
+            "canvas_key_of",
+            "DictLeaf",
+            "DictNode",
+        ] {
             assert!(!found.contains(&helper), "{helper} at {source:?}");
         }
     }
