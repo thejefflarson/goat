@@ -651,7 +651,6 @@ fn an_ios_target_builds_an_app_and_nothing_else() {
 #[cfg(target_os = "macos")]
 mod ios_simulator {
     use super::*;
-    use std::process::Stdio;
     use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
     const TARGET: &str = "aarch64-apple-ios-sim";
@@ -995,36 +994,62 @@ mod ios_simulator {
             .unwrap()
     }
 
-    /// `simctl launch --console` with the app's output, ended after two minutes
-    /// so that an app that never finishes is reported rather than timed out.
-    fn launch(device: &str, args: &[&str]) -> Output {
-        let mut child = Command::new("xcrun")
-            .args([
-                "simctl",
-                "launch",
-                "--console",
-                "--terminate-running-process",
-            ])
-            .args([device, CATCH_ID])
-            .args(args)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(120);
-        while child.try_wait().unwrap().is_none() {
-            if Instant::now() > deadline {
-                simctl(&["terminate", device, CATCH_ID]);
-                child.kill().unwrap();
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        child.wait_with_output().unwrap()
+    /// What `simctl launch` said, and what the app wrote until it exited.
+    struct Launched {
+        simctl: Output,
+        stdout: String,
+        stderr: String,
     }
 
-    /// How the app's process ended and any crash report it left since `since`:
-    /// `simctl launch` exits zero however the app exits.
+    /// Launches the app and waits up to two minutes for its process to exit.
+    /// The app writes to files because `simctl launch --console` can drop what
+    /// an app prints just before it exits.
+    fn launch(device: &str, args: &[&str]) -> Launched {
+        let data = simctl(&["getenv", device, "HOME"]);
+        let data = PathBuf::from(String::from_utf8_lossy(&data.stdout).trim());
+        // The app sees these paths inside the simulator's data directory.
+        let [out, err] =
+            ["out", "err"].map(|kind| format!("tmp/goat-catch-{}.{kind}", std::process::id()));
+        let redirect = [format!("--stdout=/{out}"), format!("--stderr=/{err}")];
+        let mut command = vec!["launch", "--terminate-running-process"];
+        command.extend(redirect.iter().map(String::as_str));
+        command.extend([device, CATCH_ID]);
+        command.extend(args);
+        let launched = simctl(&command);
+        if let Some(pid) = String::from_utf8_lossy(&launched.stdout)
+            .trim()
+            .strip_prefix(&format!("{CATCH_ID}: "))
+        {
+            let deadline = Instant::now() + Duration::from_secs(120);
+            while Command::new("/bin/kill")
+                .args(["-0", pid])
+                .output()
+                .unwrap()
+                .status
+                .success()
+            {
+                if Instant::now() > deadline {
+                    simctl(&["terminate", device, CATCH_ID]);
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+        let take = |file: String| {
+            let path = data.join(file);
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            let _ = std::fs::remove_file(path);
+            text
+        };
+        Launched {
+            simctl: launched,
+            stdout: take(out),
+            stderr: take(err),
+        }
+    }
+
+    /// How the app's process ended and any crash report it left since `since`,
+    /// neither of which `simctl launch` reports.
     fn how_it_ended(device: &str, since: SystemTime) -> String {
         // A crash report is written some seconds after its process has gone.
         std::thread::sleep(Duration::from_secs(10));
@@ -1109,17 +1134,15 @@ mod ios_simulator {
         );
         let since = SystemTime::now();
         let ran = launch(&device, &args);
-        let picture: String = String::from_utf8_lossy(&ran.stdout)
-            .lines()
-            .filter(|line| !line.starts_with("local.goat."))
-            .map(|line| format!("{line}\n"))
-            .collect();
         let expected = stable(&String::from_utf8_lossy(&expected.stdout));
-        let failure = (!ran.status.success() || stable(&picture) != expected).then(|| {
+        let drew = ran.simctl.status.success() && stable(&ran.stdout) == expected;
+        let failure = (!drew).then(|| {
             format!(
-                "simctl: {}\n{}picture:\n{picture}wanted:\n{}\n{}",
-                ran.status,
-                String::from_utf8_lossy(&ran.stderr),
+                "simctl: {}\n{}app stderr:\n{}picture:\n{}wanted:\n{}\n{}",
+                ran.simctl.status,
+                String::from_utf8_lossy(&ran.simctl.stderr),
+                ran.stderr,
+                ran.stdout,
                 expected.join("\n"),
                 how_it_ended(&device, since)
             )
