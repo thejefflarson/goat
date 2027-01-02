@@ -123,14 +123,23 @@ final class ReturnKeyTests: XCTestCase {
         "-AppleLanguages", "(ja)", "-AppleKeyboards", "(\"ja_JP-Romaji@sw=QWERTY-Japanese;hw=Automatic\")",
     ]
 
+    /// Leaves "か" composing. iOS sometimes shows the kana layout, with a key for it, although
+    /// the launch arguments ask for the one with Latin letters.
+    private func composeKa() {
+        let kana = app.keyboards.keys["か"]
+        let latin = app.keyboards.keys["k"]
+        let either = NSPredicate { _, _ in (kana.exists && kana.isHittable) || (latin.exists && latin.isHittable) }
+        let shown = XCTWaiter.wait(for: [expectation(for: either, evaluatedWith: app)], timeout: 30)
+        XCTAssertEqual(shown, .completed, "no Japanese keyboard:\n\(app.debugDescription)")
+        if kana.exists { return kana.tap() }
+        latin.tap()
+        app.keyboards.keys["a"].tap()
+    }
+
     private func assertReturnOnlyConfirmsMarkedText(_ pressReturn: (XCUIElement) -> Void) {
         let editor = launch(Self.japanese)
         let before = text(editor)
-        for key in ["k", "a"] {
-            let onScreen = app.keyboards.keys[key]
-            XCTAssertTrue(onScreen.waitForExistence(timeout: 30), "no \(key) key:\n\(app.debugDescription)")
-            onScreen.tap()
-        }
+        composeKa()
         let composed = NSPredicate { element, _ in
             ((element as? XCUIElement)?.value as? String ?? "").contains("か")
         }
