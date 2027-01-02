@@ -213,7 +213,7 @@ impl Analysis {
     }
 
     /// The names visible at `offset`: the program's own, innermost and latest
-    /// first, then the prelude's and the builtins.
+    /// first, then the prelude's that a program is meant to call and the builtins.
     pub fn scope_at(&self, offset: usize) -> Vec<Binding> {
         let mut own: Vec<Binding> = Vec::new();
         for (name, start) in visible_names(&self.cst, offset).into_iter().rev() {
@@ -322,7 +322,7 @@ fn known(typed: &Typed, symbol: &u32, value: &Expr) -> Known {
 }
 
 /// The program's binders with their types, keyed by name and start offset, and
-/// the names the prelude defines for it.
+/// the names the prelude offers it.
 fn read_binders(
     program: &Program,
     lowered: &PreludeLowered,
@@ -388,7 +388,7 @@ fn read_binders(
             break;
         }
         let refused = program.interactive && lowered.is_run_once(*symbol);
-        if name != "_" && !refused {
+        if name != "_" && !refused && !lowered.is_hidden(*symbol) {
             let known = known(typed, symbol, value);
             prelude.push(Binding {
                 name: name.clone(),

@@ -419,7 +419,7 @@ struct Names {
     contract_chains: HashSet<usize>,
     /// The names the prelude defines, in scope for the user's source.
     prelude_scope: HashMap<String, Symbol>,
-    /// The prelude's names that a message never offers.
+    /// The prelude's names that neither a message nor completion offers.
     hidden: HashSet<Symbol>,
     /// The foreign types in scope by the symbol their declaration binds, each
     /// as the host's `module.name`. A name is a type in a signature only

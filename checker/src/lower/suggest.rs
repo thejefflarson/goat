@@ -1,5 +1,6 @@
 //! What is suggested for an unknown name: the names a program could have meant
-//! at that spot, and an index that keeps finding them cheap.
+//! at that spot, and an index that keeps finding them cheap. Also which prelude
+//! names neither those messages nor completion offers.
 
 use super::*;
 use crate::suggest::{Nearest, lowercase};
@@ -64,7 +65,7 @@ const PRELUDE_HELPERS: &[&str] = &[
 /// indexing its spellings costs the square of its length.
 const LONGEST_INDEXED: usize = 64;
 
-/// The symbols of `scope`, the prelude's names, that no message offers.
+/// The symbols of `scope`, the prelude's names, that nothing suggests.
 pub(super) fn hidden_symbols(
     scope: &HashMap<String, Symbol>,
     decoders: &[&str],
@@ -148,6 +149,13 @@ impl Lower {
             Some(known) => format!(", did you mean `{known}`?"),
             None => String::new(),
         }
+    }
+}
+
+impl PreludeLowered {
+    /// Whether `symbol` is a prelude definition that nothing suggests.
+    pub(crate) fn is_hidden(&self, symbol: Symbol) -> bool {
+        self.ctx.names.hidden.contains(&symbol)
     }
 }
 
