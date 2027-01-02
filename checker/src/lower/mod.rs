@@ -15,7 +15,8 @@ use crate::invariant::required;
 use crate::ty::{Group, Row, SHADOW_MARK, Ty, TypeVar, surface_name};
 use crate::vocab::{self, LIST_TAGS, RunOnce, Vocab};
 use goat_parser::cst::{Children, Goat, Node};
-use goat_parser::interp;
+use goat_parser::interp::{self, Diagnostic};
+use goat_parser::lexer;
 use goat_parser::rule::Rule;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::iter::Peekable;
@@ -193,6 +194,8 @@ pub fn lower_prelude(prelude: &str, vocab: &Vocab) -> Result<PreludeLowered, Vec
     let root = ctx.lower_source(prelude, FileId::Prelude)?;
     ctx.tags.prelude = ctx.tags.by_name.clone();
     ctx.names.prelude_scope = defined_names(&root);
+    let decoders: Vec<&str> = vocab.decoders();
+    ctx.names.hidden = suggest::hidden_symbols(&ctx.names.prelude_scope, &decoders);
     let run_once = interactive::run_once_functions(&root, &vocab.run_once);
     Ok(PreludeLowered {
         run_once,
@@ -280,9 +283,22 @@ struct Scopes {
     frames: Vec<usize>,
     /// Every name bound, in order, so a frame is unbound by popping its tail.
     trail: Vec<String>,
+    spellings: Option<suggest::Spellings>,
 }
 
 impl Scopes {
+    /// Every name in scope and every builtin, indexed by spelling from the first
+    /// call on, so that a program with no unknown name pays nothing.
+    fn index_spellings(&mut self) {
+        self.spellings.get_or_insert_with(|| {
+            let mut spellings = suggest::Spellings::default();
+            self.visible.keys().for_each(|name| spellings.add(name));
+            let builtins = Builtin::ALL.into_iter().map(Builtin::name);
+            builtins.for_each(|name| spellings.add(name));
+            spellings
+        });
+    }
+
     fn len(&self) -> usize {
         self.frames.len()
     }
@@ -317,6 +333,9 @@ impl Scopes {
             .or_default()
             .push((symbol, frame));
         self.trail.push(name.to_string());
+        if let Some(spellings) = &mut self.spellings {
+            spellings.add(name);
+        }
     }
 
     fn resolve(&self, name: &str) -> Option<Symbol> {
@@ -335,6 +354,21 @@ impl Scopes {
 fn span_in(file: FileId, pair: &Node) -> Span {
     let s = pair.span();
     Span::in_file(s.start, s.end, file)
+}
+
+/// The lexer skips a `"` with no partner and reads the text after it as code, so
+/// every complaint from there on follows from the one missing quote.
+fn report_unclosed_text(source: &str, diagnostics: &mut Vec<Diagnostic>) {
+    let Some(quote) = lexer::unpaired_quote(source) else {
+        return;
+    };
+    diagnostics.retain(|d| d.too_deep || d.span.end < quote);
+    diagnostics.push(Diagnostic {
+        span: quote..quote + 1,
+        message: "this text has no closing `\"`".into(),
+        too_deep: false,
+    });
+    diagnostics.sort_by_key(|d| d.span.start);
 }
 
 /// The counters that number every symbol and expression lowering creates.
@@ -383,6 +417,8 @@ struct Names {
     contract_chains: HashSet<usize>,
     /// The names the prelude defines, in scope for the user's source.
     prelude_scope: HashMap<String, Symbol>,
+    /// The prelude's names that a message never offers.
+    hidden: HashSet<Symbol>,
     /// The foreign types in scope by the symbol their declaration binds, each
     /// as the host's `module.name`. A name is a type in a signature only
     /// when it resolves to one of these.
@@ -512,6 +548,7 @@ impl Lower {
             diagnostics.retain(|d| d.too_deep);
         }
         if !diagnostics.is_empty() {
+            report_unclosed_text(source, &mut diagnostics);
             return Err(diagnostics
                 .into_iter()
                 .map(|d| {

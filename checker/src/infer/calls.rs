@@ -95,6 +95,9 @@ impl Inferer {
                              write it as a function so it re-specializes per use, like `{name} = program(…) do … done`"
                         ),
                     ));
+                } else if let Ty::Func(params, _) = &head {
+                    let receivers = usize::from(self.dots.calls.contains_key(&id));
+                    self.point_at_argument(before, span, (params, args), receivers);
                 }
             }
             // A `(…)` immediately after an expression is read as a call, so

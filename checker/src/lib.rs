@@ -17,6 +17,7 @@ mod must_handle;
 mod order;
 pub(crate) mod partition;
 pub mod query;
+mod suggest;
 mod tries;
 pub mod ty;
 pub mod vocab;

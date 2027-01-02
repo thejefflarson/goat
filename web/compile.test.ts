@@ -154,7 +154,7 @@ test("an error at a helper's call carries the use it failed to meet as a label",
   const source = "getx = program(p) do p.x done\ngetx({y: 1})";
   const found = await check(compiler, source);
   assert.equal(found.length, 1);
-  assert.equal(source.slice(found[0].from, found[0].to), "getx({y: 1})");
+  assert.equal(source.slice(found[0].from, found[0].to), "{y: 1}");
   assert.equal(found[0].labels?.length, 1);
   const [label] = found[0].labels!;
   assert.equal(source.slice(label.from, label.to), "p.x");

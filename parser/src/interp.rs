@@ -561,7 +561,8 @@ impl<'a> Run<'a> {
             return;
         }
         let Some(message) = self.missing_semicolon() else {
-            return self.junk(end, otherwise);
+            let hint = self.missing_brackets(end);
+            return self.junk(end, hint.as_deref().unwrap_or(otherwise));
         };
         self.diagnostics.push(Diagnostic {
             span: 0..0,
@@ -606,6 +607,64 @@ impl<'a> Run<'a> {
         } else {
             "put a `;` here to start a new statement".into()
         })
+    }
+
+    /// The hint for junk that reads as an argument to the name before it, as in
+    /// `forward 50`. A number or text there is hardly ever the next statement,
+    /// so it counts wherever the name stands. A name or a bracket could well be
+    /// one, so those count only after a name that starts a statement, and a name
+    /// only when it ends one: `a b` may just lack a `;`. A `=` or `:` later on
+    /// the line means something else was being written.
+    fn missing_brackets(&self, end: usize) -> Option<String> {
+        let last = self.position.checked_sub(1)?;
+        let (callee, argument) = (self.tokens.get(last)?, self.tokens.get(self.position)?);
+        let same_line = |a: &Token, b: &Token| !self.source[a.end..b.start].contains('\n');
+        if callee.kind != TokenKind::Name || !same_line(callee, argument) {
+            return None;
+        }
+        let mut first = last;
+        while first >= 2 && matches!(self.text(first - 1), "." | "::") {
+            first -= 2;
+        }
+        let starts_statement = match first.checked_sub(1) {
+            None => true,
+            Some(before) => {
+                matches!(self.text(before), ";" | "do" | "then" | "else")
+                    || !same_line(&self.tokens[before], &self.tokens[first])
+            }
+        };
+        let ends_statement = self.tokens.get(self.position + 1).is_none_or(|next| {
+            matches!(
+                &self.source[next.start..next.end],
+                ";" | ")" | "done" | "else"
+            ) || !same_line(argument, next)
+        });
+        let quoted = match argument.kind {
+            TokenKind::Number | TokenKind::String | TokenKind::Literal => ends_statement,
+            TokenKind::Name if starts_statement && ends_statement => true,
+            TokenKind::Punct
+                if starts_statement && matches!(self.text(self.position), "[" | "{") =>
+            {
+                false
+            }
+            _ => return None,
+        };
+        let on_this_line = self.tokens[self.position..end]
+            .iter()
+            .take_while(|t| !self.source[argument.start..t.start].contains('\n'));
+        if on_this_line
+            .map(|t| &self.source[t.start..t.end])
+            .any(|t| matches!(t, "=" | ":"))
+        {
+            return None;
+        }
+        let head = &self.source[self.tokens[first].start..callee.end];
+        let written = if quoted {
+            self.text(self.position)
+        } else {
+            "…"
+        };
+        Some(format!("calls need brackets: write `{head}({written})`"))
     }
 
     fn text(&self, at: usize) -> &str {

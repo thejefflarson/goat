@@ -61,7 +61,7 @@ test("diagnostics carry the checker's line, column and underline length", async 
   assert.ok(!result.ok);
   const [first] = parseDiagnostics(result.diagnostics);
   assert.equal(first!.line, 2);
-  assert.equal(first!.column, 1);
+  assert.equal(first!.column, 9);
   assert.ok(first!.length >= 1);
   assert.doesNotMatch(first!.message, /\^|\n/);
 });

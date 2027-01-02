@@ -8,11 +8,11 @@ fn text(source: &str, span: Span) -> &str {
     &source[span.start..span.end]
 }
 
-fn assert_blames(source: &str, call: &str, origin: &str) {
+fn assert_blames(source: &str, at: &str, origin: &str) {
     let errors = errors_of(NO_PRELUDE, source);
     assert!(!errors.is_empty());
     for error in &errors {
-        assert_eq!(text(source, error.span), call, "{error:?}");
+        assert_eq!(text(source, error.span), at, "{error:?}");
         assert_eq!(error.labels.len(), 1, "{error:?}");
         assert_eq!(text(source, error.labels[0].span), origin, "{error:?}");
     }
@@ -24,13 +24,13 @@ const METHOD_RETURN: &str = "step = program(p) do q = p.moved(); q.x done\n\
 
 #[test]
 fn a_methods_return_shape_points_at_the_use_of_the_result() {
-    assert_blames(METHOD_RETURN, "step(ball)", "q.x");
+    assert_blames(METHOD_RETURN, "ball", "q.x");
 }
 
 #[test]
 fn a_missing_field_read_inside_a_helper_points_at_the_read() {
     let source = "getx = program(p) do p.x done\ngetx({y: 1})";
-    assert_blames(source, "getx({y: 1})", "p.x");
+    assert_blames(source, "{y: 1}", "p.x");
 }
 
 #[test]
@@ -55,7 +55,7 @@ fn the_label_renders_with_its_own_location() {
     let source = "getx = program(p) do p.x done\ngetx({y: 1})";
     let shown = errors_of(NO_PRELUDE, source)[0].render(source, NO_PRELUDE);
     assert!(
-        shown.contains("2:1: record is missing field `x`"),
+        shown.contains("2:6: record is missing field `x`"),
         "{shown}"
     );
     assert!(shown.contains("1:22: note: "), "{shown}");

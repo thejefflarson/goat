@@ -648,20 +648,23 @@ impl Lower {
                 ),
             ));
         }
-        let symbol = self.resolve(&name).unwrap_or_else(|| {
-            let hint = self.tags.similar(&name).map_or_else(String::new, |tag| {
-                format!(", did you mean the tag `{tag}`?")
-            });
-            let message = if name == SELF_NAME {
-                "`self` only works in a function written right inside a record, like `{moved: program(self) do … done}`.".to_string()
-            } else {
-                format!("unknown name `{name}`{hint}")
-            };
-            self.diag.errors.push(GoatError::new(span, message));
-            self.fresh_symbol()
-        });
+        let symbol = match self.resolve(&name) {
+            Some(symbol) => symbol,
+            None => self.report_unknown(span, &name),
+        };
         self.names.used.insert(symbol);
         self.node(span, ExprKind::Var { symbol, name })
+    }
+
+    /// Says `name` is unknown, and binds it to nothing so that lowering goes on.
+    fn report_unknown(&mut self, span: Span, name: &str) -> Symbol {
+        let message = if name == SELF_NAME {
+            "`self` only works in a function written right inside a record, like `{moved: program(self) do … done}`.".to_string()
+        } else {
+            format!("unknown name `{name}`{}", self.did_you_mean(name))
+        };
+        self.diag.errors.push(GoatError::new(span, message));
+        self.fresh_symbol()
     }
 
     pub(super) fn lower_conditional(&mut self, pair: Node) -> Expr {
