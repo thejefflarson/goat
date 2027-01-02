@@ -60,7 +60,7 @@ fn a_function_loads_at_the_size_limit_and_is_refused_one_byte_past_it() {
         .expect("the engine's validator accepts a body at the limit");
 
     wide.push(1);
-    let Err(EmitError::Unsupported(Backend::Wasm, why)) = emit(&sum(terms, &wide)) else {
+    let Err(EmitError::TooBig(why, _)) = emit(&sum(terms, &wide)) else {
         panic!("a body one byte past the limit is refused");
     };
     assert!(why.contains("too long"), "{why}");

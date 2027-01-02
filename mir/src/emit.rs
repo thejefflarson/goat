@@ -20,6 +20,9 @@ pub enum EmitError {
     /// emitter's recursion allows.
     /// Carries the source range of the last `Site` emitted before the limit.
     TooComplex(Option<(usize, usize)>),
+    /// A resource bound on one function: why, and the source range of the function, when it
+    /// has one.
+    TooBig(&'static str, Option<(usize, usize)>),
 }
 
 impl fmt::Display for EmitError {
@@ -35,6 +38,7 @@ impl fmt::Display for EmitError {
             EmitError::UnboundLocal(l) => write!(f, "unbound local {}", l.0),
             EmitError::Malformed(what) => write!(f, "malformed MIR: {what}"),
             EmitError::TooComplex(_) => write!(f, "program too complex: it nests too deeply"),
+            EmitError::TooBig(why, _) => write!(f, "program too complex: {why}"),
         }
     }
 }
@@ -43,14 +47,14 @@ impl EmitError {
     /// The source range to blame for a resource limit, when a `Site` was seen.
     pub fn site(&self) -> Option<(usize, usize)> {
         match self {
-            EmitError::TooComplex(site) => *site,
+            EmitError::TooComplex(site) | EmitError::TooBig(_, site) => *site,
             _ => None,
         }
     }
 
     /// Whether the program hit a resource bound rather than a fault in the compiler.
     pub fn is_resource_limit(&self) -> bool {
-        matches!(self, EmitError::TooComplex(_))
+        matches!(self, EmitError::TooComplex(_) | EmitError::TooBig(..))
     }
 }
 

@@ -116,6 +116,8 @@ pub struct Program {
     /// `(job) -> Unit` that calls a task's `() -> Unit` closure, which the host runs on the
     /// new thread through the program's `goat_task_main` export.
     pub task_main: Option<FuncId>,
+    /// The range of the user's source to blame for each function written there.
+    pub origins: BTreeMap<FuncId, (usize, usize)>,
 }
 
 impl Program {

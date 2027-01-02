@@ -151,10 +151,7 @@ pub(crate) fn emit_module(
         },
     };
 
-    let mut bodies = Vec::new();
-    for func in &program.funcs {
-        bodies.push(lower_func(&mut shared, func)?);
-    }
+    let mut bodies = lower_funcs(&mut shared, program)?;
     bodies.push(entry_wrapper(program, imports)?);
 
     let export_bodies = match &program.interactive {
@@ -950,4 +947,28 @@ pub(crate) fn to_print_int(profile: Profile) -> Option<Instruction<'static>> {
         Profile::Embedded => Some(Instruction::I64ExtendI32S),
         Profile::Desktop => None,
     }
+}
+
+/// Every function's body. Of several too big to load, the first in the source is reported.
+fn lower_funcs(shared: &mut Shared, program: &Program) -> Result<Vec<Function>, EmitError> {
+    let mut bodies = Vec::new();
+    let mut too_big: Option<EmitError> = None;
+    for (id, func) in program.funcs.iter().enumerate() {
+        match lower_func(shared, func) {
+            Ok(body) => bodies.push(body),
+            Err(EmitError::TooBig(why, _)) => {
+                let origin = program.origins.get(&FuncId(id as u32)).copied();
+                let found = EmitError::TooBig(why, origin);
+                let rank = |e: &EmitError| (e.site().is_none(), e.site());
+                if too_big
+                    .as_ref()
+                    .is_none_or(|have| rank(&found) < rank(have))
+                {
+                    too_big = Some(found);
+                }
+            }
+            Err(other) => return Err(other),
+        }
+    }
+    too_big.map_or(Ok(bodies), Err)
 }

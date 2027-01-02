@@ -7,7 +7,6 @@ use std::collections::{HashMap, HashSet};
 use wasm_encoder::{Instruction, ValType};
 
 use crate::{Code, EmitError};
-use goat_mir::Backend;
 
 /// Parameters included (wasmparser's `MAX_WASM_FUNCTION_LOCALS`).
 const MAX_LOCALS: usize = 50_000;
@@ -31,9 +30,9 @@ pub(crate) fn share(
     let lives = lives(params, declared.len(), code);
     let (slots, types) = assign(declared, &lives);
     if params as usize + types.len() > MAX_LOCALS {
-        return Err(EmitError::Unsupported(
-            Backend::Wasm,
-            "a function that needs more than 50000 locals at once",
+        return Err(EmitError::TooBig(
+            "this code keeps too many values at once (over 50000); split it into smaller functions",
+            None,
         ));
     }
     for instr in code {

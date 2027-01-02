@@ -73,6 +73,6 @@ fn a_function_with_too_many_values_in_use_at_once_is_refused() {
             .rev()
             .fold(sum, |rest, at| let_(at, int(1), rest));
         let p = program(vec![func(MTy::Int, body)]);
-        assert!(matches!(emit(&p), Err(EmitError::Unsupported(..))));
+        assert!(matches!(emit(&p), Err(EmitError::TooBig(..))));
     });
 }
