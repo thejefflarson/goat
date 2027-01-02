@@ -85,7 +85,8 @@ jobs:
       - name: Build macOS
         run: >
           xcodebuild -project hosts/apple/Goat.xcodeproj -scheme Goat-macOS
-          -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO build
+          -destination 'platform=macOS' -derivedDataPath "$RUNNER_TEMP/apps"
+          CODE_SIGNING_ALLOWED=NO build
 
       # Boots the app straight into the editor (-goat-ui-smoke), taps Run, and waits
       # for the canvas to report the program finished. Picks whichever iPhone
@@ -100,4 +101,11 @@ jobs:
       - name: Build iOS
         run: >
           xcodebuild -project hosts/apple/Goat.xcodeproj -scheme Goat-iOS
-          -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+          -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/apps"
+          CODE_SIGNING_ALLOWED=NO build
+
+      - name: Check the app icons
+        run: >
+          hosts/apple/scripts/check-app-icons.sh
+          "$RUNNER_TEMP/apps/Build/Products/Debug/Goat.app"
+          "$RUNNER_TEMP/apps/Build/Products/Debug-iphoneos/Goat.app"

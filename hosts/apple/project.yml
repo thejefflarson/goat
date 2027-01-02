@@ -71,6 +71,8 @@ targets:
     platform: macOS
     sources:
       - App
+      - path: ../../native/appkit/AppIcon.icns
+        buildPhase: resources
       # Export App… links the first into the native app it builds; an exported
       # Xcode project carries the other two.
       - path: Frameworks/libgoat_native.a
@@ -112,22 +114,24 @@ targets:
         ENABLE_HARDENED_RUNTIME: YES
     info:
       path: Info-macOS.plist
-      properties: &info
-        CFBundleDisplayName: Goat
-        CFBundleShortVersionString: $(MARKETING_VERSION)
-        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        CFBundleDocumentTypes:
-          - CFBundleTypeName: Goat source
-            CFBundleTypeRole: Editor
-            LSHandlerRank: Owner
-            LSItemContentTypes: [com.thejefflarson.goat.source]
-        UTExportedTypeDeclarations:
-          - UTTypeIdentifier: com.thejefflarson.goat.source
-            UTTypeDescription: Goat source
-            UTTypeConformsTo: [public.plain-text]
-            UTTypeTagSpecification:
-              public.filename-extension: [goat]
-              public.mime-type: [text/x-goat]
+      properties:
+        <<: &info
+          CFBundleDisplayName: Goat
+          CFBundleShortVersionString: $(MARKETING_VERSION)
+          CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+          CFBundleDocumentTypes:
+            - CFBundleTypeName: Goat source
+              CFBundleTypeRole: Editor
+              LSHandlerRank: Owner
+              LSItemContentTypes: [com.thejefflarson.goat.source]
+          UTExportedTypeDeclarations:
+            - UTTypeIdentifier: com.thejefflarson.goat.source
+              UTTypeDescription: Goat source
+              UTTypeConformsTo: [public.plain-text]
+              UTTypeTagSpecification:
+                public.filename-extension: [goat]
+                public.mime-type: [text/x-goat]
+        CFBundleIconFile: AppIcon
   # The exported app: the engine and the canvas without the editor. It runs
   # Contents/Resources/program.goat; Export App… copies it and writes that file.
   GoatPlayer-macOS:
@@ -210,7 +214,9 @@ targets:
   Goat-iOS:
     type: application
     platform: iOS
-    sources: [App]
+    sources:
+      - App
+      - ../../native/uikit/Assets.xcassets
     dependencies:
       - target: GoatKit-iOS
     preBuildScripts:
@@ -227,6 +233,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.thejefflarson.goat
         PRODUCT_NAME: Goat
         TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: NO
     info:
       path: Info-iOS.plist
