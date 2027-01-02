@@ -125,6 +125,19 @@ fn the_vocabulary_is_the_one_the_text_uses() {
 }
 
 #[test]
+fn the_librarys_helpers_are_left_out_under_either_vocabulary() {
+    let canvas = "init = {n: 0}\ndraw = program(m) do [Segment] done\nx = ";
+    for source in ["x = ", canvas] {
+        let report = ask(source, source.len());
+        let found = labels(&report);
+        assert!(found.contains(&"sort"));
+        for helper in ["dict_rotate_left", "sort_onto", "key_of", "canvas_key_of"] {
+            assert!(!found.contains(&helper), "{helper} at {source:?}");
+        }
+    }
+}
+
+#[test]
 fn an_ask_a_newer_one_replaces_is_not_answered_and_the_newest_is() {
     let (style, reports) = started();
     for ticket in 1..=50 {

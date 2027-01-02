@@ -165,3 +165,10 @@ test("fields are offered before a `;`, in a list and in a loop, past wide charac
   const forgotten = `${record}\np.|`;
   assert.equal(at(forgotten)!.from, forgotten.indexOf("|"));
 });
+
+test("the library's helpers are left out, and a program's own name of one is not", () => {
+  const { labels } = at("x = |")!;
+  for (const helper of ["dict_rotate_left", "sort_onto", "key_of"]) assert.ok(!labels.includes(helper), helper);
+  assert.ok(labels.includes("sort"));
+  assert.deepEqual(at("sort_onto = 1\nx = sort_|")!.labels, ["sort_onto"]);
+});

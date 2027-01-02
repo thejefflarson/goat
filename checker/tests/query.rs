@@ -861,3 +861,27 @@ fn a_model_of_no_known_shape_leaves_the_parameter_its_own_fields() {
     let marked = format!("init = 1;\n{UPDATE}draw = program(m) do y = m.x; m.| done;");
     assert_eq!(labels(&marked), ["x"]);
 }
+
+#[test]
+fn a_preludes_helpers_are_not_offered() {
+    for marked in ["x = |", "x = dict_|", "x = sort_|", "x = key_|"] {
+        let found = labels(marked);
+        for helper in ["dict_rotate_left", "sort_onto", "queue_put", "key_of"] {
+            assert!(!found.iter().any(|l| l == helper), "{helper} at {marked:?}");
+        }
+    }
+    let found = labels("x = |");
+    for public in ["sort", "dict_by", "print", "forward"] {
+        assert!(found.iter().any(|l| l == public), "{public}");
+    }
+}
+
+#[test]
+fn a_programs_own_name_of_a_helper_is_offered() {
+    let found = item("sort_onto = program(a) do a done\nx = sort_|", "sort_onto");
+    assert_eq!(found.detail, "(a)");
+    assert_eq!(
+        labels("f = program(dict_size) do dict_| done"),
+        ["dict_size", "dict_by"]
+    );
+}
