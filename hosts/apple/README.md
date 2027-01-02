@@ -82,6 +82,10 @@ no Play button (its canvas already sits beside the editor).
 `scripts/check-doc-types.sh` (run in CI after `xcodegen generate`) fails if the
 document type, the exported UTI and `UTType.goatSource` stop naming the same identifier.
 
+Both editor apps carry the icon exported apps get, taken by path from `native/appkit/AppIcon.icns`
+(macOS) and `native/uikit/Assets.xcassets` (iOS). `scripts/check-app-icons.sh MAC_APP IOS_APP`,
+which CI runs on the two built apps, fails if either lacks it or its `Info.plist` does not name it.
+
 ## Signing
 
 Builds are unsigned unless you opt in. `project.yml` includes `Local.xcconfig` in every

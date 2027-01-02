@@ -59,6 +59,9 @@ expect cli/src/ios_project.rs rust=true native=true
 expect examples/canvas/catch.goat rust=true native=true
 expect hosts/apple/GoatKit/Sources/GoatCanvas/Frame.swift rust=true native=true apple=true
 expect hosts/apple/App/GoatApp.swift apple=true rust=false native=false
+expect native/appkit/AppIcon.icns apple=true
+expect native/uikit/Assets.xcassets/AppIcon.appiconset/AppIcon.png apple=true
+expect native/src/uikit.rs apple=false
 expect differential/lex_driver.ml coq=true rust=false
 expect proofs/Soundness/Sound.v coq=true rust=false verus=false
 expect proofs/verus/PINS verus=true coq=true
