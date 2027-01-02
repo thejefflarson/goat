@@ -651,10 +651,12 @@ fn an_ios_target_builds_an_app_and_nothing_else() {
 #[cfg(target_os = "macos")]
 mod ios_simulator {
     use super::*;
+    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
     const TARGET: &str = "aarch64-apple-ios-sim";
     const DEVICE_TARGET: &str = "aarch64-apple-ios";
     const CATCH: &str = "../examples/canvas/catch.goat";
+    const CATCH_ID: &str = "local.goat.catch";
 
     fn tool(args: &[&str]) -> Option<String> {
         let out = Command::new(args[0]).args(&args[1..]).output().ok()?;
@@ -984,6 +986,120 @@ mod ios_simulator {
             .to_string()
     }
 
+    fn simctl(args: &[&str]) -> Output {
+        Command::new("xcrun")
+            .arg("simctl")
+            .args(args)
+            .output()
+            .unwrap()
+    }
+
+    /// What `simctl launch` said, and what the app wrote until it exited.
+    struct Launched {
+        simctl: Output,
+        stdout: String,
+        stderr: String,
+    }
+
+    /// Launches the app and waits up to two minutes for its process to exit.
+    /// The app writes to files because `simctl launch --console` can drop what
+    /// an app prints just before it exits.
+    fn launch(device: &str, args: &[&str]) -> Launched {
+        let data = simctl(&["getenv", device, "HOME"]);
+        let data = PathBuf::from(String::from_utf8_lossy(&data.stdout).trim());
+        // The app sees these paths inside the simulator's data directory.
+        let [out, err] =
+            ["out", "err"].map(|kind| format!("tmp/goat-catch-{}.{kind}", std::process::id()));
+        let redirect = [format!("--stdout=/{out}"), format!("--stderr=/{err}")];
+        let mut command = vec!["launch", "--terminate-running-process"];
+        command.extend(redirect.iter().map(String::as_str));
+        command.extend([device, CATCH_ID]);
+        command.extend(args);
+        let launched = simctl(&command);
+        if let Some(pid) = String::from_utf8_lossy(&launched.stdout)
+            .trim()
+            .strip_prefix(&format!("{CATCH_ID}: "))
+        {
+            let deadline = Instant::now() + Duration::from_secs(120);
+            while Command::new("/bin/kill")
+                .args(["-0", pid])
+                .output()
+                .unwrap()
+                .status
+                .success()
+            {
+                if Instant::now() > deadline {
+                    simctl(&["terminate", device, CATCH_ID]);
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+        let take = |file: String| {
+            let path = data.join(file);
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            let _ = std::fs::remove_file(path);
+            text
+        };
+        Launched {
+            simctl: launched,
+            stdout: take(out),
+            stderr: take(err),
+        }
+    }
+
+    /// How the app's process ended and any crash report it left since `since`,
+    /// neither of which `simctl launch` reports.
+    fn how_it_ended(device: &str, since: SystemTime) -> String {
+        // A crash report is written some seconds after its process has gone.
+        std::thread::sleep(Duration::from_secs(10));
+        let since_secs = since.duration_since(UNIX_EPOCH).unwrap().as_secs();
+        let predicate = format!(
+            "process == \"runningboardd\" AND eventMessage CONTAINS \"{CATCH_ID}\" AND \
+             (eventMessage CONTAINS \"termination reported\" OR \
+             eventMessage CONTAINS \"exited with context\")"
+        );
+        let log = simctl(&[
+            "spawn",
+            device,
+            "log",
+            "show",
+            "--style",
+            "compact",
+            "--start",
+            &format!("@{since_secs}"),
+            "--predicate",
+            &predicate,
+        ]);
+        let mut report = format!(
+            "how the app ended, from the simulator's log (the numbers after \
+             `launchd` are domain, code and wait status):\n{}{}",
+            String::from_utf8_lossy(&log.stdout),
+            String::from_utf8_lossy(&log.stderr)
+        );
+        let reports = std::env::var_os("HOME")
+            .map(|home| Path::new(&home).join("Library/Logs/DiagnosticReports"));
+        let crashes = reports
+            .and_then(|dir| std::fs::read_dir(dir).ok())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with("Catch-"))
+            // By creation: macOS touches old reports when a new one joins them.
+            .filter(|entry| {
+                entry
+                    .metadata()
+                    .and_then(|m| m.created())
+                    .is_ok_and(|at| at >= since)
+            });
+        for crash in crashes {
+            let text = std::fs::read_to_string(crash.path()).unwrap_or_default();
+            let head: Vec<&str> = text.lines().take(200).collect();
+            report += &format!("\n{}:\n{}\n", crash.path().display(), head.join("\n"));
+        }
+        report
+    }
+
     #[test]
     #[ignore = "boots an iOS simulator"]
     fn the_app_draws_what_the_mac_binary_draws() {
@@ -1008,13 +1124,6 @@ mod ios_simulator {
         assert!(expected.status.success());
 
         let device = simulator();
-        let simctl = |args: &[&str]| {
-            Command::new("xcrun")
-                .arg("simctl")
-                .args(args)
-                .output()
-                .unwrap()
-        };
         let booted = tool(&["xcrun", "simctl", "list", "devices", "booted"])
             .is_some_and(|list| list.contains(&device));
         assert!(simctl(&["bootstatus", &device, "-b"]).status.success());
@@ -1023,39 +1132,27 @@ mod ios_simulator {
                 .status
                 .success()
         );
-        let ran = simctl(
-            &[
-                &[
-                    "launch",
-                    "--console",
-                    "--terminate-running-process",
-                    &device,
-                    "local.goat.catch",
-                ][..],
-                &args[..],
-            ]
-            .concat(),
-        );
+        let since = SystemTime::now();
+        let ran = launch(&device, &args);
+        let expected = stable(&String::from_utf8_lossy(&expected.stdout));
+        let drew = ran.simctl.status.success() && stable(&ran.stdout) == expected;
+        let failure = (!drew).then(|| {
+            format!(
+                "simctl: {}\n{}app stderr:\n{}picture:\n{}wanted:\n{}\n{}",
+                ran.simctl.status,
+                String::from_utf8_lossy(&ran.simctl.stderr),
+                ran.stderr,
+                ran.stdout,
+                expected.join("\n"),
+                how_it_ended(&device, since)
+            )
+        });
         if !booted {
             simctl(&["shutdown", &device]);
         }
-        assert!(
-            ran.status.success(),
-            "{}",
-            String::from_utf8_lossy(&ran.stderr)
-        );
-        let on_ios = String::from_utf8_lossy(&ran.stdout);
-        let picture: String = on_ios
-            .lines()
-            .filter(|line| !line.starts_with("local.goat."))
-            .map(|line| format!("{line}\n"))
-            .collect();
-        assert_eq!(
-            stable(&picture),
-            stable(&String::from_utf8_lossy(&expected.stdout)),
-            "{}",
-            String::from_utf8_lossy(&ran.stderr)
-        );
+        if let Some(failure) = failure {
+            panic!("{failure}");
+        }
     }
 }
 

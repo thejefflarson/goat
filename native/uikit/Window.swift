@@ -143,6 +143,8 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
 final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
     private let link = Link()
+    /// A `--headless` run still to be started, in place of the window's program.
+    private var headless = Headless.options(CommandLine.arguments)
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let windowScene = scene as? UIWindowScene else { return }
@@ -153,6 +155,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         window.rootViewController = controller
         window.makeKeyAndVisible()
         self.window = window
+        guard headless == nil else { return }
 
         link.onPicture = { shapes in
             DispatchQueue.main.async { canvas.shapes = shapes }
@@ -164,5 +167,13 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         link.onStopped = { message in stop(message) }
         link.onBadFrame = { message in stop("the picture could not be drawn: \(message)") }
         link.start()
+    }
+
+    /// `--headless` starts here, not in `main`: a process that exits before iOS
+    /// has finished opening it makes the launch itself fail.
+    func sceneDidBecomeActive(_ scene: UIScene) {
+        guard let options = headless else { return }
+        headless = nil
+        Headless.start(options, link)
     }
 }
