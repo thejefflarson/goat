@@ -369,7 +369,7 @@ fn a_failed_task_keeps_what_its_unfinished_calls_held() {
     let finished = threaded(
         "fail = program(n) do
   if n > 0 then
-    job = spawn(program() do 1 // 0 done);
+    job = spawn(program() do trap(join_text(\"n\", \"o\")) done);
     ignored = job.receive();
     fail(n - 1)
   else 0 done
@@ -377,7 +377,7 @@ done
 print(fail(100))",
     );
     assert_eq!(finished.printed, ["0"]);
-    // One block each: the job's closure, which the trap left the frame holding.
+    // One block each: the text `trap` was given, which the stopped call still held.
     assert_eq!(finished.result.expect("finishes"), 100);
 }
 

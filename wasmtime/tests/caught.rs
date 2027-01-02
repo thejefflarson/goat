@@ -164,7 +164,7 @@ fn a_fault_after_a_contained_refusal_still_stops_the_program() {
 }
 
 #[test]
-fn ten_thousand_failed_tasks_leave_a_few_blocks_each_and_no_depth_behind() {
+fn ten_thousand_failed_tasks_leave_no_blocks_and_no_depth_behind() {
     let source = format!(
         "{HELPERS}
 for i from 1 to 10000 do
@@ -178,7 +178,24 @@ done"
     for (printed, result) in run(&source, None) {
         assert_eq!(printed, ["no"]);
         let live = result.expect("runs to the end");
-        assert!(live <= 20_000, "{live} blocks for 10,000 failed tasks");
+        assert_eq!(live, 0, "blocks left by 10,000 failed tasks");
+    }
+}
+
+#[test]
+fn a_failed_task_lets_go_of_the_handles_it_captured() {
+    let source = format!(
+        "{HELPERS}
+finish = program(n) do print(\"after\"); n done;
+relay = program(h) do spawn(program() do finish(length([h])) + 1 // 0 done) done;
+job = relay(spawn(program() do fail(\"lost\") done));
+print(job.receive())"
+    );
+    for (printed, result) in run(&source, None) {
+        assert_eq!(
+            (printed, result),
+            (vec!["after".to_string()], Err("lost".to_string()))
+        );
     }
 }
 
