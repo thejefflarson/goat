@@ -386,6 +386,29 @@ fn a_reload_with_the_same_model_layout_keeps_the_model_and_swaps_the_logic() {
 }
 
 #[test]
+fn a_window_on_pulley_counts_in_each_module_it_reloads() {
+    let live_module = |source: &str| app_program(source, goat::Target::PulleyLive);
+    let mut program = Interactive::in_engine(
+        &app_engine(),
+        &live_module(&counter(0, 1, "")),
+        Frames::default(),
+        Cutoff::Never,
+        None,
+    )
+    .expect("starts");
+    tick(&mut program, 3);
+
+    let reloaded = program.reload(&live_module(&counter(100, 10, "")));
+    assert_eq!(reloaded, Ok(Reloaded::Refreshed));
+    tick(&mut program, 1);
+    program.draw().unwrap();
+
+    let (frames, live) = program.finish().expect("tears down");
+    assert_eq!(live, 0, "leaked");
+    assert_eq!(frames.lines, [line_to(13.0)]);
+}
+
+#[test]
 fn a_field_the_new_model_adds_comes_from_the_new_init() {
     let mut program = live(&counter(0, 1, ""));
     tick(&mut program, 3);
