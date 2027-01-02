@@ -561,9 +561,13 @@ final class GoatUITextView: UITextView, CompletionView {
         return typed
     }
 
-    /// What the keyboard is about to put in: false if the popup took it, as it takes Return.
+    /// What the keyboard is about to put in. False for a Return that the popup or goat took:
+    /// the on-screen keyboard reports it only as a newline to type. Neither takes one while
+    /// an input method is composing.
     func allowsTyping(_ replacement: String) -> Bool {
-        if replacement == "\n", !pasted, completion?.press(.enter) == true { return false }
+        if replacement == "\n", !pasted, completion?.press(.enter) == true || link?.pressed("Enter") == true {
+            return false
+        }
         typed = !pasted && !isComposing && !replacement.isEmpty && replacement != "\n"
         return true
     }

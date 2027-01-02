@@ -323,3 +323,86 @@ final class CompletionControllerTests: XCTestCase {
                 ticket: 4, found: RawCompletions(from: 1, options: [RawOption(kind: "field", label: "x", detail: "")])))
     }
 }
+
+/// Questions asked while the style engine is still starting, over the real `StyleLink`.
+@MainActor
+final class EarlyCompletionTests: XCTestCase {
+    private var runner = FakeStyleRunner()
+    private var view = FakeCompletionView()
+    private var link: StyleLink!
+    private var controller: CompletionController!
+
+    override func setUp() async throws {
+        runner = FakeStyleRunner()
+        view = FakeCompletionView()
+        link = StyleLink(runner: runner)
+        controller = CompletionController(completer: link, view: view)
+        link.start()
+    }
+
+    private func type(_ text: String) {
+        view.set(text)
+        controller.textChanged(typed: true)
+    }
+
+    private func answerNewest(_ labels: [String]) {
+        guard let asked = runner.completions.last else { return }
+        runner.events?.completions(
+            asked.ticket,
+            RawCompletions(from: 0, options: labels.map { RawOption(kind: "variable", label: $0, detail: "") }))
+    }
+
+    func testAQuestionTypedBeforeTheEngineIsReadyIsAnsweredOnceItIs() {
+        type("v")
+        type("va")
+        XCTAssertTrue(runner.completions.isEmpty)
+        runner.events?.ready()
+        XCTAssertEqual(runner.completions.map(\.text), ["va"], "only the newest question is asked")
+        XCTAssertEqual(runner.completions.map(\.cursor), [2])
+        answerNewest(["value"])
+        XCTAssertEqual(view.shown.phase, .list)
+        XCTAssertEqual(view.shown.options.map(\.label), ["value"])
+    }
+
+    func testARequestByKeyShowsTheStartingNoteAndThenTheList() {
+        view.set("v")
+        controller.request()
+        XCTAssertEqual(view.shown.note, CompletionPopup.starting)
+        runner.events?.ready()
+        answerNewest(["value"])
+        XCTAssertEqual(view.shown.phase, .list)
+    }
+
+    func testAnEarlyQuestionWhoseCaretMovedIsNotAnswered() {
+        type("va")
+        view.selection = NSRange(location: 1, length: 0)
+        runner.events?.ready()
+        answerNewest(["value"])
+        XCTAssertEqual(view.shown.phase, .closed)
+    }
+
+    func testAnEarlyQuestionOverAChangedTextIsNotAnswered() {
+        type("va")
+        view.text = "xy"
+        runner.events?.ready()
+        answerNewest(["value"])
+        XCTAssertEqual(view.shown.phase, .closed)
+    }
+
+    func testEscapingTheStartingNoteDropsTheQuestion() {
+        view.set("v")
+        controller.request()
+        XCTAssertTrue(controller.press(.escape))
+        runner.events?.ready()
+        answerNewest(["value"])
+        XCTAssertEqual(view.shown.phase, .closed)
+    }
+
+    func testAStoppedEngineForgetsTheQuestionItWasHolding() {
+        type("v")
+        link.stop()
+        link.start()
+        runner.events?.ready()
+        XCTAssertTrue(runner.completions.isEmpty)
+    }
+}

@@ -160,7 +160,9 @@ undo, the program restarts from the view's text, and the problems panel says "Un
 The commands come from the latest `Bind` list, so the keys are whatever `editor/document.goat` binds.
 On macOS they are a section of the Edit menu (`EditorCommands`, through a focused scene value), each
 titled with its `Bind.label` and showing its key; plain Enter cannot be a menu key equivalent without
-taking Return from an input method, so the text view's `keyDown` sends it. On iPad they are
+taking Return from an input method, so the text view's `keyDown` sends it. The iOS on-screen keyboard
+reports Return only as a newline about to be typed, so the text view's delegate sends that as Enter
+(a pasted newline is left alone). On iPad they are
 `UIKeyCommand`s with the label as `discoverabilityTitle` (hold Command for the list). Undo and redo are
 left out of both, since the view's `undoManager` already carries them. Pressing a command sends
 `Pressed` and the program's answer speaks the label (`announce`: an accessibility announcement).
@@ -356,4 +358,5 @@ Page Up and Page Down move, Enter or a tap uses a suggestion, Escape closes it, 
 taken. A suggestion used is one step of goat's undo (the `complete` change group). An answer for
 text or a caret that has since moved is dropped, and nothing shows while an input method is
 composing. VoiceOver hears the count, then each suggestion as it is reached. On macOS the list
-lies over the editor; on iOS over the window, clear of the on-screen keyboard.
+lies over the editor; on iOS over the window, clear of the on-screen keyboard. The newest question
+asked while the style engine is still starting is answered once it is ready.

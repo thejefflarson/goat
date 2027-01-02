@@ -192,6 +192,15 @@ final class CompletionTests: XCTestCase {
         text(editor).components(separatedBy: word).count - 1
     }
 
+    /// goat makes the new line, so its answer can come after the next letter, and an answer
+    /// that changes the text closes the list: the word is typed once the lines are in.
+    private func type(_ word: String, after returns: Int, in editor: XCUIElement) {
+        let lines = count("\n", in: editor) + returns
+        editor.typeText(String(repeating: "\n", count: returns))
+        wait(editor, "Return made no line") { $0.components(separatedBy: "\n").count - 1 == lines }
+        editor.typeText(word)
+    }
+
     private func attachScreen(_ name: String) {
         let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         attachment.name = name
@@ -203,7 +212,7 @@ final class CompletionTests: XCTestCase {
         let editor = launch()
         editor.tap()
         let before = count("forward", in: editor)
-        editor.typeText("\nforw")
+        type("forw", after: 1, in: editor)
         let row = app.tables["suggestions"].cells.matching(NSPredicate(format: "label BEGINSWITH 'forward'"))
             .firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 60), "no suggestion in \(text(editor).debugDescription)")
@@ -227,7 +236,7 @@ final class CompletionTests: XCTestCase {
         let editor = launch()
         editor.tap()
         let typed = String(repeating: "\n", count: 14) + "forw"
-        editor.typeText(typed)
+        type("forw", after: 14, in: editor)
         let row = app.tables["suggestions"].cells.firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 60), "no suggestion in \(text(editor).debugDescription)")
         XCTAssertTrue(text(editor).contains(typed), "typing was lost: \(text(editor).debugDescription)")
@@ -243,7 +252,7 @@ final class CompletionTests: XCTestCase {
         let editor = launch()
         editor.tap()
         let before = count("forward", in: editor)
-        editor.typeText("\nforw")
+        type("forw", after: 1, in: editor)
         XCTAssertTrue(
             app.tables["suggestions"].waitForExistence(timeout: 60), "no suggestions in \(text(editor).debugDescription)")
         editor.typeText("\n")
