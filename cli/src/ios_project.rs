@@ -8,8 +8,11 @@ use crate::native_build::{
     IOS_MINIMUM, Platform, Toolchain, bundle_identifier, event_labels, interactive_entry_c,
     is_interactive, write_assets,
 };
-use std::path::Path;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
 
+const ENTRY: &str = "entry.c";
+const PROGRAM: &str = "program.ll";
 const DEVICE_LIB: &str = "Runtime/ios/libgoat_native.a";
 const SIMULATOR_LIB: &str = "Runtime/ios-sim/libgoat_native.a";
 
@@ -21,9 +24,30 @@ struct Source {
     compiled: bool,
 }
 
+/// The runtime library the project links for each SDK.
+pub struct Runtimes {
+    pub device: PathBuf,
+    /// Without it the project builds for devices only.
+    pub simulator: Option<PathBuf>,
+}
+
+impl Runtimes {
+    fn find(toolchain: &Toolchain, scratch: &Path) -> Result<Runtimes, String> {
+        Ok(Runtimes {
+            device: toolchain.find_platform_lib(Platform::IosDevice, scratch)?,
+            simulator: match toolchain.target_lib {
+                Some(_) => None,
+                None => toolchain
+                    .find_platform_lib(Platform::IosSimulator, scratch)
+                    .ok(),
+            },
+        })
+    }
+}
+
 /// Writes the Xcode project of the interactive program `ll` into the folder
-/// `dir`, named for it. The runtime for devices is required; the simulator's
-/// is added when one is found, so the project also runs in the simulator.
+/// `dir`, named for it, with the runtimes `toolchain` finds. The device's is
+/// required.
 pub fn export(ll: &str, source: &str, dir: &Path, toolchain: &Toolchain) -> Result<(), String> {
     if !is_interactive(ll) {
         return Err(
@@ -31,22 +55,39 @@ pub fn export(ll: &str, source: &str, dir: &Path, toolchain: &Toolchain) -> Resu
                 .to_string(),
         );
     }
+    let scratch =
+        tempfile::tempdir().map_err(|e| format!("cannot make a temporary directory: {e}"))?;
+    let runtimes = Runtimes::find(toolchain, scratch.path())?;
+    write(ll, source, dir, &runtimes)
+}
+
+/// [`export`] for a caller that names the runtimes itself and has checked that
+/// `ll` is interactive. Writing runs no compiler or tool. A project goat made
+/// at `dir` is replaced; anything else there is refused and left alone.
+pub fn write(ll: &str, source: &str, dir: &Path, runtimes: &Runtimes) -> Result<(), String> {
     let name = dir
         .file_name()
         .and_then(|name| name.to_str())
-        .filter(|name| !name.is_empty() && !name.contains(['"', '\\', '/']))
-        .ok_or_else(|| format!("{} has no name to give the project", dir.display()))?;
-    let scratch =
-        tempfile::tempdir().map_err(|e| format!("cannot make a temporary directory: {e}"))?;
-    let device_lib = toolchain.find_platform_lib(Platform::IosDevice, scratch.path())?;
-    let simulator_lib = match toolchain.target_lib {
-        Some(_) => None,
-        None => toolchain
-            .find_platform_lib(Platform::IosSimulator, scratch.path())
-            .ok(),
-    };
+        .filter(|name| !name.is_empty() && !name.contains('$'))
+        .ok_or_else(|| {
+            format!(
+                "{} cannot name a project: choose a name without `$`",
+                dir.display()
+            )
+        })?;
+    for lib in std::iter::once(&runtimes.device).chain(&runtimes.simulator) {
+        if !lib.is_file() {
+            return Err(format!("no runtime library at {}", lib.display()));
+        }
+    }
     clear_previous_project(dir, name)?;
-    let result = write_project(ll, source, dir, name, &device_lib, simulator_lib.as_deref());
+    // `create_dir` fails on anything already there, so a failed write removes
+    // only a folder made here.
+    dir.parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| std::fs::create_dir(dir))
+        .map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
+    let result = write_project(ll, source, dir, name, runtimes);
     if result.is_err() {
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -58,8 +99,7 @@ fn write_project(
     source: &str,
     dir: &Path,
     name: &str,
-    device_lib: &Path,
-    simulator_lib: Option<&Path>,
+    runtimes: &Runtimes,
 ) -> Result<(), String> {
     use goat_native::uikit;
     let sources_dir = dir.join("Sources");
@@ -72,10 +112,10 @@ fn write_project(
     let mut files: Vec<(String, Vec<u8>)> = vec![
         (format!("Sources/{header_name}"), header.into()),
         (
-            "Sources/entry.c".into(),
+            format!("Sources/{ENTRY}"),
             interactive_entry_c(source, ll, &event_labels(ll)).into(),
         ),
-        ("Sources/program.ll".into(), ll.into()),
+        (format!("Sources/{PROGRAM}"), ll.into()),
     ];
     files.extend(
         uikit::SWIFT
@@ -89,8 +129,8 @@ fn write_project(
     }
     write_assets(dir)?;
     for (lib, relative) in [
-        (Some(device_lib), DEVICE_LIB),
-        (simulator_lib, SIMULATOR_LIB),
+        (Some(&runtimes.device), DEVICE_LIB),
+        (runtimes.simulator.as_ref(), SIMULATOR_LIB),
     ] {
         let Some(lib) = lib else { continue };
         let path = dir.join(relative);
@@ -107,12 +147,12 @@ fn write_project(
         })
         .chain([
             Source {
-                name: "entry.c".into(),
+                name: ENTRY.into(),
                 file_type: "sourcecode.c.c",
                 compiled: true,
             },
             Source {
-                name: "program.ll".into(),
+                name: PROGRAM.into(),
                 file_type: "sourcecode.asm.llvm",
                 compiled: true,
             },
@@ -128,27 +168,62 @@ fn write_project(
     std::fs::write(&path, pbxproj).map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 
-/// Removes the project at `dir` if goat made it, and refuses anything else
-/// there, so a mistyped `-o` cannot delete it. A symlink is never followed.
+/// Removes the project at `dir` if goat made it and it holds nothing added
+/// since, and refuses anything else there, so a wrong name cannot delete it. A
+/// symlink is never followed.
 fn clear_previous_project(dir: &Path, name: &str) -> Result<(), String> {
-    let Ok(meta) = std::fs::symlink_metadata(dir) else {
-        return Ok(());
+    let meta = match std::fs::symlink_metadata(dir) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(format!("cannot look at {}: {e}", dir.display())),
     };
+    let project = format!("{name}.xcodeproj");
     let made_by_goat = meta.is_dir()
-        && std::fs::read_to_string(dir.join(format!("{name}.xcodeproj/project.pbxproj")))
-            .is_ok_and(|project| project.contains("PRODUCT_BUNDLE_IDENTIFIER = \"local.goat."));
+        && std::fs::read_to_string(dir.join(&project).join("project.pbxproj"))
+            .is_ok_and(|text| text.contains("PRODUCT_BUNDLE_IDENTIFIER = \"local.goat."));
     if !made_by_goat {
         return Err(format!(
             "{} already exists and wasn't made by goat; choose another name or remove it yourself",
             dir.display()
         ));
     }
+    if let Some(added) = added_file(dir, &project)? {
+        return Err(format!(
+            "{} holds {added}, which goat did not write; choose another name or move that file first",
+            dir.display()
+        ));
+    }
     std::fs::remove_dir_all(dir).map_err(|e| format!("cannot replace {}: {e}", dir.display()))
+}
+
+/// A file in the project folder or its `Sources` that goat does not write.
+fn added_file(dir: &Path, project: &str) -> Result<Option<String>, String> {
+    const FINDER: &str = ".DS_Store";
+    let top = ["Sources", "Assets.xcassets", "Runtime", project, FINDER];
+    let sources: Vec<&str> = goat_native::uikit::SWIFT
+        .iter()
+        .map(|(file, _)| *file)
+        .chain([goat_native::uikit::HEADER.0, ENTRY, PROGRAM, FINDER])
+        .collect();
+    for (folder, prefix, written) in [
+        (dir.to_path_buf(), "", &top[..]),
+        (dir.join("Sources"), "Sources/", &sources[..]),
+    ] {
+        let cannot = |e| format!("cannot read {}: {e}", folder.display());
+        for entry in std::fs::read_dir(&folder).map_err(cannot)? {
+            let file = entry.map_err(cannot)?.file_name();
+            let file = file.to_string_lossy();
+            if !written.contains(&file.as_ref()) {
+                return Ok(Some(format!("{prefix}{file}")));
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// A `project.pbxproj` value, quoted.
 fn quote(text: &str) -> String {
-    format!("\"{text}\"")
+    format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
 /// An object id: 24 hex digits, unique by `kind` and `index`.

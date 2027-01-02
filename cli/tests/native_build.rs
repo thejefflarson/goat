@@ -856,6 +856,27 @@ mod ios_simulator {
     }
 
     #[test]
+    fn a_project_with_a_file_added_to_it_is_not_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = dir.path().join("libgoat_native.a");
+        std::fs::write(&lib, "").unwrap();
+        for added in ["notes.txt", "Sources/Mine.swift"] {
+            let (out, project) = export_project(dir.path(), &lib, &["--target", "ios", "--xcode"]);
+            assert!(out.status.success());
+            std::fs::write(project.join(added), "mine").unwrap();
+            let (out, _) = export_project(dir.path(), &lib, &["--target", "ios", "--xcode"]);
+            assert!(!out.status.success());
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(stderr.contains(added), "{stderr}");
+            assert_eq!(
+                std::fs::read_to_string(project.join(added)).unwrap(),
+                "mine"
+            );
+            std::fs::remove_dir_all(project).unwrap();
+        }
+    }
+
+    #[test]
     fn xcode_wants_an_ios_device_target_and_a_folder() {
         let dir = tempfile::tempdir().unwrap();
         let lib = dir.path().join("libgoat_native.a");
@@ -891,7 +912,9 @@ mod ios_simulator {
             }
         }
         let dir = tempfile::tempdir().unwrap();
-        let project = dir.path().join("Catch");
+        // What a save panel accepts and a project file has to escape.
+        let name = "Kid's \"Best\" Café";
+        let project = dir.path().join(name);
         let out = Command::new(GOAT)
             .args(["build", "--target", "ios", "--xcode", CATCH, "-o"])
             .arg(&project)
@@ -905,7 +928,9 @@ mod ios_simulator {
         );
         for (sdk, platform) in [("iphonesimulator", "IOSSIMULATOR"), ("iphoneos", "IOS")] {
             let built = Command::new("xcodebuild")
-                .args(["-project", "Catch.xcodeproj", "-scheme", "Catch"])
+                .arg("-project")
+                .arg(format!("{name}.xcodeproj"))
+                .args(["-scheme", name])
                 .args(["-sdk", sdk, "-configuration", "Release"])
                 .arg("-derivedDataPath")
                 .arg(dir.path().join(format!("dd-{sdk}")))
@@ -925,8 +950,8 @@ mod ios_simulator {
             );
             let app = dir
                 .path()
-                .join(format!("dd-{sdk}/Build/Products/Release-{sdk}/Catch.app"));
-            let shown = tool(&["vtool", "-show-build", app.join("Catch").to_str().unwrap()])
+                .join(format!("dd-{sdk}/Build/Products/Release-{sdk}/{name}.app"));
+            let shown = tool(&["vtool", "-show-build", app.join(name).to_str().unwrap()])
                 .expect("vtool reads the executable");
             assert!(shown.contains(&format!("platform {platform}\n")), "{shown}");
             assert!(app.join("Assets.car").is_file(), "{sdk} has the icon");

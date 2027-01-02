@@ -251,6 +251,24 @@ reasons under `swift test`, and the real native build (inside the sandbox, with 
 copy of the runtime) under `xcodebuild test -scheme GoatKitTests-macOS`;
 `engine/tests/native_export.rs` covers the engine call.
 
+## Export Xcode Project for iPhone…
+
+On macOS, File > Export Xcode Project for iPhone… saves a folder holding the project that
+`goat build --target ios --xcode` writes, enabled under the same conditions as Export App…. To run
+it, open `Name.xcodeproj` in Xcode, choose your team under Signing & Capabilities, choose the
+iPhone and press Run. Writing the project needs no developer tools; building it needs Xcode. The
+runtime libraries it carries are `libgoat_native-ios.a` and `libgoat_native-ios-sim.a` in Goat's
+Resources, staged by `scripts/stage-engine.sh`.
+
+Exporting over a previous export replaces it, including the team chosen in Xcode. A folder goat did
+not write, or one with files added to it, is refused.
+
+Tests: `XcodeExportTests.swift` writes the project inside the sandbox;
+`engine/tests/native_export.rs` covers what may be replaced, and its ignored test builds a project
+holding the staged runtimes with `xcodebuild` for both SDKs, which CI's `apple` job runs (after
+`scripts/stage-engine.sh`, `cargo test -p goat_apple --release --target aarch64-apple-darwin
+--test native_export -- --ignored`); `cli/tests/native_build.rs` covers the CLI's projects.
+
 ## iOS app, exported ahead of time (simulator and device)
 
 `goat build --target ios-sim FILE -o Name.app` writes an iOS simulator app of an interactive
@@ -336,7 +354,7 @@ Guideline 2.5.2 forbids an app from downloading or executing code that changes t
 features. Goat runs only the program the user typed: source is always visible and editable in the
 native editor, including while a program runs, and the engine never fetches anything (the apps
 have no network entitlement). Programs are interpreted in this process (Pulley), so the apps need
-no JIT entitlement. iOS has no export in the editor; `goat build --target ios-sim`, `--target ios` and `--target ios --xcode` are the command-line paths. On macOS, Export App… writes an app that runs the same
+no JIT entitlement. iOS has no export in the editor (the Mac editor writes the Xcode project, above); `goat build --target ios-sim`, `--target ios` and `--target ios --xcode` are the command-line paths. On macOS, Export App… writes an app that runs the same
 program the user wrote, to a file the user chose.
 
 Game-style programs read keys from the canvas, so click the picture before using

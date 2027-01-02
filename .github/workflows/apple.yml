@@ -57,6 +57,12 @@ jobs:
       - name: Stage the native engine
         run: hosts/apple/scripts/stage-engine.sh
 
+      # The test profile and target are the staged build's, so cargo reuses it.
+      - name: Build an exported iPhone project with the staged runtimes
+        run: >
+          cargo test -p goat_apple --release --target aarch64-apple-darwin
+          --test native_export -- --ignored
+
       - name: Test GoatKit
         run: swift test --package-path hosts/apple/GoatKit
 

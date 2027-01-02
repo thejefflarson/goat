@@ -71,8 +71,13 @@ targets:
     platform: macOS
     sources:
       - App
-      # Export App… links this runtime into the native app it builds.
+      # Export App… links the first into the native app it builds; an exported
+      # Xcode project carries the other two.
       - path: Frameworks/libgoat_native.a
+        buildPhase: resources
+      - path: Frameworks/libgoat_native-ios.a
+        buildPhase: resources
+      - path: Frameworks/libgoat_native-ios-sim.a
         buildPhase: resources
     dependencies:
       - target: GoatKit-macOS
@@ -92,6 +97,8 @@ targets:
           - $(SRCROOT)/scripts/check-staged.sh
           - $(SRCROOT)/Frameworks/GoatEngine.xcframework/Info.plist
           - $(SRCROOT)/Frameworks/libgoat_native.a
+          - $(SRCROOT)/Frameworks/libgoat_native-ios.a
+          - $(SRCROOT)/Frameworks/libgoat_native-ios-sim.a
     entitlements:
       path: Goat-macOS.entitlements
       properties: &sandbox
@@ -153,6 +160,10 @@ targets:
     sources:
       - TestHost
       - path: Frameworks/libgoat_native.a
+        buildPhase: resources
+      - path: Frameworks/libgoat_native-ios.a
+        buildPhase: resources
+      - path: Frameworks/libgoat_native-ios-sim.a
         buildPhase: resources
     dependencies:
       - target: GoatPlayer-macOS

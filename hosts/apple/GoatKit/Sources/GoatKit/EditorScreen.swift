@@ -162,7 +162,10 @@ public struct EditorScreen: View {
             canExport: ExportGate.canExport(
                 ranSource: ranSource, current: document.text, phase: engine.phase,
                 diagnostics: engine.diagnostics),
-            exportApp: { [name, text = document.text] in ExportFlow.export(name: name, program: text) })
+            exportApp: { [name, text = document.text] in ExportFlow.export(name: name, program: text) },
+            exportXcodeProject: { [name, text = document.text] in
+                ExportFlow.exportXcodeProject(name: name, program: text)
+            })
     }
     #endif
 

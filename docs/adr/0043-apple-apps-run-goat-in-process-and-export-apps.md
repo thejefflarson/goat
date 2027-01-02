@@ -327,3 +327,24 @@ there an iOS test fails instead of skipping. It is that job rather than `apple`,
 boots a simulator, because the paths the export is built from (`native/`, `llvm/`,
 `cli/src/native_build.rs`) wake `native-macos`, and waking `apple` on them would add the editor's
 whole build. No job runs an app on a device.
+
+### Implementation note: the Mac app exports the Xcode project
+
+File > Export Xcode Project for iPhone… calls the CLI's writer (`goat_cli::ios_project`) inside the
+sandboxed editor through `goat_xcode_export`. Writing a project runs no compiler or tool, so it
+needs neither the Command Line Tools nor a new entitlement; only building it needs Xcode. The
+writer works directly in the folder from the save panel, not in a temporary folder that is then
+copied, so that one guard decides what may be replaced, for the app and the CLI alike: a folder
+goat wrote, with nothing added at its top level or in `Sources/`. Anything else is refused. A
+project name may not contain `$`, which Xcode expands.
+
+CI's `apple` job builds a project holding the staged runtimes, outside the sandbox, since that job
+is where they are staged. The sandboxed tests only write the project: on CI's runner, `xcodebuild`
+started from the sandbox fails in `actool`, which reports no simulator runtimes.
+
+Goat carries `libgoat_native.a` for `aarch64-apple-ios` and `aarch64-apple-ios-sim`, staged without
+debug symbols. Each is 2.7 MB (19.4 MB with symbols), so together they add 5.5 MB to the
+uncompressed app (about 5% of a 110 MB Release `Goat.app`), about 1.6 MB gzipped (measured
+2027-01-01). The simulator's is worth its half: it
+lets someone run the program before they have a team or a phone. Neither is built for x86_64, since
+the project builds arm64 only.

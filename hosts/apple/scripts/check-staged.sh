@@ -9,7 +9,11 @@ if [ -n "$(find "$SRCROOT/engine/src" "$SRCROOT/engine/include" "$SRCROOT/engine
   echo "error: GoatEngine.xcframework is older than hosts/apple/engine or editor/document.goat. Run hosts/apple/scripts/stage-engine.sh again." >&2
   exit 1
 fi
-if [ "$PLATFORM_NAME" = "macosx" ] && [ ! -f "$SRCROOT/Frameworks/libgoat_native.a" ]; then
-  echo "error: Frameworks/libgoat_native.a is not staged. Run hosts/apple/scripts/stage-engine.sh first." >&2
-  exit 1
+if [ "$PLATFORM_NAME" = "macosx" ]; then
+  for runtime in libgoat_native.a libgoat_native-ios.a libgoat_native-ios-sim.a; do
+    if [ ! -f "$SRCROOT/Frameworks/$runtime" ]; then
+      echo "error: Frameworks/$runtime is not staged. Run hosts/apple/scripts/stage-engine.sh first." >&2
+      exit 1
+    fi
+  done
 fi

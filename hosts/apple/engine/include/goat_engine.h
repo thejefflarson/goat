@@ -190,7 +190,18 @@ int32_t goat_native_export(const uint8_t *source, size_t len, const char *app,
                            const char *clang, const char *swiftc, const char *sdk,
                            const char *runtime, char **error);
 
-/* Releases a message goat_native_export returned. */
+/*
+ * macOS only. Writes UTF-8 `source` as an Xcode project for iPhone and iPad in
+ * the folder at the NUL-terminated path `dir`, as `goat build --target ios
+ * --xcode` does, linking the runtime library at `device_runtime` and, when not
+ * NULL, the one at `simulator_runtime`. It runs no compiler or tool. Returns and
+ * sets `*error` as goat_native_export does.
+ */
+int32_t goat_xcode_export(const uint8_t *source, size_t len, const char *dir,
+                          const char *device_runtime,
+                          const char *simulator_runtime, char **error);
+
+/* Releases a message an export returned. */
 void goat_string_free(char *message);
 
 #ifdef __cplusplus

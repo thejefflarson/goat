@@ -787,8 +787,10 @@ bundle and a Tauri desktop shell.
       saying why. It refuses a program that has diagnostics.
 - [x] **`goat build --native -o Name.app`:** writes a signed bundle from the
       CLI.
-- [ ] **iOS: export an Xcode project** from the Mac. No app on an iPhone can
-      build another app.
+- [x] **iOS: export an Xcode project** from the Mac: File → Export Xcode
+      Project for iPhone… writes the project `goat build --target ios --xcode`
+      writes, for the person to sign with their own team. No app on an iPhone
+      can build another app.
 - [ ] **Notarization.** Removes the one-time Open Anyway step for a copied
       app. Needs a paid Developer ID, so it waits with distribution.
 - [ ] **Distribution** (App Store or Developer ID) is undecided. The apps stay
