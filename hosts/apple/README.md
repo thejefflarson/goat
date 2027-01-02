@@ -85,6 +85,7 @@ document type, the exported UTI and `UTType.goatSource` stop naming the same ide
 Both editor apps carry the icon exported apps get, taken by path from `native/appkit/AppIcon.icns`
 (macOS) and `native/uikit/Assets.xcassets` (iOS). `scripts/check-app-icons.sh MAC_APP IOS_APP`,
 which CI runs on the two built apps, fails if either lacks it or its `Info.plist` does not name it.
+Both files are rendered from `native/icon/AppIcon.svg`; after editing it, run `native/icon/render.sh`.
 
 ## Signing
 
