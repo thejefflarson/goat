@@ -187,6 +187,8 @@ fn lower(
     };
     m.funcs
         .define(FuncId(0), cx.into_func(vec![], None, ret, body));
+    let top = top_level(&checked.root);
+    let mut origins = BTreeMap::from([(FuncId(0), (top.start, top.end))]);
 
     let mut step = 0usize;
     while let Some((id, target, subst, capture_tys, span)) = m.work.pending.pop() {
@@ -196,6 +198,10 @@ fn lower(
                 .errors
                 .push(GoatError::new(span, "program too complex".to_string()));
             break;
+        }
+        let literal = m.src.lambdas[&target].span;
+        if !literal.in_prelude() {
+            origins.insert(id, (literal.start, literal.end));
         }
         let func = m.specialize_body(target, subst, capture_tys);
         m.funcs.define(id, func);
@@ -242,9 +248,23 @@ fn lower(
         interactive,
         method_sites,
         task_main: m.funcs.task_main,
+        origins,
     };
     insert_rc(&mut program);
     Ok(program)
+}
+
+/// Where the program's own top level starts: the first node after the prelude's definitions.
+fn top_level(root: &hir::Expr) -> Span {
+    let mut at = root;
+    while let ExprKind::Let {
+        rest: Some(rest), ..
+    } = &at.kind
+        && at.span.in_prelude()
+    {
+        at = rest;
+    }
+    at.span
 }
 
 /// The prelude's own top-level function definitions by name, which a user
@@ -420,6 +440,8 @@ fn widen(e: Expr, ty: &Ty) -> Expr {
 
 #[derive(Clone)]
 struct Lambda<'a> {
+    /// The whole literal.
+    span: Span,
     params: &'a [Param],
     body: &'a hir::Expr,
     /// The literal's type, in terms of the type variables its body is checked
@@ -470,7 +492,7 @@ impl<'a> Collector<'a> {
                     match &value.kind {
                         ExprKind::Func { params, body } => {
                             let ty = &typed.schemes[symbol].ty;
-                            self.lambda(Target::Named(*symbol), ty, params, body);
+                            self.lambda(Target::Named(*symbol), value.span, ty, params, body);
                         }
                         _ => {
                             self.var_tys
@@ -480,7 +502,8 @@ impl<'a> Collector<'a> {
                     }
                 }
                 ExprKind::Func { params, body } => {
-                    self.lambda(Target::Anon(e.id), &typed.node_types[&e.id], params, body);
+                    let ty = &typed.node_types[&e.id];
+                    self.lambda(Target::Anon(e.id), e.span, ty, params, body);
                 }
                 ExprKind::Match { arms, .. } => {
                     for binder in arms.iter().flat_map(|a| a.pattern.payload.binders()) {
@@ -496,7 +519,14 @@ impl<'a> Collector<'a> {
         }
     }
 
-    fn lambda(&mut self, target: Target, ty: &'a Ty, params: &'a [Param], body: &'a hir::Expr) {
+    fn lambda(
+        &mut self,
+        target: Target,
+        span: Span,
+        ty: &'a Ty,
+        params: &'a [Param],
+        body: &'a hir::Expr,
+    ) {
         // A function whose type mentions itself through a record is a `μ`
         // at the head; its parameters are those of the unfolding.
         match ty {
@@ -517,6 +547,7 @@ impl<'a> Collector<'a> {
         self.lambdas.insert(
             target,
             Lambda {
+                span,
                 params,
                 body,
                 ty,

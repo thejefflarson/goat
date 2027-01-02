@@ -46,6 +46,7 @@ pub fn program(funcs: Vec<Func>) -> Program {
         interactive: None,
         method_sites: vec![],
         task_main: None,
+        origins: BTreeMap::new(),
     }
 }
 

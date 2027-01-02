@@ -176,7 +176,11 @@ fn lay_out(program: &mut Program, versions: Versions, reached: &[bool]) {
                 .body
                 .drop_in_loop();
         } else {
-            ids.push(FuncId(program.funcs.len() as u32));
+            let id = FuncId(program.funcs.len() as u32);
+            if let Some(&origin) = program.origins.get(&of) {
+                program.origins.insert(id, origin);
+            }
+            ids.push(id);
             program.funcs.push(func);
         }
     }

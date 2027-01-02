@@ -27,10 +27,9 @@ pub(crate) fn lower_func(shared: &mut Shared, func: &Func) -> Result<Function, E
     let slots = locals::share(params, &cx.declared, &mut code)?;
     let function = assemble(Function::new_with_locals_types(slots), &code);
     if function.byte_len() > MAX_BODY_BYTES {
-        return Err(EmitError::Unsupported(
-            Backend::Wasm,
-            "a function or top level too long to load (over 7654321 bytes of code): \
-             move parts of it into smaller functions",
+        return Err(EmitError::TooBig(
+            "this code is too long to load; move parts of it into smaller functions",
+            None,
         ));
     }
     Ok(function)

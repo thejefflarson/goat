@@ -227,6 +227,7 @@ impl Mono<'_> {
             body,
             ty,
             captures,
+            ..
         } = self.src.lambdas[&target].clone();
         let unfolded = ty.unfold_head();
         let Ty::Func(arg_tys, ret_ty) = &unfolded else {

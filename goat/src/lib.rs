@@ -121,27 +121,26 @@ pub fn compile(
     let program = goat_mir::mono_with(&checked, profile, tasks)?;
     verify_mir(&program)?;
     let interactive = program.interactive.is_some();
-    let wasm_error = |e: goat_wasm::EmitError| vec![GoatError::new(Span::new(0, 0), e.to_string())];
+    let emit_error =
+        |e: goat_wasm::EmitError| vec![emit_diagnostic(&e, Span::new(0, source.len()))];
     let code = match target {
         Target::Wasm(_) | Target::WasmPage | Target::Wamr => {
-            goat_wasm::emit(&program).map_err(wasm_error)?
+            goat_wasm::emit(&program).map_err(emit_error)?
         }
-        Target::WasmThreads if interactive => goat_wasm::emit(&program).map_err(wasm_error)?,
-        Target::WasmThreads => goat_wasm::emit_threaded(&program).map_err(wasm_error)?,
+        Target::WasmThreads if interactive => goat_wasm::emit(&program).map_err(emit_error)?,
+        Target::WasmThreads => goat_wasm::emit_threaded(&program).map_err(emit_error)?,
         Target::Embedded(limits) => {
-            goat_wasm::emit_with_limits(&program, limits).map_err(wasm_error)?
+            goat_wasm::emit_with_limits(&program, limits).map_err(emit_error)?
         }
-        Target::Reloadable => goat_wasm::emit_reloadable(&program).map_err(wasm_error)?,
-        Target::Live if interactive => goat_wasm::emit_reloadable(&program).map_err(wasm_error)?,
-        Target::Live => goat_wasm::emit(&program).map_err(wasm_error)?,
-        Target::Pulley => goat_wasm::emit_locked(&program).map_err(wasm_error)?,
+        Target::Reloadable => goat_wasm::emit_reloadable(&program).map_err(emit_error)?,
+        Target::Live if interactive => goat_wasm::emit_reloadable(&program).map_err(emit_error)?,
+        Target::Live => goat_wasm::emit(&program).map_err(emit_error)?,
+        Target::Pulley => goat_wasm::emit_locked(&program).map_err(emit_error)?,
         Target::PulleyLive if interactive => {
-            goat_wasm::emit_reloadable_locked(&program).map_err(wasm_error)?
+            goat_wasm::emit_reloadable_locked(&program).map_err(emit_error)?
         }
-        Target::PulleyLive => goat_wasm::emit_locked(&program).map_err(wasm_error)?,
-        Target::Llvm(_) => goat_llvm::emit(&program)
-            .map_err(|e| vec![emit_diagnostic(&e, Span::new(0, source.len()))])?
-            .into_bytes(),
+        Target::PulleyLive => goat_wasm::emit_locked(&program).map_err(emit_error)?,
+        Target::Llvm(_) => goat_llvm::emit(&program).map_err(emit_error)?.into_bytes(),
         Target::LlvmEmbedded(limits, abi) => {
             let options = goat_llvm::EmitOptions {
                 call_depth: limits.call_depth,
@@ -149,7 +148,7 @@ pub fn compile(
                 ..goat_llvm::EmitOptions::default()
             };
             goat_llvm::emit_with_options(&program, options)
-                .map_err(|e| vec![emit_diagnostic(&e, Span::new(0, source.len()))])?
+                .map_err(emit_error)?
                 .into_bytes()
         }
     };
@@ -168,7 +167,7 @@ pub fn check(source: &str, host: &HostInterface) -> Result<(Ty, Vec<GoatError>),
 }
 
 /// The diagnostic for an emitter failure: a "program too complex" for a
-/// resource bound, blamed on the last source site the emitter passed (else on
+/// resource bound, blamed on the source the error names (else on
 /// `whole`, the program's span), anything else an internal error worded as the
 /// emitter does.
 pub fn emit_diagnostic(error: &goat_llvm::EmitError, whole: Span) -> GoatError {
