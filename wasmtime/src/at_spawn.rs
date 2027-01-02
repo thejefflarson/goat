@@ -105,8 +105,8 @@ fn task_call<H: 'static>(
 }
 
 /// Runs the job at `job` as a task's thread would. The host takes its own reference to the job,
-/// which the run gives up; a run that fails never does, so the reference the job holds to the
-/// cell at `cell` is given up here.
+/// which the run gives up before it calls the task. A run that fails still holds the job's
+/// reference to the cell at `cell`, so that one is given up here.
 fn run<H: 'static>(
     caller: &mut Caller<'_, State<H>>,
     id: i32,

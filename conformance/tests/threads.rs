@@ -417,12 +417,17 @@ fn agrees_with_the_interpreter(runtime: Runtime, program: &Program) {
         }
         return;
     }
+    native_agrees(program, &oracle);
+}
+
+/// `program` built natively agrees with `oracle` under every setting.
+fn native_agrees(program: &Program, oracle: &Observed) {
     let mut library = build(program);
     for setting in SETTINGS {
         library = setting.apply(library);
         for run in 1..=setting.runs() {
             assert_eq!(
-                observe(run_library(&library, TestHost::default())),
+                &observe(run_library(&library, TestHost::default())),
                 oracle,
                 "{}: {setting:?}, run {run}",
                 program.name
@@ -545,6 +550,55 @@ fn records_lent_by_several_tasks_agree_everywhere(runtime: Runtime) {
     agrees_with_the_interpreter(runtime, &shared_lenders());
 }
 
+/// `n` rounds of tasks that fail holding nothing of their own: one whose closure captures
+/// nothing, one that captures, and one that traps, each heard twice.
+fn failed_tasks(n: usize) -> Program {
+    Program {
+        name: "failed tasks that hold nothing",
+        source: format!(
+            "always = program() do true done
+hear = program(job) do
+  ignored = job.receive();
+  ignored_again = job.try_receive();
+  0
+done
+go = program(i, n) do
+  if i < n then
+    hear(spawn(program() do 1 // 0 done));
+    hear(spawn(program() do i // 0 done));
+    hear(spawn(program() do if always() then trap(\"no\") else 1 done done));
+    go(i + 1, n)
+  else n done
+done
+print(go(0, {n}))"
+        ),
+    }
+}
+
+fn a_failed_task_leaves_nothing_of_its_own_allocated(runtime: Runtime) {
+    if on_failure(task_host(runtime)) == OnFailure::Stops {
+        return;
+    }
+    for n in [1, 200] {
+        let program = failed_tasks(n);
+        let oracle = Observed {
+            printed: vec![n.to_string()],
+            log: Vec::new(),
+            live: 0,
+        };
+        assert_eq!(expected(&program), oracle, "{n} rounds, the interpreter");
+        let (printed, live) = compiled(runtime, &program.source);
+        assert_eq!((printed, live), (oracle.printed.clone(), 0), "{n} rounds");
+        if runtime == Runtime::Wasmtime {
+            threaded_wasm_agrees(&program, &oracle);
+            pulley_agrees(&program, &oracle);
+        }
+        if runtime == Runtime::Native {
+            native_agrees(&program, &oracle);
+        }
+    }
+}
+
 fn a_failed_task_does_what_its_host_says(runtime: Runtime) {
     let (source, printed, first) = failures::contained();
     match on_failure(task_host(runtime)) {
@@ -577,7 +631,7 @@ fn a_failed_task_that_must_stop_the_program_does(runtime: Runtime) {
     }
 }
 
-conformance::suite!(Wasmtime Wamr Native; a_failed_task_does_what_its_host_says a_failed_task_that_must_stop_the_program_does mandelbrot_agrees_everywhere creatures_agree_everywhere the_background_job_agrees_everywhere the_increment_pipeline_agrees_everywhere the_filter_pipeline_agrees_everywhere the_worker_pipeline_agrees_everywhere a_list_walked_by_several_tasks_agrees_everywhere records_read_by_several_tasks_agree_everywhere records_lent_by_several_tasks_agree_everywhere);
+conformance::suite!(Wasmtime Wamr Native; a_failed_task_does_what_its_host_says a_failed_task_leaves_nothing_of_its_own_allocated a_failed_task_that_must_stop_the_program_does mandelbrot_agrees_everywhere creatures_agree_everywhere the_background_job_agrees_everywhere the_increment_pipeline_agrees_everywhere the_filter_pipeline_agrees_everywhere the_worker_pipeline_agrees_everywhere a_list_walked_by_several_tasks_agrees_everywhere records_read_by_several_tasks_agree_everywhere records_lent_by_several_tasks_agree_everywhere);
 
 /// Two tasks that each poll for a message only the other sends, while the root waits on the
 /// first. Stuck detection counts a thread as blocked only inside `receive` or a task's `receive`,

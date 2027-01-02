@@ -56,8 +56,20 @@ There is no `try`/`catch`.
 - The spawn handle's type changes in the calculus and the certificate checker, so that part needs proofs and
   Verus. The other parts need no new typing rule.
 - A contained failure keeps the blocks its unfinished calls held until the program ends, since a
-  stopped frame has no way to release them. The smallest is one block, the task's own job. The thread
+  stopped frame has no way to release them. The runtime's own blocks are not among them (see below). The thread
   ends and its instance is reused: natively a task's trap jumps back to where its thread called the
   program (`native/src/leave.c`), since generated code cannot be returned into or unwound.
 - This is not runtime rescue. The author asks for the outcome with `receive()`; nothing restarts, retries,
   times out or is capped.
+
+**Amendment (2027-01-02, #1591): a failed task keeps only what it held itself.**
+
+`spawn` runs a task through a job, a closure over the task and its result cell. The job moves both
+into its own frame and is released before it calls the task, so a task that fails while holding
+nothing leaves nothing allocated. What the stopped calls hold, such as a list they were walking or the
+text `trap` was given, is still kept.
+
+A handle the task captured is therefore released when the task's own calls let go of it, and not
+held by the job until the program ends. If that was the last handle of a failed task nobody received
+from, that failure stops the program at that point, as it does for any other last holder.
+

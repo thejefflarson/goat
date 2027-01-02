@@ -271,22 +271,26 @@ impl Mono<'_> {
         };
         let mut cx = FnCx::new(Subst::new());
         let env = cx.fresh(MTy::Ptr(HeapKind::Closure(sig)));
-        let (result, outcome, wrapped, cell_local, stored) = (
+        let (task_local, result, outcome, wrapped, cell_local, stored) = (
+            cx.fresh(task),
             cx.fresh(task_ret),
             cx.fresh(outcome_mty),
             cx.fresh(lookup),
             cx.fresh(cell),
             cx.fresh(MTy::Unit),
         );
+        // Both captures are read before the call, so the job is released ahead of it: a task
+        // that fails never returns here, and a job still held would stay allocated.
         let body = Expr::lets(
             vec![
+                (task_local, Expr::Capture(0)),
+                (cell_local, Expr::Capture(1)),
                 (
                     result,
-                    Expr::CallClosure(Box::new(Expr::Capture(0)), Vec::new()),
+                    Expr::CallClosure(Box::new(local(task_local)), Vec::new()),
                 ),
                 (outcome, Expr::CallDirect(finished, vec![local(result)])),
                 (wrapped, Expr::CallDirect(peek, vec![local(outcome)])),
-                (cell_local, Expr::Capture(1)),
                 (
                     stored,
                     Expr::SetField(cell_local, 0, Box::new(local(wrapped))),
