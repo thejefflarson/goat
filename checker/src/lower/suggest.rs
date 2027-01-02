@@ -1,6 +1,6 @@
 //! What is suggested for an unknown name: the names a program could have meant
 //! at that spot, and an index that keeps finding them cheap. Also which prelude
-//! names neither those messages nor completion offers.
+//! names and tags neither those messages nor completion offers.
 
 use super::*;
 use crate::suggest::{Nearest, lowercase};
@@ -60,6 +60,14 @@ const PRELUDE_HELPERS: &[&str] = &[
     "collect_parts",
     "agent_loop",
 ];
+
+/// The prelude's tags that only its own functions build and match.
+const PRELUDE_INTERNAL_TAGS: &[&str] = &["DictLeaf", "DictNode"];
+
+/// Whether the prelude's tag `name` is one nothing suggests.
+pub(crate) fn is_internal_tag(name: &str) -> bool {
+    PRELUDE_INTERNAL_TAGS.contains(&name)
+}
 
 /// Past this many characters a name is only matched in another case, since
 /// indexing its spellings costs the square of its length.
@@ -139,7 +147,7 @@ impl Lower {
                 nearest.offer(candidate);
             }
         }
-        for tag in self.tags.by_name.keys() {
+        for tag in self.tags.suggested() {
             nearest.offer(tag);
         }
         match nearest.pick() {
@@ -160,9 +168,19 @@ impl PreludeLowered {
 }
 
 impl Tags {
+    /// The tags to offer: all but the prelude's internal ones, whose names are
+    /// the program's once it declares them.
+    fn suggested(&self) -> impl Iterator<Item = &str> {
+        self.by_name.keys().map(String::as_str).filter(|name| {
+            !is_internal_tag(name)
+                || !self.prelude.contains_key(*name)
+                || self.replaced.contains(*name)
+        })
+    }
+
     /// The declared tag to offer for an unknown `name`.
     pub(super) fn similar(&self, name: &str) -> Option<&str> {
-        Nearest::among(name, self.by_name.keys().map(String::as_str))
+        Nearest::among(name, self.suggested())
     }
 }
 
@@ -203,5 +221,25 @@ mod tests {
             .collect();
         assert!(public.is_disjoint(&helpers));
         assert_eq!(defined, &public | &helpers);
+    }
+
+    /// The standard library's tags a program may build or match.
+    const PUBLIC_TAGS: &str = "Empty Link None Some Ok Err ValNumber ValWhole ValText ValBool \
+        ValUnit ValItems ValFields ValTag ValFunction";
+
+    #[test]
+    fn every_standard_tag_is_either_offered_or_internal() {
+        let lowered = lower_prelude(crate::STDLIB, &Vocab::empty()).expect("the library lowers");
+        let public: HashSet<&str> = PUBLIC_TAGS.split_whitespace().collect();
+        let internal: HashSet<&str> = PRELUDE_INTERNAL_TAGS.iter().copied().collect();
+        let defined: HashSet<&str> = lowered
+            .ctx
+            .tags
+            .prelude
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert!(public.is_disjoint(&internal));
+        assert_eq!(defined, &public | &internal);
     }
 }

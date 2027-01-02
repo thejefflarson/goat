@@ -184,3 +184,35 @@ fn completion_offers_only_the_goat_tags_an_arm_can_still_name() {
         .collect();
     assert_eq!(tags, ["Some"]);
 }
+
+#[test]
+fn a_hint_never_names_the_librarys_internal_tags() {
+    for source in [
+        "x = DictLeef x",
+        "match 1 do DictLeef then 0 else 1 done",
+        "d = dict() match d.tree do DictNod(a, b, c, e, f) then 0 else 1 done",
+    ] {
+        let messages: Vec<String> = errors(source).into_iter().map(|e| e.message).collect();
+        assert!(!messages.is_empty(), "{source}");
+        assert!(
+            !messages.iter().any(|m| m.contains("did you mean")),
+            "{source}: {messages:?}"
+        );
+    }
+}
+
+#[test]
+fn a_hint_names_a_programs_own_tag_of_an_internal_name() {
+    for source in [
+        "tag Own = DictLeaf | DictNode x = DictLeef x",
+        "tag Own = DictLeaf | DictNode match DictNode do DictLeef then 0 else 1 done",
+    ] {
+        let messages: Vec<String> = errors(source).into_iter().map(|e| e.message).collect();
+        assert!(
+            messages
+                .iter()
+                .any(|m| m.contains("did you mean") && m.contains("`DictLeaf`")),
+            "{source}: {messages:?}"
+        );
+    }
+}

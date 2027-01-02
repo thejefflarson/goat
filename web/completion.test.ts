@@ -108,6 +108,11 @@ test("a match arm, a binding value and a member all complete on a buffer that do
   assert.ok(at("tag T = A | B\nf = program(t) do\n  match t do\n    A then 1\n    |")!.labels.includes("B"));
 });
 
+test("the library's internal tags are not offered, and a program's own of the name is", () => {
+  assert.ok(!at("x = |")!.labels.some((l) => l === "DictLeaf" || l === "DictNode"));
+  assert.deepEqual(at("tag Own = DictLeaf | DictNode\nx = Dict|")!.labels, ["dict_by", "dict", "DictLeaf", "DictNode"]);
+});
+
 test("a prefix narrows the list and a complete word is not offered again", () => {
   const found = at("size = 4\nx = si|")!;
   assert.equal(found.labels[0], "size");

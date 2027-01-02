@@ -17,7 +17,7 @@ mod model;
 use crate::hir::walk::for_each_node;
 use crate::hir::{Builtin, Expr, ExprId, ExprKind, FileId};
 use crate::infer::{ProgramFacts, Typed, infer_partial};
-use crate::lower::{PreludeLowered, RECEIVER_NAME, is_program_literal};
+use crate::lower::{PreludeLowered, RECEIVER_NAME, is_internal_tag, is_program_literal};
 use crate::ty::{Row, Scheme, Ty, surface_name};
 use crate::vocab::Vocab;
 use goat_parser::cst::{Child, Cst, Goat, Match, Node, TagCase};
@@ -258,6 +258,10 @@ impl Analysis {
     pub fn tags(&self) -> &[TagInfo] {
         &self.tags
     }
+
+    fn suggested_tags(&self) -> impl Iterator<Item = &TagInfo> {
+        self.tags.iter().filter(|tag| !tag.internal)
+    }
 }
 
 /// The expression of `root` that `span` of the buffer covers.
@@ -410,6 +414,8 @@ pub struct TagInfo {
     pub payload: String,
     /// The closed group the tag belongs to, when its declaration names one.
     pub group: Option<usize>,
+    /// One of the prelude's own, offered only to a `match` on a value that has it.
+    pub internal: bool,
 }
 
 /// The tags `cst` declares, numbering each group from `next_group`.
@@ -441,6 +447,7 @@ pub(crate) fn declared_tags(cst: &Cst, next_group: &mut usize) -> Vec<TagInfo> {
                 name: case.name()?.text().to_string(),
                 payload: payload(case),
                 group,
+                internal: false,
             })
         }));
     }
@@ -456,10 +463,15 @@ fn tags(prelude: &str, vocab: &Vocab, cst: &Cst) -> Vec<TagInfo> {
         name: name.into(),
         payload,
         group: None,
+        internal: false,
     };
     let from_prelude = declared_tags(&parse_recovering(prelude).cst, &mut groups);
     let mut rest: Vec<TagInfo> = from_prelude
         .into_iter()
+        .map(|tag| TagInfo {
+            internal: is_internal_tag(&tag.name),
+            ..tag
+        })
         .chain(
             vocab
                 .events
@@ -957,7 +969,7 @@ pub fn complete(
                         }),
                     );
                     if open {
-                        items.extend(analysis.tags().iter().map(declared));
+                        items.extend(analysis.suggested_tags().map(declared));
                     }
                 }
             }
@@ -973,8 +985,7 @@ pub fn complete(
             );
             items.extend(
                 analysis
-                    .tags()
-                    .iter()
+                    .suggested_tags()
                     .map(|t| item(&t.name, ItemKind::Tag, t.payload.clone())),
             );
             let foreign = (context
