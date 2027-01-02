@@ -12,8 +12,8 @@ use goat::{Boundary, Host, HostValue, NoHost};
 use goat_abi as abi;
 use goat_abi::imports::{RuntimeImport, scene_frame};
 use goat_abi::tasks::{Caught, Stop};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use wasmtime::{
     Caller, Config, Engine, ExternType, Instance, Linker, Module, ResourceLimiter, Store,
@@ -619,13 +619,13 @@ static RC_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// Runs `f` on the count word of `object` in the module's memory, under [`RC_LOCK`].
 fn with_count<T, R>(
     caller: &mut Caller<'_, T>,
+    memory: wasmtime::Memory,
     object: i32,
     f: impl FnOnce(u32) -> (u32, R),
 ) -> wasmtime::Result<R> {
     let at = (object as u32 as usize)
         .checked_add(STR_RC)
         .ok_or_else(|| wasmtime::Error::msg("reference count out of range"))?;
-    let memory = memory(caller)?;
     let _held = RC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let word: &mut [u8; 4] = memory
         .data_mut(&mut *caller)
@@ -639,9 +639,24 @@ fn with_count<T, R>(
 
 /// The mutex-taking count routines a Pulley-profile module imports ([`abi::imports::rc`]).
 fn link_rc<H: 'static>(linker: &mut Linker<State<H>>) -> Result<(), String> {
+    // A Pulley program makes one of these calls for every count it reads or changes, and looking
+    // the memory up by name would be a large part of each. A linker instantiates one module, so
+    // the memory found on the first call is the only one these routines will ever see.
+    let found = Arc::new(OnceLock::new());
+    let find = move |caller: &mut Caller<'_, State<H>>| -> wasmtime::Result<wasmtime::Memory> {
+        match found.get() {
+            Some(&kept) => Ok(kept),
+            None => {
+                let first = memory(caller)?;
+                Ok(*found.get_or_init(|| first))
+            }
+        }
+    };
     let rmw = |sub: bool| {
+        let find = find.clone();
         move |mut caller: Caller<'_, State<H>>, object: i32, by: i32| {
-            with_count(&mut caller, object, |old| {
+            let memory = find(&mut caller)?;
+            with_count(&mut caller, memory, object, |old| {
                 let new = if sub {
                     old.wrapping_sub(by as u32)
                 } else {
@@ -661,8 +676,9 @@ fn link_rc<H: 'static>(linker: &mut Linker<State<H>>) -> Result<(), String> {
         .func_wrap(
             abi::imports::rc::MODULE,
             abi::imports::rc::LOAD,
-            |mut caller: Caller<'_, State<H>>, object: i32| {
-                with_count(&mut caller, object, |count| (count, count as i32))
+            move |mut caller: Caller<'_, State<H>>, object: i32| {
+                let memory = find(&mut caller)?;
+                with_count(&mut caller, memory, object, |count| (count, count as i32))
             },
         )
         .map_err(|e| e.to_string())?;

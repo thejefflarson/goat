@@ -3,7 +3,9 @@
 //! failure it may keep is kept for whoever receives from it (ADR 0050). A stop it may not keep
 //! goes on unwinding the whole program.
 
-use super::{State, alloc_string, interrupted, out_of_stack, read_string, stop, with_count};
+use super::{
+    State, alloc_string, interrupted, memory, out_of_stack, read_string, stop, with_count,
+};
 use goat_abi::Stopped;
 use goat_abi::imports::threads::TASK_MAIN;
 use goat_abi::tasks::Stop;
@@ -118,7 +120,8 @@ fn run<H: 'static>(
         .typed::<i32, ()>(&*caller)?;
     let site = caller.get_export("goat_site").and_then(|e| e.into_global());
     let blamed = site.map(|global| (global, global.get(&mut *caller)));
-    with_count(caller, job, |count| {
+    let heap = memory(caller)?;
+    with_count(caller, heap, job, |count| {
         let held = if count == COUNT_IMMORTAL {
             count
         } else {
@@ -136,7 +139,7 @@ fn run<H: 'static>(
             .tasks
             .fail(id, failure)
             .ok_or_else(unknown)?;
-        with_count(caller, cell, |count| (count.wrapping_sub(1), ()))?;
+        with_count(caller, heap, cell, |count| (count.wrapping_sub(1), ()))?;
         if let Some((global, value)) = blamed {
             global.set(&mut *caller, value)?;
         }
