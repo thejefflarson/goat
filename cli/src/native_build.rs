@@ -181,15 +181,11 @@ pub struct Toolchain {
     pub native_lib: Option<PathBuf>,
     /// The runtime built for the cross-compiled platform being targeted.
     pub target_lib: Option<PathBuf>,
-    /// Extra flags for the clang that links a run-once program. Test-only: the ThreadSanitizer
-    /// CI leg passes `-fsanitize=thread` here, beside a runtime built with the same sanitizer.
-    pub clang_extra: Vec<String>,
 }
 
 impl Toolchain {
-    /// `$GOAT_CLANG`, `$GOAT_SWIFTC`, `$SDKROOT`, `$GOAT_NATIVE_LIB`,
-    /// `$GOAT_TARGET_NATIVE_LIB` and the test-only `$GOAT_CLANG_EXTRA`, whose
-    /// whitespace-separated words are extra clang flags.
+    /// `$GOAT_CLANG`, `$GOAT_SWIFTC`, `$SDKROOT`, `$GOAT_NATIVE_LIB` and
+    /// `$GOAT_TARGET_NATIVE_LIB`.
     pub fn from_env() -> Self {
         Toolchain {
             clang: std::env::var("GOAT_CLANG").ok(),
@@ -197,7 +193,6 @@ impl Toolchain {
             sdk: std::env::var_os("SDKROOT").map(PathBuf::from),
             native_lib: std::env::var_os("GOAT_NATIVE_LIB").map(PathBuf::from),
             target_lib: std::env::var_os("GOAT_TARGET_NATIVE_LIB").map(PathBuf::from),
-            clang_extra: split_flags(&std::env::var("GOAT_CLANG_EXTRA").unwrap_or_default()),
         }
     }
 
@@ -310,10 +305,6 @@ impl Toolchain {
             ))
         }
     }
-}
-
-fn split_flags(flags: &str) -> Vec<String> {
-    flags.split_whitespace().map(str::to_string).collect()
 }
 
 fn runs(clang: &str) -> bool {
@@ -675,9 +666,7 @@ pub fn link(ll: &str, source: &str, out: &Path, toolchain: &Toolchain) -> Result
     }
     let output = toolchain
         .command(&clang)
-        .arg("-O2")
-        .args(&toolchain.clang_extra)
-        .args(["-x", "ir"])
+        .args(["-O2", "-x", "ir"])
         .arg(&ll_path)
         .args(["-x", "c"])
         .arg(&c_path)
@@ -725,7 +714,7 @@ fn link_interactive_for(
 /// The C file that defines the program's exports and source for the window
 /// host to start.
 #[cfg(target_os = "macos")]
-pub(crate) fn interactive_entry_c(source: &str, events: &[&str]) -> String {
+pub(crate) fn interactive_entry_c(source: &str, ll: &str, events: &[&str]) -> String {
     let mut bytes: Vec<String> = source.bytes().map(|byte| byte.to_string()).collect();
     bytes.push("0".to_string());
     let mut c = String::from(
@@ -736,6 +725,12 @@ pub(crate) fn interactive_entry_c(source: &str, events: &[&str]) -> String {
          void goat_draw(const void *, void *, void *, void *);\n\
          void *goat_alloc(const void *, void *, void *, uint32_t);\n",
     );
+    let task_main = if spawns_tasks(ll) {
+        c += "void *goat_task_main(const void *, void *, void *, void *);\n";
+        "goat_task_main"
+    } else {
+        "0"
+    };
     for label in events {
         c += &format!("void *goat_event_{label}();\n");
     }
@@ -746,7 +741,7 @@ pub(crate) fn interactive_entry_c(source: &str, events: &[&str]) -> String {
     c += &format!(
         "    {{0, 0}}\n}};\n\
          const GoatProgram goat_program = {{goat_attach, goat_setup, goat_update, goat_draw, \
-         goat_alloc, events, {}}};\n\
+         goat_alloc, {task_main}, events, {}}};\n\
          static const uint8_t source[] = {{{}}};\n\
          const GoatSource goat_source = {{source, sizeof source - 1}};\n",
         events.len(),
@@ -890,7 +885,7 @@ fn link_interactive_for(
         (at("program.ll"), ll.to_string()),
         (
             at("entry.c"),
-            interactive_entry_c(source, &event_labels(ll)),
+            interactive_entry_c(source, ll, &event_labels(ll)),
         ),
         (at(header), header_text.to_string()),
     ];
@@ -1020,15 +1015,6 @@ mod toolchain_tests {
             std::env::var_os("SDKROOT"),
             Some(std::ffi::OsString::from("/some/sdk"))
         );
-    }
-
-    #[test]
-    fn extra_clang_flags_split_on_whitespace() {
-        assert_eq!(
-            split_flags(" -fsanitize=thread  -g\n"),
-            ["-fsanitize=thread", "-g"]
-        );
-        assert!(split_flags("").is_empty());
     }
 
     #[test]

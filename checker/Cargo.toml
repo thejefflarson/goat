@@ -10,6 +10,7 @@ goat_abi = { version = "0.1.0", path = "../abi", features = ["alloc"] }
 goat_cert = { version = "0.1.0", path = "../cert" }
 goat_parser = { path = "../parser" }
 goat_unify = { version = "0.1.0", path = "../unify" }
+hashbrown = "0.17.1"
 
 [dev-dependencies]
 bolero = { version = "=0.13.4", default-features = false, features = ["std"] }

@@ -54,10 +54,10 @@ fn char_count_gives_an_int_and_char_at_a_string() {
     );
     assert_eq!(
         exact_type_or_error(PRELUDE, "char_at(\"hi\", 1)").as_deref(),
-        Ok("String")
+        Ok("[None, Some: String]")
     );
     assert_eq!(
-        exact_type_or_error(PRELUDE, "char_at(\"hi\", 1) == \"h\"").as_deref(),
+        exact_type_or_error(PRELUDE, "char_at(\"hi\", 1) == Some(\"h\")").as_deref(),
         Ok("Bool")
     );
     assert_eq!(

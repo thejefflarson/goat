@@ -32,6 +32,34 @@ final class EditorViewTests: XCTestCase {
         XCTAssertTrue(scroll.hasHorizontalScroller)
     }
 
+    func testABindingFarBehindABurstOfTypingKeepsTheTextAndItsSuggestions() throws {
+        let runner = FakeStyleRunner()
+        let style = StyleLink(runner: runner)
+        style.start()
+        runner.events?.ready()
+        var bound = ""
+        let editor = CodeEditor(text: Binding(get: { bound }, set: { bound = $0 }), problems: [], style: style)
+        let coordinator = editor.makeCoordinator()
+        let (scroll, view) = CodeEditor.makeTextView()
+        view.delegate = coordinator
+        coordinator.attach(view)
+
+        let burst = String(repeating: "\n", count: 14) + "forw"
+        var delivered: [String] = []
+        for key in burst {
+            view.insertText(String(key), replacementRange: view.selectedRange())
+            delivered.append(bound)
+        }
+        for late in [delivered[0], delivered[0], bound] { coordinator.adopt(late, into: view) }
+        XCTAssertEqual(view.string, burst)
+
+        let asked = try XCTUnwrap(runner.completions.last)
+        runner.events?.completions(
+            asked.ticket, RawCompletions(from: 14, options: [RawOption(kind: "function", label: "forward", detail: "")]))
+        XCTAssertEqual(view.completion?.popup.phase, .list)
+        withExtendedLifetime(scroll) {}
+    }
+
     func testTheSystemsUndoGoesToGoatWhileGoatAnswers() throws {
         let (view, link, runner) = settledView()
         let manager = try XCTUnwrap(view.undoManager)

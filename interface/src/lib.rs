@@ -2,11 +2,13 @@
 //! offers and the closed set of events, shapes and keys `update` and `draw`
 //! speak in (ADR 0020).
 
+pub mod board;
 pub mod canvas;
 pub mod detect;
 pub mod editor;
 pub mod turtle;
 
+use goat_checker::board::{BoardFunction, refuse_missing};
 use goat_checker::lower::PreludeLowered;
 use goat_checker::{Checked, GoatError, Vocab};
 use std::sync::{Arc, OnceLock};
@@ -24,6 +26,8 @@ pub enum HostKind {
     Theme,
     /// A text editor whose program owns the document (ADR 0047).
     Document,
+    /// A microcontroller: the events of its interrupt queue (ADR 0052).
+    Board,
 }
 
 /// What a host provides: the `foreign` functions a program may call, declared
@@ -32,6 +36,8 @@ pub enum HostKind {
 pub struct HostInterface {
     prelude: String,
     vocab: Vocab,
+    /// When set, the only `foreign` functions a program may name.
+    board: Option<Arc<[BoardFunction]>>,
     /// The prelude lowered on first use and shared by every clone.
     lowered: Arc<OnceLock<Result<PreludeLowered, Vec<GoatError>>>>,
 }
@@ -47,7 +53,7 @@ impl std::fmt::Debug for HostInterface {
 
 impl PartialEq for HostInterface {
     fn eq(&self, other: &Self) -> bool {
-        self.prelude == other.prelude && self.vocab == other.vocab
+        self.prelude == other.prelude && self.vocab == other.vocab && self.board == other.board
     }
 }
 
@@ -62,6 +68,12 @@ impl HostInterface {
             HostKind::Editor => Self::with_vocab(goat_checker::STDLIB, editor::vocab()),
             HostKind::Theme => Self::with_vocab(goat_checker::STDLIB, editor::theme()),
             HostKind::Document => Self::with_vocab(goat_checker::STDLIB, editor::document()),
+            // The turtle's functions are declared so that naming one is refused
+            // by name on a board (`Self::providing`), and builds without one.
+            HostKind::Board => Self::with_vocab(
+                format!("{}\n{}", goat_checker::STDLIB, turtle::DECLARATIONS),
+                board::vocab(),
+            ),
         }
     }
 
@@ -77,6 +89,7 @@ impl HostInterface {
         HostInterface {
             prelude: format!("{}\n{}", prelude.into(), vocab.prelude),
             vocab,
+            board: None,
             lowered: Arc::default(),
         }
     }
@@ -94,6 +107,13 @@ impl HostInterface {
         Self::new(format!("{}\n{declarations}", goat_checker::STDLIB))
     }
 
+    /// This host on a board that provides `functions` and no other `foreign`
+    /// one: a program that names another is refused.
+    pub fn providing(mut self, functions: impl Into<Arc<[BoardFunction]>>) -> Self {
+        self.board = Some(functions.into());
+        self
+    }
+
     pub fn prelude(&self) -> &str {
         &self.prelude
     }
@@ -105,11 +125,15 @@ impl HostInterface {
     /// Check `source` under this host's prelude and vocabulary, lowering the
     /// prelude on the first call only.
     pub fn check(&self, source: &str) -> Result<Checked, Vec<GoatError>> {
-        goat_checker::check(
+        let checked = goat_checker::check(
             source,
             &goat_checker::CheckOptions::new(self.lowered()?),
             &mut Default::default(),
-        )
+        )?;
+        if let Some(functions) = &self.board {
+            refuse_missing(&checked, functions)?;
+        }
+        Ok(checked)
     }
 
     /// The prelude lowered against the vocabulary, on the first call only.

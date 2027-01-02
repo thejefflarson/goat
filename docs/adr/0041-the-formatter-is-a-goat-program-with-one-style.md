@@ -25,8 +25,8 @@ text. It can return data.
    whitespace or empty) with `newlines` line breaks and then `indent` spaces. A
    one-space gap is `newlines: 0, indent: 1`; deleting a gap is `0, 0`. Only gaps
    that differ from the style are listed, so a formatted text yields no edits.
-   Hosts apply the edits: the CLI, and the web editor as one CodeMirror
-   transaction. The host `goat::format::apply` refuses an edit that is out of
+   Hosts apply the edits: the CLI, and the web editor as one replacement in its
+   textarea, which its document program records as one undo step. The host `goat::format::apply` refuses an edit that is out of
    order, out of range or over a non-whitespace byte, so a wrong program cannot
    change what a program says.
 2. **The scanner is copied from `highlight.goat`.** goat programs cannot import

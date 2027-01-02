@@ -1,18 +1,19 @@
-use super::bindings::{mark_element, note_member_use};
+use super::bindings::{mark_element, swap_element};
 use super::diagnose::tag_list;
 use super::numbers::literal;
 use super::{Diagnostics, Flows, Inferer, Outputs, Solver, VALUE_TAG};
 use crate::error::{ErrorKind, GoatError};
 use crate::hir::{Builtin, Expr, ExprKind, MatchArm, PatternPayload, Span, Symbol};
+use crate::invariant::required;
 use crate::lower::payload;
-use crate::ty::{PLAIN, Row, Scheme, Ty, TypeVar};
+use crate::ty::{Group, PLAIN, Row, Scheme, Ty, TypeVar};
 use goat_unify::unifier::row_shape;
 use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// One warning per tag that is constructed but never named in a `match`
-/// arm: the usual sign of a misspelled tag.
+/// One warning per tag that is constructed but that neither a `match` arm
+/// nor the host reads: the usual sign of a misspelled tag.
 pub(super) fn unused_tag_warnings(out: &Outputs) -> Vec<GoatError> {
     let mut seen = HashSet::new();
     out.constructed
@@ -42,7 +43,8 @@ impl Inferer {
                 .diag
                 .text(&self.solver.undecided_as_int(self.solver.u.resolve(&ty)));
             self.solver.unify_use(operand, &ty, &Ty::Bool, operand.span);
-            if let Some(err) = self.solver.diag.errors[before..].first_mut()
+            if !self.explain_wrapped(before, operand, &ty, &Ty::Bool)
+                && let Some(err) = self.solver.diag.errors[before..].first_mut()
                 && err.kind == ErrorKind::Mismatch
             {
                 let which = if second.is_some() {
@@ -56,6 +58,20 @@ impl Inferer {
         Ty::Bool
     }
 
+    fn infer_trap_text(&mut self, message: &Expr) -> Ty {
+        let ty = self.infer(message);
+        let before = self.solver.diag.errors.len();
+        self.solver.unify_use(message, &ty, &Ty::Str, message.span);
+        if let Some(err) = self.solver.diag.errors[before..].first_mut()
+            && err.kind == ErrorKind::Mismatch
+        {
+            err.message = "`trap` stops the program with a message, so give it text: \
+                           `trap(\"what went wrong\")`"
+                .into();
+        }
+        self.solver.u.fresh()
+    }
+
     pub(super) fn infer_kind(&mut self, expr: &Expr) -> Ty {
         match &expr.kind {
             ExprKind::Unit => Ty::Unit,
@@ -63,15 +79,13 @@ impl Inferer {
             ExprKind::Float(_) => Ty::Float,
             ExprKind::Str(_) => Ty::Str,
             ExprKind::Bool(_) => Ty::Bool,
-            ExprKind::Var { symbol, .. } => {
-                if !self.blocks.pending.is_empty() {
-                    note_member_use(&mut self.blocks, *symbol);
+            ExprKind::Var { symbol, .. } => match self.scope.env.get(symbol).cloned() {
+                Some(scheme) => self.instantiate(&scheme, Some(*symbol)),
+                None => {
+                    self.out.untyped_use = Some(expr.span);
+                    self.solver.u.fresh()
                 }
-                match self.scope.env.get(symbol).cloned() {
-                    Some(scheme) => self.instantiate(&scheme, Some(*symbol)),
-                    None => self.solver.u.fresh(),
-                }
-            }
+            },
             ExprKind::Foreign { params, ret, .. } => Ty::func(
                 params.iter().cloned().map(crate::ty::ty_of).collect(),
                 crate::ty::ty_of(ret.clone()),
@@ -91,7 +105,10 @@ impl Inferer {
                         .params
                         .insert(param.symbol, param.name.clone());
                 }
+                self.answers.push(Vec::new());
                 let ret = self.infer(body);
+                let tries = self.answers.pop().unwrap_or_default();
+                self.answer_tries(tries, &ret);
                 for param in params {
                     self.scope.unbind(&mut self.solver.u, &param.symbol);
                     self.solver.diag.params.remove(&param.symbol);
@@ -105,22 +122,22 @@ impl Inferer {
                 else_branch,
             } => {
                 let cond_ty = self.infer(cond);
+                let before = self.solver.diag.errors.len();
                 self.solver.unify_use(cond, &cond_ty, &Ty::Bool, cond.span);
+                self.explain_wrapped(before, cond, &cond_ty, &Ty::Bool);
                 let then_ty = self.infer(then_branch);
                 match else_branch {
                     Some(else_expr) => {
                         let else_ty = self.infer(else_expr);
-                        let spans = [then_branch.span, else_expr.span];
-                        let joined = self.solver.join(
-                            &mut self.flows,
-                            [(&then_ty, spans[0]), (&else_ty, spans[1])],
-                            None,
-                            |solver| solver.unify(&else_ty, &then_ty, spans[1]),
-                        );
-                        joined.unwrap_or(then_ty)
+                        let mut result = Some((then_ty, then_branch.span));
+                        let mut first = Some(&**then_branch);
+                        self.join_branch(&mut result, &mut first, else_ty, else_expr);
+                        result.map_or_else(|| self.solver.u.fresh(), |(ty, _)| ty)
                     }
                     None => {
+                        let before = self.solver.diag.errors.len();
                         self.solver.unify(&then_ty, &Ty::Unit, then_branch.span);
+                        self.explain_lone_branch(before, then_branch, &then_ty);
                         Ty::Unit
                     }
                 }
@@ -128,12 +145,21 @@ impl Inferer {
             ExprKind::And { lhs, rhs } => self.infer_logic("and", lhs, Some(rhs)),
             ExprKind::Or { lhs, rhs } => self.infer_logic("or", lhs, Some(rhs)),
             ExprKind::Not(operand) => self.infer_logic("not", operand, None),
+            ExprKind::Try(operand) => self.infer_try(expr.span, operand),
             ExprKind::Let { .. } => self.infer_spine(expr),
             ExprKind::Bin { op, lhs, rhs } => {
                 let lhs_ty = self.infer(lhs);
                 let rhs_ty = self.infer(rhs);
-                self.solver
-                    .type_bin(&mut self.flows, expr, *op, (lhs, lhs_ty), (rhs, rhs_ty))
+                let before = self.solver.diag.errors.len();
+                let ty = self.solver.type_bin(
+                    &mut self.flows,
+                    expr,
+                    *op,
+                    (lhs, lhs_ty.clone()),
+                    (rhs, rhs_ty.clone()),
+                );
+                self.explain_operands(before, *op, [(lhs, lhs_ty), (rhs, rhs_ty)])
+                    .unwrap_or(ty)
             }
             ExprKind::Builtin(Builtin::Describe) => self.describe_ty(expr),
             ExprKind::Builtin(Builtin::WriteText) => Ty::func(vec![Ty::Str], Ty::Unit),
@@ -151,6 +177,7 @@ impl Inferer {
                 self.solver.u.fresh()
             }
             ExprKind::Trap(_) => self.solver.u.fresh(),
+            ExprKind::TrapText(message) => self.infer_trap_text(message),
             ExprKind::Record { fields } => self.infer_record(fields, expr.span),
             ExprKind::Spread { base, fields } => self.infer_spread(base, fields),
             ExprKind::Restrict { record, labels } => self.infer_restrict(expr.span, record, labels),
@@ -170,7 +197,9 @@ impl Inferer {
                     method: Arc::new(method.clone()),
                     rest: Arc::new(rest),
                 });
+                let before = self.solver.diag.errors.len();
                 self.solver.unify(&record_ty, &expected, expr.span);
+                self.explain_wrapped(before, record, &record_ty, &expected);
                 if let Some(take) = self.dots.takes.get(&expr.id).cloned() {
                     self.check_take(expr.id, &take, &method, &record_ty);
                 }
@@ -206,6 +235,16 @@ impl Inferer {
                         }
                         _ => None,
                     };
+                    if let Some(value) = payload.as_deref()
+                        && is_one_slot(group, name)
+                    {
+                        payload_ty = self.solver.share_value(
+                            &mut self.flows,
+                            payload_ty,
+                            (group, name),
+                            value.span,
+                        );
+                    }
                     if let Some((spans, _)) = &parts {
                         for slot in group.slots_of(name) {
                             if let Some(&span) = spans.get(slot) {
@@ -296,6 +335,9 @@ impl Inferer {
         else_branch: Option<&Expr>,
     ) -> Ty {
         let scrut_ty = self.infer(scrutinee);
+        let reread = self.dots.known.rereads.contains(&scrutinee.id);
+        let before = self.solver.diag.errors.len();
+        let listed = self.explain_list_match(scrutinee, &scrut_ty, arms);
         let is_variant = match self.solver.resolve_head(&scrut_ty) {
             Ty::Variant(_) => true,
             Ty::Var(_) => {
@@ -315,7 +357,15 @@ impl Inferer {
             }
         };
 
-        if is_variant
+        let clash = match is_variant {
+            true => self.shadow_clash(scrutinee, &scrut_ty, arms),
+            false => None,
+        };
+        // A clash is reported once, in place of what each arm would say of it.
+        let constrain = is_variant && clash.is_none() && !listed;
+        self.solver.diag.errors.extend(clash);
+
+        if constrain
             && let Some(group) = arms.first().and_then(|arm| arm.pattern.group.as_ref())
             && !matches!(self.solver.resolve_head(&scrut_ty), Ty::Variant(row) if row_shape(&row).1.is_none())
         {
@@ -327,13 +377,21 @@ impl Inferer {
             self.solver.unify(&scrut_ty, &whole, scrutinee.span);
         }
 
+        // A second read of a list says nothing of it: the first one has. What
+        // its arms say stands.
+        if reread {
+            self.solver.diag.errors.truncate(before);
+        }
+
         let mut result: Option<(Ty, Span)> = None;
         let mut handled: Vec<&str> = Vec::new();
+        let mut first_branch = None;
         for arm in arms {
             let pattern = &arm.pattern;
             self.out.matched.insert(pattern.tag.clone());
             let payload_ty = self.bind_payload(&pattern.payload);
-            if is_variant {
+            let said = self.solver.diag.errors.len();
+            if constrain {
                 self.solver.constrain_arm(
                     &scrut_ty,
                     pattern.span,
@@ -342,20 +400,27 @@ impl Inferer {
                     &mut handled,
                 );
             }
+            if reread {
+                self.solver.diag.errors.truncate(said);
+            }
             let body_ty = self.infer(&arm.body);
             for binder in pattern.payload.binders() {
                 self.scope.unbind(&mut self.solver.u, &binder.symbol);
             }
-            self.solver
-                .join_branch(&mut self.flows, &mut result, body_ty, arm.body.span);
+            self.join_branch(&mut result, &mut first_branch, body_ty, &arm.body);
         }
         match else_branch {
             Some(else_expr) => {
                 let else_ty = self.infer(else_expr);
-                self.solver
-                    .join_branch(&mut self.flows, &mut result, else_ty, else_expr.span);
+                self.join_branch(&mut result, &mut first_branch, else_ty, else_expr);
             }
-            None if is_variant => self.solver.close_match(&scrut_ty, &handled, scrutinee.span),
+            None if constrain => {
+                let said = self.solver.diag.errors.len();
+                self.solver.close_match(&scrut_ty, &handled, scrutinee.span);
+                if reread {
+                    self.solver.diag.errors.truncate(said);
+                }
+            }
             None => {}
         }
         result.map_or_else(|| self.solver.u.fresh(), |(ty, _)| ty)
@@ -396,7 +461,31 @@ impl Inferer {
     }
 }
 
+/// Whether the whole payload of `tag` is one `_` slot.
+fn is_one_slot(group: &Group, tag: &str) -> bool {
+    group.tags.iter().any(|(name, payload)| {
+        name == tag && (0..group.params).any(|i| *payload == Ty::Var(Group::param(i)))
+    })
+}
+
 impl Solver {
+    /// [`Self::share_slot`] for a tag whose one value is the slot.
+    fn share_value(
+        &mut self,
+        flows: &mut Flows,
+        value: Ty,
+        (group, tag): (&Group, &str),
+        span: Span,
+    ) -> Ty {
+        self.diag.tag_values.push((span, value.clone()));
+        let mut positional = Ty::Record(Row::of([(payload::label(0), value)]));
+        self.share_slot(flows, &mut positional, (group, tag, 0), span);
+        required(
+            swap_element(&mut positional, 0, Ty::Unit),
+            "the value was put there",
+        )
+    }
+
     /// Require the scrutinee to be able to carry `tag` with `payload_ty`.
     pub(super) fn constrain_arm<'a>(
         &mut self,
@@ -450,10 +539,14 @@ impl Solver {
             .filter(|t| !handled.contains(&t.as_str()))
             .collect();
         if !missing.is_empty() {
+            let add = match self.diag.missing_arm(&missing, &row) {
+                Some(arm) => format!("add an arm for it, like `{arm} then …`, or an `else`"),
+                None => "add an arm for it or an `else`".to_string(),
+            };
             self.diag.errors.push(GoatError::new(
                 span,
                 format!(
-                    "`match` doesn't handle {}; add an arm for it or an `else`",
+                    "`match` doesn't handle {}; {add}",
                     tag_list(&missing, "and")
                 ),
             ));

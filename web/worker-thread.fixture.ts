@@ -2,6 +2,7 @@
 // node's worker_threads for the browser's Worker, a recording object for the
 // OffscreenCanvas. Only the transport differs from worker.ts.
 
+import "./browser-text.fixture.ts";
 import { parentPort } from "node:worker_threads";
 import type { ToWorker } from "./protocol.ts";
 import { createWorkerCore } from "./worker-core.ts";
@@ -13,7 +14,6 @@ const core = createWorkerCore({
   post: (message) => port.postMessage(message),
   raf: (callback) => setTimeout(() => callback(performance.now()), FRAME_MS) as unknown as number,
   cancelRaf: (handle) => clearTimeout(handle),
-  now: () => performance.now(),
 });
 
 const ignoring = new Proxy({} as Record<string, unknown>, {

@@ -234,6 +234,7 @@ fn closure_reads_capture_and_frees_environment() {
             let_(3, Expr::Drop(Local(1)), add(local(0), local(2))),
         ),
         locals: Default::default(),
+        borrowed: Default::default(),
     };
     let main = func(
         MTy::Int,
@@ -268,6 +269,7 @@ fn tail_call_runs_in_constant_stack() {
             )),
         ),
         locals: Default::default(),
+        borrowed: Default::default(),
     };
     let main = func(MTy::Int, Expr::CallDirect(FuncId(1), vec![int(100_000)]));
     let out = run_verified(&program(vec![main, count]));
@@ -297,6 +299,7 @@ fn a_loop_that_allocates_without_end_runs_out_of_memory() {
             Expr::TailCall(Callee::Direct(FuncId(1)), vec![add(local(0), int(1))]),
         ),
         locals: Default::default(),
+        borrowed: Default::default(),
     };
     let main = func(MTy::Int, Expr::CallDirect(FuncId(1), vec![int(0)]));
     assert_eq!(
@@ -353,10 +356,9 @@ fn non_string_roots_have_no_string() {
 }
 
 fn embedded(funcs: Vec<Func>) -> Program {
-    Program {
-        profile: Profile::Embedded,
-        ..program(funcs)
-    }
+    let mut program = program(funcs);
+    program.profile = Profile::Embedded;
+    program
 }
 
 #[test]

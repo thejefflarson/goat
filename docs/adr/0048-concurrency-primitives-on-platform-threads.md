@@ -7,6 +7,10 @@
   [ADR 0032](0032-inferred-structural-recursive-record-types.md) (records rather than named types), [ADR 0037](0037-the-proofs-cover-the-whole-language.md) (the proof gate).
 - Brief: [docs/ideas/goat-concurrency.md](../ideas/goat-concurrency.md).
 
+> Superseded in part by [ADR 0049](0049-goat-does-not-limit-a-users-program.md): there is
+> no limit on the tasks running at once, no watchdog and no `--timeout`. A thread or
+> worker the system refuses is the spawner's trap.
+
 ## Context
 
 goat programs have been single-threaded: one host-owned loop, and a heap whose reference counts are
@@ -297,3 +301,240 @@ Ok(0)`.
    seconds; `.github/scripts/hang-guard-test.sh` runs it there in the `native` and `native-macos`
    jobs and requires nextest to report a timeout. Tests assert no wall-clock bounds; this timeout
    is the only guard against a hang.
+
+**Amendment (2026-12-21, #1320): wasm threads on wasmtime (M5a).** `goat run` runs each `spawn` on an
+OS thread under wasmtime's Cranelift engine; Pulley, WAMR, the boards and the browser keep running a
+task to the end at `spawn`.
+
+1. **Target.** `goat::Target::WasmThreads` lowers with `Tasks::Threads` and emits through
+   `goat_wasm::emit_threaded` (`EmitOptions::threads`). An interactive program, whose window host has
+   no thread to give a task, gets the plain module. `goat run` picks it unless `GOAT_RUNTIME=pulley`;
+   `goat build --wasm` always writes the plain module, which every runtime loads.
+   `goat_wasmtime::run_to_end_scheduled` and `run_to_end_deterministic` always build the threaded
+   Cranelift engine, whatever `GOAT_RUNTIME` says, since Pulley cannot load a threaded module.
+2. **Atomic counts.** A threaded module retains with `i32.atomic.rmw.add`, releases with
+   `i32.atomic.rmw.sub` and tests uniqueness (`reuse`, `hollow`, `unpack`, `shared`) and immortality with
+   `i32.atomic.load`. Wasm offers only sequentially consistent atomics, which are stronger than the LLVM
+   backend's `monotonic` retain and `release` decrement plus `acquire` fence, so the same guarantees hold.
+   A release takes "reached zero" from the value the decrement returned, never from a second load. A
+   count already at zero is not trapped on the release path (the plain module traps there): catching it
+   needs a scratch local, and `free`'s own check on the dead block remains.
+3. **Shared memory.** The module imports `goat.memory` as a shared memory of at most 65536 pages (address
+   space reserved, memory committed as it grows), rather than defining one. Its static data is a passive
+   segment that the first instance copies in with `goat_load_data`; later instances skip it.
+4. **One instance per thread.** Each instance keeps its free-list heads at the address in its own
+   `goat_table` global (the first at the end of the static data, each task's from the shared heap) and its
+   own `live` count. `goat.refill(bytes)` is a host import: wasmtime takes a block from the one bump
+   pointer under a mutex held for a comparison, a `grow` and a store, and never across a call into wasm.
+   A finished task's table and count are kept for the next task, so blocks other threads freed into it are
+   not lost; the leak check sums the root's count and the idle tasks'. The heap limit, which wasmtime's
+   store limiter does not apply to a shared memory, is checked there.
+5. **Scheduler.** `goat_tasks` holds what a channel and a task mean (the state machine that `goat_native`
+   had), so both hosts share waiting, stuck detection, the trap-holder rule, the 256-task limit and the
+   deterministic baton (`GOAT_DETERMINISTIC=1`), and the thread budget (`GOAT_THREADS`, #1318) and
+   `quiesce` (#1369), so `goat run` honours `GOAT_THREADS` too. Each host starts its own threads. Every task thread holds
+   an `Arc` of the memory, module and scheduler, and a stopped, stuck or abandoned task unwinds out of its
+   wait with a wasm trap and returns, so a root that traps leaves no thread that touches freed state. A
+   task has no turtle or window; a host call from one traps ("a task can compute and print, but it can't
+   use ..."). The epoch deadline of `--timeout` is armed on every task's store.
+6. **Locks.** The scheduler's one mutex is held only around counters and never across a call into wasm;
+   the condition variable's wait is the only blocking call under it, always in a loop. The heap mutex is
+   a leaf, so there is no lock order to get wrong.
+7. **Differential tests.** `conformance/tests/threads.rs` (#1318) runs its programs as threaded modules
+   under wasmtime too, under the same budgets of 1, 2 and 8 threads and the deterministic scheduler.
+
+**Amendment (2026-12-21, #1321): Pulley counts through a mutex (M5b).** Pulley has no wasm atomics
+(wasmtime #11747) and runs each task to the end at `spawn`. Its profile keeps reference counts correct
+if a host ever runs Pulley code from more than one thread.
+
+1. **Target.** `goat::Target::Pulley` lowers with `Tasks::AtSpawn` and emits through
+   `goat_wasm::emit_locked` (`EmitOptions::locked_counts`); `Target::PulleyLive` is `Target::Live` with
+   locked counts (reloadable for an interactive program). `goat run` picks `Pulley` when
+   `GOAT_RUNTIME=pulley`; the Apple engine compiles the editor and every user program with it. The
+   plain module stays what `goat build --wasm` writes and what WAMR and the browser load.
+2. **Imports.** Every retain, release, uniqueness test and immortality test is a call, not an
+   instruction: `goat.rc-add` and `goat.rc-sub` are `(object, by) -> old count`, `goat.rc-load` is
+   `(object) -> count`. They take the place of `i32.atomic.rmw.add`, `rmw.sub` and `load` one for one,
+   so the release path takes "reached zero" from the returned value exactly as the threaded module
+   does. The module is plain otherwise: it owns its memory, which is not shared, and has no atomic
+   opcode (a `wasmparser` test checks).
+3. **Lock.** `goat_wasmtime` serves them under one process-wide mutex held for one read, or one read
+   and one write, of a count word. It calls nothing else while it holds the lock, so it is the leaf of
+   the lock order.
+
+**Amendment (2026-12-21, #1322): the browser (M6).** A run-once program on a cross-origin isolated page
+runs each `spawn` in a Worker of its own, over one shared memory.
+
+1. **Targets.** `gw_compile` takes `TARGET_THREADS` (`Target::WasmThreads`) for an isolated page and
+   `TARGET_PAGE` (`Target::WasmPage`) for one that is not, such as an embed. `WasmPage` is the plain
+   module with `Tasks::InPage`: a task runs to the end at `spawn`, and one that would wait stops the
+   program with "tasks can't wait for messages here". An interactive program compiles the same either way.
+2. **Shared memory.** The page makes one `WebAssembly.Memory` with `shared: true` and a maximum of 4096
+   pages (256 MiB), read from the module's import for its minimum. A shared memory reserves its maximum as
+   address space, so the page declares a ceiling a kid's tab can always get, not the module's own 4 GiB;
+   a program that needs more stops with "the program ran out of memory". `goat.refill` is a compare-and-swap
+   on one bump word in a `SharedArrayBuffer`, followed by `memory.grow`, so no lock is held.
+3. **The scheduler runs on the page.** A Worker's call blocks in `Atomics.wait` and cannot take a lock, so
+   `web/tasks.ts` ports `goat_tasks` to the page's thread, where a call that would wait is a generator that
+   yields where the Rust code waits on its condition variable. It keeps the Rust rules and names: stuck
+   detection by counting, the trap-holder rule, the 256-task limit, the deterministic baton and the thread
+   budget (`Job.schedule`). Limits and words that both hosts print or trap with come from the compiler
+   (`gw_task_policy`), so there is one definition of them. The page never blocks, so it can always kill the group.
+4. **Worker groups.** The root and each task have a Worker and a heartbeat. The supervisor watches every
+   heartbeat, and on a deadline, a trap or a worker error it terminates all of the group's Workers; a
+   finished run terminates the tasks' Workers. A waiting Worker counts as idle, so only a thread that
+   computes past the deadline is stuck.
+5. **Headers.** Shared memory needs the page cross-origin isolated, which `web/nginx.conf` already sets
+   at server level (`Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp`,
+   `Cross-Origin-Resource-Policy: same-origin`, each `always`). nginx drops every server-level `add_header`
+   from a block that declares one, so `.github/scripts/headers-check.sh` fails any `add_header` below the
+   server and checks the three at server level; `headers-test.sh` tests the check.
+
+**Amendment (2026-12-21, #1362): native window hosts run tasks on threads, and a reload with tasks running
+starts over.**
+
+1. **Lowering.** An interactive program on the desktop profile lowers with `Tasks::Threads` for the LLVM
+   backend, so it exports `goat_task_main` when it spawns. `Target::WasmThreads` still gives an
+   interactive program the plain module with `Tasks::AtSpawn`, since no wasm window host has a thread
+   for a task.
+2. **The host.** `GoatProgram` in `goat_host.h` gains `task_main`, after `alloc`: the program's
+   `goat_task_main`, or null. `goat build` writes it into the entry code of the AppKit and UIKit hosts,
+   which pass `goat_program` whole to `goat_session_start`, so the Swift code is unchanged. The session
+   makes the tasks over the worker's instance and heap. A task nobody holds that traps ends the session
+   with `Stop::Trap`; the worker's own trap, and the session ending, call `Tasks::abandon` so a task
+   waiting on a message unwinds. The watchdog still parks the tasks with the worker.
+3. **Across frames.** A handle in the model is a handle in the heap, so a task outlives every `update` and
+   a later `try_receive` finds its answer. `update` is the root's call: a `receive` in it that waits is
+   under the call's watchdog budget like any other computation.
+4. **Reload.** No native host carries a model across a reload: the LLVM backend has no snapshot export.
+   `goat_native_driver::Guest::reload` starts the new library's program over, and says `tasks_running`
+   ("Your sketch started over because it had tasks running, and they can't carry over.") when
+   `Tasks::running()` was above zero, `reshaped` otherwise. The wasm and Pulley hosts, which do reload
+   with a model, run a task to the end at `spawn`, so none is left running to carry.
+5. **Teardown.** A `Guest` abandons its tasks and then calls `Tasks::quiesce` before its instance or its
+   library is freed, as a field that drops first (`Teardown`), so no task thread is running module code when
+   `dlclose` unmaps it, on a reload and on a plain drop. `quiesce` waits for each running task to reach its
+   next wait or host call, so a task spinning in generated code without either delays the drop until the
+   spin ends; the session's watchdog is what parks such a task in a window host.
+6. **ABI.** `GoatProgram` is not part of `HOST_VERSION`, which versions the `goat_host` table the
+   program calls; the entry code and the runtime library come from one `goat build`. The table did not
+   change, so `HOST_VERSION` stays 2.
+
+**Amendment (2026-12-21, #1325): performance baselines (M8).** `bench/` holds a harness that times three
+workloads (a headless copy of `examples/bench/particles.goat`, a reference-count-heavy list build, and
+Mandelbrot at 1, 2, 4 and 8 threads) on the interpreter, wasmtime, Pulley and native engines, driving only
+the `goat` command line, so a binary from before an engine or flag existed records "n/a" for that cell.
+
+1. **Baselines.** `bench/baseline/{x86_64-linux,aarch64-darwin}.json` change only in a deliberate PR.
+   The nightly and dispatch workflow (`.github/workflows/bench.yml`, never `pull_request`) compares a fresh
+   run with them and uploads it. Linux fails the job on instructions retired growing more than 3%, which
+   are close to deterministic; wall time on the shared runners only reports. Gating wall time needs a
+   dedicated runner, and selecting one by variable needs the fork-gate lint changed (an owner decision).
+2. **`goat run FILE --interpret`.** The MIR reference interpreter, for programs that print. It has no host,
+   so a turtle command traps; the harness uses that to tell a binary that has the flag from one that
+   ignores it.
+3. **What atomic counts cost** (M1, measured on an Apple M1 Pro against M1's parent commit, minimum wall
+   time over `particles` and `rc_list`, geometric mean): wasmtime +24%, Pulley +262%, native +127%. The
+   per-cell numbers, load averages and ranges are in `bench/README.md`.
+
+**Amendment (2026-12-21, #1326, M9a): a variant cell that dies in a tail match hands its payload over.**
+
+The reference-count pass already moves a value at its last use, borrows a scrutinee, field and payload,
+and reuses a dying cell for a new one of the same shape. It still paid three atomic operations for each
+element of a list that a walk consumed without building another (`total`, `length`): a retain of the
+tail as it was loaded, then a release of the cell, whose death released the tail again.
+
+1. **The rule.** An arm of a tail-position `match` that loads its payload and names the scrutinee nowhere
+   below the loads is an `Unpack`. Where no allocation on the straight line below can take the cell,
+   `Free` returns it at once. A cell held once costs an acquire load and no read-modify-write. A shared
+   cell retains its pointer fields and drops its reference, as before, plus one retain and release for a
+   pointer field the arm never loads.
+2. **A shared cell's release is a full one.** Another holder may let go between the uniqueness test and
+   the drop, so a threaded module releases through `drop_loop`, which frees the cell when that drop was
+   the last. Native code already did. A plain module has one holder at a time and only decrements.
+3. **Not elided.** A closure's captured environment is still retained at each call of a closure the
+   caller keeps, a match outside tail position still releases its cell, and no parameter is borrowed
+   across a call: each needs a calling-convention change (ADR 0004).
+
+**Amendment (2026-12-23): a task's handle answers a `Result` (ADR 0050).**
+
+`spawn(f)`, for `f : () -> a`, gives `{receive, try_receive}` with `receive() : Result(a, String)`
+and `try_receive() : Option(Result(a, String))`. A channel's handle is unchanged. A finished task
+answers `Ok`; a failed task still stops the program, so no handle answers `Err` yet. The calculus
+(`host_poly`) and the certificate checker type the two handles separately.
+
+**Amendment (2026-12-24): a failed task answers `Err` (ADR 0050).**
+
+Replaces point 4 of the runtime rules for the failures ADR 0050 contains. `goat_abi::tasks::Stop`
+classifies a stop where it is raised, never by its words, since `trap` takes computed text.
+
+- A contained failure waits in the task. `receive` and `try_receive` answer `Err` with its words,
+  however often they are asked, through the host call `task-why`. The task's thread ends and its
+  instance, or on the web and wasmtime its seat, goes to a later task.
+- Any other stop (memory, stack, the user's Stop, a wait nobody can end, a fault) is raised again in
+  the receiver, as before, and its thread stays where it stopped.
+- A failure nobody hears stops the program: at once if no handle is left, when the last holder lets
+  go, or at the latest when the program ends. The last covers a handle that a stopped frame still
+  holds. A program that runs until it is closed never ends, so there such a handle's failure goes
+  unreported.
+- The interpreter, wasmtime (Cranelift and Pulley), the web page and the Goat app run each task
+  inside `spawn` through the same host calls (`Tasks::Caught`): the task is a nested call of the
+  module's `goat_task_main`, and the host catches what it may keep. Around that call the host saves
+  and restores the line being printed and the call site it would blame. A failed task's job is never
+  run again, so the host releases the job's reference to the task's cell; what else the unfinished
+  calls held stays allocated.
+- A program that spawns imports `goat.task-new`, `task-start`, `task-wait`, `task-ready`, `task-why`,
+  `task-drop` and, with a channel, `stuck`, and exports `goat_task_main`. A board's module, and one
+  for WAMR (`Target::Wamr`), imports none of them: the target picks, so a failed task there stops
+  the program. Embedded-profile wasm is a board's module. A program without `spawn` imports none on
+  any target.
+
+**Amendment (2026-12-24, #1326, M9b): a record that dies once its fields are loaded hands them over.**
+
+Each step of `particles` retained `q.p` and `q.v` as it loaded them from `q`, and released both again
+when `q` gave up its cell for the next record. Those four operations were half of the program's 12
+million.
+
+1. **The rule.** A record with a pointer field, named only by the loads at the top of its scope, is
+   taken apart by `TakeFields` when a record of its layout is built on the straight line below, or one
+   of the loaded fields is a pointer. It replaces `Hollow`. A cell held once moves the loaded fields out
+   with no count touched; it releases the pointer fields that were not loaded, and `RefillRecord` writes
+   the cell again or `Free` returns it. Testing a cell held once is an acquire load, and point 2 of M9a
+   holds here too: a shared cell retains its loaded pointer fields and releases in full.
+2. **Ownership.** The verifier requires the local to hold its only reference, the field indices to be
+   distinct and in the layout, and the token to be consumed once by `RefillRecord` or `Free`. A program
+   that stops between the two leaves an unreachable cell allocated, as it did with `Hollow`, and releases
+   nothing twice.
+3. **Not elided.** A closure's captured environment is retained at each call of a closure the caller
+   keeps (a quarter of `particles`' counts, and nearly all of `mandelbrot`'s), and no parameter is
+   borrowed across a call (another quarter of `particles`'). Both change the calling convention
+   (ADR 0004).
+
+**Amendment (2026-12-24, #1326, M9c): a leaf function borrows what it only reads.**
+
+After M9b, the only atomic counts left in each step of `particles` on a compiled engine were for
+`q.v`: retained because `step` uses it again, and released inside vector add. A leaf function now
+borrows such a parameter (ADR 0004, amendment 2026-12-24). Counts stay atomic.
+
+1. **Release without a decrement, not taken.** A release that finds a count of 1 could free the
+   object without the atomic decrement. Under 1% of the counted operations in `particles`,
+   `rc_list` and `mandelbrot` are a release that finds 1, because M9a and M9b already free most
+   dying cells without one.
+2. **Borrowed closure environments, not taken.** Dropping every closure count, an unsound upper
+   bound, moved cycles by under 1% on `particles` and `mandelbrot`.
+
+**Amendment (2026-12-30, #1326, M9d): a walk of a list its caller keeps borrows it.**
+
+A walk of a shared list retained each tail and released each cell, both atomic. Those were all but
+2,400 of the 2.4 million counted operations in `rc_list`, where one list is walked twice while its
+owner holds it. A leaf's borrowing (M9c) could not reach them: the walks go through functions that
+call others and tail-call themselves, and another caller gives the list away.
+
+1. **The rule.** ADR 0004, amendment 2026-12-30: a function that only reads a parameter, or passes
+   it on, is compiled a second time borrowing it, at most once, and only calls that keep the value
+   use that version. A cell's tail is read without a reference there (`Peek`).
+2. **Bound, measured first.** Making native counts plain, not atomic, took 26% off `rc_list`'s
+   cycles, so removing them was worth at least that. `particles` did not move.
+3. **What the examples gain.** Counted operations fell in eleven of them and both list benchmarks,
+   and rose in none. None of the examples runs long enough for its counts to matter; the gain in
+   cycles is for programs that walk long lists they keep.

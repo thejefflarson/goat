@@ -20,4 +20,37 @@ fn a_recursive_spread_of_its_parameter_runs(runtime: Runtime) {
     assert_eq!(run(runtime, src), "1");
 }
 
-conformance::suite!(Wasmtime Native; a_spread_over_an_unknown_record_updates_or_extends a_recursive_spread_of_its_parameter_runs);
+fn an_inner_function_replaces_a_field_of_the_outer_record(runtime: Runtime) {
+    let src = "f = program(r) do
+            g = program(x) do {...r, id: x} done
+            w = g(\"b\")
+            c = r.id
+            print(c);
+            print(w.id)
+        done
+        h = program(r) do
+            g = program(x) do {...r, id: x} done
+            w = g(\"s\")
+            u = g(1)
+            print(w.id);
+            print(u.id)
+        done
+        nested = program(r) do
+            h = program() do
+                g = program(x, y) do {...r, id: x, k: y} done
+                g
+            done
+            unused = program(x) do {...r, id: x} done
+            c = r.id
+            d = r.k
+            w = h()(\"t\", 2)
+            print(join_text(w.id, c));
+            print(w.k + d)
+        done
+        f({id: \"a\"});
+        h({});
+        nested({id: \"u\", k: 1})";
+    assert_eq!(run(runtime, src), "a\nb\ns\n1\ntu\n3");
+}
+
+conformance::suite!(Wasmtime Native; a_spread_over_an_unknown_record_updates_or_extends a_recursive_spread_of_its_parameter_runs an_inner_function_replaces_a_field_of_the_outer_record);

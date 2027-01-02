@@ -1,5 +1,5 @@
 // The editor's syntax highlighter written in goat (editor/highlight.goat, ADR
-// 0020 addendum), run in a worker of its own under the supervisor (ADR 0021): a
+// 0020 addendum), run in a worker of its own under the supervisor: a
 // highlighter that spins or traps is terminated, and the editor falls back to
 // the built-in tokenizer (`gw_tokenize`), which colors the same text the same
 // way. CodeMirror keeps input, undo and IME; this only supplies the spans.

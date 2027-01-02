@@ -148,7 +148,7 @@ fn pruning_changes_no_diagnostic() {
 
 #[test]
 fn a_tag_only_unreached_prelude_code_matches_is_not_reported_unused() {
-    let source = "Found(1)";
+    let source = "Some(1)";
     let warnings = pruned(source).unwrap().typed.warnings;
     assert!(warnings.is_empty(), "{warnings:?}");
     assert_eq!(full(source).unwrap().typed.warnings, warnings);

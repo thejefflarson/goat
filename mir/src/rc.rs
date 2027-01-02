@@ -6,6 +6,8 @@
 //!
 //! - A pointer-typed local (parameter, `env`, `Let` or `Unpack` binder) owns one
 //!   reference. A by-value `Local(x)` use moves that reference.
+//! - A borrowed local owns none: it is a parameter the caller lends a value it
+//!   holds past the call, or a `Peek` out of one (`borrow.rs`, `versions.rs`).
 //! - The last use of `x` on a path moves it; an earlier use is preceded by a
 //!   `Dup`. "Last" is decided by backward liveness, one function at a time.
 //! - `Field`, `Payload`, `Capture` and a `Switch` scrutinee borrow their
@@ -28,19 +30,17 @@
 //!   keeps the verifier's exactly-once rule uniform.
 //! - `ReuseRecord` moves its base after its fields, like a by-value use of it.
 //! - `SetField` borrows its record, like `Field`, and moves its value in.
-//! - `Hollow` moves its operand and yields a reuse token, which one
-//!   `RefillRecord` consumes; neither is ever dropped.
+//! - `TakeFields` moves its record into a reuse token and binds the fields it
+//!   takes; one `RefillRecord` or `Free` consumes the token, which is never
+//!   dropped.
 //! - `Unpack`, `ReuseVariant` and `Free` (in-place reuse) are produced before
 //!   this walk, not by mono, and are passed through with their operand treated
 //!   as consumed.
 
 use std::collections::BTreeSet;
 
-use crate::hoist::hoist_fields;
 use crate::mir::*;
-use crate::refill::refill_dead_records;
-use crate::reuse::reuse_dead_records;
-use crate::unpack::unpack_dead_variants;
+use crate::versions::{Versions, count_versions};
 
 type Set = BTreeSet<Local>;
 
@@ -50,23 +50,7 @@ type Set = BTreeSet<Local>;
 /// to the host, and so is an interactive program's, which holds its model and
 /// closures.
 pub fn insert_rc(program: &mut Program) {
-    reuse_dead_records(program);
-    hoist_fields(program);
-    refill_dead_records(program);
-    unpack_dead_variants(program);
-    let bodies: Vec<Expr> = program
-        .funcs
-        .iter()
-        .map(|func| Cx::new(func).rewrite())
-        .collect();
-    for (func, body) in program.funcs.iter_mut().zip(bodies) {
-        assert_eq!(
-            effects(&func.body),
-            effects(&body),
-            "reference counting changed a function's effects"
-        );
-        func.body = body;
-    }
+    count_versions(program);
     if program.interactive.is_none()
         && let Some(entry) = program.funcs.get_mut(program.entry.0 as usize)
         && entry.ret.is_discarded_root()
@@ -87,6 +71,17 @@ pub fn insert_rc(program: &mut Program) {
     }
 }
 
+/// `func`'s body with its reference counting, its direct calls renamed to the version of each
+/// callee that borrows what this call can lend.
+pub(crate) fn rewrite(func: &Func, versions: &mut Versions) -> Expr {
+    Cx {
+        func,
+        versions,
+        next: max_local(func) + 1,
+    }
+    .rewrite()
+}
+
 pub(crate) fn max_local(func: &Func) -> u32 {
     let mut max = 0;
     func.params.iter().for_each(|(l, _)| max = max.max(l.0));
@@ -98,6 +93,7 @@ pub(crate) fn max_local(func: &Func) -> u32 {
         match e {
             Expr::Let(x, ..) => note(x),
             Expr::Unpack(_, _, binds, _) => binds.iter().for_each(note),
+            Expr::TakeFields(_, taken, _) => taken.iter().for_each(|(_, x)| note(x)),
             _ => {}
         }
     });
@@ -140,19 +136,13 @@ impl Parts {
     }
 }
 
-struct Cx<'p> {
-    func: &'p Func,
+struct Cx<'a, 'v> {
+    func: &'a Func,
+    versions: &'v mut Versions,
     next: u32,
 }
 
-impl<'p> Cx<'p> {
-    fn new(func: &'p Func) -> Cx<'p> {
-        Cx {
-            func,
-            next: max_local(func) + 1,
-        }
-    }
-
+impl Cx<'_, '_> {
     fn rewrite(mut self) -> Expr {
         let func = self.func;
         let out = self.go(&func.body, &Set::new());
@@ -167,7 +157,11 @@ impl<'p> Cx<'p> {
     }
 
     fn owned(&self, x: Local) -> bool {
-        self.func.local_ty(x).is_some_and(MTy::is_ptr)
+        !self.borrowed(x) && self.func.local_ty(x).is_some_and(MTy::is_ptr)
+    }
+
+    fn borrowed(&self, x: Local) -> bool {
+        self.func.borrowed.contains(&x)
     }
 
     fn fresh(&mut self) -> Local {
@@ -197,6 +191,13 @@ impl<'p> Cx<'p> {
     /// has finished (so a by-value use of one of them must `Dup` first).
     fn go(&mut self, e: &Expr, after: &Set) -> Out {
         match e {
+            Expr::Peek(load) => {
+                let out = self.go(load, after);
+                Out {
+                    expr: Expr::Peek(Box::new(out.expr)),
+                    ..out
+                }
+            }
             Expr::Const(_) | Expr::StrLit(_) | Expr::Trap(_) | Expr::Dup(_) | Expr::Site(..) => {
                 Out::new(e.clone())
             }
@@ -215,6 +216,7 @@ impl<'p> Cx<'p> {
             | Expr::Retain(x, _)
             | Expr::KeepStr(x)
             | Expr::MethodKey(x)
+            | Expr::TrapText(x)
             | Expr::Write(Write::Str(x)) => self.borrow(e.clone(), *x, after),
             Expr::StrEq(a, b)
             | Expr::HandleEq(a, b)
@@ -282,16 +284,13 @@ impl<'p> Cx<'p> {
                 }
                 out
             }
-            Expr::Let(..) => self.let_chain(e, after),
+            Expr::Let(..) | Expr::Unpack(..) | Expr::TakeFields(..) => self.chain(e, after),
             Expr::BinInt(op, a, b) => self.binary(a, b, after, |a, b| Expr::BinInt(*op, a, b)),
             Expr::BinFloat(op, a, b) => self.binary(a, b, after, |a, b| Expr::BinFloat(*op, a, b)),
             Expr::Cmp(op, a, b) => self.binary(a, b, after, |a, b| Expr::Cmp(*op, a, b)),
             Expr::If(cond, then, otherwise) => self.if_(cond, then, otherwise, after),
             Expr::Switch(x, arms, default) => self.switch(*x, arms, default, after),
-            Expr::CallDirect(f, args) => {
-                let parts = self.seq(&args.iter().collect::<Vec<_>>(), after);
-                self.drop_before_call(parts, |args| Expr::CallDirect(*f, args))
-            }
+            Expr::CallDirect(f, args) => self.call_direct(*f, args, after),
             Expr::CallClosure(callee, args) => {
                 let items: Vec<&Expr> = std::iter::once(&**callee).chain(args).collect();
                 let parts = self.seq(&items, after);
@@ -333,21 +332,12 @@ impl<'p> Cx<'p> {
                     pending: &record.pending | &value.pending,
                 }
             }
-            Expr::Hollow(x) => {
-                let mut out = self.consumed(e.clone(), *x);
-                if after.contains(x) {
-                    out.expr =
-                        Expr::Let(self.fresh(), Box::new(Expr::Dup(*x)), Box::new(e.clone()));
-                }
-                out
-            }
             Expr::RefillRecord(token, layout, fields) => {
                 let parts = self.seq(&fields.iter().collect::<Vec<_>>(), after);
                 let mut out = parts.into_out(|fields| Expr::RefillRecord(*token, *layout, fields));
                 out.uses.insert(*token);
                 out
             }
-            Expr::Unpack(x, tag, binds, body) => self.unpack(*x, *tag, binds, body, after),
         }
     }
 
@@ -359,10 +349,11 @@ impl<'p> Cx<'p> {
         out
     }
 
-    /// A by-value use of `x`: a `Dup` first when `x` is still needed after.
+    /// A by-value use of `x`: a `Dup` first when `x` is still needed after, or is not this
+    /// frame's to give away.
     fn local(&mut self, x: Local, after: &Set) -> Out {
         let mut out = self.consumed(Expr::Local(x), x);
-        if out.uses.contains(&x) && after.contains(&x) {
+        if self.borrowed(x) || (out.uses.contains(&x) && after.contains(&x)) {
             out.expr = Expr::Let(
                 self.fresh(),
                 Box::new(Expr::Dup(x)),
@@ -398,18 +389,39 @@ impl<'p> Cx<'p> {
         parts
     }
 
-    /// A call's operands: the callee (when it is an expression) is evaluated
-    /// before the arguments.
-    fn call_parts(
-        &mut self,
-        callee: Option<&Expr>,
-        args: &[Expr],
-        after: &Set,
-    ) -> (Option<Expr>, Parts) {
-        let items: Vec<&Expr> = callee.into_iter().chain(args).collect();
-        let mut parts = self.seq(&items, after);
-        let callee = callee.map(|_| parts.exprs.remove(0));
-        (callee, parts)
+    /// A direct call. A local lent to a borrowed parameter stays with the caller, so it is live
+    /// while the other operands are evaluated.
+    fn call_direct(&mut self, f: FuncId, args: &[Expr], after: &Set) -> Out {
+        let lendable = self.versions.lendable(f, args, |x| {
+            self.borrowed(x) || (self.owned(x) && after.contains(&x))
+        });
+        let (target, lent) = self.versions.serving(f, lendable);
+        let held: Set = args
+            .iter()
+            .zip(&lent)
+            .filter_map(|(arg, &lent)| match arg {
+                Expr::Local(x) if lent && self.owned(*x) => Some(*x),
+                _ => None,
+            })
+            .collect();
+        let parts = self.moved_args(args, &lent, &(after | &held));
+        let mut out = self.drop_before_call(parts, |args| Expr::CallDirect(target, args));
+        out.uses.extend(held);
+        out
+    }
+
+    /// The operands of a direct call, the lent ones left as they are.
+    fn moved_args(&mut self, args: &[Expr], lent: &[bool], after: &Set) -> Parts {
+        let moved: Vec<&Expr> = args
+            .iter()
+            .zip(lent)
+            .filter_map(|(arg, &lent)| (!lent).then_some(arg))
+            .collect();
+        let mut parts = self.seq(&moved, after);
+        for (i, arg) in args.iter().enumerate().filter(|&(i, _)| lent[i]) {
+            parts.exprs.insert(i, arg.clone());
+        }
+        parts
     }
 
     /// A call whose operands borrow a local for the last time releases it
@@ -462,15 +474,18 @@ impl<'p> Cx<'p> {
     }
 
     fn tail_call(&mut self, callee: &Callee, args: &[Expr], after: &Set) -> Out {
-        let closure = match callee {
-            Callee::Closure(c) => Some(&**c),
-            Callee::Direct(_) => None,
-        };
-        let (closure, parts) = self.call_parts(closure, args, after);
-        let mut target = match (callee, closure) {
-            (Callee::Direct(f), _) => Callee::Direct(*f),
-            (Callee::Closure(old), new) => {
-                Callee::Closure(Box::new(new.unwrap_or_else(|| (**old).clone())))
+        let (mut target, parts) = match callee {
+            Callee::Direct(f) => {
+                let lendable = self.versions.lendable(*f, args, |x| self.borrowed(x));
+                let (f, lent) = self.versions.serving(*f, lendable);
+                (Callee::Direct(f), self.moved_args(args, &lent, after))
+            }
+            Callee::Closure(closure) => {
+                // The callee is evaluated before the arguments.
+                let items: Vec<&Expr> = std::iter::once(&**closure).chain(args).collect();
+                let mut parts = self.seq(&items, after);
+                let closure = parts.exprs.remove(0);
+                (Callee::Closure(Box::new(closure)), parts)
             }
         };
         let mut args = parts.exprs;
@@ -491,6 +506,9 @@ impl<'p> Cx<'p> {
             bindings.push((t, std::mem::replace(&mut **c, Expr::Local(t))));
         }
         for arg in &mut args {
+            if matches!(arg, Expr::Local(x) if self.borrowed(*x)) {
+                continue;
+            }
             let t = self.fresh();
             bindings.push((t, std::mem::replace(arg, Expr::Local(t))));
         }
@@ -524,30 +542,48 @@ impl<'p> Cx<'p> {
         (self.drops(unused, expr), uses, pending)
     }
 
-    /// A chain of `Let`s, rewritten from the last body back to the first
-    /// binding in a loop so a long block costs no stack. Every body in the
-    /// chain has the same `after`: whatever follows the whole chain.
-    fn let_chain(&mut self, first: &Expr, after: &Set) -> Out {
-        let mut bindings = Vec::new();
+    /// The nodes whose body carries on the block, rewritten from the last body back to the
+    /// first in a loop so a long block costs no stack. Every body in the chain has the same
+    /// `after`: whatever follows the whole chain.
+    fn chain(&mut self, first: &Expr, after: &Set) -> Out {
+        let mut links = Vec::new();
         let mut cursor = first;
-        while let Expr::Let(x, rhs, body) = cursor {
-            bindings.push((*x, &**rhs));
+        while let Expr::Let(_, _, body) | Expr::Unpack(.., body) | Expr::TakeFields(.., body) =
+            cursor
+        {
+            links.push(cursor);
             cursor = body;
         }
         let mut out = self.go(cursor, after);
-        for (x, rhs) in bindings.into_iter().rev() {
-            let (body_expr, mut uses, pending) = self.scope(&[x], out);
-            let live: Set = after | &uses;
-            let rhs = self.go(rhs, &live);
-            let body_expr = self.drops(rhs.pending, body_expr);
-            uses.extend(rhs.uses);
-            out = Out {
-                expr: Expr::Let(x, Box::new(rhs.expr), Box::new(body_expr)),
-                uses,
-                pending,
+        for link in links.into_iter().rev() {
+            out = match link {
+                Expr::Let(x, rhs, _) => self.binding(*x, rhs, out, after),
+                Expr::Unpack(x, tag, binds, _) => self.destructure(*x, binds, out, |body| {
+                    Expr::Unpack(*x, *tag, binds.clone(), body)
+                }),
+                Expr::TakeFields(x, taken, _) => {
+                    let binds: Vec<Local> = taken.iter().map(|t| t.1).collect();
+                    self.destructure(*x, &binds, out, |body| {
+                        Expr::TakeFields(*x, taken.clone(), body)
+                    })
+                }
+                other => unreachable!("no block carries on after {other:?}"),
             };
         }
         out
+    }
+
+    fn binding(&mut self, x: Local, rhs: &Expr, body: Out, after: &Set) -> Out {
+        let (body_expr, mut uses, pending) = self.scope(&[x], body);
+        let live: Set = after | &uses;
+        let rhs = self.go(rhs, &live);
+        let body_expr = self.drops(rhs.pending, body_expr);
+        uses.extend(rhs.uses);
+        Out {
+            expr: Expr::Let(x, Box::new(rhs.expr), Box::new(body_expr)),
+            uses,
+            pending,
+        }
     }
 
     /// The fields are evaluated while `base` is still live, then the op moves
@@ -566,14 +602,19 @@ impl<'p> Cx<'p> {
         out
     }
 
-    fn unpack(&mut self, x: Local, tag: u32, binds: &[Local], body: &Expr, after: &Set) -> Out {
-        let body = self.go(body, after);
+    fn destructure(
+        &mut self,
+        x: Local,
+        binds: &[Local],
+        body: Out,
+        build: impl FnOnce(Box<Expr>) -> Expr,
+    ) -> Out {
         let (body_expr, mut uses, pending) = self.scope(binds, body);
         if self.owned(x) {
             uses.insert(x);
         }
         Out {
-            expr: Expr::Unpack(x, tag, binds.to_vec(), Box::new(body_expr)),
+            expr: build(Box::new(body_expr)),
             uses,
             pending,
         }

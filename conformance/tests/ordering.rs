@@ -166,14 +166,14 @@ fn a_group_orders_left_to_right(runtime: Runtime) {
             runtime,
             &format!("{level} print(biggest([Medium, High, Low]))")
         ),
-        "High"
+        "Some(High)"
     );
     assert_eq!(
         run(
             runtime,
             &format!("{level} print(smallest([Medium, High, Low]))")
         ),
-        "Low"
+        "Some(Low)"
     );
 }
 
@@ -314,8 +314,14 @@ fn the_prelude_sorts_anything_ordered(runtime: Runtime) {
         run(runtime, "print(sort([[2, 1], [1, 5, 5], [1]]))"),
         "[[1], [1, 5, 5], [2, 1]]"
     );
-    assert_eq!(run(runtime, "print(biggest([\"b\", \"c\", \"a\"]))"), "c");
-    assert_eq!(run(runtime, "print(smallest([\"b\", \"c\", \"a\"]))"), "a");
+    assert_eq!(
+        run(runtime, "print(biggest([\"b\", \"c\", \"a\"]))"),
+        "Some(\"c\")"
+    );
+    assert_eq!(
+        run(runtime, "print(smallest([\"b\", \"c\", \"a\"]))"),
+        "Some(\"a\")"
+    );
     assert_eq!(
         run(runtime, "print(insert_sorted(\"b\", [\"a\", \"c\"], []))"),
         "[\"a\", \"b\", \"c\"]"

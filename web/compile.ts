@@ -13,6 +13,8 @@ const HOST_THEME = 3;
 const HOST_DOCUMENT = 4;
 const TARGET_PLAIN = 0;
 const TARGET_LIVE = 1;
+const TARGET_THREADS = 2;
+const TARGET_PAGE = 3;
 
 // The vocabulary a program is written against: the turtle's, the canvas host's
 // (`Frame`, `MousePress`, `Dot`, ...), or the theme's (`Swatch`), which
@@ -34,7 +36,7 @@ export interface CompilerExports {
   gw_host_tags(host: number): number;
   gw_complete(host: number, ptr: number, len: number, cursor: number): number;
   gw_reload_says(ptr: number, len: number): number;
-  gw_stuck_message(): number;
+  gw_task_policy(): number;
   gw_clamp_step(elapsedMs: number): number;
 }
 
@@ -49,6 +51,8 @@ export interface Diagnostic {
   message: string;
   // Other places that explain the problem, each saying what it shows there.
   labels?: DiagnosticLabel[];
+  // The problem has no place in the source, and `from` and `to` are both 0.
+  wholeProgram?: true;
 }
 
 export interface DiagnosticLabel {
@@ -99,29 +103,74 @@ export function takeRecord(exports: CompilerExports, rec: number): { ok: boolean
   return { ok: tag === OK, payload };
 }
 
-async function compileFor(
+export const TOO_LARGE =
+  "This program is too big or too deeply nested for the browser to compile. The page is fine. " +
+  "Try making the program smaller, or putting fewer things inside each other. " +
+  "If it is already short, you may have found a bug in goat.";
+
+// What Chrome, Safari and Firefox say when the compiler runs out of stack: first the engine's
+// own, then the module's, which traps as an out-of-bounds access. A compiler bug can trap the
+// same way, which is why `TOO_LARGE` allows for one.
+const ENGINE_STACK = /Maximum call stack size exceeded|too much recursion/;
+const MODULE_STACK = /memory access out of bounds|index out of bounds|Out of bounds memory access/;
+
+function ranOutOfStack(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  if (error instanceof WebAssembly.RuntimeError) return MODULE_STACK.test(error.message);
+  return (error.name === "RangeError" || error.name === "InternalError") && ENGINE_STACK.test(error.message);
+}
+
+// Runs a call into the compiler, answering `tooLarge` if the program is more than it has stack
+// for. The engine's own words go to the console, for a bug report.
+export function orTooLarge<T>(call: () => T, tooLarge: T): T {
+  try {
+    return call();
+  } catch (error) {
+    if (!ranOutOfStack(error)) throw error;
+    console.warn(TOO_LARGE, error);
+    return tooLarge;
+  }
+}
+
+export async function compileFor(
   compiler: WebAssembly.Module,
   source: string,
   host: number,
   target: number,
 ): Promise<CompileResult> {
-  const { ok, payload } = invoke(
-    await WebAssembly.instantiate(compiler, {}),
-    (exports, ptr, len) => exports.gw_compile(host, target, ptr, len),
-    source,
+  const instance = await WebAssembly.instantiate(compiler, {});
+  return orTooLarge<CompileResult>(
+    () => {
+      const { ok, payload } = invoke(instance, (exports, ptr, len) => exports.gw_compile(host, target, ptr, len), source);
+      return ok
+        ? { ok, module: payload as Uint8Array<ArrayBuffer> }
+        : { ok, diagnostics: new TextDecoder().decode(payload) };
+    },
+    { ok: false, diagnostics: TOO_LARGE },
   );
-  return ok
-    ? { ok, module: payload as Uint8Array<ArrayBuffer> }
-    : { ok, diagnostics: new TextDecoder().decode(payload) };
 }
+
+// How a run-once program's tasks run (ADR 0048). `threads` is for a page that is cross-origin
+// isolated: each task gets a worker over one shared memory. `page` is for one that is not (an
+// embed): each task runs to the end at `spawn`, and one that would wait stops the program with
+// "tasks can't wait for messages here". An interactive program compiles the same either way.
+export type Tasking = "plain" | "threads" | "page";
+
+const TASKING: Record<Tasking, number> = { plain: TARGET_PLAIN, threads: TARGET_THREADS, page: TARGET_PAGE };
 
 export const compile = (
   compiler: WebAssembly.Module,
   source: string,
   host: Host = "turtle",
   live = false,
+  tasks: Tasking = "plain",
 ): Promise<CompileResult> =>
-  compileFor(compiler, source, CHECKED[host], live && host !== "theme" ? TARGET_LIVE : TARGET_PLAIN);
+  compileFor(
+    compiler,
+    source,
+    CHECKED[host],
+    live && host !== "theme" ? TARGET_LIVE : TASKING[tasks],
+  );
 
 // Like `compile`, but an interactive program comes out as a module that imports
 // its heap, so `Loop.reload` can swap it in over a running one.
@@ -130,12 +179,14 @@ export const compileLive = (compiler: WebAssembly.Module, source: string, host: 
 
 // The problems `compile` would fail with, as the checker's own spans and messages.
 export async function check(compiler: WebAssembly.Module, source: string, host: Host = "turtle"): Promise<Diagnostic[]> {
-  const { ok, payload } = invoke(
-    await WebAssembly.instantiate(compiler, {}),
-    (exports, ptr, len) => exports.gw_check(CHECKED[host], ptr, len),
-    source,
+  const instance = await WebAssembly.instantiate(compiler, {});
+  return orTooLarge<Diagnostic[]>(
+    () => {
+      const { ok, payload } = invoke(instance, (exports, ptr, len) => exports.gw_check(CHECKED[host], ptr, len), source);
+      return ok ? [] : decodeDiagnostics(payload, source);
+    },
+    [{ from: 0, to: 0, message: TOO_LARGE, wholeProgram: true }],
   );
-  return ok ? [] : decodeDiagnostics(payload, source);
 }
 
 // A program over the editor vocabulary (`Edited`, `HostTags`, `Span`), like

@@ -183,8 +183,7 @@ fn time_to_free(nodes: usize) -> (Duration, u32) {
     )
     .map(|c| c.code)
     .expect("compiles");
-    let mut program: Interactive<Quiet> =
-        Interactive::with_timeout(&wasm, Quiet, Duration::from_secs(60)).expect("starts");
+    let mut program: Interactive<Quiet> = Interactive::new(&wasm, Quiet).expect("starts");
     let tick = Event::Tick(16.0);
     program.send(&tick.value()).unwrap();
     assert_eq!(program.live_allocs().unwrap() as usize, nodes + 1);

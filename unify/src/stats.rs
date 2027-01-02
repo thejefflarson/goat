@@ -7,9 +7,9 @@ thread_local! {
     static WALKED: Cell<u64> = const { Cell::new(0) };
 }
 
-/// Note that the depth walk (`free_through`) visited a node. The walk is verified code that holds
-/// no [`Stats`], so it counts on the thread and a caller moves the count into its `Stats` with
-/// [`Stats::step_walked`].
+/// Note that the depth walk (`free_through`) visited a node, or that folding compared a part of a
+/// type with a recursive type inside it. Neither holds a [`Stats`], so they count on the thread
+/// and a caller moves the count into its `Stats` with [`Stats::step_walked`].
 pub fn walked_one() {
     if cfg!(debug_assertions) {
         WALKED.with(|walked| walked.set(walked.get() + 1));
@@ -87,7 +87,7 @@ impl Stats {
         }
     }
 
-    /// Count the nodes the depth walk visited since the last call as steps.
+    /// Count what [`walked_one`] noted since the last call as steps.
     pub fn step_walked(&self) {
         if cfg!(debug_assertions) {
             let walked = WALKED.with(|walked| walked.replace(0));

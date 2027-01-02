@@ -153,6 +153,33 @@ impl<'a> FuncLower<'_, 'a> {
         Ok(())
     }
 
+    /// A `Field` or `Payload` node's value; a pointer takes a reference when `retain` is set.
+    fn load(&mut self, e: &Expr, retain: bool) -> Result<Val, EmitError> {
+        match e {
+            Expr::Field(x, i) => {
+                let (object, kind) = self.pointer(*x)?;
+                let HeapKind::Record(l) = kind else {
+                    return Err(EmitError::Malformed("field of a non-record"));
+                };
+                let (ty, tys) = self.module.record_layout(l)?;
+                if *i >= tys.len() {
+                    return Err(EmitError::Malformed("field index"));
+                }
+                self.load_slot(&object, &ty, RECORD_BASE, tys, *i, retain)
+            }
+            Expr::Payload(x, tag, i) => {
+                let (object, kind) = self.pointer(*x)?;
+                let l = self.variant_layout_of(kind)?;
+                let (ty, tys) = self.module.variant_layout(l, *tag)?;
+                if *i >= tys.len() {
+                    return Err(EmitError::Malformed("payload index"));
+                }
+                self.load_slot(&object, &ty, VARIANT_BASE, tys, *i, retain)
+            }
+            _ => Err(EmitError::Malformed("peek of no load")),
+        }
+    }
+
     /// Loads slot `i`; a pointer is a fresh owned reference when `retain` is
     /// set, and the cell's own reference moved out when it is not.
     pub(crate) fn load_slot(
@@ -248,21 +275,10 @@ impl<'a> FuncLower<'_, 'a> {
                 Ok(Some(Val::Op(MTy::Ptr(kind), object)))
             }
             Expr::ReuseRecord(x, l, fields) => self.reuse_record(*x, *l, fields),
-            Expr::Hollow(x) => self.hollow(*x),
             Expr::RefillRecord(x, l, fields) => self.refill_record(*x, *l, fields),
             Expr::SetField(x, i, value) => self.set_field(*x, *i, value),
-            Expr::Field(x, i) => {
-                let (object, kind) = self.pointer(*x)?;
-                let HeapKind::Record(l) = kind else {
-                    return Err(EmitError::Malformed("field of a non-record"));
-                };
-                let (ty, tys) = self.module.record_layout(l)?;
-                if *i >= tys.len() {
-                    return Err(EmitError::Malformed("field index"));
-                }
-                self.load_slot(&object, &ty, RECORD_BASE, tys, *i, true)
-                    .map(Some)
-            }
+            Expr::Field(..) | Expr::Payload(..) => self.load(expr, true).map(Some),
+            Expr::Peek(load) => self.load(load, false).map(Some),
             Expr::AllocVariant(l, tag, fields) => {
                 let kind = HeapKind::Variant(*l);
                 let (ty, tys) = self.module.variant_layout(*l, *tag)?;
@@ -278,17 +294,6 @@ impl<'a> FuncLower<'_, 'a> {
                 self.store_slots(&object, &ty, VARIANT_BASE, tys, &values)?;
                 Ok(Some(Val::Op(MTy::Ptr(kind), object)))
             }
-            Expr::Payload(x, tag, i) => {
-                let (object, kind) = self.pointer(*x)?;
-                let l = self.variant_layout_of(kind)?;
-                let (ty, tys) = self.module.variant_layout(l, *tag)?;
-                if *i >= tys.len() {
-                    return Err(EmitError::Malformed("payload index"));
-                }
-                self.load_slot(&object, &ty, VARIANT_BASE, tys, *i, true)
-                    .map(Some)
-            }
-            Expr::Unpack(x, tag, binds, body) => self.unpack(*x, *tag, binds, body),
             Expr::ReuseVariant(x, l, tag, fields) => self.reuse_variant(*x, *l, *tag, fields),
             Expr::Free(x) => {
                 let (token, _) = self.pointer(*x)?;
@@ -533,25 +538,36 @@ impl<'a> FuncLower<'_, 'a> {
         Ok(Some(Val::Op(MTy::Ptr(kind), result)))
     }
 
-    /// Releases the fields of a record held once and returns the cell, or
-    /// drops this reference to a shared one and returns null.
-    fn hollow(&mut self, x: Local) -> Result<Lowered, EmitError> {
+    /// Moves the taken fields out of the record `x` holds. A cell held once
+    /// releases the fields not taken and is the reuse token; a shared one has
+    /// each taken pointer retained and this reference released, and the token
+    /// is null.
+    pub(crate) fn take_fields(
+        &mut self,
+        x: Local,
+        taken: &[(usize, Local)],
+    ) -> Result<Bound, EmitError> {
         let (cell, kind) = self.pointer(x)?;
         let HeapKind::Record(l) = kind else {
-            return Err(EmitError::Malformed("hollow of a non-record"));
+            return Err(EmitError::Malformed("take from a non-record"));
         };
         let (ty, tys) = self.module.record_layout(l)?;
+        if taken.iter().any(|&(i, _)| i >= tys.len()) {
+            return Err(EmitError::Malformed("field index"));
+        }
         let unique = self.is_unique(&cell);
-        let (empty, shared, join) = (
-            self.label("empty"),
-            self.label("shared"),
-            self.label("join"),
-        );
-        self.line(format!("br i1 {unique}, label %{empty}, label %{shared}"));
-        self.start(&empty);
+        let (sole, shared, join) = (self.label("sole"), self.label("shared"), self.label("join"));
+        self.line(format!("br i1 {unique}, label %{sole}, label %{shared}"));
+        self.start(&sole);
+        let moved = taken
+            .iter()
+            .map(|&(i, _)| self.load_slot(&cell, &ty, RECORD_BASE, tys, i, false))
+            .collect::<Result<Vec<_>, _>>()?;
         let mut olds = Vec::new();
         for (i, slot_ty) in tys.iter().enumerate() {
-            if let MTy::Ptr(kind) = slot_ty {
+            if let MTy::Ptr(kind) = slot_ty
+                && taken.iter().all(|&(t, _)| t != i)
+            {
                 let old = self.load_slot(&cell, &ty, RECORD_BASE, tys, i, false)?;
                 olds.push((old.operand()?.to_string(), *kind));
             }
@@ -559,17 +575,20 @@ impl<'a> FuncLower<'_, 'a> {
         for (old, kind) in olds {
             self.release(&old, kind)?;
         }
-        let from_empty = self.block.clone();
+        let from_sole = self.block.clone();
         self.line(format!("br label %{join}"));
         self.start(&shared);
+        let copied = taken
+            .iter()
+            .map(|&(i, _)| self.load_slot(&cell, &ty, RECORD_BASE, tys, i, true))
+            .collect::<Result<Vec<_>, _>>()?;
         self.release(&cell, kind)?;
         let from_shared = self.block.clone();
         self.line(format!("br label %{join}"));
         self.start(&join);
-        let token = self.emit(format!(
-            "phi ptr [ {cell}, %{from_empty} ], [ null, %{from_shared} ]"
-        ));
-        Ok(Some(Val::Op(MTy::Ptr(kind), token)))
+        let slots: Vec<_> = taken.iter().map(|&(i, bind)| (bind, tys[i])).collect();
+        let token = (x, kind, cell);
+        self.destructured(&slots, (&from_sole, &moved), (&from_shared, &copied), token)
     }
 
     /// Overwrites a field of the record `x` holds and releases the value it
@@ -634,13 +653,12 @@ impl<'a> FuncLower<'_, 'a> {
     /// Moves the payload out of a cell this local solely owns. A unique cell
     /// is left hollow, and is the reuse token; a shared one has each field
     /// retained and this reference released, and the token is null.
-    fn unpack(
+    pub(crate) fn unpack(
         &mut self,
         x: Local,
         tag: u32,
         binds: &[Local],
-        body: &Expr,
-    ) -> Result<Lowered, EmitError> {
+    ) -> Result<Bound, EmitError> {
         let (cell, kind) = self.pointer(x)?;
         let l = self.variant_layout_of(kind)?;
         let (ty, tys) = self.module.variant_layout(l, tag)?;
@@ -668,36 +686,45 @@ impl<'a> FuncLower<'_, 'a> {
         let from_shared = self.block.clone();
         self.line(format!("br label %{join}"));
         self.start(&join);
+        let slots: Vec<_> = binds.iter().copied().zip(tys.iter().copied()).collect();
+        let token = (x, kind, cell);
+        self.destructured(
+            &slots,
+            (&from_hollow, &moved),
+            (&from_shared, &copied),
+            token,
+        )
+    }
+
+    /// Joins the two arms of a destructure into what its body is lowered under: the
+    /// fields they loaded, and the record's or variant's local holding the reuse
+    /// token, its cell from the sole arm and null from the shared one.
+    fn destructured(
+        &mut self,
+        slots: &[(Local, MTy)],
+        (from_sole, moved): (&str, &[Val]),
+        (from_shared, copied): (&str, &[Val]),
+        (x, kind, cell): (Local, HeapKind, String),
+    ) -> Result<Bound, EmitError> {
         let mut bound = Vec::new();
-        for ((bind, slot_ty), (a, b)) in binds.iter().zip(tys).zip(moved.iter().zip(&copied)) {
-            let value = match self.module.llty(*slot_ty)? {
+        for (&(bind, slot_ty), (a, b)) in slots.iter().zip(moved.iter().zip(copied)) {
+            let value = match self.module.llty(slot_ty)? {
                 Some(llty) => {
                     let (a, b) = (a.operand()?, b.operand()?);
                     let phi = self.emit(format!(
-                        "phi {llty} [ {a}, %{from_hollow} ], [ {b}, %{from_shared} ]"
+                        "phi {llty} [ {a}, %{from_sole} ], [ {b}, %{from_shared} ]"
                     ));
-                    Val::Op(*slot_ty, phi)
+                    Val::Op(slot_ty, phi)
                 }
                 None => Val::Unit,
             };
-            bound.push((*bind, value));
+            bound.push((bind, value));
         }
         let token = self.emit(format!(
-            "phi ptr [ {cell}, %{from_hollow} ], [ null, %{from_shared} ]"
+            "phi ptr [ {cell}, %{from_sole} ], [ null, %{from_shared} ]"
         ));
         bound.push((x, Val::Op(MTy::Ptr(kind), token)));
-        let shadowed: Vec<_> = bound
-            .into_iter()
-            .map(|(local, value)| (local, self.locals.insert(local, value)))
-            .collect();
-        let result = self.expr(body);
-        for (local, old) in shadowed.into_iter().rev() {
-            match old {
-                Some(old) => self.locals.insert(local, old),
-                None => self.locals.remove(&local),
-            };
-        }
-        result
+        Ok(bound)
     }
 
     /// Fills the reuse token's cell with the new variant, or allocates when

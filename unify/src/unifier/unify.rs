@@ -1,6 +1,7 @@
 //! Unifying two types: the bridge to the plain unifier, the steps it leaves to this one, and
 //! the knots that tie a recursive type.
 
+use super::FoldHasher;
 use super::classify::{escape_reason, escape_reason_ty};
 use super::resolve::{head, occurs_deep, resolve, self_def, shown};
 use super::rows::fields_clash;
@@ -8,12 +9,14 @@ use super::{
     Forced, ForcedAbsent, Hole, RowKind, Unifier, UnifyFailure, check_binding, check_row_binding,
     pair_hash, raise, report_too_complex, spend_on_row, spend_on_ty,
 };
-use crate::budget::{Budget, MAX_UNFOLDINGS_PER_UNIFY};
+use crate::budget::{Budget, MAX_TYPE_TERMS, MAX_UNFOLDINGS_PER_UNIFY};
 use crate::plain::{self, Assume, Outside};
 use crate::span::Span;
 use crate::subst::store::Store;
 use crate::types::kinds::Offender;
 use crate::types::ty::{Origin, Row, Ty, TypeVar};
+use std::collections::HashMap;
+use std::hash::BuildHasherDefault;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -42,11 +45,15 @@ impl Rest<'_> {
     }
 }
 
+// The plain unifier recurses once per level of a type, so a method inlined into it adds that
+// method's locals to every level. The ones that do real work stay out of line.
 impl Outside for Rest<'_> {
+    #[inline(never)]
     fn within_budget(&mut self, store: &mut Store, ty: &Ty) -> bool {
         spend_on_ty(store, &self.unifier.caches, ty, &Budget::for_unfolding()).is_some()
     }
 
+    #[inline(never)]
     fn binding(&mut self, store: &Store, var: TypeVar, ty: &Ty) {
         check_binding(&self.unifier.quantified, store, var, ty);
     }
@@ -59,10 +66,12 @@ impl Outside for Rest<'_> {
         self.unifier.bound.push(var);
     }
 
+    #[inline(never)]
     fn too_complex(&mut self, store: &mut Store) {
         report_too_complex(&mut self.unifier.report, store.mark(), self.span);
     }
 
+    #[inline(never)]
     fn clash(&mut self, store: &mut Store, a: &Ty, b: &Ty) {
         let failure = UnifyFailure::Mismatch {
             a: a.clone(),
@@ -71,6 +80,7 @@ impl Outside for Rest<'_> {
         self.raise(store, failure);
     }
 
+    #[inline(never)]
     fn not_number(&mut self, store: &mut Store, t: &Ty, found_is_number: bool) {
         let failure = UnifyFailure::NotNumber {
             ty: t.clone(),
@@ -79,6 +89,7 @@ impl Outside for Rest<'_> {
         self.raise(store, failure);
     }
 
+    #[inline(never)]
     fn method_flag(&mut self, store: &mut Store, label: &str) {
         let failure = UnifyFailure::MethodFlag {
             label: label.to_string(),
@@ -86,6 +97,7 @@ impl Outside for Rest<'_> {
         self.raise(store, failure);
     }
 
+    #[inline(never)]
     fn arity(&mut self, store: &mut Store, a: &Ty, b: &Ty) {
         let failure = UnifyFailure::Arity {
             a: a.clone(),
@@ -94,6 +106,7 @@ impl Outside for Rest<'_> {
         self.raise(store, failure);
     }
 
+    #[inline(never)]
     fn unexpected_label(
         &mut self,
         store: &mut Store,
@@ -110,6 +123,7 @@ impl Outside for Rest<'_> {
         self.raise(store, failure);
     }
 
+    #[inline(never)]
     fn missing_label(&mut self, store: &mut Store, label: &str, a: &Row, b: &Row, kind: RowKind) {
         let failure = UnifyFailure::Missing {
             kind,
@@ -119,14 +133,17 @@ impl Outside for Rest<'_> {
         self.raise(store, failure);
     }
 
+    #[inline(never)]
     fn within_row_budget(&mut self, store: &mut Store, row: &Row) -> bool {
         spend_on_row(store, &self.unifier.caches, row, &Budget::for_unfolding()).is_some()
     }
 
+    #[inline(never)]
     fn fields_clash(&mut self, store: &mut Store, a: &Ty, b: &Ty) -> bool {
         fields_clash(store, &self.unifier.caches, a, b)
     }
 
+    #[inline(never)]
     fn forced_absent(&mut self, store: &mut Store, label: &str, a: &Ty, b: &Ty) {
         let caches = &self.unifier.caches;
         let why = Forced::Clash {
@@ -144,6 +161,7 @@ impl Outside for Rest<'_> {
         self.unifier.report.settled
     }
 
+    #[inline(never)]
     fn entry_done(&mut self, start: usize, a: &Origin, b: &Origin) {
         let (span, report) = (self.span, &mut self.unifier.report);
         report.settled = report.raised.len();
@@ -155,6 +173,7 @@ impl Outside for Rest<'_> {
         }
     }
 
+    #[inline(never)]
     fn escape_row(&mut self, store: &mut Store, a: &Row, b: &Row, kind: RowKind) {
         if cfg!(debug_assertions) {
             let why = escape_reason(store, &self.unifier.caches, a, b);
@@ -172,6 +191,7 @@ impl Outside for Rest<'_> {
         self.unifier.stats.rows_finished(plain);
     }
 
+    #[inline(never)]
     fn assume(&mut self, a: &Ty, b: &Ty) -> Assume {
         let assumed = &mut self.unifier.run.assumed;
         if a == b {
@@ -185,6 +205,7 @@ impl Outside for Rest<'_> {
         }
     }
 
+    #[inline(never)]
     fn escape(&mut self, store: &mut Store, a: &Ty, b: &Ty) {
         if cfg!(debug_assertions) {
             let why = escape_reason_ty(store, a, b);
@@ -198,7 +219,7 @@ impl Outside for Rest<'_> {
 /// Where a mention sits, as the cycle through it would see it. A cycle is
 /// guarded when it passes through a variant payload, or through both a record
 /// field and a function type (parameter or result).
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct Guard {
     tag: bool,
     field: bool,
@@ -253,11 +274,28 @@ pub fn is_mention(ty: &Ty, hole: &Hole, bound: &[&Ty]) -> bool {
     }
 }
 
+/// The parts plugged so far. A type can be written out to millions of times its parts, so past
+/// [`MAX_TYPE_TERMS`] a part shared in the input is plugged once and stays shared. Before
+/// that each mention is rebuilt: instantiating takes a variable for each distinct body, so
+/// sharing changes the numbers of the variables that follow.
+#[derive(Default)]
+pub struct Plugged {
+    count: usize,
+    shared: HashMap<(*const Ty, Guard), Arc<Ty>, BuildHasherDefault<FoldHasher>>,
+}
+
 /// Replace the mentions of `hole` in `ty` with `with`, but only the guarded
 /// ones (see [`Guard`]); `at` says where `ty` already sits and `bound` which
 /// recursive types enclose it. A mention left behind is a cycle that is not
 /// guarded.
-pub fn plug<'a>(ty: &'a Ty, hole: &Hole, with: &Ty, at: Guard, bound: &mut Vec<&'a Ty>) -> Ty {
+pub fn plug<'a>(
+    ty: &'a Ty,
+    hole: &Hole,
+    with: &Ty,
+    at: Guard,
+    bound: &mut Vec<&'a Ty>,
+    done: &mut Plugged,
+) -> Ty {
     if at.guarded()
         && (matches!(ty, Ty::Var(v) if *hole == Hole::Ty(*v)) || is_mention(ty, hole, bound))
     {
@@ -266,20 +304,43 @@ pub fn plug<'a>(ty: &'a Ty, hole: &Hole, with: &Ty, at: Guard, bound: &mut Vec<&
     match ty {
         Ty::Func(args, ret) => Ty::Func(
             args.iter()
-                .map(|a| plug(a, hole, with, at.func(), bound))
+                .map(|a| plug(a, hole, with, at.func(), bound, done))
                 .collect(),
-            Arc::new(plug(ret, hole, with, at.func(), bound)),
+            plug_part(ret, hole, with, at.func(), bound, done),
         ),
-        Ty::Record(row) => Ty::Record(plug_row(row, hole, with, at.field(), bound)),
-        Ty::Variant(row) => Ty::Variant(plug_row(row, hole, with, at.tag(), bound)),
+        Ty::Record(row) => Ty::Record(plug_row(row, hole, with, at.field(), bound, done)),
+        Ty::Variant(row) => Ty::Variant(plug_row(row, hole, with, at.tag(), bound, done)),
         Ty::Rec(binder, body) => {
             bound.push(ty);
-            let body = plug(body, hole, with, at, bound);
+            let body = plug_part(body, hole, with, at, bound, done);
             bound.pop();
-            Ty::Rec(*binder, Arc::new(body))
+            Ty::Rec(*binder, body)
         }
         other => other.clone(),
     }
+}
+
+/// [`plug`] on a shared part, by its address: the type being plugged holds it. Only the mention
+/// of a row depends on the binders around it, so under binders such a part is plugged each time.
+fn plug_part<'a>(
+    part: &'a Arc<Ty>,
+    hole: &Hole,
+    with: &Ty,
+    at: Guard,
+    bound: &mut Vec<&'a Ty>,
+    done: &mut Plugged,
+) -> Arc<Ty> {
+    let sharable = bound.is_empty() || matches!(hole, Hole::Ty(_));
+    let key = (Arc::as_ptr(part), at);
+    if sharable && let Some(plugged) = done.shared.get(&key) {
+        return Arc::clone(plugged);
+    }
+    done.count += 1;
+    let plugged = Arc::new(plug(part, hole, with, at, bound, done));
+    if sharable && done.count > MAX_TYPE_TERMS {
+        done.shared.insert(key, Arc::clone(&plugged));
+    }
+    plugged
 }
 
 /// [`plug`] over the fields of a row, which already sit at `at`.
@@ -289,6 +350,7 @@ pub fn plug_row<'a>(
     with: &Ty,
     at: Guard,
     bound: &mut Vec<&'a Ty>,
+    done: &mut Plugged,
 ) -> Row {
     match row {
         Row::Extend {
@@ -299,10 +361,10 @@ pub fn plug_row<'a>(
             rest,
         } => Row::Extend {
             label: label.clone(),
-            field: Arc::new(plug(field, hole, with, at, bound)),
+            field: plug_part(field, hole, with, at, bound, done),
             method: method.clone(),
             at: *origin,
-            rest: Arc::new(plug_row(rest, hole, with, at, bound)),
+            rest: Arc::new(plug_row(rest, hole, with, at, bound, done)),
         },
         Row::Maybe {
             label,
@@ -313,9 +375,9 @@ pub fn plug_row<'a>(
         } => Row::Maybe {
             label: label.clone(),
             pres: *pres,
-            field: Arc::new(plug(field, hole, with, at, bound)),
+            field: plug_part(field, hole, with, at, bound, done),
             method: method.clone(),
-            rest: Arc::new(plug_row(rest, hole, with, at, bound)),
+            rest: Arc::new(plug_row(rest, hole, with, at, bound, done)),
         },
         other => other.clone(),
     }
@@ -663,6 +725,7 @@ impl Unifier {
             &Ty::Var(binder),
             Guard::default(),
             &mut Vec::new(),
+            &mut Plugged::default(),
         );
         (!occurs(x, &body)).then(|| Ty::Rec(binder, Arc::new(body)))
     }
@@ -681,7 +744,14 @@ impl Unifier {
         let mention = find_mention(row, x, kind, under_tag, &mut Vec::new())?;
         let hole = Hole::Mention(kind, mention.clone());
         let binder = self.fresh_id();
-        let inner = plug_row(row, &hole, &Ty::Var(binder), under_tag, &mut Vec::new());
+        let inner = plug_row(
+            row,
+            &hole,
+            &Ty::Var(binder),
+            under_tag,
+            &mut Vec::new(),
+            &mut Plugged::default(),
+        );
         if occurs_row(x, &inner) {
             return None;
         }
@@ -689,7 +759,14 @@ impl Unifier {
         if occurs(x, &rec) {
             return None;
         }
-        Some(plug_row(row, &hole, &rec, under_tag, &mut Vec::new()))
+        Some(plug_row(
+            row,
+            &hole,
+            &rec,
+            under_tag,
+            &mut Vec::new(),
+            &mut Plugged::default(),
+        ))
     }
 }
 

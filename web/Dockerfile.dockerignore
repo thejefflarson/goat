@@ -21,6 +21,7 @@
 !wamr
 !board
 !abi
+!tasks
 !grammar
 !web
 !editor
@@ -29,4 +30,5 @@
 web/node_modules
 web/dist
 web/site
+web/flash
 **/target

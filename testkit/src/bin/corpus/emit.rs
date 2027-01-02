@@ -60,7 +60,7 @@ fn feature_of(lowered: &Lowered, checked: Option<&Checked>, gap: Feature) -> Fea
     for_each_node(&lowered.root, &mut |e| match &e.kind {
         ExprKind::Int(n) if n.unsigned_abs() >= 1 << 30 => note(Feature::LargeNumeral),
         ExprKind::Tag { .. } | ExprKind::Match { .. } => note(Feature::TagsAndMatch),
-        ExprKind::Builtin(_) | ExprKind::Trap(_) => note(Feature::Builtin),
+        ExprKind::Builtin(_) | ExprKind::Trap(_) | ExprKind::TrapText(_) => note(Feature::Builtin),
         ExprKind::Bin {
             op: BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::FloorDiv | BinOp::Mod,
             lhs,

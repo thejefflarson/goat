@@ -10,7 +10,10 @@ pub struct VerifyError {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ErrorKind {
-    TypeMismatch { expected: MTy, found: MTy },
+    TypeMismatch {
+        expected: MTy,
+        found: MTy,
+    },
     NotNumeric(MTy),
     NotAPointer(MTy),
     NotAClosure(MTy),
@@ -18,7 +21,10 @@ pub enum ErrorKind {
     NotAVariant(MTy),
     NotAString(MTy),
     NotAHandle(MTy),
-    ArityMismatch { expected: usize, found: usize },
+    ArityMismatch {
+        expected: usize,
+        found: usize,
+    },
     UnboundLocal(Local),
     DuplicateLocal(Local),
     UseAfterDrop(Local),
@@ -35,17 +41,42 @@ pub enum ErrorKind {
     BadTag(u32),
     NotUnique(Local),
     NotAToken(Local),
-    ReuseSizeMismatch { from: LayoutId, to: LayoutId },
+    ReuseSizeMismatch {
+        from: LayoutId,
+        to: LayoutId,
+    },
     DuplicateSwitchArm(u32),
     TailCallNotInTail,
     UnexpectedEnv(FuncId),
     MissingEnv(FuncId),
     EnvSigMismatch(SigId),
     BadEntry,
+    /// A borrowed local consumed more often than a `Dup` added a reference to it.
+    ConsumedBorrow(Local),
+    /// A borrowed local that is neither a pointer parameter of a function called only by call
+    /// nodes nor bound by a `Peek` out of a borrowed local, or a `Peek` that binds anything else.
+    BadBorrow(Local),
+    /// A borrowed parameter given something other than a local the caller holds.
+    LentTemporary(FuncId),
+    /// A tail call that lends what this frame owns, after which nothing could release it.
+    TailCallBorrows(FuncId),
 }
 
 pub fn verify(program: &Program) -> Result<(), Vec<VerifyError>> {
     let mut errors = Vec::new();
+    let host_called = program.host_called();
+    for (i, func) in program.funcs.iter().enumerate() {
+        let id = FuncId(i as u32);
+        for &local in &func.borrowed {
+            let pointer = func.local_ty(local).is_some_and(MTy::is_ptr);
+            if !pointer || func.env.is_some() || host_called.contains(&id) {
+                errors.push(VerifyError {
+                    func: id,
+                    kind: ErrorKind::BadBorrow(local),
+                });
+            }
+        }
+    }
     match program.funcs.get(program.entry.0 as usize) {
         Some(f) if f.params.is_empty() && f.env.is_none() => {}
         _ => errors.push(VerifyError {
@@ -74,6 +105,8 @@ pub fn verify(program: &Program) -> Result<(), Vec<VerifyError>> {
 #[derive(Clone, Copy, PartialEq)]
 enum Own {
     Live(u32),
+    /// Borrowed: usable, and consumed only as far as this many references a `Dup` added.
+    Lent(u32),
     Token,
     Dropped,
     Moved,
@@ -82,7 +115,7 @@ enum Own {
 impl Own {
     fn agrees_with(self, other: Own) -> bool {
         match (self, other) {
-            (Own::Live(a), Own::Live(b)) => a == b,
+            (Own::Live(a), Own::Live(b)) | (Own::Lent(a), Own::Lent(b)) => a == b,
             (Own::Token, Own::Token) => true,
             (Own::Live(_) | Own::Token, _) | (_, Own::Live(_) | Own::Token) => false,
             _ => true,
@@ -135,18 +168,24 @@ impl<'a> Checker<'a> {
         }
         for &(local, ty) in &self.func.params {
             self.bind(local, ty);
+            if ty.is_ptr() && self.func.borrowed.contains(&local) {
+                self.own.insert(local, Own::Lent(0));
+            }
         }
         let body = self.expr(&self.func.body, true);
         self.expect(body, self.func.ret);
         if body != Ty::Never {
-            self.report_leaks(self.own.keys().copied().collect());
+            self.report_leaks(&mut self.own.keys().copied().collect::<Vec<_>>());
         }
     }
 
-    fn report_leaks(&mut self, mut locals: Vec<Local>) {
+    fn report_leaks(&mut self, locals: &mut [Local]) {
         locals.sort();
-        for local in locals {
-            if matches!(self.own.get(&local), Some(Own::Live(_) | Own::Token)) {
+        for &local in &*locals {
+            if matches!(
+                self.own.get(&local),
+                Some(Own::Live(_) | Own::Token | Own::Lent(1..))
+            ) {
                 self.err(ErrorKind::Leak(local));
             }
         }
@@ -226,9 +265,18 @@ impl<'a> Checker<'a> {
 
     fn consume(&mut self, local: Local, how: Own) -> Option<MTy> {
         let ty = self.borrow(local)?;
-        if let Some(Own::Live(n)) = self.own.get(&local).copied() {
-            let next = if n > 1 { Own::Live(n - 1) } else { how };
-            self.own.insert(local, next);
+        match self.own.get(&local).copied() {
+            Some(Own::Lent(0)) => {
+                self.err(ErrorKind::ConsumedBorrow(local));
+            }
+            Some(Own::Lent(n)) => {
+                self.own.insert(local, Own::Lent(n - 1));
+            }
+            Some(Own::Live(n)) => {
+                let next = if n > 1 { Own::Live(n - 1) } else { how };
+                self.own.insert(local, next);
+            }
+            _ => {}
         }
         Some(ty)
     }
@@ -331,6 +379,67 @@ impl<'a> Checker<'a> {
         Some((func.params.iter().map(|p| p.1).collect(), func.ret))
     }
 
+    /// The moved arguments are evaluated first, so a lent local that one of them consumed is
+    /// caught: the caller must still hold it when the call runs.
+    #[inline(never)]
+    fn call_direct(&mut self, f: FuncId, args: &[Expr], tail: bool) -> Ty {
+        let Some((params, ret)) = self.direct_signature(f) else {
+            self.args(args, None);
+            return Ty::Bad;
+        };
+        if params.len() != args.len() {
+            self.err(ErrorKind::ArityMismatch {
+                expected: params.len(),
+                found: args.len(),
+            });
+        }
+        let lent = self.program.funcs[f.0 as usize].lent();
+        let mut held = Vec::new();
+        for (i, arg) in args.iter().enumerate() {
+            let want = params.get(i).copied();
+            if lent.get(i) == Some(&true) {
+                match arg {
+                    Expr::Local(x) => {
+                        if tail && !self.lent(*x) {
+                            self.err(ErrorKind::TailCallBorrows(f));
+                        }
+                        held.push((*x, want));
+                    }
+                    _ => {
+                        self.err(ErrorKind::LentTemporary(f));
+                    }
+                }
+                continue;
+            }
+            let ty = self.expr(arg, false);
+            if let Some(want) = want {
+                self.expect(ty, want);
+            }
+        }
+        for (x, want) in held {
+            if let Some(found) = self.borrow(x)
+                && let Some(want) = want
+            {
+                self.expect(Ty::Val(found), want);
+            }
+        }
+        Ty::Val(ret)
+    }
+
+    fn lent(&self, local: Local) -> bool {
+        matches!(self.own.get(&local), Some(Own::Lent(_)))
+    }
+
+    /// The load under a `Peek`, which must read out of a borrowed local.
+    fn peek(&mut self, load: &Expr) -> Ty {
+        if let Expr::Field(x, _) | Expr::Payload(x, ..) = *load
+            && !self.lent(x)
+        {
+            self.err(ErrorKind::BadBorrow(x));
+        }
+        self.expr(load, false)
+    }
+
     fn closure_signature(&mut self, closure: &Expr) -> Option<(Vec<MTy>, MTy)> {
         match self.expr(closure, false) {
             Ty::Val(MTy::Ptr(HeapKind::Closure(sig))) => {
@@ -383,6 +492,12 @@ impl<'a> Checker<'a> {
 
     fn expr(&mut self, e: &Expr, tail: bool) -> Ty {
         match e {
+            Expr::Peek(load) => {
+                if let Expr::Field(x, _) | Expr::Payload(x, ..) = **load {
+                    self.err(ErrorKind::BadBorrow(x));
+                }
+                self.expr(load, false)
+            }
             Expr::Const(c) => Ty::Val(match c {
                 Const::Int(_) => MTy::Int,
                 Const::Float(_) => MTy::Float,
@@ -390,30 +505,7 @@ impl<'a> Checker<'a> {
                 Const::Unit => MTy::Unit,
             }),
             Expr::Local(x) => self.consume(*x, Own::Moved).map_or(Ty::Bad, Ty::Val),
-            Expr::Let(..) => {
-                let mut bound = Vec::new();
-                let mut cursor = e;
-                let result = loop {
-                    let Expr::Let(x, value, body) = cursor else {
-                        break self.expr(cursor, tail);
-                    };
-                    let rhs = self.expr(value, false);
-                    let Ty::Val(ty) = rhs else { break rhs };
-                    self.bind(*x, ty);
-                    if matches!(**value, Expr::Hollow(_)) {
-                        self.own.insert(*x, Own::Token);
-                    }
-                    bound.push(*x);
-                    cursor = body;
-                };
-                for x in bound.into_iter().rev() {
-                    if result != Ty::Never {
-                        self.report_leaks(vec![x]);
-                    }
-                    self.own.remove(&x);
-                }
-                result
-            }
+            Expr::Let(..) | Expr::Unpack(..) | Expr::TakeFields(..) => self.spine(e, tail),
             Expr::BinInt(_, a, b) => self.binary(a, b, MTy::Int, MTy::Int),
             Expr::BinFloat(_, a, b) => self.binary(a, b, MTy::Float, MTy::Float),
             Expr::IntToFloat(value) => {
@@ -473,10 +565,7 @@ impl<'a> Checker<'a> {
                 branches.push(self.branch(default, tail, &before));
                 self.join(&before, branches)
             }
-            Expr::CallDirect(f, args) => {
-                let sig = self.direct_signature(*f);
-                self.call(sig, args)
-            }
+            Expr::CallDirect(f, args) => self.call_direct(*f, args, false),
             Expr::CallClosure(closure, args) => {
                 let sig = self.closure_signature(closure);
                 self.call(sig, args)
@@ -485,11 +574,14 @@ impl<'a> Checker<'a> {
                 if !tail {
                     self.err(ErrorKind::TailCallNotInTail);
                 }
-                let sig = match callee {
-                    Callee::Direct(f) => self.direct_signature(*f),
-                    Callee::Closure(closure) => self.closure_signature(closure),
+                let ret = match callee {
+                    Callee::Direct(f) => self.call_direct(*f, args, true),
+                    Callee::Closure(closure) => {
+                        let sig = self.closure_signature(closure);
+                        self.call(sig, args)
+                    }
                 };
-                if let Ty::Val(ret) = self.call(sig, args) {
+                if let Ty::Val(ret) = ret {
                     self.expect(Ty::Val(ret), self.func.ret);
                 }
                 Ty::Never
@@ -542,48 +634,6 @@ impl<'a> Checker<'a> {
                 self.args(fields, expected);
                 Ty::Val(MTy::Ptr(HeapKind::Variant(*layout)))
             }
-            Expr::Unpack(x, tag, binds, body) => {
-                let payload = match self.borrow_ptr(*x) {
-                    Some(HeapKind::Variant(l) | HeapKind::List(l)) => {
-                        self.variant_tags(l).and_then(|tags| {
-                            let found = tags.get(tag);
-                            if found.is_none() {
-                                self.err(ErrorKind::BadTag(*tag));
-                            }
-                            found
-                        })
-                    }
-                    Some(other) => {
-                        self.err(ErrorKind::NotAVariant(MTy::Ptr(other)));
-                        None
-                    }
-                    None => None,
-                };
-                if self.own.get(x) != Some(&Own::Live(1)) {
-                    self.err(ErrorKind::NotUnique(*x));
-                } else {
-                    self.own.insert(*x, Own::Token);
-                }
-                if let Some(payload) = payload {
-                    if payload.len() != binds.len() {
-                        self.err(ErrorKind::ArityMismatch {
-                            expected: payload.len(),
-                            found: binds.len(),
-                        });
-                    }
-                    for (bind, ty) in binds.iter().zip(payload) {
-                        self.bind(*bind, *ty);
-                    }
-                }
-                let result = self.expr(body, tail);
-                if result != Ty::Never {
-                    self.report_leaks(binds.clone());
-                }
-                for bind in binds {
-                    self.own.remove(bind);
-                }
-                result
-            }
             Expr::ReuseVariant(x, layout, tag, fields) => {
                 let tags = self.variant_tags(*layout);
                 let expected = match tags.map(|t| t.get(tag)) {
@@ -605,14 +655,6 @@ impl<'a> Checker<'a> {
                 Ty::Val(MTy::Ptr(HeapKind::Variant(*layout)))
             }
             Expr::ReuseRecord(x, layout, fields) => self.reuse_record(*x, *layout, fields),
-            Expr::Hollow(x) => match self.borrow_ptr(*x) {
-                Some(kind @ HeapKind::Record(_)) => {
-                    self.consume(*x, Own::Moved);
-                    Ty::Val(MTy::Ptr(kind))
-                }
-                Some(other) => self.err(ErrorKind::NotARecord(MTy::Ptr(other))),
-                None => Ty::Bad,
-            },
             Expr::RefillRecord(x, layout, fields) => {
                 let expected = self.record_fields(*layout);
                 self.args(fields, expected);
@@ -805,8 +847,14 @@ impl<'a> Checker<'a> {
                 if self.borrow_ptr(*x).is_none() {
                     return Ty::Bad;
                 }
-                if let Some(Own::Live(n)) = self.own.get(x).copied() {
-                    self.own.insert(*x, Own::Live(n + 1));
+                match self.own.get(x).copied() {
+                    Some(Own::Live(n)) => {
+                        self.own.insert(*x, Own::Live(n + 1));
+                    }
+                    Some(Own::Lent(n)) => {
+                        self.own.insert(*x, Own::Lent(n + 1));
+                    }
+                    _ => {}
                 }
                 Ty::Val(MTy::Unit)
             }
@@ -818,7 +866,130 @@ impl<'a> Checker<'a> {
                 Ty::Val(MTy::Unit)
             }
             Expr::Trap(_) => Ty::Never,
+            Expr::TrapText(s) => {
+                if self.borrow_str(*s).is_none() {
+                    return Ty::Bad;
+                }
+                Ty::Never
+            }
             Expr::Site(..) => Ty::Val(MTy::Unit),
+        }
+    }
+
+    /// Turns the sole reference `x` holds into the reuse token of its cell.
+    fn tokenize(&mut self, x: Local) {
+        if self.own.get(&x) != Some(&Own::Live(1)) {
+            self.err(ErrorKind::NotUnique(x));
+        } else {
+            self.own.insert(x, Own::Token);
+        }
+    }
+
+    /// The nodes whose body carries on the block are walked in a loop, so a block costs no
+    /// stack for each of its bindings.
+    #[inline(never)]
+    fn spine(&mut self, mut e: &Expr, tail: bool) -> Ty {
+        let mut bound = Vec::new();
+        let mut scopes = Vec::new();
+        let result = loop {
+            let start = bound.len();
+            e = match e {
+                Expr::Let(x, value, body) => {
+                    let borrowed = self.func.borrowed.contains(x);
+                    let rhs = match value.as_ref() {
+                        Expr::Peek(load) if borrowed => self.peek(load),
+                        _ => {
+                            if borrowed {
+                                self.err(ErrorKind::BadBorrow(*x));
+                            }
+                            self.expr(value, false)
+                        }
+                    };
+                    let Ty::Val(ty) = rhs else { break rhs };
+                    self.bind(*x, ty);
+                    if borrowed && ty.is_ptr() {
+                        self.own.insert(*x, Own::Lent(0));
+                    }
+                    bound.push(*x);
+                    body
+                }
+                Expr::Unpack(x, tag, binds, body) => {
+                    self.unpack(*x, *tag, binds);
+                    bound.extend(binds);
+                    body
+                }
+                Expr::TakeFields(x, taken, body) => {
+                    self.take_fields(*x, taken);
+                    bound.extend(taken.iter().map(|t| t.1));
+                    body
+                }
+                _ => break self.expr(e, tail),
+            };
+            scopes.push(start);
+        };
+        for start in scopes.into_iter().rev() {
+            let binds = &mut bound[start..];
+            if result != Ty::Never {
+                self.report_leaks(binds);
+            }
+            for bind in binds {
+                self.own.remove(bind);
+            }
+            bound.truncate(start);
+        }
+        result
+    }
+
+    fn unpack(&mut self, x: Local, tag: u32, binds: &[Local]) {
+        let payload = match self.borrow_ptr(x) {
+            Some(HeapKind::Variant(l) | HeapKind::List(l)) => {
+                self.variant_tags(l).and_then(|tags| {
+                    let found = tags.get(&tag);
+                    if found.is_none() {
+                        self.err(ErrorKind::BadTag(tag));
+                    }
+                    found
+                })
+            }
+            Some(other) => {
+                self.err(ErrorKind::NotAVariant(MTy::Ptr(other)));
+                None
+            }
+            None => None,
+        };
+        self.tokenize(x);
+        if let Some(payload) = payload {
+            if payload.len() != binds.len() {
+                self.err(ErrorKind::ArityMismatch {
+                    expected: payload.len(),
+                    found: binds.len(),
+                });
+            }
+            for (bind, ty) in binds.iter().zip(payload) {
+                self.bind(*bind, *ty);
+            }
+        }
+    }
+
+    fn take_fields(&mut self, x: Local, taken: &[(usize, Local)]) {
+        let fields = match self.borrow_ptr(x) {
+            Some(HeapKind::Record(l)) => self.record_fields(l),
+            Some(other) => {
+                self.err(ErrorKind::NotARecord(MTy::Ptr(other)));
+                None
+            }
+            None => None,
+        };
+        self.tokenize(x);
+        for (n, &(i, bind)) in taken.iter().enumerate() {
+            let taken_twice = taken[..n].iter().any(|&(j, _)| j == i);
+            match fields.map(|fields| fields.get(i)) {
+                Some(Some(&ty)) if !taken_twice => self.bind(bind, ty),
+                Some(_) => {
+                    self.err(ErrorKind::BadFieldIndex(i));
+                }
+                None => {}
+            }
         }
     }
 

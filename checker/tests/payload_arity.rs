@@ -24,15 +24,13 @@ fn payloads_of_every_arity_check_and_certify() {
 }
 
 #[test]
-fn rebuilding_a_multi_value_tag_from_its_whole_payload_checks_but_does_not_certify() {
+fn a_multi_value_tag_rebuilt_from_its_whole_payload_certifies() {
     let source = "tag T = Pair(Number, Number)\n\
                   match (match Pair(4, 2) do Pair(p) then Pair(p) done) do Pair(a, b) then a * 10 + b done";
     let checked = check(source).expect("the program is accepted");
-    let failure = certify(&checked).expect_err("the calculus has no rule for it");
-    assert_eq!(
-        failure.to_string(),
-        "no rule: a tag with an unwritable payload"
-    );
+    if let Err(failure) = certify(&checked) {
+        panic!("{source:?} does not certify: {failure}");
+    }
 }
 
 #[test]

@@ -1,6 +1,6 @@
-use goat::{HostValue, Profile, STUCK_MESSAGE};
+use goat::{HostValue, Profile};
 use goat_mir::frame;
-use goat_native::session::{GoatEvent, GoatProgram, Limits, Output, Session, Stop};
+use goat_native::session::{GoatEvent, GoatProgram, Output, Session};
 use goat_native_driver::interactive::subscriptions;
 use goat_native_driver::{Library, clang_available};
 use std::ffi::{CString, c_void};
@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const BOUNCE: &str = include_str!("../../examples/canvas/bounce.goat");
+const BACKGROUND: &str = include_str!("../../examples/canvas/background.goat");
 const CATCH: &str = include_str!("../../examples/canvas/catch.goat");
 
 /// A program that traps on the first frame event.
@@ -38,7 +39,7 @@ draw = program(model) do [Dot({x: 10, y: 10, r: 5, fill: "red"})] done
 
 enum Seen {
     Frame(Vec<u8>),
-    Stopped(Stop, String),
+    Stopped(String),
 }
 
 struct Channel(Mutex<mpsc::Sender<Seen>>);
@@ -48,12 +49,12 @@ impl Output for Channel {
         let _ = self.0.lock().unwrap().send(Seen::Frame(bytes.to_vec()));
     }
 
-    fn stopped(&self, reason: Stop, message: &str) {
+    fn stopped(&self, message: &str) {
         let _ = self
             .0
             .lock()
             .unwrap()
-            .send(Seen::Stopped(reason, message.to_string()));
+            .send(Seen::Stopped(message.to_string()));
     }
 }
 
@@ -88,15 +89,16 @@ fn program_of(source: &str) -> GoatProgram {
         update: unsafe { library.symbol("goat_update") }.unwrap(),
         draw: unsafe { library.symbol("goat_draw") }.unwrap(),
         alloc: unsafe { library.symbol("goat_alloc") }.unwrap(),
+        task_main: unsafe { library.symbol("goat_task_main") }.ok(),
         events: events.as_ptr(),
         event_count: events.len() as u64,
     }
 }
 
-fn start(source: &str, limits: Limits) -> (Session, mpsc::Receiver<Seen>) {
+fn start(source: &str) -> (Session, mpsc::Receiver<Seen>) {
     let (sender, seen) = mpsc::channel();
     let output = Arc::new(Channel(Mutex::new(sender)));
-    let session = Session::start(program_of(source), source.to_string(), output, limits).unwrap();
+    let session = Session::start(program_of(source), source.to_string(), output).unwrap();
     (session, seen)
 }
 
@@ -118,7 +120,7 @@ fn next_picture(seen: &mpsc::Receiver<Seen>) -> Picture {
             .unwrap();
             calls
         }
-        Seen::Stopped(_, message) => panic!("the program stopped: {message}"),
+        Seen::Stopped(message) => panic!("the program stopped: {message}"),
     }
 }
 
@@ -143,7 +145,7 @@ macro_rules! need_clang {
 #[test]
 fn frame_events_animate_the_picture() {
     need_clang!();
-    let (_session, seen) = start(BOUNCE, Limits::default());
+    let (_session, seen) = start(BOUNCE);
     let first = x_of(&next_picture(&seen), "circle");
     assert_eq!(first, 40.0);
     let mut later = first;
@@ -156,7 +158,7 @@ fn frame_events_animate_the_picture() {
 #[test]
 fn a_key_reaches_update_through_the_event_constructor() {
     need_clang!();
-    let (session, seen) = start(CATCH, Limits::default());
+    let (session, seen) = start(CATCH);
     assert_eq!(x_of(&next_picture(&seen), "rect"), 160.0);
     session.key(true, "ArrowLeft");
     let moved = (0..50)
@@ -168,12 +170,11 @@ fn a_key_reaches_update_through_the_event_constructor() {
 #[test]
 fn a_trap_is_reported_with_the_message_and_the_site() {
     need_clang!();
-    let (_session, seen) = start(TRAPS, Limits::default());
+    let (_session, seen) = start(TRAPS);
     loop {
         match next(&seen) {
             Seen::Frame(_) => {}
-            Seen::Stopped(reason, message) => {
-                assert_eq!(reason, Stop::Trap);
+            Seen::Stopped(message) => {
                 assert!(message.contains("division by zero"), "{message}");
                 assert!(message.contains("5 // 0"), "{message}");
                 break;
@@ -183,28 +184,102 @@ fn a_trap_is_reported_with_the_message_and_the_site() {
 }
 
 #[test]
-fn a_runaway_update_is_stopped_by_the_watchdog() {
+fn closing_a_session_returns_while_the_program_spins() {
     need_clang!();
-    let limits = Limits {
-        call: Duration::from_millis(200),
-        ..Limits::default()
-    };
-    let (session, seen) = start(SPINS, limits);
+    let (session, seen) = start(SPINS);
     next_picture(&seen);
     session.key(true, "a");
+    // Longer than any frame takes: the program is left to run, and says nothing.
+    while seen.recv_timeout(Duration::from_millis(1500)).is_ok() {}
+    let (done, closed) = mpsc::channel();
+    std::thread::spawn(move || {
+        drop(session);
+        done.send(()).unwrap();
+    });
+    closed
+        .recv_timeout(Duration::from_secs(20))
+        .expect("the session closes although the program is still spinning");
+}
+
+/// A program whose task waits for a message the root sends from a key press, and whose frames poll
+/// the task for its answer. It can only run with the task on a thread of its own.
+const WAITS_FOR_A_KEY: &str = r#"
+start = program(inbox) do
+  {inbox: inbox, job: spawn(program() do inbox.receive() * 2 done), answer: None}
+done
+init = start(channel())
+update = program(model, event) do
+  match event do
+    KeyPress(key) then
+      model.inbox.send(21);
+      model
+    Frame(dt) then {
+      inbox: model.inbox,
+      job: model.job,
+      answer: model.job.try_receive()
+    }
+    else model
+  done
+done
+draw = program(model) do
+  match model.answer do
+    Some(n) then [Dot({x: unwrap(n), y: 10, r: 5, fill: "red"})]
+    None then [Dot({x: 10, y: 10, r: 5, fill: "red"})]
+  done
+done
+"#;
+
+/// A program that spawns a task nobody holds, which traps.
+const TASK_TRAPS: &str = r#"
+start = program() do
+  spawn(program() do trap("boom") done);
+  {ticks: 0}
+done
+init = start()
+update = program(model, event) do
+  match event do
+    Frame(dt) then {ticks: model.ticks + 1}
+    else model
+  done
+done
+draw = program(model) do [Dot({x: 10, y: 10, r: 5, fill: "red"})] done
+"#;
+
+#[test]
+fn a_background_job_is_polled_across_frames_on_a_thread() {
+    need_clang!();
+    let (_session, seen) = start(BACKGROUND);
+    // The handle lives in the model, so the task outlives every update until one finds its answer.
     loop {
-        match next(&seen) {
-            Seen::Frame(_) => {}
-            Seen::Stopped(reason, message) => {
-                assert_eq!(reason, Stop::Stuck);
-                assert_eq!(message, STUCK_MESSAGE);
-                break;
-            }
+        let picture = next_picture(&seen);
+        if picture.iter().any(|(name, _)| name == "rect") {
+            break;
         }
     }
-    session.key(true, "b");
-    assert!(
-        seen.recv_timeout(Duration::from_millis(300)).is_err(),
-        "a stopped program says nothing more"
-    );
+}
+
+#[test]
+fn a_task_waits_on_a_thread_for_a_message_a_later_event_sends() {
+    need_clang!();
+    let (session, seen) = start(WAITS_FOR_A_KEY);
+    assert_eq!(x_of(&next_picture(&seen), "circle"), 10.0);
+    session.key(true, "a");
+    let answered = (0..200)
+        .map(|_| x_of(&next_picture(&seen), "circle"))
+        .find(|x| *x != 10.0);
+    assert_eq!(answered, Some(42.0));
+}
+
+#[test]
+fn a_task_nobody_holds_that_traps_stops_the_session() {
+    need_clang!();
+    let (_session, seen) = start(TASK_TRAPS);
+    // Frames come every 16 ms, so the trap has to arrive within a few hundred of them.
+    for _ in 0..500 {
+        if let Seen::Stopped(message) = next(&seen) {
+            assert!(message.contains("boom"), "{message}");
+            return;
+        }
+    }
+    panic!("500 frames went by and the session never reported the unheld task's trap");
 }

@@ -1,0 +1,79 @@
+name: Bench
+
+# Performance baselines (bench/README.md). Never on pull_request: wall-clock numbers on a shared
+# runner decide nothing about a change, and the self-hosted runners take only these triggers.
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  # Runs on the shared goat-runners, so wall-time numbers carry the load average they ran under and
+  # only report; a dedicated amd64 set would let wall time gate too (bench/README.md).
+  linux:
+    runs-on: goat-runners
+    timeout-minutes: 90
+    env:
+      GOAT_CLANG: clang-23
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Enable rust
+        run: echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Build goat
+        run: cargo build --release -p goat_cli
+
+      - name: Machine state
+        run: |
+          echo "runner: shared goat-runners"
+          uptime
+          command -v perf || echo "perf is not installed: instructions retired will be n/a"
+
+      - name: Measure
+        run: python3 bench/run.py --goat target/release/goat --label "$GITHUB_SHA" --out bench-result.json
+
+      # Instructions retired are nearly deterministic, so they gate; wall time on a shared runner
+      # only reports.
+      - name: Compare with the stored baseline
+        run: python3 bench/compare.py bench/baseline/x86_64-linux.json bench-result.json --instructions-fail 3 | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: bench-x86_64-linux
+          path: bench-result.json
+
+  # Skips unless the repository variable BENCH_MACOS_RUNNER names an Apple silicon runner's label:
+  # no such runner exists yet, and a job on a missing label would queue until it times out.
+  macos:
+    if: vars.BENCH_MACOS_RUNNER != ''
+    runs-on: ${{ vars.BENCH_MACOS_RUNNER }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build goat
+        run: cargo build --release -p goat_cli
+
+      - name: Machine state
+        run: uptime
+
+      - name: Measure
+        run: python3 bench/run.py --goat target/release/goat --label "$GITHUB_SHA" --out bench-result.json
+
+      - name: Compare with the stored baseline
+        run: python3 bench/compare.py bench/baseline/aarch64-darwin.json bench-result.json --wall-fail 50 | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: bench-aarch64-darwin
+          path: bench-result.json

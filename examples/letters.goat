@@ -5,7 +5,7 @@ show_letters = program(word, at) do
   if at >= char_count(word)
     then 0
     else
-      shown = print(char_at(word, at))
+      shown = print(expect(char_at(word, at), "at is inside the word"))
       show_letters(word, at + 1)
   done
 done

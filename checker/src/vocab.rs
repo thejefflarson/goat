@@ -28,6 +28,17 @@ pub struct Vocab {
     pub keys: Group,
     /// Goat source the host's decoders live in, appended to its prelude.
     pub prelude: String,
+    /// What only a program that runs once may use: a window program that
+    /// names one of these functions is refused.
+    pub run_once: Vec<RunOnce>,
+}
+
+/// A `foreign` module of the prelude whose functions a window program lacks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunOnce {
+    pub module: String,
+    /// The shape a window program is told to return from `draw` instead.
+    pub instead: String,
 }
 
 /// An event the host sends `update`.
@@ -199,6 +210,7 @@ impl Vocab {
                 params: 0,
             },
             prelude: String::new(),
+            run_once: Vec::new(),
         }
     }
 

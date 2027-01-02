@@ -11,8 +11,10 @@
 
 mod env;
 mod syntax;
+mod table;
 mod vtyping;
 
 pub use env::*;
 pub use syntax::*;
+pub use table::*;
 pub use vtyping::*;

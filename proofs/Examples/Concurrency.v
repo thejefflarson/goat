@@ -31,6 +31,7 @@ Require Import Goat.Calculus.Subst.
 Require Import Goat.Soundness.Meta.
 Require Import Goat.Soundness.Sound.
 Require Import Goat.Examples.HostCalls.
+Require Import Goat.Examples.Results.
 From Stdlib Require Import Lia.
 
 (* ---- the handle's type ---- *)
@@ -41,7 +42,7 @@ Definition channel_body (A : typ) : typ :=
   typ_Record (row_Ext 0 (typ_Arrow (typ_Bvar 0) (typ_Arrow A typ_Unit))
     (row_Ext 1 (typ_Arrow (typ_Bvar 0) A)
       (row_Ext 2 (typ_Arrow (typ_Bvar 0)
-                    (typ_Grp lookup_group_host_calls (typ_Arrow A typ_Unit)))
+                    (typ_Grp option_group_host_calls (typ_Arrow A typ_Unit)))
         row_Empty))).
 
 Definition IntChannel : typ := typ_Mu (channel_body typ_Int).
@@ -52,11 +53,13 @@ Proof. simpl. repeat split; first [ exact I | lia ]. Qed.
 Example IntChannel_is_guarded : guarded (channel_body typ_Int).
 Proof. unfold guarded. simpl. repeat split; auto. Qed.
 
-(* The task handle: `receive` and `try_receive`, labels 1 and 2. *)
+(* The task handle, labels 1 and 2: `receive` gives `Result(A, String)` and
+   `try_receive` an `Option` of it. *)
 Definition task_body (A : typ) : typ :=
-  typ_Record (row_Ext 1 (typ_Arrow (typ_Bvar 0) A)
+  typ_Record (row_Ext 1 (typ_Arrow (typ_Bvar 0) (result_ty A typ_String))
     (row_Ext 2 (typ_Arrow (typ_Bvar 0)
-                  (typ_Grp lookup_group_host_calls (typ_Arrow A typ_Unit)))
+                  (typ_Grp option_group_host_calls
+                     (typ_Arrow (result_ty A typ_String) typ_Unit)))
       row_Empty)).
 
 Definition IntTask : typ := typ_Mu (task_body typ_Int).
@@ -129,13 +132,13 @@ Qed.
 Definition spawn_scheme (a h : atom) : scheme :=
   poly_scheme a h
     (typ_Arrow (typ_Arrow typ_Unit (typ_Var a))
-       (task_handle 1 2 lookup_group_host_calls a h)).
+       (task_handle 1 2 option_group_host_calls result_g a h)).
 
 Definition spawn_ctx (x a h : atom) : ctx := [(x, spawn_scheme a h)].
 
 Lemma spawn_scheme_is_host_poly : forall a h, a <> h -> host_poly (spawn_scheme a h).
 Proof.
-  intros a h Hne. apply hp_spawn; [ exact Hne | discriminate | reflexivity ].
+  intros a h Hne. apply hp_spawn; [ exact Hne | discriminate | reflexivity | reflexivity ].
 Qed.
 
 Lemma spawn_host_ctx : forall x a h, a <> h -> host_ctx (spawn_ctx x a h).
@@ -153,8 +156,8 @@ Proof.
   refine (conj _ (conj _ (conj _ (conj _ (conj _ _))))).
   - intros x Hx. apply at_int_and_identity. exact Hx.
   - intros r Hr. reflexivity.
-  - unfold spawn_scheme, poly_scheme, task_handle, receive_ty, try_receive_ty,
-      task_body, IntTask. cbn.
+  - unfold spawn_scheme, poly_scheme, task_handle, task_receive_ty,
+      task_try_receive_ty, outcome_ty, task_body, IntTask. cbn.
     rewrite at_int_and_a, at_int_and_h by exact Hne. reflexivity.
   - intros x Hx. apply at_int_and_any. exact I.
   - intros r Hr. cbn in Hr. fsetdec.
@@ -188,7 +191,7 @@ Proof.
                     (typ_Record (row_Ext 0 (typ_Arrow IntChannel (typ_Arrow typ_Int typ_Unit))
                        (row_Ext 1 (typ_Arrow IntChannel typ_Int)
                           (row_Ext 2 (typ_Arrow IntChannel
-                             (typ_Grp lookup_group_host_calls (typ_Arrow typ_Int typ_Unit)))
+                             (typ_Grp option_group_host_calls (typ_Arrow typ_Int typ_Unit)))
                              row_Empty)))))
       by (change (typ_Record _) with (open_typ 0 IntChannel (channel_body typ_Int));
           apply T_Unfold; [ apply IntChannel_is_closed | apply IntChannel_is_guarded | exact Ht_ty ]).
@@ -220,7 +223,7 @@ Definition job_receive (sp : atom) : exp :=
     (e_fold (e_app (e_fvar_f sp) (e_abs (e_num 42)))).
 
 Example job_receive_types : forall sp a h, a <> h ->
-  typing d_any (spawn_ctx sp a h) (job_receive sp) typ_Int.
+  typing d_any (spawn_ctx sp a h) (job_receive sp) (result_ty typ_Int typ_String).
 Proof.
   intros sp a h Hne.
   assert (Hu : uniq (spawn_ctx sp a h)) by solve_uniq.
@@ -234,9 +237,11 @@ Proof.
           [ exact Hu2 | apply binds_cons_2; reflexivity | apply inst_mono_self ]).
     assert (Hun : typing d_any ((t ~ sch_mono IntTask) ++ spawn_ctx sp a h)
                     (e_unfold (e_fvar_f t))
-                    (typ_Record (row_Ext 1 (typ_Arrow IntTask typ_Int)
+                    (typ_Record (row_Ext 1
+                       (typ_Arrow IntTask (result_ty typ_Int typ_String))
                        (row_Ext 2 (typ_Arrow IntTask
-                          (typ_Grp lookup_group_host_calls (typ_Arrow typ_Int typ_Unit)))
+                          (typ_Grp option_group_host_calls
+                             (typ_Arrow (result_ty typ_Int typ_String) typ_Unit)))
                           row_Empty))))
       by (change (typ_Record _) with (open_typ 0 IntTask (task_body typ_Int));
           apply T_Unfold; [ apply IntTask_is_closed | apply IntTask_is_guarded | exact Ht_ty ]).

@@ -136,35 +136,35 @@ let go: ({stop: Bool, …}) -> a
 type Number
 
 == editor/document.goat
-error user:26679..26685 Other: unknown tag `Loaded`
-error user:26715..26722 Other: unknown tag `Changed`
-error user:26753..26761 Other: unknown tag `Selected`
-error user:26793..26800 Other: unknown tag `Pressed`
-error user:26867..26871 Other: unknown name `Bind`
-error user:26912..26916 Other: unknown name `Bind`
-error user:26967..26971 Other: unknown name `Bind`
-error user:27024..27028 Other: unknown name `Bind`
-error user:27067..27071 Other: unknown name `Bind`
-error user:27111..27115 Other: unknown name `Bind`
-error user:27152..27156 Other: unknown name `Bind`
-error user:27199..27203 Other: unknown name `Bind`
-error user:27241..27245 Other: unknown name `Bind`
-error user:27291..27295 Other: unknown name `Bind`
-error user:27345..27349 Other: unknown name `Bind`
-error user:27401..27405 Other: unknown name `Bind`
-error user:27461..27465 Other: unknown name `Bind`
-error user:27515..27519 Other: unknown name `Bind`
-error user:27600..27603 Other: unknown name `Doc`
+error user:26804..26810 Other: unknown tag `Loaded`
+error user:26840..26847 Other: unknown tag `Changed`
+error user:26878..26886 Other: unknown tag `Selected`
+error user:26918..26925 Other: unknown tag `Pressed`
+error user:26992..26996 Other: unknown name `Bind`
+error user:27037..27041 Other: unknown name `Bind`
+error user:27092..27096 Other: unknown name `Bind`
+error user:27149..27153 Other: unknown name `Bind`
+error user:27192..27196 Other: unknown name `Bind`
+error user:27236..27240 Other: unknown name `Bind`
+error user:27277..27281 Other: unknown name `Bind`
+error user:27324..27328 Other: unknown name `Bind`
+error user:27366..27370 Other: unknown name `Bind`
+error user:27416..27420 Other: unknown name `Bind`
+error user:27470..27474 Other: unknown name `Bind`
+error user:27526..27530 Other: unknown name `Bind`
+error user:27586..27590 Other: unknown name `Bind`
+error user:27640..27644 Other: unknown name `Bind`
+error user:27725..27728 Other: unknown name `Doc`
 
 == editor/format.goat
-error user:9115..9119 Other: unknown name `Edit`
-error user:23365..23369 Other: unknown name `Edit`
-error user:24080..24086 Other: unknown tag `Edited`
+error user:9180..9184 Other: unknown name `Edit`
+error user:23522..23526 Other: unknown name `Edit`
+error user:24237..24243 Other: unknown tag `Edited`
 
 == editor/highlight.goat
-error user:12440..12444 Other: unknown name `Span`
-error user:12965..12971 Other: unknown tag `Edited`
-error user:13068..13076 Other: unknown tag `HostTags`
+error user:12475..12479 Other: unknown name `Span`
+error user:13000..13006 Other: unknown tag `Edited`
+error user:13103..13111 Other: unknown tag `HostTags`
 
 == editor/theme.goat
 error user:657..663 Other: unknown tag `Opened`
@@ -181,7 +181,6 @@ let step: ({x: a, y: b, path: List({x: a, y: b}), …}, a, b) -> {x: a, y: b, pa
 let update: ({x: a, y: b, path: List({x: a, y: b}), …}, [KeyDown: Key, …]) -> {x: a, y: b, path: List({x: a, y: b}), …}
 let draw: ({path: a, …}) -> List([Polyline: {points: a, color: String}, …])
 type {init: {x: Number, y: Number, path: List({x: Number, y: Number})}, update: ({x: Number, y: Number, path: List({x: Number, y: Number})}, [KeyDown: Key]) -> {x: Number, y: Number, path: List({x: Number, y: Number})}, draw: ({path: List({x: Number, y: Number}), x: Number, y: Number}) -> List([Polyline: {points: List({x: Number, y: Number}), color: String}]), @key_of: (String) -> Key}
-warning user:682..729 Other: tag `Polyline` is constructed but never matched anywhere
 
 == examples/bench/particles.goat
 error user:987..992 Other: unknown tag `Frame`
@@ -211,6 +210,20 @@ let stop: a
 let loop: (a) -> Unit
 type Unit
 
+== examples/board/button_counter.goat
+error user:623..636 Other: unknown tag `ButtonPressed`
+error user:800..806 Other: unknown tag `Missed`
+
+== examples/board/rainbow.goat
+let paint: (Number, Number, Number, Number) -> Unit
+let shine: (Number) -> Unit
+let delay: (Number) -> Unit
+let wheel: (a) -> {red: a, green: a, blue: a}
+let start: a
+let stop: a
+let loop: (Number) -> Unit
+type Unit
+
 == examples/building_text.goat
 let digit: (Number) -> String
 let text_of: (Number) -> String
@@ -221,10 +234,11 @@ let _: Unit
 type Unit
 
 == examples/canvas/background.goat
-error user:1092..1097 Other: unknown tag `Frame`
-error user:1263..1266 Other: unknown name `Dot`
-error user:1459..1462 Other: unknown name `Box`
-error user:1523..1528 Other: unknown name `Label`
+error user:1160..1165 Other: unknown tag `Frame`
+error user:1331..1334 Other: unknown name `Dot`
+error user:1613..1616 Other: unknown name `Box`
+error user:1681..1686 Other: unknown name `Label`
+error user:1779..1784 Other: unknown name `Label`
 
 == examples/canvas/bounce.goat
 error user:757..762 Other: unknown tag `Frame`
@@ -254,20 +268,24 @@ error user:1120..1123 Other: unknown name `Box`
 
 == examples/channels.goat
 let square: (a) -> a
-let three: {receive: () -> Number, try_receive: () -> Lookup(Number)}
-let four: {receive: () -> Number, try_receive: () -> Lookup(Number)}
+let three: {receive: () -> Result(Number, String), try_receive: () -> Option(Result(Number, String))}
+let four: {receive: () -> Result(Number, String), try_receive: () -> Option(Result(Number, String))}
 let _: Unit
-let talk: {receive: () -> String, send: (String) -> Unit, try_receive: () -> Lookup(String)}
+let talk: {receive: () -> String, send: (String) -> Unit, try_receive: () -> Option(String)}
 let _: Unit
 let _: Unit
 let _: Unit
 let _: Unit
 let _: Unit
 let greet: ({send: …}) -> a
-let _: {receive: () -> Unit, try_receive: () -> Lookup(Unit)}
+let _: {receive: () -> Result(Unit, String), try_receive: () -> Option(Result(Unit, String))}
 let _: Unit
-let small: {receive: () -> Number, send: (Number) -> Unit, try_receive: () -> Lookup(Number)}
+let small: {receive: () -> Number, send: (Number) -> Unit, try_receive: () -> Option(Number)}
 let _: Unit
+let _: Unit
+let _: Unit
+let oven: (a) -> String
+let hot: {receive: () -> Result(String, String), try_receive: () -> Option(Result(String, String))}
 let _: Unit
 type Unit
 
@@ -309,10 +327,10 @@ let checks: Unit
 type Unit
 
 == examples/creatures.goat
-let listen: ({name: a, energy: b}, Message(b, {send: …})) -> Lookup({name: a, energy: b})
-let adopt: (a, b, b) -> {job: {receive: () -> {name: a, energy: b}, try_receive: () -> Lookup({name: a, energy: b})}, replies: {receive: () -> {name: a, energy: b}, send: ({name: a, energy: b}) -> Unit, try_receive: () -> Lookup({name: a, energy: b})}}
-let fido: {job: {receive: () -> {name: String, energy: Number}, try_receive: () -> Lookup({name: String, energy: Number})}, replies: {receive: () -> {name: String, energy: Number}, send: ({name: String, energy: Number}) -> Unit, try_receive: () -> Lookup({name: String, energy: Number})}}
-let tilly: {job: {receive: () -> {name: String, energy: Number}, try_receive: () -> Lookup({name: String, energy: Number})}, replies: {receive: () -> {name: String, energy: Number}, send: ({name: String, energy: Number}) -> Unit, try_receive: () -> Lookup({name: String, energy: Number})}}
+let listen: ({name: a, energy: b}, Message(b, {send: …})) -> Option({name: a, energy: b})
+let adopt: (a, b, b) -> {job: {receive: () -> Result({name: a, energy: b}, String), try_receive: () -> Option(Result({name: a, energy: b}, String))}, replies: {receive: () -> {name: a, energy: b}, send: ({name: a, energy: b}) -> Unit, try_receive: () -> Option({name: a, energy: b})}}
+let fido: {job: {receive: () -> Result({name: String, energy: Number}, String), try_receive: () -> Option(Result({name: String, energy: Number}, String))}, replies: {receive: () -> {name: String, energy: Number}, send: ({name: String, energy: Number}) -> Unit, try_receive: () -> Option({name: String, energy: Number})}}
+let tilly: {job: {receive: () -> Result({name: String, energy: Number}, String), try_receive: () -> Option(Result({name: String, energy: Number}, String))}, replies: {receive: () -> {name: String, energy: Number}, send: ({name: String, energy: Number}) -> Unit, try_receive: () -> Option({name: String, energy: Number})}}
 let _: Unit
 let _: Unit
 let _: Unit
@@ -386,8 +404,6 @@ let init: {ticks: Number, x: Number, y: Number}
 let update: ({ticks: a, x: b, y: c, …}, [Tick, KeyDown: Key]) -> {ticks: a, x: b, y: c, …}
 let draw: ({x: a, y: b, …}) -> List([Line: {x1: c, y1: d, x2: a, y2: b, color: String}, Polyline: {points: List({x: a, y: b}), color: String}, …])
 type {init: {ticks: Number, x: Number, y: Number}, update: ({ticks: Number, x: Number, y: Number}, [Tick: Number, KeyDown: Key]) -> {ticks: Number, x: Number, y: Number}, draw: ({x: Number, y: Number, ticks: Number}) -> List([Line: {x1: Number, y1: Number, x2: Number, y2: Number, color: String}, Polyline: {points: List({x: Number, y: Number}), color: String}]), @key_of: (String) -> Key}
-warning user:840..900 Other: tag `Line` is constructed but never matched anywhere
-warning user:906..1019 Other: tag `Polyline` is constructed but never matched anywhere
 
 == examples/letters.goat
 let show_letters: (String, Number) -> a
@@ -433,6 +449,16 @@ let twin: {x: …, moved: …, at: …}
 let tools: {double: (Number) -> Number}
 type Number
 
+== examples/mines.goat
+let board: List(List(String))
+let square: (Number, Number) -> Option(String)
+let steps: List(List(Number))
+let mines_near: (Number, Number) -> a
+let start: a
+let stop: a
+let loop: (Number) -> Unit
+type Unit
+
 == examples/my_list.goat
 let size: (Pile(a)) -> b
 let total: (Pile(a)) -> a
@@ -441,6 +467,18 @@ let words: Pile(String)
 let _: Unit
 let _: Unit
 type Number
+
+== examples/options.goat
+let colors: List(String)
+let _: Unit
+let _: Unit
+let _: Unit
+let _: Unit
+let _: Unit
+let _: Unit
+let half: (a) -> Option(a)
+let _: Unit
+type Unit
 
 == examples/ordering.goat
 let _: Unit
@@ -480,14 +518,23 @@ let sum: ({x: a, y: a, …}) -> a
 type Number
 warning user:207..210 Other: `sum` replaces the built-in `sum`
 
+== examples/results.goat
+let prices: {tree: …, less: …, set: …, remove: …, get: …, has: …, keys: …, values: …, size: …, each: …}
+let price: (String) -> Result(Number, String)
+let total: (String, String) -> Result(Number, String)
+let show: (Result(a, b)) -> Unit
+let _: Unit
+let _: Unit
+let _: Unit
+let _: Unit
+let ignored: Result(Number, String)
+type Unit
+
 == examples/shapes.goat
 let init: {x: Number}
 let update: ({x: a, …}, [Tick]) -> {x: a}
 let draw: ({x: a, …}) -> List([Rect: {x: b, y: c, w: d, h: e, color: String}, Circle: {x: a, y: f, r: g, color: String}, Text: {x: h, y: i, text: String, color: String}, …])
 type {init: {x: Number}, update: ({x: Number}, [Tick: Number]) -> {x: Number}, draw: ({x: Number}) -> List([Rect: {x: Number, y: Number, w: Number, h: Number, color: String}, Circle: {x: Number, y: Number, r: Number, color: String}, Text: {x: Number, y: Number, text: String, color: String}]), @key_of: (String) -> Key}
-warning user:541..591 Other: tag `Rect` is constructed but never matched anywhere
-warning user:597..646 Other: tag `Circle` is constructed but never matched anywhere
-warning user:652..702 Other: tag `Text` is constructed but never matched anywhere
 
 == examples/spiral.goat
 let _: Unit
@@ -580,21 +627,43 @@ error user:193..198 Other: unknown name `Space`
 error user:360..364 Other: unknown name `Char`
 
 == prelude/prelude.goat
-error user:480..485 Other: duplicate tag `Empty`; a tag belongs to exactly one declaration
-error user:488..492 Other: duplicate tag `Link`; a tag belongs to exactly one declaration
-error user:585..593 Other: duplicate tag `DictLeaf`; a tag belongs to exactly one declaration
-error user:596..604 Other: duplicate tag `DictNode`; a tag belongs to exactly one declaration
-error user:641..648 Other: duplicate tag `Missing`; a tag belongs to exactly one declaration
-error user:651..656 Other: duplicate tag `Found`; a tag belongs to exactly one declaration
-error user:887..896 Other: duplicate tag `ValNumber`; a tag belongs to exactly one declaration
-error user:907..915 Other: duplicate tag `ValWhole`; a tag belongs to exactly one declaration
-error user:923..930 Other: duplicate tag `ValText`; a tag belongs to exactly one declaration
-error user:941..948 Other: duplicate tag `ValBool`; a tag belongs to exactly one declaration
-error user:957..964 Other: duplicate tag `ValUnit`; a tag belongs to exactly one declaration
-error user:967..975 Other: duplicate tag `ValItems`; a tag belongs to exactly one declaration
-error user:987..996 Other: duplicate tag `ValFields`; a tag belongs to exactly one declaration
-error user:1032..1038 Other: duplicate tag `ValTag`; a tag belongs to exactly one declaration
-error user:1058..1069 Other: duplicate tag `ValFunction`; a tag belongs to exactly one declaration
+error user:1545..1565 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:1596..1626 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:1596..1626 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:1657..1684 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:3782..3809 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:3774..3810 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:4037..4060 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:4029..4061 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:4104..4127 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:4097..4128 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:5394..5419 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:5306..5312 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:5362..5368 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:5173..5431 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:5523..5554 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:5445..5586 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:5610..5627 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:15528..15557 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:15593..15624 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:17935..17942 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:17903..17944 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:18030..18037 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:17997..18039 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:18209..18216 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:18175..18218 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:18428..18463 Other: the tag `ValNumber` is not allowed here; the other side never has it. Your `ValNumber` and goat's `ValNumber` are different tags.
+error user:20535..20540 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:20365..20611 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:20785..20808 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:20857..20862 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:20706..20903 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:21082..21127 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:20985..21169 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:21587..21610 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:21570..21687 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:21690..21714 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
+error user:21690..21714 Other: the tag `Empty` is not allowed here; the other side never has it. Your `Empty` and goat's `Empty` are different tags.
 
 == prelude/turtle.goat
 let forward: (Number) -> Unit

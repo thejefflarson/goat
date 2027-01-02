@@ -76,10 +76,11 @@ fn every_example_behaves_the_same_with_a_prelude_around_it(runtime: Runtime) {
             && !uses_built_in_prelude
             && !driven_by_a_host
         {
-            let src = fs::read_to_string(&path).unwrap();
+            let source = fs::read_to_string(&path).unwrap();
+            let src = conformance::failures::without_failures(&source);
             assert_eq!(
-                run_with_prelude(runtime, &prelude(), &src),
-                run(runtime, &src),
+                run_with_prelude(runtime, &prelude(), src),
+                run(runtime, src),
                 "{}",
                 path.display()
             );

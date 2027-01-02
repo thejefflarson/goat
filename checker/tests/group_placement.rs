@@ -1,23 +1,13 @@
-//! Which functions of a block the checker infers as one group, which
-//! `DK_group_hoist`, `DK_group_late` and `fn_run_names` in `proofs/Syntax/Denotation/Denotation.v`
-//! denote: functions glued by forward mentions are one group, typed together
-//! (a member is used at one type inside the group); a backward mention counts
-//! only into a group still open, so a member already generalized is used at
-//! any type.
+//! Which functions of a block the checker generalizes together (ADR 0003): those
+//! that call each other. A function that only uses another waits until that one
+//! is generalized, wherever either is written, so it may use it at any type.
 
-use goat_testkit::turtle::check_with_prelude;
 use goat_testkit::{NO_PRELUDE, accepted};
 
-fn rejected(source: &str) {
-    assert!(
-        check_with_prelude("", source).is_err(),
-        "should not check: {source}"
-    );
-}
-
 #[test]
-fn a_function_named_ahead_of_its_declaration_joins_the_group() {
-    rejected(
+fn a_function_named_ahead_of_its_declaration_is_used_at_two_types() {
+    accepted(
+        NO_PRELUDE,
         "f = program(x) do {a: g(1), b: g(\"s\")} done\n\
          g = program(y) do y done\n\
          f(0)",
@@ -76,12 +66,10 @@ fn an_unlinked_member_between_two_linked_ones_is_still_typed_apart() {
     );
 }
 
-/// The checker glues a forward mention across a value binding; `Den_blk` reads
-/// a group only among consecutive functions, so `g` stays a free name there
-/// (the residual recorded in `proofs/README.md`).
 #[test]
-fn a_forward_mention_across_a_value_still_joins_the_group() {
-    rejected(
+fn a_forward_mention_across_a_value_is_used_at_two_types() {
+    accepted(
+        NO_PRELUDE,
         "f = program(x) do {a: g(1), b: g(\"s\")} done\n\
          v = 1\n\
          g = program(y) do y done\n\

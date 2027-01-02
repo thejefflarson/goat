@@ -5,15 +5,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { SHORTCUTS_OFF, UNDO_RESET } from "./document.ts";
-import { FakeView, openLink, threaded } from "./document.fixture.ts";
-
-const until = async (predicate: () => boolean) => {
-  const deadline = Date.now() + 20_000;
-  while (!predicate()) {
-    assert.ok(Date.now() < deadline, "timed out");
-    await new Promise((wake) => setTimeout(wake, 5));
-  }
-};
+import { FakeView, openLink, threaded, until } from "./document.fixture.ts";
 
 // The widget's own typing, as the browser reports it: the change, then the caret.
 const typeInto = (t: { view: FakeView; link: { changed(): void; selected(): void } }, at: number, text: string) => {
@@ -71,6 +63,16 @@ test("typing is the widget's own, the program agrees with it, and undo takes it 
     await until(() => t.view.value === "a");
     assert.equal(t.link.pressed("Mod-Shift-z"), true);
     await until(() => t.view.value === "abc");
+  });
+});
+
+test("undo takes a replaced program back, as after choosing an example", async () => {
+  const t = await opened("forward(12345)");
+  await within(t, async () => {
+    t.view.value = 'color("purple")';
+    t.link.changed("replace");
+    assert.equal(t.link.pressed("Mod-z"), true);
+    await until(() => t.view.value === "forward(12345)");
   });
 });
 

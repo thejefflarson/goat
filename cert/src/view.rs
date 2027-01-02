@@ -213,17 +213,6 @@ impl View for Exp {
     }
 }
 
-impl View for Entry {
-    type V = spec::Entry;
-
-    open spec fn view(&self) -> spec::Entry {
-        match *self {
-            Entry::Ext(l, t) => spec::Entry::Ext(l as nat, t@),
-            Entry::Maybe(l, p, t) => spec::Entry::Maybe(l as nat, p@, t@),
-        }
-    }
-}
-
 impl View for Sort {
     type V = spec::Sort;
 
@@ -342,14 +331,6 @@ impl View for Scheme {
 
 pub open spec fn typs_view(v: Seq<Typ>) -> Seq<spec::STyp> {
     Seq::new(v.len(), |i: int| v[i]@)
-}
-
-pub open spec fn inst_view(v: Seq<(u32, Typ)>) -> Seq<(nat, spec::STyp)> {
-    Seq::new(v.len(), |i: int| (v[i].0 as nat, v[i].1@))
-}
-
-pub open spec fn rinst_view(v: Seq<(u32, Row)>) -> Seq<(nat, spec::SRow)> {
-    Seq::new(v.len(), |i: int| (v[i].0 as nat, v[i].1@))
 }
 
 pub open spec fn host_view(h: Seq<(u32, Scheme)>) -> Seq<(u32, spec::SScheme)> {

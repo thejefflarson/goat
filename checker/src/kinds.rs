@@ -6,6 +6,12 @@ use crate::hir::Span;
 use crate::ty::{Names, Ty, show};
 pub use goat_unify::types::kinds::*;
 
+/// `/` is the only thing that refuses an `Int`, and `Int` and `Float` both read `Number`, so this
+/// names neither.
+pub const WHOLE_FOR_FRACTION: &str = "type mismatch: `/` needs a number that can have a fraction, \
+    but this one also has to be a whole number. Multiply a whole number by `1.0` before you divide \
+    it, or use `round`, `floor` or `truncate` where a whole number is needed";
+
 /// The plain-language message for a type that failed `kind`. `whole` is the
 /// type the constraint was applied to; `op` is the operator that applied
 /// it, when the failure is found at the operator rather than later.
@@ -53,6 +59,9 @@ pub fn describe_violation(
                     "can't compare `{whole_text}`{with}: it has a function inside"
                 ))
             }
+        }
+        Kind::Quot if violation.offender == Offender::Type(Ty::Int) => {
+            other(WHOLE_FOR_FRACTION.into())
         }
         Kind::Numeric | Kind::Quot => {
             let op = op.map_or_else(|| "arithmetic".to_string(), |op| format!("`{op}`"));

@@ -4,7 +4,10 @@
 use super::{HostKind, canvas, turtle};
 use goat_checker::hir::Span;
 use goat_checker::{GoatError, Vocab};
+use goat_parser::cst::Cst;
+use goat_parser::interp::parse_recovering;
 use goat_parser::lexer::{Token, TokenKind, declared_tags, tokenize};
+use goat_parser::rule::Rule;
 use std::collections::HashSet;
 
 /// What the names a program uses say about its vocabulary.
@@ -92,11 +95,77 @@ fn is_punct(source: &str, token: &Token, punct: &str) -> bool {
     token.kind == TokenKind::Punct && text(source, token) == punct
 }
 
-/// The vocabulary `source` is written in: the canvas's when it names a canvas
-/// event or shape, the turtle's when it names a turtle one or calls a turtle
-/// function, and the turtle's when it names neither.
-pub fn detect(source: &str) -> Detected {
-    let names = Names::new();
+/// A name that may be a host's, where `source` uses it.
+struct Mention<'a> {
+    name: &'a str,
+    span: Span,
+    /// Called, and so possibly a host's function.
+    called: bool,
+}
+
+/// The names in a parsed program that aren't its own: not a record's label or a
+/// field, and not bound or declared anywhere in it, whatever the scope. A
+/// pattern's head is a tag even when a binding shares its name, so only the
+/// program's own tag takes it away from the host.
+fn mentions_in_tree(cst: &Cst) -> Vec<Mention<'_>> {
+    let (mut bound, mut tags) = (HashSet::new(), HashSet::new());
+    let (mut uses, mut heads) = (Vec::new(), Vec::new());
+    let mut pending = vec![cst.root()];
+    while let Some(node) = pending.pop() {
+        let mut children = node.children().peekable();
+        while let Some(child) = children.next() {
+            if !child.is_rule(Rule::Name) {
+                pending.push(child);
+                continue;
+            }
+            let name = child.text();
+            let mention = |called| Mention {
+                name,
+                span: Span::new(child.span().start, child.span().end),
+                called,
+            };
+            match node.rule() {
+                Some(
+                    Rule::Declaration
+                    | Rule::RecordPattern
+                    | Rule::ListPattern
+                    | Rule::RestBinding
+                    | Rule::Params
+                    | Rule::Labels
+                    | Rule::CountLoop
+                    | Rule::EachLoop,
+                ) => {
+                    bound.insert(name);
+                }
+                Some(Rule::TagCase) => {
+                    tags.insert(name);
+                }
+                Some(
+                    Rule::Field
+                    | Rule::Access
+                    | Rule::Take
+                    | Rule::FieldType
+                    | Rule::GroupName
+                    | Rule::ForeignName,
+                ) => {}
+                Some(Rule::Pattern) => heads.push(mention(false)),
+                _ => uses.push(mention(
+                    children.peek().is_some_and(|next| next.is_rule(Rule::Call)),
+                )),
+            }
+        }
+    }
+    uses.retain(|used| !bound.contains(used.name));
+    uses.append(&mut heads);
+    uses.retain(|used| !tags.contains(used.name));
+    uses.sort_by_key(|used| used.span.start);
+    uses
+}
+
+/// The names in a program that doesn't parse, read from its tokens: all but
+/// its own tags and what follows a `.`, where a name it binds is still a
+/// host's tag but not a host's function.
+fn mentions_in_tokens(source: &str) -> Vec<Mention<'_>> {
     let tokens = tokenize(source);
     let own_tags: HashSet<&str> = declared_tags(source, &tokens).into_iter().collect();
     let bound: HashSet<&str> = tokens
@@ -104,7 +173,7 @@ pub fn detect(source: &str) -> Detected {
         .filter(|w| w[0].kind == TokenKind::Name && is_punct(source, &w[1], "="))
         .map(|w| text(source, &w[0]))
         .collect();
-    let (mut turtle, mut canvas) = (Vec::new(), Vec::new());
+    let mut mentions = Vec::new();
     for (i, token) in tokens.iter().enumerate() {
         let name = text(source, token);
         let after_dot = i > 0 && is_punct(source, &tokens[i - 1], ".");
@@ -114,11 +183,32 @@ pub fn detect(source: &str) -> Detected {
         let called = tokens
             .get(i + 1)
             .is_some_and(|after| is_punct(source, after, "("));
-        let used = (name.to_string(), Span::new(token.start, token.end));
+        mentions.push(Mention {
+            name,
+            span: Span::new(token.start, token.end),
+            called: called && !bound.contains(name),
+        });
+    }
+    mentions
+}
+
+/// The vocabulary `source` is written in: the canvas's when it names a canvas
+/// event or shape, the turtle's when it names a turtle one or calls a turtle
+/// function, and the turtle's when it names neither.
+pub fn detect(source: &str) -> Detected {
+    let names = Names::new();
+    let parsed = parse_recovering(source);
+    let mentions = if parsed.diagnostics.is_empty() {
+        mentions_in_tree(&parsed.cst)
+    } else {
+        mentions_in_tokens(source)
+    };
+    let (mut turtle, mut canvas) = (Vec::new(), Vec::new());
+    for Mention { name, span, called } in mentions {
+        let used = (name.to_string(), span);
         if names.canvas_tags.contains(name) {
             canvas.push(used);
-        } else if names.turtle_tags.contains(name)
-            || (called && names.turtle_calls.contains(name) && !bound.contains(name))
+        } else if names.turtle_tags.contains(name) || (called && names.turtle_calls.contains(name))
         {
             turtle.push(used);
         }

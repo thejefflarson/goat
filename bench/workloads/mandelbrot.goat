@@ -1,0 +1,30 @@
+# examples/canvas/mandelbrot.goat without the canvas: 360 by 270 points, a row to a task, and the
+# total of the steps every point takes. `change_together` is what GOAT_THREADS varies.
+columns = 360
+rows = 270
+most_steps = 400
+
+steps = program(re, im, x, y, n) do
+  if n == most_steps or x * x + y * y > 4 then n else
+    steps(re, im, x * x - y * y + re, 2 * x * y + im, n + 1)
+  done
+done
+
+upto = program(n, acc) do
+  if n == 0 then acc else upto(n - 1, link(n - 1, acc)) done
+done
+
+row_total = program(row) do
+  total(change_each(upto(columns, []), program(column) do
+    steps(column / columns * 3.5 - 2.5, row / rows * 2 - 1, 0, 0, 0)
+    done), 0)
+done
+
+total = program(xs, sum) do
+  match xs do
+    [x, ...later] then total(later, sum + x)
+    [] then sum
+  done
+done
+
+print(total(change_together(upto(rows, []), row_total), 0))

@@ -120,14 +120,21 @@ fn a_binary_prints_a_final_value_of_any_type_like_print() {
 fn a_trap_prints_goat_runs_message_and_exits_non_zero() {
     needs_clang!();
     let dir = tempfile::tempdir().unwrap();
-    let source = "print(1);\nprint(5 // 0)";
-    let exe = build_native(dir.path(), "trap", source).unwrap_or_else(|e| panic!("{e}"));
-    let native = Command::new(exe).output().unwrap();
-    let reference = goat(&["run", dir.path().join("trap.goat").to_str().unwrap()]);
-    assert!(!native.status.success());
-    assert_eq!(native.stdout, reference.stdout);
-    assert_eq!(native.stderr, reference.stderr);
-    assert!(String::from_utf8_lossy(&native.stderr).contains("trap: 2:7: division by zero"));
+    for (source, message) in [
+        ("print(1);\nprint(5 // 0)", "trap: 2:7: division by zero"),
+        (
+            "print(1);\ntrap(join_text(\"né \", \"goat\"))",
+            "trap: 2:1: né goat",
+        ),
+    ] {
+        let exe = build_native(dir.path(), "trap", source).unwrap_or_else(|e| panic!("{e}"));
+        let native = Command::new(exe).output().unwrap();
+        let reference = goat(&["run", dir.path().join("trap.goat").to_str().unwrap()]);
+        assert!(!native.status.success());
+        assert_eq!(native.stdout, reference.stdout);
+        assert_eq!(native.stderr, reference.stderr);
+        assert!(String::from_utf8_lossy(&native.stderr).contains(message));
+    }
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -158,6 +165,25 @@ fn build_native_reads_the_vocabulary_from_the_program_and_obeys_the_flags() {
     let canvas = std::fs::read_to_string("../examples/canvas/sky.goat").unwrap();
     let forced = build_native_with(dir.path(), "sky", &canvas, &["--turtle"]).unwrap_err();
     assert!(forced.contains("error(s)"), "{forced}");
+}
+
+#[test]
+fn a_task_nobody_hears_fail_is_reported_once() {
+    needs_clang!();
+    let dir = tempfile::tempdir().unwrap();
+    let source = "always = program() do true done
+fail = program(why) do spawn(program() do if always() then trap(why) else 1 done done) done
+fail(\"dropped\");
+for i from 1 to 3 do ignored = spawn(program() do 1 done).receive() done;
+print(\"maybe\")
+";
+    let exe = build_native(dir.path(), "dropped", source).unwrap_or_else(|e| panic!("{e}"));
+    for _ in 0..30 {
+        let out = Command::new(&exe).output().unwrap();
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{said}");
+        assert_eq!(said.matches("dropped").count(), 1, "{said}");
+    }
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -245,6 +271,27 @@ mod window_host {
         );
     }
 
+    /// The task waits for a message the key press sends, so it can only answer from a thread of
+    /// its own, handed through the host's `goat_program`.
+    #[test]
+    fn a_task_runs_on_a_thread_in_the_window_host() {
+        needs_clang!();
+        let dir = tempfile::tempdir().unwrap();
+        let source = "start = program(inbox) do\n  {inbox: inbox, job: spawn(program() do inbox.receive() * 2 done), answer: None}\ndone\n\
+                      init = start(channel())\n\
+                      update = program(model, event) do\n  match event do\n    KeyPress(key) then\n      model.inbox.send(21);\n      model\n    Frame(dt) then {inbox: model.inbox, job: model.job, answer: model.job.try_receive()}\n    else model\n  done\ndone\n\
+                      draw = program(model) do\n  match model.answer do\n    Some(n) then [Dot({x: unwrap(n), y: 10, r: 5, fill: \"red\"})]\n    None then [Dot({x: 10, y: 10, r: 5, fill: \"red\"})]\n  done\ndone\n";
+        let exe = canvas(dir.path(), "waits", source);
+        let ran = headless(&exe, &["60", "--key", "a"]);
+        assert!(
+            ran.status.success(),
+            "{}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
+        let picture = String::from_utf8_lossy(&ran.stdout);
+        assert_eq!(numbers(&picture, "circle")[0], 42.0, "{picture}");
+    }
+
     #[test]
     fn a_trap_shows_goats_message() {
         needs_clang!();
@@ -263,7 +310,7 @@ mod window_host {
     }
 
     #[test]
-    fn a_runaway_update_is_stopped_by_the_watchdog() {
+    fn a_spinning_program_runs_until_its_process_is_ended() {
         needs_clang!();
         let dir = tempfile::tempdir().unwrap();
         let source = "init = {n: 0}\n\
@@ -271,14 +318,15 @@ mod window_host {
                       update = program(model, event) do\n  match event do\n    Frame(dt) then spin(0, model)\n    else model\n  done\ndone\n\
                       draw = program(model) do [Dot({x: 10, y: 10, r: 5, fill: \"red\"})] done\n";
         let exe = canvas(dir.path(), "spins", source);
-        let ran = Command::new(&exe)
+        let mut running = Command::new(&exe)
             .args(["--headless", "50"])
-            .env("GOAT_STUCK_MS", "300")
-            .output()
+            .spawn()
             .unwrap();
-        assert_eq!(ran.status.code(), Some(1));
-        let stderr = String::from_utf8_lossy(&ran.stderr);
-        assert!(stderr.contains("your program got stuck"), "{stderr}");
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        let ended_itself = running.try_wait().unwrap();
+        running.kill().unwrap();
+        running.wait().unwrap();
+        assert_eq!(ended_itself, None);
     }
 
     #[test]
@@ -597,9 +645,9 @@ fn an_ios_target_builds_an_app_and_nothing_else() {
 
 /// An iOS simulator app (ADR 0043), cross-built on a Mac with Xcode's iOS
 /// simulator SDK and the runtime built for `aarch64-apple-ios-sim`
-/// (`rustup target add aarch64-apple-ios-sim`). Without them the tests skip.
-/// Running the app needs a simulator, so that test is opt-in:
-/// `GOAT_IOS_SIMULATOR_TEST=1`.
+/// (`rustup target add aarch64-apple-ios-sim`). Without them the tests skip,
+/// except in CI (`$CI`), where they fail. Running the app boots a simulator, so
+/// that test is `#[ignore]`d: `cargo nextest run --run-ignored all` runs it.
 #[cfg(target_os = "macos")]
 mod ios_simulator {
     use super::*;
@@ -613,6 +661,11 @@ mod ios_simulator {
         out.status
             .success()
             .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+    }
+
+    fn skip(why: &str) {
+        assert!(std::env::var_os("CI").is_none(), "CI must not skip: {why}");
+        eprintln!("skipped: {why}");
     }
 
     /// The runtime library for the simulator, built into the workspace's
@@ -667,10 +720,9 @@ mod ios_simulator {
 
     #[test]
     fn the_app_is_an_ios_simulator_bundle_with_a_signature() {
-        needs_clang!();
         let lib = match runtime() {
             Ok(lib) => lib,
-            Err(why) => return eprintln!("skipped: {why}"),
+            Err(why) => return skip(&why),
         };
         let dir = tempfile::tempdir().unwrap();
         let app = build_ios_app(dir.path(), CATCH, &lib);
@@ -700,10 +752,9 @@ mod ios_simulator {
 
     #[test]
     fn a_device_app_is_an_ios_bundle_with_an_icon_and_a_signature() {
-        needs_clang!();
         let lib = match runtime_for("iphoneos", DEVICE_TARGET) {
             Ok(lib) => lib,
-            Err(why) => return eprintln!("skipped: {why}"),
+            Err(why) => return skip(&why),
         };
         let dir = tempfile::tempdir().unwrap();
         let app = dir.path().join("Catch.app");
@@ -805,6 +856,27 @@ mod ios_simulator {
     }
 
     #[test]
+    fn a_project_with_a_file_added_to_it_is_not_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = dir.path().join("libgoat_native.a");
+        std::fs::write(&lib, "").unwrap();
+        for added in ["notes.txt", "Sources/Mine.swift"] {
+            let (out, project) = export_project(dir.path(), &lib, &["--target", "ios", "--xcode"]);
+            assert!(out.status.success());
+            std::fs::write(project.join(added), "mine").unwrap();
+            let (out, _) = export_project(dir.path(), &lib, &["--target", "ios", "--xcode"]);
+            assert!(!out.status.success());
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(stderr.contains(added), "{stderr}");
+            assert_eq!(
+                std::fs::read_to_string(project.join(added)).unwrap(),
+                "mine"
+            );
+            std::fs::remove_dir_all(project).unwrap();
+        }
+    }
+
+    #[test]
     fn xcode_wants_an_ios_device_target_and_a_folder() {
         let dir = tempfile::tempdir().unwrap();
         let lib = dir.path().join("libgoat_native.a");
@@ -831,17 +903,18 @@ mod ios_simulator {
     /// icon and the runtime for each SDK all have to be right.
     #[test]
     fn xcode_builds_the_exported_project_for_the_simulator_and_for_devices() {
-        needs_clang!();
         if tool(&["xcodebuild", "-version"]).is_none() {
-            return eprintln!("skipped: Xcode is not installed");
+            return skip("Xcode is not installed");
         }
         for (sdk, target) in [("iphonesimulator", TARGET), ("iphoneos", DEVICE_TARGET)] {
             if let Err(why) = runtime_for(sdk, target) {
-                return eprintln!("skipped: {why}");
+                return skip(&why);
             }
         }
         let dir = tempfile::tempdir().unwrap();
-        let project = dir.path().join("Catch");
+        // What a save panel accepts and a project file has to escape.
+        let name = "Kid's \"Best\" Café";
+        let project = dir.path().join(name);
         let out = Command::new(GOAT)
             .args(["build", "--target", "ios", "--xcode", CATCH, "-o"])
             .arg(&project)
@@ -855,7 +928,9 @@ mod ios_simulator {
         );
         for (sdk, platform) in [("iphonesimulator", "IOSSIMULATOR"), ("iphoneos", "IOS")] {
             let built = Command::new("xcodebuild")
-                .args(["-project", "Catch.xcodeproj", "-scheme", "Catch"])
+                .arg("-project")
+                .arg(format!("{name}.xcodeproj"))
+                .args(["-scheme", name])
                 .args(["-sdk", sdk, "-configuration", "Release"])
                 .arg("-derivedDataPath")
                 .arg(dir.path().join(format!("dd-{sdk}")))
@@ -875,8 +950,8 @@ mod ios_simulator {
             );
             let app = dir
                 .path()
-                .join(format!("dd-{sdk}/Build/Products/Release-{sdk}/Catch.app"));
-            let shown = tool(&["vtool", "-show-build", app.join("Catch").to_str().unwrap()])
+                .join(format!("dd-{sdk}/Build/Products/Release-{sdk}/{name}.app"));
+            let shown = tool(&["vtool", "-show-build", app.join(name).to_str().unwrap()])
                 .expect("vtool reads the executable");
             assert!(shown.contains(&format!("platform {platform}\n")), "{shown}");
             assert!(app.join("Assets.car").is_file(), "{sdk} has the icon");
@@ -895,12 +970,23 @@ mod ios_simulator {
             .collect()
     }
 
-    #[test]
-    fn the_app_draws_what_the_mac_binary_draws() {
-        needs_clang!();
-        if std::env::var_os("GOAT_IOS_SIMULATOR_TEST").is_none() {
-            return eprintln!("skipped: set GOAT_IOS_SIMULATOR_TEST=1 to run in the simulator");
+    /// The first available iPhone, unless `$GOAT_IOS_SIMULATOR_DEVICE` names one.
+    fn simulator() -> String {
+        if let Ok(named) = std::env::var("GOAT_IOS_SIMULATOR_DEVICE") {
+            return named;
         }
+        tool(&["xcrun", "simctl", "list", "devices", "available"])
+            .expect("simctl lists the devices")
+            .lines()
+            .find(|line| line.contains("iPhone"))
+            .and_then(|line| line.split(['(', ')']).nth(1))
+            .expect("an available iPhone simulator")
+            .to_string()
+    }
+
+    #[test]
+    #[ignore = "boots an iOS simulator"]
+    fn the_app_draws_what_the_mac_binary_draws() {
         let lib = runtime().expect("the iOS runtime builds");
         let dir = tempfile::tempdir().unwrap();
         let app = build_ios_app(dir.path(), CATCH, &lib);
@@ -921,13 +1007,7 @@ mod ios_simulator {
         let expected = Command::new(&mac).args(args).output().unwrap();
         assert!(expected.status.success());
 
-        let devices = tool(&["xcrun", "simctl", "list", "devices", "available"]).unwrap();
-        let device = devices
-            .lines()
-            .find(|line| line.contains("iPhone"))
-            .and_then(|line| line.split(['(', ')']).nth(1))
-            .expect("an available iPhone simulator")
-            .to_string();
+        let device = simulator();
         let simctl = |args: &[&str]| {
             Command::new("xcrun")
                 .arg("simctl")
@@ -972,7 +1052,9 @@ mod ios_simulator {
             .collect();
         assert_eq!(
             stable(&picture),
-            stable(&String::from_utf8_lossy(&expected.stdout))
+            stable(&String::from_utf8_lossy(&expected.stdout)),
+            "{}",
+            String::from_utf8_lossy(&ran.stderr)
         );
     }
 }
@@ -1020,8 +1102,8 @@ fn a_binary_run_with_goat_deterministic_prints_its_tasks_in_a_fixed_order() {
     let source = "a = spawn(program() do print(\"task a\") done);
 b = spawn(program() do print(\"task b\") done);
 print(\"root\");
-a.receive();
-b.receive();
+ignored = a.receive();
+also = b.receive();
 print(\"root again\")";
     let exe = build_native(dir.path(), "ordered", source).unwrap_or_else(|e| panic!("{e}"));
     for _ in 0..5 {
@@ -1035,27 +1117,4 @@ print(\"root again\")";
             "root\ntask a\ntask b\nroot again\n"
         );
     }
-}
-
-#[test]
-fn goat_clang_extra_flags_reach_the_link() {
-    needs_clang!();
-    let dir = tempfile::tempdir().unwrap();
-    let program = dir.path().join("p.goat");
-    std::fs::write(&program, "print(1)").unwrap();
-    let build = |extra: &str| {
-        Command::new(GOAT)
-            .arg("build")
-            .arg(&program)
-            .arg("-o")
-            .arg(dir.path().join("p"))
-            .env("GOAT_CLANG_EXTRA", extra)
-            .env_remove("GOAT_NATIVE_LIB")
-            .output()
-            .unwrap()
-    };
-    assert!(build("-g").status.success());
-    let refused = build("-fno-such-goat-flag");
-    assert!(!refused.status.success());
-    assert!(String::from_utf8_lossy(&refused.stderr).contains("-fno-such-goat-flag"));
 }

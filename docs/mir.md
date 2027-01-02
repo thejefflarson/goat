@@ -131,11 +131,18 @@ takes the block under a lock when several threads share a heap (ADR 0048).
 
 ## Ownership convention
 
-Start with **owned parameters** (Perceus): a callee consumes the pointers it is
-passed. It is the simplest convention and fixes the calling convention. Room is
-reserved for a later **borrowed-parameter** pass (Lean-style) that elides RC
-traffic; MIR nodes are written so that pass can be added without changing the
-node set.
+A callee consumes the pointers it is passed (Perceus's **owned parameters**), except those
+it borrows: `Func::borrowed` names the locals the function reads and does not own (ADR 0004,
+`mir/src/borrow.rs`). A function that only reads a pointer parameter, or passes it on to one
+that does, is compiled a second time borrowing it (`mir/src/versions.rs`), once at most, and a
+call that goes on using the value calls that version if it can lend all it borrows. The verifier
+rejects a borrowed local that is moved, dropped or taken apart without a `Dup` adding the
+reference given away, a lent argument that is not a local the caller still holds, a tail call
+that lends a local the frame owns, and a borrowing function that a host or a closure value calls.
+
+`Peek(load)` is a `Field` or `Payload` that takes no reference. It binds only a borrowed local,
+out of a borrowed local, so the cell it reads holds the value for as long as the frame runs. No
+record that any `SetField` overwrites is peeked into.
 
 RC operations are explicit nodes inserted by a dedicated pass (#Phase 6), not
 implicit:
@@ -156,14 +163,15 @@ Loads and destructuring come in two forms, settled by the `map` hard case:
   `ReuseVariant(x, layout, tag, fields)` or `Free(x)` must consume; any other
   use, or leaving it unconsumed, is a verifier error.
 
-Records have a smaller form of the same idea. `Hollow(x)` moves a record local
-and yields a token: with `rc == 1` it releases the fields the cell holds and
-returns the cell, otherwise it drops the reference and returns null.
-`RefillRecord(token, layout, fields)` writes the fields into the token's cell,
-or allocates when the token is null. The token is bound by a `Let` whose value
-is `Hollow`, the verifier requires exactly one `RefillRecord` to consume it,
-and the fields the new record takes are loaded before `Hollow` so they hold
-their own references.
+Records have the same form. `TakeFields(x, taken, body)` requires `x` to be its
+sole owner, moves each listed field into its local and turns `x` into a token
+that exactly one of `RefillRecord(x, layout, fields)` or `Free(x)` must consume.
+With `rc == 1` the listed fields move with no RC traffic, the cell releases the
+ones not listed, and the token is the cell. A shared cell has each listed pointer
+field retained and its reference dropped, and the token is null:
+`RefillRecord` then allocates and `Free` does nothing. `mir/src/refill.rs`
+produces it for a record that is named only by the loads at the top of its
+scope.
 
 `SetField(x, i, value)` is the one node that mutates a heap object (ADR 0048). It borrows the
 record `x`, overwrites field `i` with `value`, releases the value the field held, and yields
@@ -254,8 +262,8 @@ lists must iterate, not recurse.
   two numbers. The `<type>-drop` imports come first in `Program::foreign`, one
   for each foreign type a declaration names.
 - **`Trap(message)`** is the single runtime-error node — `first([])`, a failed
-  bounds check, a stack-overflow guard. A trap aborts with the message; it is
-  not catchable in v1. User-facing *static* errors still come only from the
+  bounds check, a stack-overflow guard. A `trap` of a computed message is
+  `TrapText(local)`. A trap aborts with the message; it is not catchable in v1. User-facing *static* errors still come only from the
   checker; a reachable `Trap` is a legitimate runtime failure, not a compiler
   bug.
 
@@ -291,6 +299,7 @@ enum Expr {
     CallForeign(import, locals),               // host function; effectful; borrows pointers
     Dup(Local), Drop(Local),                   // Phase 6, inserted by the RC pass
     Trap(message),
+    TrapText(s),                               // trap with a string the program built; borrows it
 }
 ```
 
@@ -358,6 +367,7 @@ backend builds on MIR. Anything awkward changes MIR now, while it is cheap.
 ## Tasks on threads (ADR 0048)
 
 `mono_with(checked, profile, Tasks::Threads)` lowers `spawn`, `channel` and `bounded_channel` to
-`goat.*` foreign calls (`task-*`, `channel-*`) for a run-once desktop program, and sets
-`Program::task_main` to the function `(job) -> Unit` that the `goat_task_main` export calls on a new
-thread. Any other program is lowered as `Tasks::AtSpawn`.
+`goat.*` foreign calls (`task-*`, `channel-*`) for a desktop program, run-once or interactive, and
+sets `Program::task_main` to the function `(job) -> Unit` that the `goat_task_main` export calls on
+a new thread. An embedded program is lowered as `Tasks::AtSpawn`, and so is an interactive one whose
+caller asks for it (the wasm window hosts).

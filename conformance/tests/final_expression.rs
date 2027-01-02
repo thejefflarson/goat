@@ -21,7 +21,7 @@ fn a_final_record_calls_one_generic_at_two_types(runtime: Runtime) {
 fn a_final_record_of_other_prelude_generics(runtime: Runtime) {
     assert_eq!(
         run(runtime, "{a: first([1]), b: first([\"a\"])}"),
-        "{a: 1, b: \"a\"}"
+        "{a: Some(1), b: Some(\"a\")}"
     );
     assert_eq!(
         run(runtime, "{a: reverse([1, 2]), b: reverse([\"a\"])}"),

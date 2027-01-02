@@ -1,6 +1,7 @@
 //! Monomorphization: checked HIR to ground-typed MIR, one `Func` per
 //! `(binding, ground type)` specialization.
 
+use crate::canon::{TypeId, Types};
 use crate::mir::*;
 use crate::rc::insert_rc;
 use goat_checker::hir::walk::{for_each_node, push_children};
@@ -46,14 +47,22 @@ pub fn mono_for(checked: &Checked, profile: Profile) -> Result<Program, Vec<Goat
 /// How `spawn` runs a task (ADR 0048).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Tasks {
-    /// To the end, at the call: the interpreter, wasm, Pulley and the boards.
+    /// To the end, at the call, where a failed task stops the program: the boards.
     #[default]
     AtSpawn,
     /// On a thread of the host's, which the native backend runs through host calls. Only a
-    /// run-once program on the desktop profile gets threads; any other program is lowered as
-    /// [`Tasks::AtSpawn`], because an interactive program's window host has no thread to hand a
-    /// task to yet and the embedded profile's `Int` cannot carry an address.
+    /// program on the desktop profile gets threads; the embedded profile's `Int` cannot carry an
+    /// address, so it is lowered as [`Tasks::AtSpawn`]. A caller whose host has no thread for an
+    /// interactive program's tasks (a wasm window host) asks for [`Tasks::AtSpawn`] itself.
     Threads,
+    /// To the end, at the call, on a host that contains a task's failure: the MIR interpreter,
+    /// and wasm under wasmtime or in a page (ADR 0050). A task goes through the same host
+    /// calls as one on a thread; a channel stays in the program, and a wait on one says so to
+    /// the host.
+    Caught,
+    /// Like [`Tasks::Caught`], on a page that has no thread to give a task (one that is not
+    /// cross-origin isolated): a task that would wait says so in the page's words.
+    InPage,
 }
 
 /// Like [`mono_for`], with `tasks` saying how `spawn` runs a task.
@@ -102,9 +111,12 @@ fn lower(
             write_value: prelude.get("write_value").copied(),
             prelude: prelude.clone(),
             profile,
-            threads: tasks == Tasks::Threads
-                && profile == Profile::Desktop
-                && checked.interactive.is_none(),
+            waiting: match tasks {
+                Tasks::InPage => BROWSER_CANNOT_WAIT,
+                Tasks::AtSpawn | Tasks::Threads | Tasks::Caught => profile.waiting_message(),
+            },
+            threads: tasks == Tasks::Threads && profile == Profile::Desktop,
+            caught: matches!(tasks, Tasks::Caught | Tasks::InPage) && spawns(&checked.root),
             typed: &checked.typed,
             vocab: &checked.vocab,
             decoders: checked.interactive.as_ref().map_or(&[], |i| &i.decoders),
@@ -153,7 +165,10 @@ fn lower(
             !reload::holds_handle(&model),
             "the checker rejects a model that holds a foreign type"
         );
-        let built = reload::Gen::build(&mut m, names, &model, &mut cx);
+        let built = match profile {
+            Profile::Desktop => reload::Gen::build(&mut m, names, &model, &mut cx),
+            Profile::Embedded => reload::Built::none(&mut m),
+        };
         let MTy::Ptr(HeapKind::Record(root_layout)) = ret else {
             unreachable!("an interactive root is a record");
         };
@@ -360,6 +375,15 @@ impl Imports {
     }
 }
 
+/// Whether the program can start a task: what needs no task calls imports none.
+fn spawns(root: &hir::Expr) -> bool {
+    let mut found = false;
+    for_each_node(root, &mut |e| {
+        found |= matches!(e.kind, ExprKind::Builtin(Builtin::Spawn));
+    });
+    found
+}
+
 /// The host function each `foreign` binding names.
 fn collect_foreign(root: &hir::Expr, out: &mut HashMap<Symbol, ForeignFn>, imports: &mut Imports) {
     for_each_node(root, &mut |e| {
@@ -545,9 +569,13 @@ impl Mono<'_> {
 /// What the checker and the host fix before lowering starts; never written.
 struct Source<'a> {
     profile: Profile,
+    /// What a task that would wait stops the program with.
+    waiting: &'static str,
     /// Whether `spawn` and `channel` call the host's threads and locks instead of running at the
     /// call.
     threads: bool,
+    /// Whether `spawn` calls the host to run a task at once and catch its failure.
+    caught: bool,
     typed: &'a Typed,
     /// What the host sends and draws, which the interactive glue marshals.
     vocab: &'a Vocab,
@@ -580,11 +608,13 @@ struct Layouts {
     sigs: Vec<Sig>,
     shapes: Vec<Layout>,
     data: Vec<Vec<u8>>,
-    /// The layout of each variant type, keyed by its canonical form. Types in
-    /// one `Family` share an id. A recursive layout names itself, so a type is
-    /// registered here before its payloads are lowered: reaching it again finds
-    /// the id instead of lowering it forever.
-    variants: HashMap<Ty, LayoutId>,
+    /// The variant types lowered and the types they are made of.
+    types: Types,
+    /// The layout of each variant type. Types in one `Family` share an id. A
+    /// recursive layout names itself, so a type is registered here before its
+    /// payloads are lowered: reaching it again finds the id instead of lowering
+    /// it forever.
+    variants: HashMap<TypeId, LayoutId>,
     /// The lowering of each `μ` over a function or record, keyed by canonical
     /// form. Registered before the body is lowered, so a back edge finds it.
     rec_tys: HashMap<Ty, MTy>,
@@ -599,6 +629,7 @@ impl Layouts {
             sigs: Vec::new(),
             shapes: Vec::new(),
             data: Vec::new(),
+            types: Types::default(),
             variants: HashMap::new(),
             rec_tys: HashMap::new(),
             families: Vec::new(),
@@ -680,12 +711,12 @@ struct Worklist {
 struct Family {
     layout: LayoutId,
     /// The payload type of each tag some member has, from its first provider.
-    payloads: HashMap<String, Ty>,
+    payloads: HashMap<String, TypeId>,
 }
 
 /// Variant types assumed to join a family while `Mono::agrees` checks them: a
 /// recursive type is compared against a family with itself assumed in it.
-type Assumed = Vec<(Ty, LayoutId)>;
+type Assumed = Vec<(TypeId, LayoutId)>;
 
 struct FnCx {
     subst: Subst,
@@ -725,6 +756,7 @@ impl FnCx {
             ret,
             body,
             locals: self.tys,
+            borrowed: Default::default(),
         }
     }
 }
@@ -754,5 +786,41 @@ mod tests {
         assert_eq!(error.message, "program too complex");
         assert!(!error.span.in_prelude());
         assert_eq!(&src[error.span.start..error.span.end], "double");
+    }
+}
+
+#[cfg(test)]
+mod nesting_growth {
+    use super::*;
+
+    const HEADER: &str = "tag P = A([_]) | B([{v: _}]) | E(_)\n";
+
+    /// The steps taken over types while lowering a value nested `depth` levels, wrapped in
+    /// each of `wraps` in turn.
+    fn work(wraps: &[(&str, &str)], depth: usize) -> usize {
+        let value = wraps
+            .iter()
+            .cycle()
+            .take(depth)
+            .fold("1".to_string(), |inner, (open, close)| {
+                format!("{open}{inner}{close}")
+            });
+        let checked = goat_testkit::turtle::check(&format!("{HEADER}x = {value}\nprint(1)"))
+            .expect("type-checks");
+        let before = crate::canon::work();
+        mono(&checked).expect("monomorphizes");
+        crate::canon::work() - before
+    }
+
+    /// Twice the depth is at most about four times the steps.
+    #[test]
+    fn the_steps_over_a_nested_values_types_grow_no_faster_than_its_depth_squared() {
+        let list = ("A([", "])");
+        let record = ("B([{v: ", "}])");
+        let bare = ("E(", ")");
+        for wraps in [&[list][..], &[record], &[bare], &[list, bare, record]] {
+            let (half, full) = (work(wraps, 15), work(wraps, 30));
+            assert!(full <= 5 * half, "{wraps:?}: {half} steps, then {full}");
+        }
     }
 }

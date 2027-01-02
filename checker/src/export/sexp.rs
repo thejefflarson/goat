@@ -43,6 +43,9 @@ pub enum Core {
     /// What the reader read a term from, which the certificate exporter needs and the
     /// differential's s-expression does not show.
     Node(Meta, Box<Core>),
+    /// An `e?` not yet rewritten, and whether its operand is a result. Only a reader that
+    /// [marks](super::read::Reader::marking) them builds it, for the differential.
+    Try(bool, Box<Core>),
 }
 
 /// The origin of a term: the HIR node it was read from, the binding it introduces, and whether
@@ -52,13 +55,6 @@ pub struct Meta {
     pub id: Option<ExprId>,
     pub symbol: Option<Symbol>,
     pub diverge: bool,
-}
-
-fn relabel_fields(fields: &mut [(usize, Core)], rank: &[usize]) {
-    for (label, value) in fields {
-        *label = rank[*label];
-        value.relabel(rank);
-    }
 }
 
 /// A tag group as the calculus declares it: the number that names it, and the
@@ -76,6 +72,17 @@ fn group_sexp((name, tags): &GroupDecl, out: &mut String) {
     out.push(')');
 }
 
+/// The values of `fields`, their labels renamed.
+fn relabeled<'a>(
+    fields: &'a mut [(usize, Core)],
+    rank: &'a [usize],
+) -> impl Iterator<Item = &'a mut Core> {
+    fields.iter_mut().map(|(label, value)| {
+        *label = rank[*label];
+        value
+    })
+}
+
 fn fields_sexp(fields: &[(usize, Core)], out: &mut String) {
     out.push_str("(rec");
     for (label, value) in fields {
@@ -90,51 +97,79 @@ impl Core {
     /// Renames every label by `rank`, which maps a label's first-use number to
     /// its number in sorted-name order.
     pub fn relabel(&mut self, rank: &[usize]) {
-        match self {
-            Core::Var(_)
-            | Core::Host(_)
-            | Core::Num(_)
-            | Core::Float
-            | Core::Str(_)
-            | Core::Unit
-            | Core::Bool(_) => {}
-            Core::If(a, b, c) => {
-                for e in [a, b, c] {
-                    e.relabel(rank);
+        let mut left = vec![self];
+        while let Some(core) = left.pop() {
+            match core {
+                Core::Var(_)
+                | Core::Host(_)
+                | Core::Num(_)
+                | Core::Float
+                | Core::Str(_)
+                | Core::Unit
+                | Core::Bool(_) => {}
+                Core::If(a, b, c) => left.extend([&mut **a, b, c]),
+                Core::Bin(_, a, b) | Core::App(a, b) | Core::Let(a, b) => {
+                    left.extend([&mut **a, b])
+                }
+                Core::ToFloat(e) | Core::Abs(e) | Core::Meth(e) | Core::Try(_, e) => left.push(e),
+                Core::Rec(fields) => left.extend(relabeled(fields, rank)),
+                Core::Letrec(fields, body) => {
+                    left.extend(relabeled(fields, rank));
+                    left.push(body);
+                }
+                Core::Proj(e, label) | Core::Restrict(e, label) => {
+                    *label = rank[*label];
+                    left.push(e);
+                }
+                Core::Spread(base, label, value) => {
+                    *label = rank[*label];
+                    left.extend([&mut **base, value]);
+                }
+                Core::Con(_, _, slots) => left.extend(slots),
+                Core::Slot(e, _) | Core::Node(_, e) => left.push(e),
+                Core::Match(_, scrutinee, arms, otherwise) => {
+                    left.push(scrutinee);
+                    left.extend(arms.iter_mut().map(|(_, body)| body));
+                    left.extend(otherwise.as_deref_mut());
                 }
             }
-            Core::Bin(_, a, b) | Core::App(a, b) | Core::Let(a, b) => {
-                a.relabel(rank);
-                b.relabel(rank);
-            }
-            Core::ToFloat(e) | Core::Abs(e) | Core::Meth(e) => e.relabel(rank),
-            Core::Rec(fields) => relabel_fields(fields, rank),
-            Core::Letrec(fields, body) => {
-                relabel_fields(fields, rank);
-                body.relabel(rank);
-            }
-            Core::Proj(e, label) | Core::Restrict(e, label) => {
-                *label = rank[*label];
-                e.relabel(rank);
-            }
-            Core::Spread(base, label, value) => {
-                *label = rank[*label];
-                base.relabel(rank);
-                value.relabel(rank);
-            }
-            Core::Con(_, _, slots) => {
-                for slot in slots {
-                    slot.relabel(rank);
+        }
+    }
+
+    /// Frees the term. A long block is a term as deep as it is long, which the drop the
+    /// compiler writes would free with a call for each level.
+    pub(super) fn dismantle(self) {
+        let mut left = vec![self];
+        while let Some(core) = left.pop() {
+            match core {
+                Core::Var(_)
+                | Core::Host(_)
+                | Core::Num(_)
+                | Core::Float
+                | Core::Str(_)
+                | Core::Unit
+                | Core::Bool(_) => {}
+                Core::If(a, b, c) => left.extend([*a, *b, *c]),
+                Core::Bin(_, a, b) | Core::App(a, b) | Core::Let(a, b) => left.extend([*a, *b]),
+                Core::Spread(a, _, b) => left.extend([*a, *b]),
+                Core::ToFloat(e)
+                | Core::Abs(e)
+                | Core::Meth(e)
+                | Core::Try(_, e)
+                | Core::Proj(e, _)
+                | Core::Restrict(e, _)
+                | Core::Slot(e, _)
+                | Core::Node(_, e) => left.push(*e),
+                Core::Rec(fields) => left.extend(fields.into_iter().map(|(_, value)| value)),
+                Core::Letrec(fields, body) => {
+                    left.extend(fields.into_iter().map(|(_, value)| value));
+                    left.push(*body);
                 }
-            }
-            Core::Slot(e, _) | Core::Node(_, e) => e.relabel(rank),
-            Core::Match(_, scrutinee, arms, otherwise) => {
-                scrutinee.relabel(rank);
-                for (_, body) in arms {
-                    body.relabel(rank);
-                }
-                if let Some(body) = otherwise {
-                    body.relabel(rank);
+                Core::Con(_, _, slots) => left.extend(slots),
+                Core::Match(_, scrutinee, arms, otherwise) => {
+                    left.push(*scrutinee);
+                    left.extend(arms.into_iter().map(|(_, body)| body));
+                    left.extend(otherwise.map(|e| *e));
                 }
             }
         }
@@ -250,6 +285,15 @@ impl Core {
                 out.push(')');
             }
             Core::Node(_, e) => e.sexp(out),
+            Core::Try(result, e) => {
+                out.push_str(if *result {
+                    "(try-result "
+                } else {
+                    "(try-option "
+                });
+                e.sexp(out);
+                out.push(')');
+            }
             Core::Slot(e, i) => {
                 out.push_str("(proj ");
                 e.sexp(out);

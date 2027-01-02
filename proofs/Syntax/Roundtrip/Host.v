@@ -38,6 +38,7 @@ Require Import Goat.Syntax.Printer.Decl.
 Require Import Goat.Syntax.Printer.Labels.
 Require Import Goat.Syntax.Printer.Parses.
 Require Import Goat.Syntax.Printer.Instantiate.
+Require Import Goat.Syntax.Printer.Reads.
 Require Import Goat.Syntax.Printer.Denotes.
 Require Import Goat.Syntax.Printer.Top.
 Require Import Goat.Syntax.Printer.Recover.
@@ -312,31 +313,31 @@ Qed.
 Section HostDen.
 Context {TT : TagTable}.
 
-Lemma host_blkg : forall var_of tbl e ft, FtsOk ft -> forall Ts P n,
+Lemma host_reads : forall var_of tbl (Hdist : names_distinct var_of) e ft, FtsOk ft -> forall Ts P n,
   n = P + length Ts -> host_items ft P Ts -> incl (tynames P Ts) ft -> scoped [] n e ->
-  BlkG var_of tbl (block [] n e) (inst_instantiate var_of [] n e) ->
-  BlkG var_of tbl (hdecls P Ts ++ block [] n e) (hden var_of P Ts (inst_instantiate var_of [] n e)).
+  ReadsOutside var_of tbl n (block [] n e) (inst_instantiate var_of [] n e) ->
+  ReadsOutside var_of tbl P (hdecls P Ts ++ block [] n e)
+    (hden var_of P Ts (inst_instantiate var_of [] n e)).
 Proof.
-  intros var_of tbl e ft Hft Ts. induction Ts as [| T Ts IH]; intros P n Hn Hts Hnames Hs Hbody.
+  intros var_of tbl Hdist e ft Hft Ts.
+  induction Ts as [| T Ts IH]; intros P n Hn Hts Hnames Hs Hbody.
   - cbn [hdecls hden app length] in *. subst n. rewrite Nat.add_0_r in *. exact Hbody.
   - cbn [length] in Hn. assert (Hn' : n = S P + length Ts) by lia. clear Hn. subst n.
     destruct Hts as [HT HTs]. cbn [hdecls hden app].
     assert (Hrest : incl (tynames (S P) Ts) ft).
     { intros y Hy. apply Hnames. cbn [tynames]. apply List.in_or_app. right. exact Hy. }
-    intros ctx fin_parses.
+    pose proof (IH (S P) _ eq_refl HTs Hrest Hs Hbody) as Hr.
     unfold hdecl, hval. destruct (is_type_item T) eqn:Ety.
-    + eapply DK_value.
+    + apply (reads_outside_let var_of tbl Hdist P _ _ _ _ Hr).
       * unfold host_type_decl_semi, foreign_type_tree.
         apply DD_foreign_type_semi; [ apply nm_not_boundary | | apply DFy ].
         apply (proj1 Hft). apply Hnames. cbn [tynames]. rewrite Ety. left. reflexivity.
       * reflexivity.
-      * exact (IH (S P) _ eq_refl HTs Hrest Hs Hbody _ _).
     + try rewrite Ety in HT.
       destruct (foreign_den tbl ft T Hft HT) as (fc & Hf & Hfc).
-      eapply DK_value.
+      apply (reads_outside_let var_of tbl Hdist P _ _ _ _ Hr).
       * unfold host_decl_semi. rewrite Hf. apply (DD_foreign_semi var_of tbl (nm P) fc T). exact Hfc.
       * reflexivity.
-      * exact (IH (S P) _ eq_refl HTs Hrest Hs Hbody _ _).
 Qed.
 
 End HostDen.
@@ -364,7 +365,7 @@ Theorem print_parse_roundtrip_host : forall var_of D Ts e,
   InternedH (length Ts) e ->
   exists t,
     peg (E_rule R_goat) (print_host D Ts e) (Ok [t] []) /\
-    Den_goat_with var_of [] (tynames 0 Ts) t (hwrap var_of 0 Ts e) /\
+    (forall kinds, Den_goat_with var_of [] (tynames 0 Ts) kinds t (hwrap var_of 0 Ts e)) /\
     declared_groups t = D.
 Proof.
   intros var_of D Ts e Hdistinct Hap Hwft Htags Hts Hbody Hstart Hscoped Hinterned.
@@ -382,7 +383,8 @@ Proof.
     - intros d. exact (@clean_nm _ CL0 d).
     - intros d i. exact (@clean_gm _ CL0 d i). }
   assert (HT : @TableOf (mk_tables (tab D) (tynames 0 Ts)) D)
-    by (intros w tg Hin Htg; exact (lookup_cn D w tg Hwft Hin Htg)).
+    by (intros w tg Hin Htg; unfold mk_tables; rewrite tags_one;
+        exact (lookup_cn D w tg Hwft Hin Htg)).
   pose proof (proj1 (@print_den (mk_tables (tab D) (tynames 0 Ts)) CL no_host var_of (labels t) Hdistinct (conj (incl_nil_l _) (fun n H => False_ind _ H)) D HT)
                 e [] (length Ts) (fun L m H => ltac:(discriminate H)) Hscoped Htags Hlabels)
     as Hbase.
@@ -393,14 +395,21 @@ Proof.
       unfold host_block. cbn [hdecls app length hwrap]. rewrite <- Hi at 2. exact (proj1 Hbase).
     - rewrite <- (inst_hwrap_closed var_of Ts e Hscoped).
       rewrite <- (hden_inst var_of Hdistinct Hap Ts e 0 (length Ts) eq_refl Hscoped).
-      apply D_expr_g. unfold host_block.
-      apply (@host_blkg (mk_tables (tab D) (tynames 0 Ts)) var_of (labels t) e
+      apply (reads_outside_den var_of (labels t) 0).
+      unfold host_block.
+      apply (@host_reads (mk_tables (tab D) (tynames 0 Ts)) var_of (labels t) Hdistinct e
                (tynames 0 Ts) (conj (fun y Hy => Hy) (fun n _ => eq_refl)) Ts 0 (length Ts)
                eq_refl Hts (fun y Hy => Hy) Hscoped).
-      exact (proj1 (proj2 Hbase) Hnr). }
-  assert (Hden : Den_goat_with var_of [] (tynames 0 Ts) t (hwrap var_of 0 Ts e)).
-  { exists (print_decls D), [Node R_expr (host_block Ts e)].
-    split; [ reflexivity | split ].
+      apply reads_outside. exact (proj1 (proj2 Hbase)). }
+  assert (Hmarks : has_try (hwrap var_of 0 Ts e) = false).
+  { assert (Hwrap : forall Us P, has_try (hwrap var_of P Us e) = has_try e).
+    { induction Us as [| T Us IH]; intros P; [ reflexivity | ].
+      cbn [hwrap has_try]. rewrite IH. unfold hval. destruct (is_type_item T); reflexivity. }
+    rewrite Hwrap. exact (scoped_unmarked _ _ _ Hscoped). }
+  assert (Hden : forall kinds, Den_goat_with var_of [] (tynames 0 Ts) kinds t (hwrap var_of 0 Ts e)).
+  { intros kinds. exists (print_decls D), [Node R_expr (host_block Ts e)], (hwrap var_of 0 Ts e).
+    split; [ reflexivity | split; [ | split;
+      [ | symmetry; exact (program_term_unmarked [] kinds _ Hmarks) ] ] ].
     - unfold print_decls. apply Forall_forall. intros d Hd. apply List.in_map_iff in Hd.
       destruct Hd as (w & <- & _). exists (match tag_decl_tree w with Node _ c => c | _ => [] end).
       reflexivity.
@@ -417,7 +426,7 @@ Corollary print_parse_roundtrip_of_host : forall var_of D e,
   StartsApart D e -> scoped [] 0 e -> Interned e ->
   exists t,
     peg (E_rule R_goat) (print D e) (Ok [t] []) /\
-    Den_goat_with var_of [] [] t e /\
+    (forall kinds, Den_goat_with var_of [] [] kinds t e) /\
     declared_groups t = D.
 Proof.
   intros var_of D e Hd Hap Hw Ht Hs Hsc Hi.
@@ -442,7 +451,7 @@ Example call_forward_roundtrip : forall var_of,
   names_distinct var_of -> host_apart var_of ->
   exists t,
     peg (E_rule R_goat) (print_host [] forward_sig call_forward) (Ok [t] []) /\
-    Den_goat_with var_of [] [] t (hwrap var_of 0 forward_sig call_forward) /\
+    (forall kinds, Den_goat_with var_of [] [] kinds t (hwrap var_of 0 forward_sig call_forward)) /\
     declared_groups t = [].
 Proof.
   intros var_of Hd Hap.
@@ -473,7 +482,7 @@ Example load_roundtrip : forall var_of,
   names_distinct var_of -> host_apart var_of ->
   exists t,
     peg (E_rule R_goat) (print_host [] load_sig load) (Ok [t] []) /\
-    Den_goat_with var_of [] ["v0"] t (hwrap var_of 0 load_sig load) /\
+    (forall kinds, Den_goat_with var_of [] ["v0"] kinds t (hwrap var_of 0 load_sig load)) /\
     declared_groups t = [].
 Proof.
   intros var_of Hd Hap.
@@ -520,7 +529,7 @@ Example between_roundtrip : forall var_of,
   @names_distinct (host_sig_at var_of 1) var_of ->
   exists t,
     peg (E_rule R_goat) (@print (host_sig_at var_of 1) [] (between var_of)) (Ok [t] []) /\
-    Den_goat_with var_of [] [] t (between var_of).
+    (forall kinds, Den_goat_with var_of [] [] kinds t (between var_of)).
 Proof.
   intros var_of Hd.
   assert (Hs : @scoped (host_sig_at var_of 1) [] 0 (between var_of)).
@@ -543,7 +552,7 @@ Example inside_roundtrip : forall var_of,
   @names_distinct (host_sig_at var_of 1) var_of ->
   exists t,
     peg (E_rule R_goat) (@print (host_sig_at var_of 1) [] (inside var_of)) (Ok [t] []) /\
-    Den_goat_with var_of [] [] t (inside var_of).
+    (forall kinds, Den_goat_with var_of [] [] kinds t (inside var_of)).
 Proof.
   intros var_of Hd.
   assert (Hs : @scoped (host_sig_at var_of 1) [] 0 (inside var_of)).
@@ -600,7 +609,7 @@ Example image_inside_roundtrip : forall var_of,
   @names_distinct (host_sig_img var_of 1) var_of ->
   exists t,
     peg (E_rule R_goat) (@print (host_sig_img var_of 1) [] (image_inside var_of)) (Ok [t] []) /\
-    Den_goat_with var_of [] [nm 1] t (image_inside var_of).
+    (forall kinds, Den_goat_with var_of [] [nm 1] kinds t (image_inside var_of)).
 Proof.
   intros var_of Hd.
   assert (Hs : @scoped (host_sig_img var_of 1) [] 0 (image_inside var_of)).

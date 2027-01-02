@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Checks that the tsan job can fail and can pass: needs clang-23 with its ThreadSanitizer runtime,
-# requires the planted race in native/tsan/race.c to be reported, and the same program with the
-# race removed (-DFIXED) to run clean. A job whose sanitizer is missing or silent would otherwise
-# pass without checking anything.
+# Checks that the tsan job can fail and can pass on generated code: needs clang-23 with its
+# ThreadSanitizer runtime, requires native/tsan/race.ll to run clean, and the same IR without its
+# fence to be reported. A job whose sanitizer is missing or silent, or whose IR goes
+# uninstrumented, would otherwise pass without checking anything.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -15,12 +15,18 @@ if ! "$clang" --version >/dev/null 2>&1; then
   echo "::error::tsan: $clang is missing: this pod runs an image older than ghcr.io/thejefflarson/runner:main. Restart the runner pod to pull the current image." >&2
   exit 1
 fi
-if ! "$clang" -fsanitize=thread -g native/tsan/race.c -DFIXED -o "$work/fixed" 2>"$work/build.log"; then
+# tsan-clang.sh rewrites the IR it is given in place.
+build() {
+  TSAN_CLANG=$clang .github/scripts/tsan-clang.sh -O2 "$work/$1.ll" -o "$work/$1"
+}
+cp native/tsan/race.ll "$work/fixed.ll"
+sed '/^  fence acquire$/d' native/tsan/race.ll >"$work/racy.ll"
+if ! build fixed 2>"$work/build.log"; then
   cat "$work/build.log" >&2
   echo "::error::tsan: $clang cannot build with -fsanitize=thread: the runner image must ship clang's compiler-rt ThreadSanitizer runtime (thejefflarson/runner)." >&2
   exit 1
 fi
-"$clang" -fsanitize=thread -g native/tsan/race.c -o "$work/racy" || exit 1
+build racy || exit 1
 
 if ! "$work/fixed" >"$work/fixed.log" 2>&1; then
   cat "$work/fixed.log"

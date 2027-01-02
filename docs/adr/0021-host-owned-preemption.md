@@ -15,6 +15,10 @@
   decision to remove fuel is taken, before the implementation tickets below.
   **This ADR supersedes ADR 0015 §5.**
 
+> Superseded in part by [ADR 0049](0049-goat-does-not-limit-a-users-program.md): no host
+> puts a deadline or a watchdog on a user's program, and there is no `--timeout`. That
+> goat emits no fuel (§1) stands.
+
 ## Context
 
 goat injects a watchdog into every program it compiles. ADR 0015 §5 decided it
@@ -209,8 +213,10 @@ fuel was built to prevent.
 2. **Codegen removal + CLI epoch + native driver (T2) lands second**, once the
    browser no longer depends on fuel for its watchdog. The CLI gains epoch
    interruption in the same change, so no host loses its stop at any point.
-3. **Embedded (T3) is deferred** and coupled to board bring-up (#243/#232); it
-   confirms the native/board preemption on-target and records the result.
+3. **Embedded (T3) is dropped** by the owner's decision of 2026-12-30: goat does not
+   limit runaway programs, on a board or elsewhere
+   ([ADR 0049](0049-goat-does-not-limit-a-users-program.md)). #356 is closed as not
+   planned.
 
 ## Consequences
 
@@ -294,7 +300,7 @@ Sequenced; T1 before T2 is the critical ordering from §4.
   `--timeout` and runs unbounded without it; `cargo fmt --all -- --check`,
   `cargo clippy --all-targets -- -D warnings`, `cargo test` green, and the
   compiler crates still build for `wasm32-unknown-unknown`.
-- **T3 — Embedded preemption on-target (deferred, coupled to #243/#232).** Confirm
+- **T3 — Embedded preemption on-target (dropped 2026-12-30, see item 3 above).** Confirm
   native host-compilation preemption on the chosen board: a hardware watchdog
   timer by default, and/or compiler-inserted cooperative yield points if a
   software bound is wanted. Record the result. *Acceptance:* a recorded decision

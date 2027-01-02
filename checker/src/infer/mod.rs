@@ -25,24 +25,33 @@ mod calls;
 mod contract;
 mod diagnose;
 mod expr;
+mod flowed;
 mod held;
 mod numbers;
+mod quotient;
 mod records;
 mod scheme;
+mod settle;
+mod shadow;
+mod stand_in;
 mod tasks;
+mod tries;
+mod wrapped;
 
-use crate::error::GoatError;
+use crate::error::{ErrorKind, GoatError};
 use crate::hir::{Expr, ExprId, Interactive, Span, Symbol};
+use crate::invariant::required;
 use crate::kinds::Kinds;
-use crate::lower::{DotCall, Take};
-use crate::partition::Partition;
+use crate::lower::{DotCall, Known, Take};
 use crate::ty::{self, Group, Scheme, Ty, TypeVar};
 use crate::vocab::Vocab;
+use flowed::Flowed;
 use goat_unify::env::track::EnvTracker;
 use goat_unify::stats::Stats;
 use goat_unify::unifier::{Held, IdMap, Unifier};
 use scheme::infer_with_variable_markers;
-use std::cell::RefCell;
+use settle::{Flows, Unsolved};
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -85,6 +94,9 @@ pub struct Typed {
     /// How many entries were decided absent because the record would have to
     /// contain itself (`Forced::Cycle`).
     pub cycle_cuts: usize,
+    /// A use of a name that had no type to read, which only a program that
+    /// did not lower cleanly has.
+    untyped_use: Option<Span>,
 }
 
 impl Typed {
@@ -110,6 +122,16 @@ pub struct ProgramFacts {
     pub pruned_matches: HashSet<String>,
     /// The named groups, which a message calls their types by.
     pub groups: Vec<Arc<Group>>,
+    /// Each prelude tag the program replaces, with the program's group.
+    pub replaced: HashMap<String, Arc<Group>>,
+    /// What the lowered tree's symbols and generated nodes are.
+    pub known: Known,
+    /// The tag values whose type is known before they are reached.
+    tag_types: HashMap<At, TagValue>,
+    divided_fields: DividedFields,
+    /// The expressions whose types the caller reads, so no other is written out. `None` reads
+    /// every one.
+    pub reads: Option<HashSet<ExprId>>,
 }
 
 impl ProgramFacts {
@@ -126,6 +148,11 @@ impl ProgramFacts {
             callees,
             pruned_matches: HashSet::new(),
             groups: Vec::new(),
+            replaced: HashMap::new(),
+            known: Known::default(),
+            tag_types: HashMap::new(),
+            divided_fields: DividedFields::default(),
+            reads: None,
         }
     }
 }
@@ -140,10 +167,21 @@ pub fn infer_program(
     dots: ProgramFacts,
     stats: &mut Stats,
 ) -> Result<Typed, Vec<GoatError>> {
-    match infer_partial(root, interactive, vocab, dots, stats) {
-        (typed, errors) if errors.is_empty() => Ok(typed),
+    match infer_reworded(root, interactive, vocab, dots, stats, Refused::Untyped) {
+        (Some(typed), errors) if errors.is_empty() => {
+            debug_assert_eq!(typed.untyped_use, None, "a use is typed before its binding");
+            Ok(typed)
+        }
         (_, errors) => Err(errors),
     }
+}
+
+/// Whether a refused program's types are wanted beside its errors. Writing them out can cost
+/// far more than finding the errors did.
+#[derive(Clone, Copy, PartialEq)]
+enum Refused {
+    Typed,
+    Untyped,
 }
 
 /// [`infer_program`] for editor tooling: the types of whatever the checker
@@ -156,64 +194,90 @@ pub fn infer_partial(
     dots: ProgramFacts,
     stats: &mut Stats,
 ) -> (Typed, Vec<GoatError>) {
+    let (typed, errors) = infer_reworded(root, interactive, vocab, dots, stats, Refused::Typed);
+    (required(typed, "the types that were asked for"), errors)
+}
+
+/// Infer `root`, and again where that words a refusal better. The types are `None` only for a
+/// refused program under [`Refused::Untyped`].
+fn infer_reworded(
+    root: &Expr,
+    interactive: Option<&Interactive>,
+    vocab: &Vocab,
+    mut dots: ProgramFacts,
+    stats: &mut Stats,
+    refused: Refused,
+) -> (Option<Typed>, Vec<GoatError>) {
     let groups = dots.groups.clone();
-    let (mut typed, mut errors) =
-        infer_with_variable_markers(root, interactive, vocab, dots, stats);
-    typed.groups = groups;
+    let (mut typed, mut errors, mut late) =
+        infer_with_variable_markers(root, interactive, vocab, &mut dots, stats, refused);
+    // A method or a text found in a field `/` had already made a `Float` reads as a mismatch.
+    // Leaving the field unknown words it as the other operators do. It can also accept the
+    // program, so only the words of another refusal are taken.
+    if late.divided_unknown_field && !errors.is_empty() {
+        dots.divided_fields = DividedFields::Numeric;
+        let (_, reworded, again) =
+            infer_with_variable_markers(root, interactive, vocab, &mut dots, stats, refused);
+        if !reworded.is_empty() && !gives_up_more(&reworded, &errors) {
+            (errors, late) = (reworded, again);
+        } else {
+            dots.divided_fields = DividedFields::Float;
+        }
+    }
+    // Only a refused program is inferred again, for its messages: a tag value's type that was
+    // known too late to explain its other uses is known from the start.
+    let LateTagTypes { sure, guessed, .. } = late;
+    let mut reinfer = |known: &[TagType]| {
+        dots.tag_types.clear();
+        for known in known {
+            let at = place(known.at);
+            dots.tag_types
+                .entry(at)
+                .or_insert_with(|| known.value.clone());
+        }
+        let (retyped, reworded, _) =
+            infer_with_variable_markers(root, interactive, vocab, &mut dots, stats, refused);
+        (!reworded.is_empty()).then_some((retyped, reworded))
+    };
+    if !sure.is_empty()
+        && let Some(again) = reinfer(&sure)
+    {
+        (typed, errors) = again;
+    }
+    // A guess can make what follows read worse, a record's fields being unknown the next time,
+    // so those words are kept only where they explain more.
+    if !guessed.is_empty()
+        && let Some(again) = reinfer(&[sure, guessed].concat())
+        && explains_more(&again.1, &errors)
+    {
+        (typed, errors) = again;
+    }
+    if let Some(typed) = &mut typed {
+        typed.groups = groups;
+    }
     for error in &mut errors {
         let labels = error.labels.iter_mut().map(|label| &mut label.message);
         ty::name_variables(std::iter::once(&mut error.message).chain(labels));
     }
+    errors
+        .iter_mut()
+        .chain(typed.iter_mut().flat_map(|typed| &mut typed.warnings))
+        .for_each(GoatError::unmark_tags);
     (typed, errors)
 }
 
-/// A function binding being inferred, and the pending members of its block
-/// its body mentions so far.
-struct MemberFrame {
-    block: u32,
-    member: Symbol,
-    uses: Vec<Symbol>,
-    seen: HashSet<Symbol>,
+/// Whether fewer errors of `new` than of `old` are bare mismatches, and `new` gives up on no
+/// more of the program.
+fn explains_more(new: &[GoatError], old: &[GoatError]) -> bool {
+    count(new, ErrorKind::Mismatch) < count(old, ErrorKind::Mismatch) && !gives_up_more(new, old)
 }
 
-/// The pending function bindings of one block, grouped. Two members are in one
-/// group when one mentions the other, directly or through a third. A group
-/// counts the members it has seen mentioned but not yet inferred, and is ready
-/// to generalize when that count is zero.
-#[derive(Default)]
-struct Deferred {
-    node: HashMap<Symbol, usize>,
-    groups: Partition,
-    /// Per group root: the members mentioned but not yet inferred.
-    uninferred: Vec<usize>,
-    /// Per group root: all its members.
-    members: Vec<Vec<Symbol>>,
+fn gives_up_more(new: &[GoatError], old: &[GoatError]) -> bool {
+    count(new, ErrorKind::ResourceLimit) > count(old, ErrorKind::ResourceLimit)
 }
 
-impl Deferred {
-    fn add(&mut self, member: Symbol, uninferred: usize) -> usize {
-        let at = self.groups.push();
-        self.uninferred.push(uninferred);
-        self.members.push(vec![member]);
-        self.node.insert(member, at);
-        at
-    }
-
-    fn union(&mut self, a: usize, b: usize) {
-        let (a, b) = (self.groups.find(a), self.groups.find(b));
-        if a == b {
-            return;
-        }
-        let (big, small) = if self.members[a].len() >= self.members[b].len() {
-            (a, b)
-        } else {
-            (b, a)
-        };
-        self.groups.attach(small, big);
-        self.uninferred[big] += self.uninferred[small];
-        let moved = std::mem::take(&mut self.members[small]);
-        self.members[big].extend(moved);
-    }
+fn count(errors: &[GoatError], kind: ErrorKind) -> usize {
+    errors.iter().filter(|e| e.kind == kind).count()
 }
 
 /// A scalar `producer` that a `slot` must accept, `Int` widening to `Float`.
@@ -221,12 +285,65 @@ struct Flow {
     producer: Ty,
     slot: Ty,
     span: Span,
+    /// Whether `/` asked for it, so a parameter behind it that nothing makes whole is a `Float`.
+    divided: bool,
+}
+
+impl Flow {
+    fn types(&self) -> [&Ty; 2] {
+        [&self.producer, &self.slot]
+    }
+}
+
+/// What the slot of the tag value at a span has to hold.
+#[derive(Clone)]
+struct TagType {
+    at: Span,
+    value: TagValue,
+}
+
+/// A [`Span`] as a map key.
+type At = (usize, usize, bool);
+
+fn place(span: Span) -> At {
+    (span.start, span.end, span.in_prelude())
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum TagValue {
+    /// A number, a text or a truth value.
+    Scalar(Ty),
+    /// A number that may be whole or a fraction.
+    Number,
+    /// The labels of a record. The types of its fields belong to the inference that found it.
+    Record(Vec<String>),
+}
+
+/// What `/` makes of a record's field that nothing has typed yet.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum DividedFields {
+    #[default]
+    Float,
+    /// A number or a record of numbers, only to word a refusal.
+    Numeric,
+}
+
+/// What an inference found that another one can put into better words.
+#[derive(Default)]
+struct LateTagTypes {
+    /// Of the values whose own flow failed, against a plain type.
+    sure: Vec<TagType>,
+    /// Of records, and of values that only share the type some other flow failed on.
+    guessed: Vec<TagType>,
+    divided_unknown_field: bool,
 }
 
 /// What a scheme brings to each use besides its type.
 struct Carried {
     held: Vec<Held>,
     reheld: bool,
+    /// Variables of `held` that another scheme of the same recursive group quantifies.
+    siblings: Vec<TypeVar>,
 }
 
 /// The unifier and the diagnostics its failures become: the pair every unification writes to,
@@ -247,11 +364,14 @@ struct Inferer {
     /// the substitution no longer changes: a receiver mentioned at every
     /// method is finished once and shared.
     finished: RefCell<IdMap<TypeVar, Option<Ty>>>,
+    /// What every stand-in scheme type returns.
+    filler: OnceCell<Arc<Ty>>,
     scope: Scope,
-    blocks: Blocks,
     flows: Flows,
     dots: ProgramFacts,
     methods: Methods,
+    /// The `?`s of each program being inferred, innermost last.
+    answers: Vec<Vec<tries::Try>>,
     out: Outputs,
 }
 
@@ -270,28 +390,6 @@ struct Scope {
     /// Computed `=` bindings that keep a monotype where a value would have
     /// been generalized, by their name.
     restricted: HashMap<Symbol, String>,
-}
-
-/// The function bindings of a block that are inferred together.
-#[derive(Default)]
-struct Blocks {
-    /// The function bindings of the blocks being inferred that are seeded but
-    /// not generalized yet, by the block they belong to.
-    pending: HashMap<Symbol, u32>,
-    /// The blocks seeded so far, to name the next one.
-    seeded: u32,
-    /// The function bindings whose bodies are being inferred, innermost last.
-    frames: Vec<MemberFrame>,
-}
-
-/// The scalar joins (ADR 0040).
-#[derive(Default)]
-struct Flows {
-    /// Recorded and not yet solved.
-    pending: Vec<Flow>,
-    /// The flows of each recursive-group member inferred but not generalized,
-    /// solved with the group.
-    members: HashMap<Symbol, Vec<Flow>>,
 }
 
 /// What a dot call or a `::` take settles about the method it names.
@@ -315,6 +413,8 @@ struct Diagnostics {
     /// How a message writes a type: variables as markers [`ty::name_variables`] later
     /// turns into letters, and groups by name.
     names: ty::Names,
+    /// The prelude's tag names the program has replaced.
+    replaced: HashSet<String>,
     /// The call whose arguments are being unified, the only place an error
     /// borrows an origin. An origin inside the call adds nothing.
     call: Option<Span>,
@@ -328,6 +428,21 @@ struct Diagnostics {
     /// The parameter names of the plain functions written in record literals,
     /// by field label, for the hint a dot call on one gives.
     plain_fns: HashMap<String, Vec<String>>,
+    /// The flows of unknowns, for a clash that one explains.
+    flowed: Flowed,
+    /// From [`ProgramFacts`].
+    tag_types: HashMap<At, TagValue>,
+    /// From [`ProgramFacts`].
+    divided_fields: DividedFields,
+    /// Whether `/` met a field that nothing had typed yet.
+    divided_unknown_field: bool,
+    /// Where the value of each one-value tag stands, and its type.
+    tag_values: Vec<(Span, Ty)>,
+    /// Those found to be an option or result after their slot had a plain type.
+    late_tag_types: Vec<TagType>,
+    /// The types a flow failed to join to an option or result, for the tag values that became
+    /// one of them before that.
+    late_shapes: HashSet<TagValue>,
 }
 
 /// What inference hands to later phases.
@@ -339,6 +454,7 @@ struct Outputs {
     binders: HashMap<Symbol, Ty>,
     constructed: Vec<(String, Span)>,
     matched: HashSet<String>,
+    untyped_use: Option<Span>,
 }
 
 #[cfg(test)]

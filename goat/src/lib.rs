@@ -1,16 +1,18 @@
 //! The goat compiler pipeline: source text to a WebAssembly module or LLVM IR.
 
 pub use events::{Event, EventValue, Leaf, Payload, Reloaded, ResetReason};
-pub use goat_abi::pacing::{MAX_STEP_MS, STUCK_MESSAGE, clamp_step};
+pub use goat_abi::pacing::{MAX_STEP_MS, clamp_step};
 pub use goat_abi::render::render_trap;
+pub use goat_abi::tasks as task_limits;
 pub use goat_checker::hir::{Boundary, Span};
 pub use goat_checker::ty::{Group, Row, Ty};
 pub use goat_checker::{ErrorKind, GoatError, Label, Vocab};
 pub use goat_llvm::Abi;
 pub use goat_mir::{
-    Host, HostValue, NoHost, Profile, Scene, SceneCommand, SceneHost, SceneSink, check_color,
+    HEAP_BUDGET_EXHAUSTED, Host, HostValue, NoHost, Profile, Scene, SceneCommand, SceneHost,
+    SceneSink, check_color,
 };
-pub use goat_wasm::{EmbeddedLimits, STACK_OVERFLOW};
+pub use goat_wasm::{EmbeddedLimits, STACK_OVERFLOW, TABLE_BYTES};
 pub use hosts::{HostInterface, HostKind};
 
 mod events;
@@ -19,9 +21,31 @@ pub use goat_interface as hosts;
 /// What [`compile`] emits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
-    /// A wasm module for the number widths of a profile, an embedded one with
-    /// the default budgets.
+    /// A wasm module for the number widths of a profile. The embedded one is a board's module
+    /// with the default budgets. The desktop one runs each `spawn` to the end inside the call
+    /// and its host contains a task's failure: it imports `goat.task-*` and exports
+    /// `goat_task_main` when the program spawns (ADR 0050).
     Wasm(Profile),
+    /// A desktop wasm module for WAMR, the boards' interpreter, which serves no task calls: a
+    /// failed task stops the program at its `spawn`, as on a board.
+    Wamr,
+    /// A desktop wasm module for a runtime with wasm threads (wasmtime's Cranelift engine): its
+    /// reference counts are atomic, it imports a shared memory, and each `spawn` runs on a
+    /// thread of the host's (ADR 0048). An interactive program compiles as [`Target::Wasm`] does,
+    /// since its window host has no thread to give a task yet. Pulley and the browser take
+    /// [`Target::Wasm`].
+    WasmThreads,
+    /// A desktop wasm module for wasmtime's Pulley interpreter, which has no wasm atomics: each
+    /// reference-count operation calls a host routine that takes a mutex, and a task runs to the
+    /// end at `spawn` (ADR 0048). The host links `goat.rc-*`, as `goat_wasmtime` does.
+    Pulley,
+    /// For a live editor on Pulley: [`Target::Reloadable`] with locked counts for an interactive
+    /// program, [`Target::Pulley`] for a run-once one.
+    PulleyLive,
+    /// The desktop module a page that is not cross-origin isolated runs: [`Target::Wasm`] for
+    /// the desktop profile, except that a task that would wait stops the program with "tasks
+    /// can't wait for messages here", since the page cannot give a task a thread.
+    WasmPage,
     /// An embedded wasm module with its heap and call-depth budgets spelled
     /// out (ADR 0026).
     Embedded(EmbeddedLimits),
@@ -76,25 +100,45 @@ pub fn compile(
     let warnings = std::mem::take(&mut checked.typed.warnings);
     let profile = match target {
         Target::Wasm(profile) | Target::Llvm(profile) => profile,
+        Target::WasmThreads | Target::WasmPage | Target::Wamr => Profile::Desktop,
         Target::Embedded(_) | Target::LlvmEmbedded(..) => Profile::Embedded,
-        Target::Reloadable | Target::Live => Profile::Desktop,
+        Target::Reloadable | Target::Live | Target::Pulley | Target::PulleyLive => Profile::Desktop,
     };
     let tasks = match target {
-        Target::Llvm(_) => goat_mir::Tasks::Threads,
-        _ => goat_mir::Tasks::AtSpawn,
+        Target::WasmThreads if checked.interactive.is_some() => goat_mir::Tasks::Caught,
+        Target::Llvm(_) | Target::WasmThreads => goat_mir::Tasks::Threads,
+        Target::WasmPage => goat_mir::Tasks::InPage,
+        Target::Wasm(Profile::Desktop)
+        | Target::Pulley
+        | Target::PulleyLive
+        | Target::Reloadable
+        | Target::Live => goat_mir::Tasks::Caught,
+        Target::Wasm(Profile::Embedded)
+        | Target::Wamr
+        | Target::Embedded(_)
+        | Target::LlvmEmbedded(..) => goat_mir::Tasks::AtSpawn,
     };
     let program = goat_mir::mono_with(&checked, profile, tasks)?;
     verify_mir(&program)?;
     let interactive = program.interactive.is_some();
     let wasm_error = |e: goat_wasm::EmitError| vec![GoatError::new(Span::new(0, 0), e.to_string())];
     let code = match target {
-        Target::Wasm(_) => goat_wasm::emit(&program).map_err(wasm_error)?,
+        Target::Wasm(_) | Target::WasmPage | Target::Wamr => {
+            goat_wasm::emit(&program).map_err(wasm_error)?
+        }
+        Target::WasmThreads if interactive => goat_wasm::emit(&program).map_err(wasm_error)?,
+        Target::WasmThreads => goat_wasm::emit_threaded(&program).map_err(wasm_error)?,
         Target::Embedded(limits) => {
             goat_wasm::emit_with_limits(&program, limits).map_err(wasm_error)?
         }
         Target::Reloadable => goat_wasm::emit_reloadable(&program).map_err(wasm_error)?,
         Target::Live if interactive => goat_wasm::emit_reloadable(&program).map_err(wasm_error)?,
         Target::Live => goat_wasm::emit(&program).map_err(wasm_error)?,
+        Target::Pulley => goat_wasm::emit_locked(&program).map_err(wasm_error)?,
+        Target::PulleyLive if interactive => {
+            goat_wasm::emit_reloadable_locked(&program).map_err(wasm_error)?
+        }
+        Target::PulleyLive => goat_wasm::emit_locked(&program).map_err(wasm_error)?,
         Target::Llvm(_) => goat_llvm::emit(&program)
             .map_err(|e| vec![emit_diagnostic(&e, Span::new(0, source.len()))])?
             .into_bytes(),

@@ -327,6 +327,90 @@ pub open spec fn teq_d(d: Denv, t: STyp, t2: STyp) -> bool {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Equality with recursive types unrolled (`proofs/Calculus/ConvEqCheck.v`)
+// ---------------------------------------------------------------------------------------------
+
+/// `hnf T H`, at `n` unrollings: `T` unrolls through its leading `mu`s to `H`, which is not one.
+pub open spec fn hnf_in(n: nat, t: STyp, h: STyp) -> bool
+    decreases n,
+{
+    match t {
+        STyp::Mu(b) => n > 0 && hnf_in((n - 1) as nat, open_typ(0, t, *b), h),
+        _ => t == h,
+    }
+}
+
+pub open spec fn hnf(t: STyp, h: STyp) -> bool {
+    exists|n: nat| hnf_in(n, t, h)
+}
+
+/// The heads of the two sides of a pair.
+pub open spec fn heads(p: (STyp, STyp), h: STyp, k: STyp) -> bool {
+    hnf(p.0, h) && hnf(p.1, k)
+}
+
+/// `agree D V a b`.
+pub open spec fn agree(d: Denv, v: Seq<(STyp, STyp)>, a: STyp, b: STyp) -> bool {
+    teq_d(d, a, b) || v.contains((a, b))
+}
+
+/// `row_pw (agree D V)`: two rows entry for entry.
+pub open spec fn row_pw(d: Denv, v: Seq<(STyp, STyp)>, r: SRow, s: SRow) -> bool
+    decreases r,
+{
+    match (r, s) {
+        (SRow::Empty, SRow::Empty) => true,
+        (SRow::Var(a), SRow::Var(b)) => a == b,
+        (SRow::Ext(l, t, more), SRow::Ext(m, u, other)) => l == m && agree(d, v, *t, *u) && row_pw(
+            d,
+            v,
+            *more,
+            *other,
+        ),
+        (SRow::Maybe(l, p, t, more), SRow::Maybe(m, q, u, other)) => l == m && agree(d, v, *p, *q)
+            && agree(d, v, *t, *u) && row_pw(d, v, *more, *other),
+        _ => false,
+    }
+}
+
+/// `hmatch (agree D V)`: one head against another.
+pub open spec fn hmatch(d: Denv, v: Seq<(STyp, STyp)>, x: STyp, y: STyp) -> bool {
+    match (x, y) {
+        (STyp::Int, STyp::Int) => true,
+        (STyp::Float, STyp::Float) => true,
+        (STyp::Bool, STyp::Bool) => true,
+        (STyp::Unit, STyp::Unit) => true,
+        (STyp::String, STyp::String) => true,
+        (STyp::Var(a), STyp::Var(b)) => a == b,
+        (STyp::Bvar(i), STyp::Bvar(j)) => i == j,
+        (STyp::Arrow(a, b), STyp::Arrow(c, e)) => agree(d, v, *a, *c) && agree(d, v, *b, *e),
+        (STyp::Grp(w, a), STyp::Grp(u, b)) => w == u && agree(d, v, *a, *b),
+        (STyp::Record(r), STyp::Record(s)) => row_pw(d, v, *r, *s),
+        _ => false,
+    }
+}
+
+/// `canon_head D H`: a head as it is compared.
+pub open spec fn canon_head(d: Denv, h: STyp) -> STyp {
+    canon_typ(nf_typ(d, h))
+}
+
+pub open spec fn heads_match(d: Denv, v: Seq<(STyp, STyp)>, p: (STyp, STyp)) -> bool {
+    exists|h: STyp, k: STyp| #[trigger]
+        heads(p, h, k) && hmatch(d, v, canon_head(d, h), canon_head(d, k))
+}
+
+/// `checked D V`.
+pub open spec fn checked(d: Denv, v: Seq<(STyp, STyp)>) -> bool {
+    forall|i: int| 0 <= i < v.len() ==> heads_match(d, v, #[trigger] v[i])
+}
+
+/// The premises of `V_Conv`, at some pairs.
+pub open spec fn converts(d: Denv, a: STyp, b: STyp) -> bool {
+    exists|v: Seq<(STyp, STyp)>| checked(d, v) && #[trigger] agree(d, v, a, b)
+}
+
+// ---------------------------------------------------------------------------------------------
 // Schemes and contexts
 // ---------------------------------------------------------------------------------------------
 
@@ -491,13 +575,21 @@ pub open spec fn row_tail_with(r: SRow, rt: SRow) -> SRow
     }
 }
 
-/// `exists Rr, unroll_eq n T (Arrow (Record Rs) Rr)`, read as `T` after at most `n` unrollings of
-/// a leading `mu`, a function from the receiver up to `teq`. It implies the relation.
+/// A method's parameter is the receiver `rs` up to `teq`, as written or unrolled once from a `mu`.
+pub open spec fn receives(a: STyp, rs: SRow) -> bool {
+    match a {
+        STyp::Mu(b) => teq(open_typ(0, a, *b), STyp::Record(Box::new(rs))),
+        _ => teq(a, STyp::Record(Box::new(rs))),
+    }
+}
+
+/// `exists m Rr, unroll_eq m T (Arrow (Record Rs) Rr)`, read as `T` after at most `n` unrollings of
+/// a leading `mu`, a function whose parameter `receives` the row. It implies the relation.
 pub open spec fn unroll_receiver(n: nat, t: STyp, rs: SRow) -> bool
     decreases n,
 {
     match t {
-        STyp::Arrow(a, _) => teq(*a, STyp::Record(Box::new(rs))),
+        STyp::Arrow(a, _) => receives(*a, rs),
         STyp::Mu(b) => n > 0 && unroll_receiver((n - 1) as nat, open_typ(0, t, *b), rs),
         _ => false,
     }

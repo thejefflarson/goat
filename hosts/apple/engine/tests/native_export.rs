@@ -1,9 +1,10 @@
 //! Export App as machine code: the interactive example becomes a signed `.app`
 //! whose executable runs it; a run-once program is refused so the editor can
-//! fall back to the player. Skips where there is no clang or `swiftc`.
+//! fall back to the player. Those skip where there is no clang or `swiftc`.
+//! Export as an Xcode project runs neither.
 #![cfg(target_os = "macos")]
 
-use goat_apple::{NativeExportError, Toolchain, export_native};
+use goat_apple::{NativeExportError, Runtimes, Toolchain, export_native, export_xcode};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Once;
@@ -54,7 +55,6 @@ fn toolchain() -> Toolchain {
                 .with_file_name("libgoat_native.a"),
         ),
         target_lib: None,
-        clang_extra: Vec::new(),
     }
 }
 
@@ -117,4 +117,139 @@ fn a_program_with_errors_fails_with_the_checker_message() {
     };
     assert!(!message.is_empty());
     assert!(!app.exists());
+}
+
+/// Stand-ins for the runtime libraries, which writing a project only copies.
+fn runtimes(dir: &Path) -> Runtimes {
+    let device = dir.join("device.a");
+    let simulator = dir.join("simulator.a");
+    std::fs::write(&device, "device").unwrap();
+    std::fs::write(&simulator, "simulator").unwrap();
+    Runtimes {
+        device,
+        simulator: Some(simulator),
+    }
+}
+
+fn failure(result: Result<(), NativeExportError>) -> String {
+    match result {
+        Err(NativeExportError::Failed(message)) => message,
+        other => panic!("expected a failure, got {other:?}"),
+    }
+}
+
+#[test]
+fn an_interactive_program_exports_as_an_xcode_project_and_replaces_only_its_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("Bounce Ball");
+    let runtimes = runtimes(dir.path());
+    for _ in 0..2 {
+        export_xcode(BOUNCE, &project, &runtimes).unwrap_or_else(|e| panic!("{e:?}"));
+    }
+    for (file, text) in [
+        ("Runtime/ios/libgoat_native.a", "device"),
+        ("Runtime/ios-sim/libgoat_native.a", "simulator"),
+    ] {
+        assert_eq!(std::fs::read_to_string(project.join(file)).unwrap(), text);
+    }
+    assert!(
+        project
+            .join("Bounce Ball.xcodeproj/project.pbxproj")
+            .is_file()
+    );
+}
+
+#[test]
+fn nothing_but_a_project_goat_wrote_is_ever_replaced() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtimes = runtimes(dir.path());
+    let export = |target: &Path| failure(export_xcode(BOUNCE, target, &runtimes));
+    let kept = |file: &Path| assert_eq!(std::fs::read_to_string(file).unwrap(), "mine");
+
+    let folder = dir.path().join("Folder");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("keep"), "mine").unwrap();
+    assert!(export(&folder).contains("wasn't made by goat"));
+    kept(&folder.join("keep"));
+
+    let file = dir.path().join("File");
+    std::fs::write(&file, "mine").unwrap();
+    assert!(export(&file).contains("wasn't made by goat"));
+    kept(&file);
+
+    let other = dir.path().join("Other");
+    let pbxproj = other.join("Other.xcodeproj/project.pbxproj");
+    std::fs::create_dir_all(pbxproj.parent().unwrap()).unwrap();
+    std::fs::write(&pbxproj, "mine").unwrap();
+    assert!(export(&other).contains("wasn't made by goat"));
+    kept(&pbxproj);
+
+    let original = dir.path().join("Linked");
+    export_xcode(BOUNCE, &original, &runtimes).unwrap_or_else(|e| panic!("{e:?}"));
+    let link = dir.path().join("Link");
+    std::os::unix::fs::symlink(&original, &link).unwrap();
+    assert!(export(&link).contains("wasn't made by goat"));
+    assert!(original.join("Sources/program.ll").is_file());
+}
+
+#[test]
+fn a_missing_runtime_leaves_the_last_project_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("Bounce");
+    let runtimes = runtimes(dir.path());
+    export_xcode(BOUNCE, &project, &runtimes).unwrap_or_else(|e| panic!("{e:?}"));
+    std::fs::remove_file(&runtimes.device).unwrap();
+    assert!(failure(export_xcode(BOUNCE, &project, &runtimes)).contains("no runtime library"));
+    assert!(project.join("Runtime/ios/libgoat_native.a").is_file());
+}
+
+#[test]
+fn a_run_once_program_writes_no_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("Spiral");
+    assert_eq!(
+        export_xcode(SPIRAL, &project, &runtimes(dir.path())),
+        Err(NativeExportError::NotInteractive)
+    );
+    assert!(!project.exists());
+}
+
+/// Xcode builds a project holding the runtimes `stage-engine.sh` puts in Goat,
+/// unsigned, for both SDKs. It runs here and not in the sandboxed test host,
+/// where `actool` finds no simulator runtime on CI's runner.
+#[test]
+#[ignore = "needs the staged runtimes and Xcode's iOS platform"]
+fn xcode_builds_a_project_holding_the_staged_runtimes() {
+    let staged = Path::new(env!("CARGO_MANIFEST_DIR")).with_file_name("Frameworks");
+    let runtimes = Runtimes {
+        device: staged.join("libgoat_native-ios.a"),
+        simulator: Some(staged.join("libgoat_native-ios-sim.a")),
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let name = "Kid's \"Best\" Café";
+    let project = dir.path().join(name);
+    export_xcode(BOUNCE, &project, &runtimes).unwrap_or_else(|e| panic!("{e:?}"));
+    for sdk in ["iphonesimulator", "iphoneos"] {
+        let derived = dir.path().join(format!("dd-{sdk}"));
+        let built = Command::new("xcodebuild")
+            .arg("-project")
+            .arg(project.join(format!("{name}.xcodeproj")))
+            .args(["-scheme", name, "-sdk", sdk, "-configuration", "Release"])
+            .arg("-derivedDataPath")
+            .arg(&derived)
+            .args(["CODE_SIGNING_ALLOWED=NO", "build"])
+            .output()
+            .expect("run xcodebuild");
+        assert!(
+            built.status.success(),
+            "{sdk}: {}",
+            String::from_utf8_lossy(&built.stdout)
+                .lines()
+                .filter(|line| line.contains("error:"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+        let executable = derived.join(format!("Build/Products/Release-{sdk}/{name}.app/{name}"));
+        assert!(executable.is_file(), "{sdk}");
+    }
 }

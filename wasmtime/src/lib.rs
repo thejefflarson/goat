@@ -11,21 +11,27 @@
 use goat::{Boundary, Host, HostValue, NoHost};
 use goat_abi as abi;
 use goat_abi::imports::{RuntimeImport, scene_frame};
+use goat_abi::tasks::{Caught, Stop};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use wasmtime::{
     Caller, Config, Engine, ExternType, Instance, Linker, Module, ResourceLimiter, Store,
-    StoreLimits, StoreLimitsBuilder, Trap, Val,
+    StoreLimits, StoreLimitsBuilder, Trap, UpdateDeadline, Val,
 };
 
+mod at_spawn;
 pub mod canvas;
 pub mod format;
 mod interactive;
+mod threads;
+mod window;
 
 pub use goat_abi::{Finished, Run, Stopped};
+pub use goat_tasks::Schedule;
 
 pub use interactive::{Event, EventValue, Interactive, Leaf, Payload, Reloaded, ResetReason};
+pub use window::{Headless, run_headless};
 
 /// The lines the program has printed, and the one it is still writing: `write_*`
 /// extends `line`, `write_end` (and every `print_*`) finishes it.
@@ -33,11 +39,18 @@ pub use interactive::{Event, EventValue, Interactive, Leaf, Payload, Reloaded, R
 struct Output {
     lines: Vec<String>,
     line: String,
+    /// Where a finished line goes when the program's threads print to one place, in the order
+    /// they finish, instead of into `lines`.
+    sink: Option<Arc<dyn Fn(String) + Send + Sync>>,
 }
 
 impl Output {
     fn finish(&mut self) {
-        self.lines.push(std::mem::take(&mut self.line));
+        let line = std::mem::take(&mut self.line);
+        match &self.sink {
+            Some(sink) => sink(line),
+            None => self.lines.push(line),
+        }
     }
 
     fn write_line(&mut self, text: &str) {
@@ -52,7 +65,15 @@ struct State<H> {
     /// The source range of each site number, from the module's `goat.sites`.
     sites: Vec<(usize, usize)>,
     stopped: Option<Stopped>,
+    /// Why `stopped` stops the thread.
+    raised: Stop,
     heap: HeapLimit,
+    /// The tasks of a module that runs each one inside `spawn` ([`at_spawn`]).
+    tasks: Caught<Stopped>,
+    /// The program's tasks and which thread this store runs, when the module is threaded.
+    link: Option<threads::Link>,
+    /// This task's thread ended because the program was over or stuck, not because it trapped.
+    silent: bool,
 }
 
 /// What a program says when the host's heap limit stops its growth.
@@ -108,6 +129,7 @@ pub fn execute(wasm: &[u8]) -> Result<Vec<String>, String> {
 }
 
 const STR_LEN: usize = abi::layout::STR_LEN as usize;
+const STR_RC: usize = abi::layout::RC as usize;
 const STR_BYTES: usize = abi::layout::STR_BYTES as usize;
 
 fn memory<T>(caller: &mut Caller<'_, T>) -> wasmtime::Result<wasmtime::Memory> {
@@ -117,18 +139,72 @@ fn memory<T>(caller: &mut Caller<'_, T>) -> wasmtime::Result<wasmtime::Memory> {
         .ok_or_else(|| wasmtime::Error::msg("module exports no memory"))
 }
 
+/// The module's memory, which a threaded module shares with its other instances.
+enum Mem {
+    Own(wasmtime::Memory),
+    Shared(wasmtime::SharedMemory),
+}
+
+fn any_memory<T>(caller: &mut Caller<'_, T>) -> wasmtime::Result<Mem> {
+    match caller.get_export("memory") {
+        Some(wasmtime::Extern::Memory(memory)) => Ok(Mem::Own(memory)),
+        Some(wasmtime::Extern::SharedMemory(memory)) => Ok(Mem::Shared(memory)),
+        _ => Err(wasmtime::Error::msg("module exports no memory")),
+    }
+}
+
+impl Mem {
+    fn read<T>(&self, caller: &Caller<'_, T>, at: usize, len: usize) -> wasmtime::Result<Vec<u8>> {
+        let oob = || wasmtime::Error::msg("string out of bounds");
+        let end = at.checked_add(len).ok_or_else(oob)?;
+        match self {
+            Mem::Own(memory) => Ok(memory.data(caller).get(at..end).ok_or_else(oob)?.to_vec()),
+            Mem::Shared(memory) => {
+                let cells = memory.data().get(at..end).ok_or_else(oob)?;
+                // The bytes of an object this thread holds a reference to: no thread writes
+                // them while it does, so a plain copy reads what was last written.
+                let mut bytes = vec![0; len];
+                for (byte, cell) in bytes.iter_mut().zip(cells) {
+                    // SAFETY: `cell` is a byte of the shared memory, in bounds.
+                    *byte = unsafe { *cell.get() };
+                }
+                Ok(bytes)
+            }
+        }
+    }
+
+    fn write<T>(
+        &self,
+        caller: &mut Caller<'_, T>,
+        at: usize,
+        bytes: &[u8],
+    ) -> wasmtime::Result<()> {
+        match self {
+            Mem::Own(memory) => Ok(memory.write(&mut *caller, at, bytes)?),
+            Mem::Shared(memory) => {
+                let cells = at
+                    .checked_add(bytes.len())
+                    .and_then(|end| memory.data().get(at..end))
+                    .ok_or_else(|| wasmtime::Error::msg("write out of bounds"))?;
+                for (cell, byte) in cells.iter().zip(bytes) {
+                    // SAFETY: `cell` is in bounds, and the block being filled belongs to the
+                    // calling thread alone until it is handed to the program.
+                    unsafe { *cell.get() = *byte };
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
 /// The text of the goat string at `ptr` in the module's memory.
 fn read_string<T>(caller: &mut Caller<'_, T>, ptr: i32) -> wasmtime::Result<String> {
-    let memory = memory(caller)?;
-    let data = memory.data(&*caller);
+    let memory = any_memory(caller)?;
     let ptr = ptr as u32 as usize;
-    let oob = || wasmtime::Error::msg("string out of bounds");
-    let len_bytes = data.get(ptr + STR_LEN..ptr + STR_LEN + 4).ok_or_else(oob)?;
+    let len_bytes = memory.read(caller, ptr + STR_LEN, 4)?;
     let len = u32::from_le_bytes(len_bytes.try_into().unwrap()) as usize;
-    let bytes = data
-        .get(ptr + STR_BYTES..ptr + STR_BYTES + len)
-        .ok_or_else(oob)?;
-    Ok(String::from_utf8_lossy(bytes).into_owned())
+    let bytes = memory.read(caller, ptr + STR_BYTES, len)?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// A string object holding `text`, made in the module's own heap through its
@@ -143,9 +219,9 @@ fn alloc_string<T>(caller: &mut Caller<'_, T>, text: &str) -> wasmtime::Result<i
         .ok_or_else(|| wasmtime::Error::msg("module exports no goat_alloc"))?
         .typed::<u32, u32>(&*caller)?;
     let ptr = alloc.call(&mut *caller, size)?;
-    let memory = memory(caller)?;
-    memory.write(&mut *caller, ptr as usize + STR_LEN, &len.to_le_bytes())?;
-    memory.write(&mut *caller, ptr as usize + STR_BYTES, text.as_bytes())?;
+    let memory = any_memory(caller)?;
+    memory.write(caller, ptr as usize + STR_LEN, &len.to_le_bytes())?;
+    memory.write(caller, ptr as usize + STR_BYTES, text.as_bytes())?;
     Ok(ptr as i32)
 }
 
@@ -183,11 +259,14 @@ fn link_foreign<H: Host + 'static>(
                         Boundary::Foreign(_) => HostValue::Foreign(next(&mut raw)?.unwrap_i32()),
                     });
                 }
-                let returned = caller
-                    .data_mut()
+                let state = caller.data_mut();
+                let returned = state
                     .host
                     .call(&module_name, &fn_name, &values)
-                    .map_err(wasmtime::Error::msg)?;
+                    .map_err(|why| {
+                        state.raised = Stop::HostCall;
+                        wasmtime::Error::msg(why)
+                    })?;
                 match (&ret, returned) {
                     (&Boundary::Number, HostValue::Number(x)) => results[0] = Val::F64(x.to_bits()),
                     (&Boundary::Int, HostValue::Int(n)) => results[0] = Val::I64(n),
@@ -228,7 +307,10 @@ fn link_frame<H: Host + 'static>(linker: &mut Linker<State<H>>, host: &H) -> Res
                     .checked_add(len)
                     .and_then(|end| data.get(ptr..end))
                     .ok_or_else(|| wasmtime::Error::msg("frame out of bounds"))?;
-                state.host.frame(bytes).map_err(wasmtime::Error::msg)
+                state.host.frame(bytes).map_err(|why| {
+                    state.raised = Stop::HostCall;
+                    wasmtime::Error::msg(why)
+                })
             },
         )
         .map_err(|e| e.to_string())?;
@@ -245,13 +327,33 @@ pub fn run(wasm: &[u8]) -> Result<Run, String> {
     run_with_host(wasm, NoHost).map(|(run, _)| run)
 }
 
-/// How often a timeout's ticker advances the epoch.
+/// How often a budget's ticker advances the epoch.
 const EPOCH_TICK: Duration = Duration::from_millis(5);
 
-/// A wall-clock bound on each call into a guest, enforced by wasmtime's epoch
-/// interruption: a thread advances the engine's epoch every [`EPOCH_TICK`] and
-/// a call that outlives its ticks traps at the next function entry or loop
-/// back-edge. The host owns this bound (ADR 0021); the module carries none.
+/// Says whether the user has asked for the running call to end: a Stop, a newer program or a
+/// close. The host changes what this reads and then calls [`Engine::increment_epoch`], and the
+/// call traps at its next function entry or loop back-edge.
+pub type Interrupted = Arc<dyn Fn() -> bool + Send + Sync>;
+
+/// What may end a call into a guest before it returns. Anything but `Never` needs an
+/// [`interruptible`] engine.
+#[derive(Clone)]
+pub enum Cutoff {
+    Never,
+    /// A time budget for each call, for goat's own helper programs and never a user's.
+    Budget(Duration),
+    Request(Interrupted),
+}
+
+/// A [`Cutoff`] as a running store holds it.
+enum Armed {
+    Never,
+    Budget(Deadline),
+    Request(Interrupted),
+}
+
+/// A wall-clock bound on each call into a guest: a thread advances the engine's epoch every
+/// [`EPOCH_TICK`] and a call that outlives its ticks traps.
 struct Deadline {
     timeout: Duration,
     ticks: u64,
@@ -292,26 +394,12 @@ impl Deadline {
             .saturating_add(1)
     }
 
-    fn set(&mut self, timeout: Duration) {
-        self.timeout = timeout;
-        self.ticks = Self::ticks_for(timeout);
-    }
-
-    fn stuck(&self) -> String {
+    fn overran(&self) -> String {
         format!(
-            "{STUCK_PREFIX}{} ms{STUCK_SUFFIX}",
+            "the program ran for more than {} ms",
             self.timeout.as_millis()
         )
     }
-}
-
-const STUCK_PREFIX: &str = "the program ran for more than ";
-const STUCK_SUFFIX: &str = ", so it looks stuck";
-
-/// Whether `message`, an error from [`Guest::call`] or a run-once program, is
-/// the program outrunning its time budget rather than a trap.
-pub fn is_stuck_stop(message: &str) -> bool {
-    message.contains(STUCK_PREFIX) && message.ends_with(STUCK_SUFFIX)
 }
 
 impl Drop for Deadline {
@@ -320,10 +408,20 @@ impl Drop for Deadline {
     }
 }
 
-/// Start a call's clock: `deadline` from now, or never without one. A store
-/// with epochs enabled traps at once until this is set.
-fn arm<T>(store: &mut Store<T>, deadline: Option<&Deadline>) {
-    store.set_epoch_deadline(deadline.map_or(u64::MAX, |deadline| deadline.ticks));
+/// Set what ends the next call. A store on an interruptible engine traps at once until this is
+/// set.
+fn arm<T>(store: &mut Store<T>, armed: &Armed) {
+    match armed {
+        Armed::Never => store.set_epoch_deadline(u64::MAX),
+        Armed::Budget(deadline) => store.set_epoch_deadline(deadline.ticks),
+        Armed::Request(asked) => {
+            // In this order, a request made after the check still finds a deadline to pass.
+            store.set_epoch_deadline(1);
+            if asked() {
+                store.set_epoch_deadline(0);
+            }
+        }
+    }
 }
 
 fn interrupted(error: &wasmtime::Error) -> bool {
@@ -344,22 +442,55 @@ fn blamed_site<T>(store: &mut Store<State<T>>, instance: &Instance) -> Option<(u
     store.data().sites.get(index).copied()
 }
 
-/// The settings every goat engine needs: tail calls, and epochs so a host can
-/// stop a call that runs too long. A host that wants a different runtime, as
+/// The settings every goat engine needs: tail calls. A host that wants a different runtime, as
 /// [`pulley`] does, changes the config before building its engine.
 pub fn engine_config() -> Config {
     let mut config = Config::new();
     config.wasm_tail_call(true);
-    config.epoch_interruption(true);
+    config.wasm_threads(false);
     config
 }
 
-fn engine() -> Result<Engine, String> {
+/// Lets a [`Cutoff`] end calls on engines built from `config`.
+pub fn interruptible(config: &mut Config) {
+    config.epoch_interruption(true);
+}
+
+/// [`engine_config`] with wasm threads and shared memories, on Cranelift only: what a module
+/// from `goat::Target::WasmThreads` needs to run. Pulley stays unthreaded ([`pulley`]).
+pub fn threaded_config() -> Config {
     let mut config = engine_config();
-    if std::env::var("GOAT_RUNTIME").as_deref() == Ok("pulley") {
+    config.wasm_threads(true).shared_memory(true);
+    config
+}
+
+/// Whether `GOAT_RUNTIME` picks Pulley, which runs a task to the end when it is spawned.
+fn pulley_requested() -> bool {
+    std::env::var("GOAT_RUNTIME").as_deref() == Ok("pulley")
+}
+
+/// Whether `GOAT_RUNTIME` picks Pulley: a driver compiles for it with `goat::Target::Pulley`.
+pub fn pulley_selected() -> bool {
+    pulley_requested()
+}
+
+/// Whether the engine a default run uses has wasm threads, so a driver can compile a program
+/// for it with `goat::Target::WasmThreads` and run it with [`run_to_end`].
+pub fn threads_available() -> bool {
+    !pulley_requested()
+}
+
+fn default_config() -> Result<Config, String> {
+    if pulley_requested() {
+        let mut config = engine_config();
         pulley(&mut config).map_err(|e| format!("pulley: {e}"))?;
+        return Ok(config);
     }
-    build_engine(&config)
+    Ok(threaded_config())
+}
+
+fn engine() -> Result<Engine, String> {
+    build_engine(&default_config()?)
 }
 
 /// An engine built from `config`, which should start from [`engine_config`].
@@ -380,12 +511,8 @@ pub fn pulley(config: &mut Config) -> wasmtime::Result<()> {
     Ok(())
 }
 
-/// What `module` imports from the host, answered from `host`.
-fn link<H: Host + 'static>(
-    engine: &Engine,
-    module: &Module,
-    host: &H,
-) -> Result<Linker<State<H>>, String> {
+/// The imports every module has: printing and trapping.
+fn link_runtime<H: 'static>(engine: &Engine) -> Result<Linker<State<H>>, String> {
     let mut linker: Linker<State<H>> = Linker::new(engine);
     linker
         .func_wrap(
@@ -476,21 +603,96 @@ fn link<H: Host + 'static>(
             RuntimeImport::Trap.name(),
             |mut caller: Caller<'_, State<H>>, ptr: i32| -> wasmtime::Result<()> {
                 let message = read_string(&mut caller, ptr)?;
-                let site = caller
-                    .get_export("goat_site")
-                    .and_then(|e| e.into_global())
-                    .and_then(|g| g.get(&mut caller).i32())
-                    .and_then(|n| usize::try_from(n).ok()?.checked_sub(1))
-                    .and_then(|n| caller.data().sites.get(n).copied());
-                caller.data_mut().stopped = Some(Stopped {
-                    message: message.clone(),
-                    site,
-                });
-                Err(wasmtime::Error::msg(message))
+                Err(stop(&mut caller, message))
             },
         )
         .map_err(|e| e.to_string())?;
+    link_rc(&mut linker)?;
+    Ok(linker)
+}
 
+/// The one lock every locked count takes. It guards nothing but a single read or read-modify-write
+/// of a count word and is never held across another lock or a call into wasm, so it is the leaf of
+/// the lock order. A process-wide lock also covers hosts that share a memory between stores.
+static RC_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Runs `f` on the count word of `object` in the module's memory, under [`RC_LOCK`].
+fn with_count<T, R>(
+    caller: &mut Caller<'_, T>,
+    object: i32,
+    f: impl FnOnce(u32) -> (u32, R),
+) -> wasmtime::Result<R> {
+    let at = (object as u32 as usize)
+        .checked_add(STR_RC)
+        .ok_or_else(|| wasmtime::Error::msg("reference count out of range"))?;
+    let memory = memory(caller)?;
+    let _held = RC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let word: &mut [u8; 4] = memory
+        .data_mut(&mut *caller)
+        .get_mut(at..at + 4)
+        .and_then(|b| b.try_into().ok())
+        .ok_or_else(|| wasmtime::Error::msg("reference count out of range"))?;
+    let (new, result) = f(u32::from_le_bytes(*word));
+    *word = new.to_le_bytes();
+    Ok(result)
+}
+
+/// The mutex-taking count routines a Pulley-profile module imports ([`abi::imports::rc`]).
+fn link_rc<H: 'static>(linker: &mut Linker<State<H>>) -> Result<(), String> {
+    let rmw = |sub: bool| {
+        move |mut caller: Caller<'_, State<H>>, object: i32, by: i32| {
+            with_count(&mut caller, object, |old| {
+                let new = if sub {
+                    old.wrapping_sub(by as u32)
+                } else {
+                    old.wrapping_add(by as u32)
+                };
+                (new, old as i32)
+            })
+        }
+    };
+    linker
+        .func_wrap(abi::imports::rc::MODULE, abi::imports::rc::ADD, rmw(false))
+        .map_err(|e| e.to_string())?;
+    linker
+        .func_wrap(abi::imports::rc::MODULE, abi::imports::rc::SUB, rmw(true))
+        .map_err(|e| e.to_string())?;
+    linker
+        .func_wrap(
+            abi::imports::rc::MODULE,
+            abi::imports::rc::LOAD,
+            |mut caller: Caller<'_, State<H>>, object: i32| {
+                with_count(&mut caller, object, |count| (count, count as i32))
+            },
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Records that the program stopped with `message`, blaming the user's call the module last
+/// named, and gives the error that unwinds the guest.
+fn stop<H>(caller: &mut Caller<'_, State<H>>, message: String) -> wasmtime::Error {
+    let site = caller
+        .get_export("goat_site")
+        .and_then(|e| e.into_global())
+        .and_then(|g| g.get(&mut *caller).i32())
+        .and_then(|n| usize::try_from(n).ok()?.checked_sub(1))
+        .and_then(|n| caller.data().sites.get(n).copied());
+    caller.data_mut().raised = Stop::Program;
+    caller.data_mut().stopped = Some(Stopped {
+        message: message.clone(),
+        site,
+    });
+    wasmtime::Error::msg(message)
+}
+
+/// What `module` imports from the host, answered from `host`.
+fn link<H: Host + 'static>(
+    engine: &Engine,
+    module: &Module,
+    host: &H,
+) -> Result<Linker<State<H>>, String> {
+    let mut linker = link_runtime(engine)?;
     for import in module.imports() {
         let (module_name, name) = (import.module(), import.name());
         if let (false, ExternType::Func(ty)) = (module_name == "goat", import.ty()) {
@@ -561,6 +763,7 @@ fn instantiate_in<H: Host + 'static>(
     hosted: &mut Option<Hosted>,
 ) -> Result<Instance, String> {
     let mut linker = link(store.engine(), module, &store.data().host)?;
+    at_spawn::define(&mut linker, module)?;
     if imports_memory(module) {
         let shared = match *hosted {
             Some(shared) => shared,
@@ -578,10 +781,21 @@ fn instantiate<H: Host + 'static>(
     engine: &Engine,
     wasm: &[u8],
     host: H,
-    timeout: Option<Duration>,
+    cutoff: Cutoff,
     heap_limit: Option<usize>,
 ) -> Result<Guest<H>, String> {
     let module = load(engine, wasm)?;
+    instantiate_loaded(engine, &module, wasm, host, cutoff, heap_limit)
+}
+
+fn instantiate_loaded<H: Host + 'static>(
+    engine: &Engine,
+    module: &Module,
+    wasm: &[u8],
+    host: H,
+    cutoff: Cutoff,
+    heap_limit: Option<usize>,
+) -> Result<Guest<H>, String> {
     let mut store = Store::new(
         engine,
         State {
@@ -589,19 +803,38 @@ fn instantiate<H: Host + 'static>(
             host,
             sites: abi::sites::in_module(wasm),
             stopped: None,
+            raised: Stop::Program,
             heap: HeapLimit::new(heap_limit),
+            tasks: Caught::default(),
+            link: None,
+            silent: false,
         },
     );
     store.limiter(|state| &mut state.heap);
-    let deadline = timeout.map(|timeout| Deadline::start(engine, timeout));
-    arm(&mut store, deadline.as_ref());
+    let armed = match cutoff {
+        Cutoff::Never => Armed::Never,
+        Cutoff::Budget(timeout) => Armed::Budget(Deadline::start(engine, timeout)),
+        Cutoff::Request(asked) => {
+            let request = Arc::clone(&asked);
+            store.epoch_deadline_callback(move |_| {
+                if request() {
+                    Err(Trap::Interrupt.into())
+                } else {
+                    Ok(UpdateDeadline::Continue(1))
+                }
+            });
+            Armed::Request(asked)
+        }
+    };
+    arm(&mut store, &armed);
     let mut hosted = None;
-    let instance = instantiate_in(&mut store, &module, &mut hosted)?;
+    let instance = instantiate_in(&mut store, module, &mut hosted)?;
     Ok(Guest {
         store,
         instance,
         hosted,
-        deadline,
+        armed,
+        halted: None,
     })
 }
 
@@ -624,63 +857,87 @@ pub fn run_with_host<H: Host + 'static>(wasm: &[u8], host: H) -> Result<(Run, H)
 /// Like `run_with_host`, but a halt keeps what the program printed before it,
 /// including a line it had started, and says where the user's code was.
 pub fn run_to_end<H: Host + 'static>(wasm: &[u8], host: H) -> Result<Finished<H>, String> {
-    run_to_end_within(wasm, host, None)
+    run_to_end_in(&engine()?, wasm, host, None, None)
 }
 
-/// Like `run_to_end`, but a program still running after `timeout` is stopped
-/// with a trap. `None` lets it run as long as it likes.
-pub fn run_to_end_within<H: Host + 'static>(
-    wasm: &[u8],
-    host: H,
-    timeout: Option<Duration>,
-) -> Result<Finished<H>, String> {
-    run_to_end_in(&engine()?, wasm, host, timeout, None)
-}
-
-/// Like `run_to_end_within`, on `engine` rather than a default one, and with
-/// no memory growing past `heap_limit` bytes.
+/// Like `run_to_end`, on `engine` rather than a default one, ending early once
+/// `interrupted` says so (which needs an [`interruptible`] engine and an
+/// unthreaded module), and with no memory growing past `heap_limit` bytes.
 pub fn run_to_end_in<H: Host + 'static>(
     engine: &Engine,
     wasm: &[u8],
     host: H,
-    timeout: Option<Duration>,
+    interrupted: Option<Interrupted>,
     heap_limit: Option<usize>,
 ) -> Result<Finished<H>, String> {
+    run_in(
+        engine,
+        wasm,
+        host,
+        (interrupted, heap_limit),
+        Schedule::requested(),
+    )
+}
+
+/// Like [`run_to_end`] for a threaded module (`goat::Target::WasmThreads`) whose tasks run one at
+/// a time in a fixed order, as `GOAT_DETERMINISTIC=1` makes them, so what it prints repeats run
+/// for run. A module that is not threaded runs as it always does.
+pub fn run_to_end_deterministic<H: Host + 'static>(
+    wasm: &[u8],
+    host: H,
+) -> Result<Finished<H>, String> {
+    run_to_end_scheduled(wasm, host, Schedule::Deterministic)
+}
+
+/// Like [`run_to_end`], with a threaded module's tasks taking turns as `schedule` says rather
+/// than as `GOAT_DETERMINISTIC` and `GOAT_THREADS` ask. It runs on the threaded Cranelift engine
+/// whatever `GOAT_RUNTIME` says, since Pulley cannot load a threaded module.
+pub fn run_to_end_scheduled<H: Host + 'static>(
+    wasm: &[u8],
+    host: H,
+    schedule: Schedule,
+) -> Result<Finished<H>, String> {
+    let engine = build_engine(&threaded_config())?;
+    run_in(&engine, wasm, host, (None, None), schedule)
+}
+
+fn run_in<H: Host + 'static>(
+    engine: &Engine,
+    wasm: &[u8],
+    host: H,
+    (interrupted, heap_limit): (Option<Interrupted>, Option<usize>),
+    schedule: Schedule,
+) -> Result<Finished<H>, String> {
+    let module = load(engine, wasm)?;
+    if threads::is_threaded(&module) {
+        if interrupted.is_some() {
+            return Err("a threaded module cannot be interrupted".into());
+        }
+        let stack = threads::TASK_STACK_BYTES;
+        return threads::run(engine, &module, wasm, host, heap_limit, schedule, stack);
+    }
+    let cutoff = interrupted.map_or(Cutoff::Never, Cutoff::Request);
     let Guest {
         mut store,
         instance,
-        deadline,
+        armed,
         ..
-    } = instantiate(engine, wasm, host, timeout, heap_limit)?;
+    } = instantiate_loaded(engine, &module, wasm, host, cutoff, heap_limit)?;
     let entry = instance
         .get_typed_func::<(), ()>(&mut store, "goat_entry")
         .map_err(|e| format!("missing entry point: {e}"))?;
     let result = match entry.call(&mut store, ()) {
-        Ok(()) => {
-            arm(&mut store, deadline.as_ref());
-            Ok(instance
-                .get_typed_func::<(), u32>(&mut store, "goat_live_allocs")
-                .and_then(|live| live.call(&mut store, ()))
-                .map_err(|e| format!("goat_live_allocs: {e}"))?)
-        }
-        Err(error) => Err(match store.data_mut().stopped.take() {
-            Some(stopped) => stopped,
-            None if store.data().heap.exhausted => Stopped {
-                message: OUT_OF_MEMORY.into(),
-                site: blamed_site(&mut store, &instance),
-            },
-            None if out_of_stack(&error) => Stopped {
-                message: goat_wasm::STACK_OVERFLOW.into(),
-                site: blamed_site(&mut store, &instance),
-            },
-            None => Stopped {
-                message: match &deadline {
-                    Some(deadline) if interrupted(&error) => deadline.stuck(),
-                    _ => format!("{error:#}"),
-                },
-                site: None,
-            },
-        }),
+        Ok(()) => match store.data().tasks.unheard() {
+            Some(unheard) => Err(unheard.clone()),
+            None => {
+                arm(&mut store, &armed);
+                Ok(instance
+                    .get_typed_func::<(), u32>(&mut store, "goat_live_allocs")
+                    .and_then(|live| live.call(&mut store, ()))
+                    .map_err(|e| format!("goat_live_allocs: {e}"))?)
+            }
+        },
+        Err(error) => Err(stopped_by(&mut store, &instance, &error)),
     };
     let State {
         mut output, host, ..
@@ -695,6 +952,29 @@ pub fn run_to_end_in<H: Host + 'static>(
     })
 }
 
+/// What stopped a call that failed with `error`.
+fn stopped_by<H>(
+    store: &mut Store<State<H>>,
+    instance: &Instance,
+    error: &wasmtime::Error,
+) -> Stopped {
+    match store.data_mut().stopped.take() {
+        Some(stopped) => stopped,
+        None if store.data().heap.exhausted => Stopped {
+            message: OUT_OF_MEMORY.into(),
+            site: blamed_site(store, instance),
+        },
+        None if out_of_stack(error) => Stopped {
+            message: goat_wasm::STACK_OVERFLOW.into(),
+            site: blamed_site(store, instance),
+        },
+        None => Stopped {
+            message: format!("{error:#}"),
+            site: None,
+        },
+    }
+}
+
 /// An interactive module as its host holds it: instantiated once, then driven
 /// through its exports.
 pub struct Guest<H: Host + 'static> {
@@ -703,38 +983,36 @@ pub struct Guest<H: Host + 'static> {
     /// Set when the module imports its heap, which a later module can then
     /// share.
     hosted: Option<Hosted>,
-    deadline: Option<Deadline>,
+    armed: Armed,
+    /// What the last failed call stopped with.
+    halted: Option<Stopped>,
 }
 
 impl<H: Host + 'static> Guest<H> {
     pub fn new(wasm: &[u8], host: H) -> Result<Guest<H>, String> {
-        instantiate(&engine()?, wasm, host, None, None)
+        instantiate(&engine()?, wasm, host, Cutoff::Never, None)
     }
 
     /// Like `new`, but each call into the guest is stopped with a trap once it
-    /// has run longer than `timeout`.
+    /// has run longer than `timeout`: a budget for goat's own helper programs.
     pub fn with_timeout(wasm: &[u8], host: H, timeout: Duration) -> Result<Guest<H>, String> {
-        instantiate(&engine()?, wasm, host, Some(timeout), None)
+        let mut config = default_config()?;
+        interruptible(&mut config);
+        let engine = build_engine(&config)?;
+        instantiate(&engine, wasm, host, Cutoff::Budget(timeout), None)
     }
 
-    /// Like `with_timeout`, on `engine` rather than a default one, and with no
-    /// memory growing past `heap_limit` bytes. This is how a host picks the
-    /// runtime, as [`pulley`] does.
+    /// Like `new`, on `engine` rather than a default one, with `cutoff` able to
+    /// end each call, and with no memory growing past `heap_limit` bytes. This
+    /// is how a host picks the runtime, as [`pulley`] does.
     pub fn in_engine(
         engine: &Engine,
         wasm: &[u8],
         host: H,
-        timeout: Duration,
+        cutoff: Cutoff,
         heap_limit: Option<usize>,
     ) -> Result<Guest<H>, String> {
-        instantiate(engine, wasm, host, Some(timeout), heap_limit)
-    }
-
-    /// Change how long each later call may run.
-    pub fn set_timeout(&mut self, timeout: Duration) {
-        if let Some(deadline) = &mut self.deadline {
-            deadline.set(timeout);
-        }
+        instantiate(engine, wasm, host, cutoff, heap_limit)
     }
 
     /// The lines the program has finished printing since the last call.
@@ -750,7 +1028,7 @@ impl<H: Host + 'static> Guest<H> {
         if self.hosted.is_none() || !imports_memory(&module) {
             return Err("only modules compiled for Target::Reloadable can be reloaded".into());
         }
-        arm(&mut self.store, self.deadline.as_ref());
+        arm(&mut self.store, &self.armed);
         instantiate_in(&mut self.store, &module, &mut self.hosted)
     }
 
@@ -801,8 +1079,8 @@ impl<H: Host + 'static> Guest<H> {
         Ok(String::from_utf8_lossy(&bytes).into_owned())
     }
 
-    /// Call the export `name`; a trap is an error, and so is outrunning the
-    /// timeout.
+    /// Call the export `name`; a trap is an error, and so is the call's
+    /// [`Cutoff`] ending it.
     pub fn call<P: wasmtime::WasmParams, R: wasmtime::WasmResults>(
         &mut self,
         name: &str,
@@ -812,7 +1090,8 @@ impl<H: Host + 'static> Guest<H> {
             .instance
             .get_typed_func::<P, R>(&mut self.store, name)
             .map_err(|e| format!("{name}: {e}"))?;
-        arm(&mut self.store, self.deadline.as_ref());
+        arm(&mut self.store, &self.armed);
+        self.store.data_mut().tasks.resume();
         func.call(&mut self.store, args)
             .map_err(|error| self.trapped(name, &error))
     }
@@ -825,7 +1104,8 @@ impl<H: Host + 'static> Guest<H> {
             .get_func(&mut self.store, name)
             .ok_or_else(|| format!("{name}: no such export"))?;
         let mut results = [Val::I32(0)];
-        arm(&mut self.store, self.deadline.as_ref());
+        arm(&mut self.store, &self.armed);
+        self.store.data_mut().tasks.resume();
         func.call(&mut self.store, args, &mut results)
             .map_err(|error| self.trapped(name, &error))?;
         results[0]
@@ -835,19 +1115,19 @@ impl<H: Host + 'static> Guest<H> {
 
     /// Why a call to `name` failed.
     fn trapped(&mut self, name: &str, error: &wasmtime::Error) -> String {
-        match &self.deadline {
-            Some(deadline) if interrupted(error) => {
-                format!("{name} stopped: {}", deadline.stuck())
+        let stopped = stopped_by(&mut self.store, &self.instance, error);
+        let report = match &self.armed {
+            Armed::Budget(deadline) if interrupted(error) => {
+                format!("{name} stopped: {}", deadline.overran())
             }
             _ if self.store.data().heap.exhausted => format!("{name} trapped: {OUT_OF_MEMORY}"),
             _ if out_of_stack(error) => {
                 format!("{name} trapped: {}", goat_wasm::STACK_OVERFLOW)
             }
-            _ => match self.store.data_mut().stopped.take() {
-                Some(stopped) => format!("{name} trapped: {}", stopped.message),
-                None => format!("{name} trapped: {error:#}"),
-            },
-        }
+            _ => format!("{name} trapped: {}", stopped.message),
+        };
+        self.halted = Some(stopped);
+        report
     }
 
     pub fn exports(&mut self) -> Vec<String> {
@@ -920,22 +1200,6 @@ mod tests {
     const TAIL_LOOP: &str = r#"(module
         (func $spin (param i64) (return_call $spin (i64.add (local.get 0) (i64.const 1))))
         (func (export "run") (call $spin (i64.const 0))))"#;
-
-    #[test]
-    fn only_a_deadline_stop_is_stuck() {
-        let deadline = Deadline {
-            timeout: Duration::from_millis(5),
-            ticks: 0,
-            stop: Arc::default(),
-        };
-        let stopped = deadline.stuck();
-        assert!(is_stuck_stop(&format!("goat_draw stopped: {stopped}")));
-        assert!(is_stuck_stop(&stopped));
-        assert!(!is_stuck_stop("goat_draw trapped: boom"));
-        assert!(!is_stuck_stop(
-            "goat_draw trapped: the program ran for more than a lot"
-        ));
-    }
 
     #[test]
     fn an_epoch_stops_a_tail_call_loop_on_the_pulley_interpreter() {

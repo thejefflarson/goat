@@ -4,10 +4,11 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// What the front editor window offers the File menu: whether its program can be
-/// exported now, and the export.
+/// exported now, and the exports.
 public struct ExportMenu {
     public var canExport: Bool
     public var exportApp: () -> Void
+    public var exportXcodeProject: () -> Void
 }
 
 private struct ExportMenuKey: FocusedValueKey {
@@ -21,7 +22,7 @@ extension FocusedValues {
     }
 }
 
-/// File > Export App…
+/// File > Export App… and File > Export Xcode Project for iPhone…
 public struct ExportCommands: Commands {
     @FocusedValue(\.exportMenu) private var menu
 
@@ -30,6 +31,8 @@ public struct ExportCommands: Commands {
     public var body: some Commands {
         CommandGroup(after: .saveItem) {
             Button("Export App…") { menu?.exportApp() }
+                .disabled(menu?.canExport != true)
+            Button("Export Xcode Project for iPhone…") { menu?.exportXcodeProject() }
                 .disabled(menu?.canExport != true)
         }
     }
@@ -77,6 +80,31 @@ enum ExportFlow {
         }
     }
 
+    /// Saves the program as a folder holding an Xcode project, which the person
+    /// signs with their own team and runs on their phone.
+    static func exportXcodeProject(name: String, program: String) {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = name
+        panel.message = "Save a folder with an Xcode project that runs your program on iPhone and iPad."
+        guard panel.runModal() == .OK, let folder = panel.url else { return }
+        let scoped = folder.startAccessingSecurityScopedResource()
+        defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
+        let outcome = XcodeExport.run(program: program, runtimes: .carried(), to: folder)
+        guard case .written(let project) = outcome else {
+            return show("The Xcode project could not be exported", outcome.problem ?? "")
+        }
+        reveal(project)
+        let alert = NSAlert()
+        alert.messageText = "Xcode project saved"
+        alert.informativeText = """
+            To run it on your iPhone:
+            1. Open \(project.lastPathComponent) in Xcode.
+            2. Under Signing & Capabilities, choose your team.
+            3. Choose your iPhone at the top of the window and press Run.
+            """
+        alert.runModal()
+    }
+
     private static func exportPlayer(program: String, to destination: URL, because reason: String) {
         guard let template = PlayerExport.templateURL() else { return show(ExportError.missingPlayer) }
         do {
@@ -113,9 +141,13 @@ enum ExportFlow {
     }
 
     private static func show(_ error: Error) {
+        show("The app could not be exported", error.localizedDescription)
+    }
+
+    private static func show(_ title: String, _ message: String) {
         let alert = NSAlert()
-        alert.messageText = "The app could not be exported"
-        alert.informativeText = error.localizedDescription
+        alert.messageText = title
+        alert.informativeText = message
         alert.alertStyle = .warning
         alert.runModal()
     }

@@ -2,7 +2,7 @@
 #![allow(dead_code)]
 
 use goat_cert::syntax::*;
-use goat_cert::{Cert, Deriv, check};
+use goat_cert::{TreeCert as Cert, TreeDeriv as Deriv};
 
 pub const TA: Atom = 1;
 pub const XA: Atom = 2;
@@ -42,7 +42,7 @@ pub fn no_host(exp: Exp, ty: Typ, deriv: Deriv) -> Cert {
 }
 
 pub fn rejected(cert: &Cert, rule: &str) {
-    match check(cert) {
+    match cert.check() {
         Ok(()) => panic!("a forged certificate verified"),
         Err(e) => assert_eq!(e.rule.to_string(), rule, "{e}"),
     }

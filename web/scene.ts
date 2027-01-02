@@ -12,7 +12,7 @@
 // that drives them is separate; this file is what each turn of it calls.
 
 import { FrameDecoder, type FrameHandler, type FrameValue } from "./frame.ts";
-import { checkColor, readString } from "./runtime.ts";
+import { HostError, checkColor, readString } from "./runtime.ts";
 
 const STR_LEN = 8;
 const STR_BYTES = 12;
@@ -115,7 +115,7 @@ export interface SceneImports {
 }
 
 function finite(name: string, x: number): number {
-  if (!Number.isFinite(x)) throw new Error(`${name} needs a real number, not ${x}`);
+  if (!Number.isFinite(x)) throw new HostError(`${name} needs a real number, not ${x}`);
   return x;
 }
 

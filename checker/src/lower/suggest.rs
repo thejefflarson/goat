@@ -25,12 +25,17 @@ pub(super) fn within_one_edit(a: &[char], b: &[char]) -> bool {
 
 impl Tags {
     /// The declared tag closest to an unknown `name`: the same word in another
-    /// case, or one edit away.
+    /// case, or one edit away. goat's `Ok` is offered only for its own word,
+    /// since one edit of two letters would offer it for `k` or `on`.
     pub(super) fn similar(&self, name: &str) -> Option<&str> {
         let name: Vec<char> = name.to_lowercase().chars().collect();
+        let goats_ok = |tag: &str| tag == "Ok" && !self.replaced.contains(tag);
         self.by_name
             .keys()
-            .filter(|tag| within_one_edit(&tag.to_lowercase().chars().collect::<Vec<_>>(), &name))
+            .filter(|tag| {
+                let lower: Vec<char> = tag.to_lowercase().chars().collect();
+                lower == name || (!goats_ok(tag) && within_one_edit(&lower, &name))
+            })
             .min()
             .map(String::as_str)
     }

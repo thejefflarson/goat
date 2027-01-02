@@ -1,17 +1,22 @@
 //! Kahn-shaped programs (a fixed set of channels, each with one sender, tasks that block only
 //! on `receive`) print the same lines and make the same host calls however their threads
 //! interleave (ADR 0048). Each program runs on the interpreter, which runs every task to the end
-//! at `spawn`, and on the native backend with its tasks on threads: under a budget of 1, 2 and
-//! 8 computing threads, free-running over many runs, and under the deterministic scheduler. All
-//! of them must match the interpreter and leave nothing allocated.
+//! at `spawn`, and with its tasks on threads, on the native backend and as a threaded module under
+//! wasmtime: under a budget of 1, 2 and 8 computing threads, free-running over many runs, and
+//! under the deterministic scheduler. All of them must match the interpreter and leave nothing
+//! allocated.
 //!
 //! The hang guard at the bottom is a program whose tasks wait on each other in a way stuck
 //! detection cannot see. The normal suite skips it; `.github/scripts/hang-guard-test.sh` runs it
 //! and checks that nextest kills it.
 
-use conformance::{Runtime, TestHost, interpret_hosted, run_foreign};
-use goat::{HostInterface, HostKind, Profile};
+use conformance::{
+    OnFailure, Runtime, TestHost, compiled, failures, interpret_hosted, on_failure, run_foreign,
+    task_host, trap_text,
+};
+use goat::{HostInterface, HostKind, NoHost, Profile, Target};
 use goat_native_driver::{Library, Run};
+use goat_wasmtime::Schedule;
 use std::fs;
 
 /// A goat program to run everywhere.
@@ -49,6 +54,13 @@ impl Setting {
         match self {
             Setting::Threads(limit) => library.threads(limit),
             Setting::Deterministic => library.deterministic(),
+        }
+    }
+
+    fn schedule(self) -> Schedule {
+        match self {
+            Setting::Threads(limit) => Schedule::Threads(limit),
+            Setting::Deterministic => Schedule::Deterministic,
         }
     }
 }
@@ -119,8 +131,8 @@ fn background() -> Program {
 job = spawn(program() do primes_to(3000, 2, 0) done)
 wait = program(job, polls) do
   match job.try_receive() do
-    Found(count) then count
-    Missing then wait(job, polls + 1)
+    Some(count) then unwrap(count)
+    None then wait(job, polls + 1)
   done
 done
 answer = wait(job, 0);
@@ -195,13 +207,11 @@ fn observe(run: Run<TestHost>) -> Observed {
 }
 
 /// One run of `library` on a thread with room for the program's recursion.
-fn run_once(library: &Library) -> Observed {
+fn run_library<H: goat::Host + Send + 'static>(library: &Library, host: H) -> Run<H> {
     std::thread::scope(|scope| {
         std::thread::Builder::new()
             .stack_size(1 << 30)
-            .spawn_scoped(scope, || {
-                observe(library.run(TestHost::default()).expect("the program runs"))
-            })
+            .spawn_scoped(scope, || library.run(host).expect("the program runs"))
             .expect("a run thread")
             .join()
             .expect("the run does not panic")
@@ -214,9 +224,79 @@ fn build(program: &Program) -> Library {
         .unwrap_or_else(|e| panic!("{} builds natively: {e}", program.name))
 }
 
+/// One run of `module`, a threaded module, under wasmtime on a thread with room for the program's
+/// recursion.
+fn run_threaded_once(module: &[u8], setting: Setting) -> Observed {
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(1 << 30)
+            .spawn_scoped(scope, || {
+                let finished = goat_wasmtime::run_to_end_scheduled(
+                    module,
+                    TestHost::default(),
+                    setting.schedule(),
+                )
+                .expect("the module runs");
+                let live = finished
+                    .result
+                    .unwrap_or_else(|stopped| panic!("the program stopped: {}", stopped.message));
+                Observed {
+                    printed: finished.printed,
+                    log: finished.host.log,
+                    live,
+                }
+            })
+            .expect("a run thread")
+            .join()
+            .expect("the run does not panic")
+    })
+}
+
+/// `program` as a threaded module under wasmtime agrees with `oracle` under every setting.
+fn threaded_wasm_agrees(program: &Program, oracle: &Observed) {
+    let host = HostInterface::of(HostKind::Turtle);
+    let module = goat::compile(&program.source, Target::WasmThreads, &host)
+        .unwrap_or_else(|e| panic!("{} compiles for wasm threads: {e:?}", program.name))
+        .code;
+    for setting in SETTINGS {
+        for run in 1..=setting.runs() {
+            assert_eq!(
+                &run_threaded_once(&module, setting),
+                oracle,
+                "{}: wasm threads, {setting:?}, run {run}",
+                program.name
+            );
+        }
+    }
+}
+
+/// `program` with locked counts on the Pulley interpreter, whatever `GOAT_RUNTIME` says, runs each
+/// task at `spawn` and agrees with `oracle`.
+fn pulley_agrees(program: &Program, oracle: &Observed) {
+    let host = HostInterface::of(HostKind::Turtle);
+    let module = goat::compile(&program.source, Target::Pulley, &host)
+        .unwrap_or_else(|e| panic!("{} compiles for pulley: {e:?}", program.name))
+        .code;
+    let mut config = goat_wasmtime::engine_config();
+    goat_wasmtime::pulley(&mut config).expect("pulley config");
+    let engine = goat_wasmtime::build_engine(&config).expect("pulley engine");
+    assert!(engine.is_pulley());
+    let finished = goat_wasmtime::run_to_end_in(&engine, &module, TestHost::default(), None, None)
+        .expect("the module runs");
+    let live = finished
+        .result
+        .unwrap_or_else(|stopped| panic!("{}: stopped: {}", program.name, stopped.message));
+    let observed = Observed {
+        printed: finished.printed,
+        log: finished.host.log,
+        live,
+    };
+    assert_eq!(&observed, oracle, "{}: pulley, locked counts", program.name);
+}
+
 /// Checks `program` on `runtime` against the interpreter. The native backend runs it under every
-/// setting; the other runtimes run each task at `spawn`, which `run_foreign` compares for output,
-/// host calls and leaks.
+/// setting, and so does wasmtime with a threaded module, after the plain one; the other runtimes
+/// run each task at `spawn`, which `run_foreign` compares for output, host calls and leaks.
 fn agrees_with_the_interpreter(runtime: Runtime, program: &Program) {
     let oracle = expected(program);
     assert_eq!(oracle.live, 0, "{}: the interpreter leaked", program.name);
@@ -225,6 +305,10 @@ fn agrees_with_the_interpreter(runtime: Runtime, program: &Program) {
         let (printed, log) = run_foreign(runtime, &program.source);
         assert_eq!(printed, oracle.printed.join("\n"), "{}", program.name);
         assert_eq!(log, oracle.log, "{}", program.name);
+        if runtime == Runtime::Wasmtime {
+            threaded_wasm_agrees(program, &oracle);
+            pulley_agrees(program, &oracle);
+        }
         return;
     }
     let mut library = build(program);
@@ -232,7 +316,7 @@ fn agrees_with_the_interpreter(runtime: Runtime, program: &Program) {
         library = setting.apply(library);
         for run in 1..=setting.runs() {
             assert_eq!(
-                run_once(&library),
+                observe(run_library(&library, TestHost::default())),
                 oracle,
                 "{}: {setting:?}, run {run}",
                 program.name
@@ -265,15 +349,83 @@ fn the_worker_pipeline_agrees_everywhere(runtime: Runtime) {
     agrees_with_the_interpreter(runtime, &worker_pipeline());
 }
 
-conformance::suite!(Wasmtime Wamr Native; mandelbrot_agrees_everywhere creatures_agree_everywhere the_background_job_agrees_everywhere the_increment_pipeline_agrees_everywhere the_filter_pipeline_agrees_everywhere the_worker_pipeline_agrees_everywhere);
+/// Tasks walk the same list at once, so each cell is unpacked while others hold it.
+fn shared_walk() -> Program {
+    kahn(
+        "shared walk",
+        include_str!("../../native/tsan/kahn/shared_walk.goat"),
+    )
+}
+
+fn a_list_walked_by_several_tasks_agrees_everywhere(runtime: Runtime) {
+    agrees_with_the_interpreter(runtime, &shared_walk());
+}
+
+/// Tasks take apart the same records at once, so their fields are read while others hold them.
+fn shared_records() -> Program {
+    kahn(
+        "shared records",
+        include_str!("../../native/tsan/kahn/shared_records.goat"),
+    )
+}
+
+fn records_read_by_several_tasks_agree_everywhere(runtime: Runtime) {
+    agrees_with_the_interpreter(runtime, &shared_records());
+}
+
+/// Tasks lend the same records to a leaf function at once, so none of them counts what it reads.
+fn shared_lenders() -> Program {
+    kahn(
+        "shared lenders",
+        include_str!("../../native/tsan/kahn/shared_lenders.goat"),
+    )
+}
+
+fn records_lent_by_several_tasks_agree_everywhere(runtime: Runtime) {
+    agrees_with_the_interpreter(runtime, &shared_lenders());
+}
+
+fn a_failed_task_does_what_its_host_says(runtime: Runtime) {
+    let (source, printed, first) = failures::contained();
+    match on_failure(task_host(runtime)) {
+        OnFailure::Contains => assert_eq!(compiled(runtime, &source).0, printed),
+        OnFailure::Stops => assert_eq!(trap_text(runtime, &source), format!("trap: {first}")),
+    }
+    if runtime != Runtime::Native {
+        return;
+    }
+    let mut library = build(&Program {
+        name: "failed tasks",
+        source,
+    });
+    for setting in SETTINGS {
+        library = setting.apply(library);
+        for run in 1..=setting.runs() {
+            let printed_now = run_library(&library, NoHost).printed;
+            assert_eq!(printed_now, printed, "{setting:?}, run {run}");
+        }
+    }
+}
+
+fn a_failed_task_that_must_stop_the_program_does(runtime: Runtime) {
+    for (source, message) in failures::stopping() {
+        assert_eq!(
+            trap_text(runtime, &source),
+            format!("trap: {message}"),
+            "{source}"
+        );
+    }
+}
+
+conformance::suite!(Wasmtime Wamr Native; a_failed_task_does_what_its_host_says a_failed_task_that_must_stop_the_program_does mandelbrot_agrees_everywhere creatures_agree_everywhere the_background_job_agrees_everywhere the_increment_pipeline_agrees_everywhere the_filter_pipeline_agrees_everywhere the_worker_pipeline_agrees_everywhere a_list_walked_by_several_tasks_agrees_everywhere records_read_by_several_tasks_agree_everywhere records_lent_by_several_tasks_agree_everywhere);
 
 /// Two tasks that each poll for a message only the other sends, while the root waits on the
 /// first. Stuck detection counts a thread as blocked only inside `receive` or a task's `receive`,
 /// and a poller never is, so it never sees every thread blocked: the program spins for good.
 const DEADLOCK: &str = "relay = program(inbox, outbox) do
   match inbox.try_receive() do
-    Found(n) then outbox.send(n + 1)
-    Missing then relay(inbox, outbox)
+    Some(n) then outbox.send(n + 1)
+    None then relay(inbox, outbox)
   done
 done
 a = channel();
@@ -294,6 +446,6 @@ fn deadlock_fixture_hangs() {
         name: "deadlock",
         source: DEADLOCK.to_string(),
     });
-    run_once(&library);
+    observe(run_library(&library, TestHost::default()));
     unreachable!("the deadlock fixture ended: stuck detection now covers it, so pick another");
 }

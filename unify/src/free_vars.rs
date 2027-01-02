@@ -10,9 +10,14 @@
 //! substitution must leave alone (it is emptied inside a binding's own type), and `bd`, the
 //! binders `free_vars` removes (never emptied).
 
+use crate::env::track::members;
+use crate::scheme::inst::{same_body, share};
+use crate::scheme::quantify::{copy_binders, same_binders};
 use crate::subst::store::Store;
 use crate::types::ty::{Row, Ty};
 use std::collections::BTreeSet;
+use std::sync::Arc;
+use vstd::hash_map::HashMapWithView;
 use vstd::prelude::*;
 
 verus! {
@@ -1297,13 +1302,6 @@ proof fn lemma_inner_zero(s: Seq<u32>)
     assert(s.skip(0) =~= s);
 }
 
-proof fn lemma_inner_end(s: Seq<u32>)
-    ensures
-        inner(s, s.len() as int) =~= Set::<u32>::empty(),
-{
-    assert(s.skip(s.len() as int) =~= Seq::<u32>::empty());
-}
-
 proof fn lemma_inner_subset(s: Seq<u32>, from: int, v: u32)
     requires
         0 <= from <= s.len(),
@@ -1314,6 +1312,139 @@ proof fn lemma_inner_subset(s: Seq<u32>, from: int, v: u32)
     let t = s.skip(from);
     let j = choose|j: int| 0 <= j < t.len() && t[j] == v;
     assert(s[from + j] == v);
+}
+
+proof fn lemma_fvr_deeper(s: &Store, t: Typ, sh: Set<u32>, bd: Set<u32>, k: nat, j: nat)
+    requires
+        !short(s, t, sh, k),
+        k <= j,
+    ensures
+        !short(s, t, sh, j),
+        fvr(s, t, sh, bd, j) == fvr(s, t, sh, bd, k),
+    decreases j - k,
+{
+    if k < j {
+        lemma_fvr_succ(s, t, sh, bd, k);
+        lemma_fvr_deeper(s, t, sh, bd, k + 1, j);
+    }
+}
+
+proof fn lemma_fvr_r_deeper(s: &Store, r: Rw, k: nat, j: nat)
+    requires
+        !short_r(s, r, Set::empty(), k),
+        k <= j,
+    ensures
+        !short_r(s, r, Set::empty(), j),
+        fvr_r(s, r, Set::empty(), Set::empty(), j) == fvr_r(s, r, Set::empty(), Set::empty(), k),
+    decreases j - k,
+{
+    if k < j {
+        lemma_fvr_r_succ(s, r, Set::empty(), Set::empty(), k);
+        lemma_fvr_r_deeper(s, r, k + 1, j);
+    }
+}
+
+/// The two shields differ only on variables nothing binds.
+pub open spec fn same_shield(s: &Store, a: Set<u32>, b: Set<u32>) -> bool {
+    forall|v: u32| #[trigger] bound(s, v) is Some ==> (a.contains(v) <==> b.contains(v))
+}
+
+/// Shielding a variable nothing binds changes nothing, and a binder in scope only removes its
+/// variable from the result. So a body is read once for its bound shields, and each mention
+/// removes its own binders from that.
+proof fn lemma_scope(s: &Store, t: Typ, sh: Set<u32>, sh2: Set<u32>, bd: Set<u32>, c: Set<u32>, k: nat)
+    requires
+        same_shield(s, sh, sh2),
+    ensures
+        short(s, t, sh, k) == short(s, t, sh2, k),
+        fvr(s, t, sh, bd.union(c), k) =~= fvr(s, t, sh2, bd, k).difference(c),
+    decreases k, t, 1nat, 0nat,
+{
+    reveal_with_fuel(fvr, 2);
+    reveal_with_fuel(short, 2);
+    match t {
+        Typ::Var(v) => {
+            if let Some(u) = bound(s, v) {
+                if !sh.contains(v) && k > 0 {
+                    lemma_scope(s, u, Set::empty(), Set::empty(), bd, c, (k - 1) as nat);
+                }
+            }
+        },
+        Typ::Func(xs, r) => {
+            lemma_scope_args(s, t, sh, sh2, bd, c, k, xs.len());
+            lemma_scope(s, *r, sh, sh2, bd, c, k);
+        },
+        Typ::Record(r) => lemma_scope_r(s, r, sh, sh2, bd, c, k),
+        Typ::Variant(r) => lemma_scope_r(s, r, sh, sh2, bd, c, k),
+        Typ::Rec(b, body) => {
+            assert(bd.union(c).insert(b) =~= bd.insert(b).union(c));
+            lemma_scope(s, *body, sh.insert(b), sh2.insert(b), bd.insert(b), c, k);
+        },
+        _ => {},
+    }
+}
+
+proof fn lemma_scope_args(
+    s: &Store,
+    t: Typ,
+    sh: Set<u32>,
+    sh2: Set<u32>,
+    bd: Set<u32>,
+    c: Set<u32>,
+    k: nat,
+    n: nat,
+)
+    requires
+        same_shield(s, sh, sh2),
+    ensures
+        short_args(s, t, sh, k, n) == short_args(s, t, sh2, k, n),
+        fvr_args(s, t, sh, bd.union(c), k, n) =~= fvr_args(s, t, sh2, bd, k, n).difference(c),
+    decreases k, t, 0nat, n,
+{
+    reveal_with_fuel(fvr_args, 2);
+    reveal_with_fuel(short_args, 2);
+    if let Typ::Func(xs, _) = t {
+        if n > 0 && n <= xs.len() {
+            lemma_scope_args(s, t, sh, sh2, bd, c, k, (n - 1) as nat);
+            lemma_scope(s, xs[(n - 1) as int], sh, sh2, bd, c, k);
+        }
+    }
+}
+
+proof fn lemma_scope_r(s: &Store, r: Rw, sh: Set<u32>, sh2: Set<u32>, bd: Set<u32>, c: Set<u32>, k: nat)
+    requires
+        same_shield(s, sh, sh2),
+    ensures
+        short_r(s, r, sh, k) == short_r(s, r, sh2, k),
+        fvr_r(s, r, sh, bd.union(c), k) =~= fvr_r(s, r, sh2, bd, k).difference(c),
+    decreases k, r, 1nat, 0nat,
+{
+    reveal_with_fuel(fvr_r, 2);
+    reveal_with_fuel(short_r, 2);
+    reveal_with_fuel(head_v, 2);
+    match r {
+        Rw::Empty => {},
+        Rw::Var(v) => {
+            if let Some(u) = rbound(s, v) {
+                if k > 0 {
+                    lemma_scope_r(s, u, Set::empty(), Set::empty(), bd, c, (k - 1) as nat);
+                }
+            }
+        },
+        Rw::Ext(_, t, m, rest) => {
+            lemma_scope(s, *t, sh, sh2, bd, c, k);
+            lemma_scope(s, *m, sh, sh2, bd, c, k);
+            lemma_scope_r(s, *rest, sh, sh2, bd, c, k);
+        },
+        Rw::Maybe(_, p, t, m, rest) => {
+            if let Typ::Var(pv) = *p {
+                assert(head_v(s, pv, sh.contains(pv), k) == head_v(s, pv, sh2.contains(pv), k));
+            }
+            lemma_scope(s, *t, sh, sh2, bd, c, k);
+            lemma_scope(s, *m, sh, sh2, bd, c, k);
+            lemma_scope_r(s, *rest, sh, sh2, bd, c, k);
+        },
+    }
 }
 
 /// The variables `t` ends in, added to `out`, when bindings are followed `k` levels deep, with
@@ -1333,6 +1464,240 @@ pub fn free_through(
         store.now(),
         from <= old(stack)@.len(),
     ensures
+        final(stack)@ == old(stack)@,
+        ok == !short(store, typ_of(*t), inner(old(stack)@, from as int), k as nat),
+        ok ==> final(out)@ == old(out)@.union(
+            fvr(
+                store,
+                typ_of(*t),
+                inner(old(stack)@, from as int),
+                old(stack)@.to_set(),
+                k as nat,
+            ),
+        ),
+{
+    broadcast use vstd::std_specs::hash::group_hash_axioms;
+
+    let mut memo = Memo {
+        vars: HashMapWithView::new(),
+        rows: HashMapWithView::new(),
+        latest: HashMapWithView::new(),
+        done: Vec::new(),
+    };
+    free_in(store, t, k, stack, from, out, &mut memo)
+}
+
+/// What a binding's own type ends in, read to `k` levels.
+struct Ends {
+    k: u32,
+    ends: Vec<u32>,
+}
+
+/// What a recursive body ends in, read with no binder but the bound ones that shield it.
+struct Read {
+    body: Arc<Ty>,
+    shields: Vec<u32>,
+    k: u32,
+    ends: Vec<u32>,
+    older: Option<usize>,
+}
+
+/// What one walk has read, so that a binding or a shared body is read once however many paths
+/// reach it. `latest` only says where in `done` to look for a body.
+struct Memo {
+    vars: HashMapWithView<u32, Ends>,
+    rows: HashMapWithView<u32, Ends>,
+    latest: HashMapWithView<u32, usize>,
+    done: Vec<Read>,
+}
+
+/// How many bodies of one binder are compared. Copies of a type share its binder and can number
+/// thousands, so comparing them all is quadratic; a body mentioned twice is mentioned close by.
+pub(crate) const BODIES_COMPARED: u32 = 32;
+
+spec fn var_read_right(store: &Store, v: u32, e: Ends) -> bool {
+    &&& bound(store, v) is Some
+    &&& !short(store, bound(store, v)->Some_0, Set::empty(), e.k as nat)
+    &&& e.ends@.to_set() == fvr(store, bound(store, v)->Some_0, Set::empty(), Set::empty(), e.k as nat)
+}
+
+spec fn row_read_right(store: &Store, v: u32, e: Ends) -> bool {
+    &&& rbound(store, v) is Some
+    &&& !short_r(store, rbound(store, v)->Some_0, Set::empty(), e.k as nat)
+    &&& e.ends@.to_set() == fvr_r(store, rbound(store, v)->Some_0, Set::empty(), Set::empty(), e.k as nat)
+}
+
+spec fn read_right(store: &Store, r: Read) -> bool {
+    let sh = r.shields@.to_set();
+    &&& !short(store, typ_of(*r.body), sh, r.k as nat)
+    &&& r.ends@.to_set() == fvr(store, typ_of(*r.body), sh, sh, r.k as nat)
+}
+
+spec fn memo_wf(store: &Store, memo: Memo) -> bool {
+    &&& memo.vars.well_formed()
+    &&& memo.rows.well_formed()
+    &&& memo.latest.well_formed()
+    &&& forall|v: u32| #[trigger] memo.vars@.contains_key(v) ==> var_read_right(store, v, memo.vars@[v])
+    &&& forall|v: u32| #[trigger] memo.rows@.contains_key(v) ==> row_read_right(store, v, memo.rows@[v])
+    &&& forall|i: int| 0 <= i < memo.done@.len() ==> read_right(store, #[trigger] memo.done@[i])
+}
+
+/// Where `body` is in the memo, read under these shields to no more than `k` levels.
+fn find_read(
+    Ghost(store): Ghost<&Store>,
+    memo: &Memo,
+    binder: u32,
+    body: &Arc<Ty>,
+    shields: &[u32],
+    k: u32,
+) -> (r: Option<usize>)
+    requires
+        memo_wf(store, *memo),
+    ensures
+        r is Some ==> {
+            let w = memo.done@[r->Some_0 as int];
+            &&& r->Some_0 < memo.done@.len()
+            &&& typ_of(*w.body) == tof(&**body)
+            &&& w.shields@ == shields@
+            &&& w.k <= k
+        },
+{
+    let mut at: Option<usize> = memo.latest.get(&binder).copied();
+    let mut below = memo.done.len();
+    let mut left = BODIES_COMPARED;
+    while let Some(i) = at
+        invariant
+            below <= memo.done@.len(),
+        decreases below,
+    {
+        if i >= below || left == 0 {
+            return None;
+        }
+        let w = &memo.done[i];
+        if same_body(&w.body, body) && w.k <= k && same_binders(&w.shields, shields) {
+            return Some(i);
+        }
+        below = i;
+        left -= 1;
+        at = w.older;
+    }
+    None
+}
+
+/// The binders from `from` on that the substitution binds.
+fn bound_shields(store: &Store, stack: &[u32], from: usize) -> (r: Vec<u32>)
+    requires
+        store.wf(),
+        store.now(),
+        from <= stack@.len(),
+    ensures
+        r@.to_set().subset_of(inner(stack@, from as int)),
+        same_shield(store, inner(stack@, from as int), r@.to_set()),
+{
+    let mut r: Vec<u32> = Vec::new();
+    let mut i: usize = from;
+    while i < stack.len()
+        invariant
+            store.wf(),
+            store.now(),
+            from <= i <= stack@.len(),
+            forall|v: u32| #[trigger] r@.contains(v) ==> inner(stack@, from as int).contains(v),
+            forall|j: int|
+                from <= j < i && bound(store, #[trigger] stack@[j]) is Some ==> r@.contains(stack@[j]),
+        decreases stack.len() - i,
+    {
+        let v = stack[i];
+        proof {
+            assert(stack@.skip(from as int)[(i - from) as int] == v);
+        }
+        if store.bound_ty(&v).is_some() {
+            let ghost before = r@;
+            r.push(v);
+            proof {
+                lemma_to_set_push(before, v);
+                assert forall|x: u32| before.contains(x) implies #[trigger] r@.contains(x) by {
+                    let j = choose|j: int| 0 <= j < before.len() && before[j] == x;
+                    assert(r@[j] == x);
+                }
+                assert forall|x: u32| #[trigger] r@.contains(x) implies inner(
+                    stack@,
+                    from as int,
+                ).contains(x) by {
+                    assert(r@.to_set().contains(x));
+                    assert(x == v || before.to_set().contains(x));
+                }
+                assert(r@[before.len() as int] == v);
+            }
+        }
+        i += 1;
+    }
+    proof {
+        assert forall|v: u32|
+            #[trigger] bound(store, v) is Some && inner(stack@, from as int).contains(
+                v,
+            ) implies r@.to_set().contains(v) by {
+            let t = stack@.skip(from as int);
+            let j = choose|j: int| 0 <= j < t.len() && t[j] == v;
+            assert(stack@[from + j] == v);
+        }
+    }
+    r
+}
+
+/// Adds to `out` each of `ends` that no binder on the stack removes.
+pub(crate) fn add_unbound(ends: &[u32], stack: &[u32], out: &mut BTreeSet<u32>)
+    ensures
+        final(out)@ == old(out)@.union(ends@.to_set().difference(stack@.to_set())),
+{
+    let mut i: usize = 0;
+    proof {
+        lemma_inner_zero(stack@);
+        assert(out@ =~= old(out)@.union(ends@.take(0).to_set().difference(stack@.to_set())));
+    }
+    while i < ends.len()
+        invariant
+            i <= ends@.len(),
+            out@ == old(out)@.union(ends@.take(i as int).to_set().difference(stack@.to_set())),
+        decreases ends.len() - i,
+    {
+        let v = ends[i];
+        proof {
+            lemma_inner_zero(stack@);
+            assert(ends@.take(i + 1) =~= ends@.take(i as int).push(v));
+            lemma_to_set_push(ends@.take(i as int), v);
+        }
+        if !on_stack(stack, 0, v) {
+            add(out, v);
+        }
+        i += 1;
+        proof {
+            assert(out@ =~= old(out)@.union(
+                ends@.take(i as int).to_set().difference(stack@.to_set()),
+            ));
+        }
+    }
+    proof {
+        assert(ends@.take(ends@.len() as int) =~= ends@);
+    }
+}
+
+/// [`free_through`], reading each binding and shared body once.
+fn free_in(
+    store: &Store,
+    t: &Ty,
+    k: u32,
+    stack: &mut Vec<u32>,
+    from: usize,
+    out: &mut BTreeSet<u32>,
+    memo: &mut Memo,
+) -> (ok: bool)
+    requires
+        store.wf(),
+        store.now(),
+        from <= old(stack)@.len(),
+        memo_wf(store, *old(memo)),
+    ensures
+        memo_wf(store, *final(memo)),
         final(stack)@ == old(stack)@,
         ok == !short(store, typ_of(*t), inner(old(stack)@, from as int), k as nat),
         ok ==> final(out)@ == old(out)@.union(
@@ -1375,11 +1740,64 @@ pub fn free_through(
                         if k == 0 {
                             false
                         } else {
-                            let end = stack.len();
+                            broadcast use vstd::std_specs::hash::group_hash_axioms;
+
+                            let ghost bd = stack@.to_set();
+                            let ghost u = tof(&**rc);
+                            let j = k - 1;
                             proof {
-                                lemma_inner_end(stack@);
+                                assert(Set::<u32>::empty().union(bd) =~= bd);
+                                lemma_scope(
+                                    store,
+                                    u,
+                                    Set::empty(),
+                                    Set::empty(),
+                                    Set::empty(),
+                                    bd,
+                                    j as nat,
+                                );
                             }
-                            free_through(store, rc, k - 1, stack, end, out)
+                            match memo.vars.get(v) {
+                                Some(e) if e.k <= j => {
+                                    proof {
+                                        assert(var_read_right(store, *v, *e));
+                                        lemma_fvr_deeper(
+                                            store,
+                                            u,
+                                            Set::empty(),
+                                            Set::empty(),
+                                            e.k as nat,
+                                            j as nat,
+                                        );
+                                    }
+                                    add_unbound(&e.ends, stack, out);
+                                    true
+                                },
+                                _ => {
+                                    let mut own_stack: Vec<u32> = Vec::new();
+                                    let mut own = BTreeSet::new();
+                                    proof {
+                                        lemma_inner_zero(own_stack@);
+                                        assert(own_stack@.to_set() =~= Set::<u32>::empty());
+                                    }
+                                    let r = free_in(store, rc, j, &mut own_stack, 0, &mut own, memo);
+                                    if r {
+                                        let ends = members(&own);
+                                        proof {
+                                            assert(ends@.to_set() =~= fvr(
+                                                store,
+                                                u,
+                                                Set::empty(),
+                                                Set::empty(),
+                                                j as nat,
+                                            ));
+                                        }
+                                        add_unbound(&ends, stack, out);
+                                        memo.vars.insert(*v, Ends { k: j, ends });
+                                    }
+                                    r
+                                },
+                            }
                         }
                     },
                 }
@@ -1418,6 +1836,7 @@ pub fn free_through(
                     forall|j: int| 0 <= j < args@.len() ==> decreases_to!(*t => args@[j]),
                     !short_args(store, tt, sh, k as nat, i as nat),
                     out@ == out0.union(fvr_args(store, tt, sh, bd, k as nat, i as nat)),
+                    memo_wf(store, *memo),
                 decreases args.len() - i,
             {
                 proof {
@@ -1426,7 +1845,7 @@ pub fn free_through(
                     reveal_with_fuel(fvr_args, 2);
                     reveal_with_fuel(short_args, 2);
                 }
-                let r = free_through(store, &args[i], k, stack, from, out);
+                let r = free_in(store, &args[i], k, stack, from, out, memo);
                 if !r {
                     proof {
                         reveal_with_fuel(short, 2);
@@ -1450,7 +1869,7 @@ pub fn free_through(
                 }
                 i += 1;
             }
-            let r = free_through(store, ret, k, stack, from, out);
+            let r = free_in(store, ret, k, stack, from, out, memo);
             proof {
                 reveal_with_fuel(fvr, 2);
                 reveal_with_fuel(short, 2);
@@ -1469,7 +1888,7 @@ pub fn free_through(
             r
         },
         Ty::Record(row) => {
-            let r = free_through_row(store, row, k, stack, from, out);
+            let r = free_in_row(store, row, k, stack, from, out, memo);
             proof {
                 reveal_with_fuel(fvr, 2);
                 reveal_with_fuel(short, 2);
@@ -1477,7 +1896,7 @@ pub fn free_through(
             r
         },
         Ty::Variant(row) => {
-            let r = free_through_row(store, row, k, stack, from, out);
+            let r = free_in_row(store, row, k, stack, from, out, memo);
             proof {
                 reveal_with_fuel(fvr, 2);
                 reveal_with_fuel(short, 2);
@@ -1485,18 +1904,78 @@ pub fn free_through(
             r
         },
         Ty::Rec(b, body) => {
+            broadcast use vstd::std_specs::hash::group_hash_axioms;
+
             let ghost st0 = stack@;
             stack.push(*b);
             proof {
                 lemma_inner_push(st0, from as int, *b);
                 lemma_to_set_push(st0, *b);
+                lemma_inner_zero(stack@);
             }
-            let r = free_through(store, body, k, stack, from, out);
+            let ghost sh = inner(stack@, from as int);
+            let ghost bd = stack@.to_set();
+            let shields = bound_shields(store, stack, from);
+            let ghost low = shields@.to_set();
+            proof {
+                assert(low.subset_of(bd)) by {
+                    assert forall|v: u32| low.contains(v) implies bd.contains(v) by {
+                        lemma_inner_subset(stack@, from as int, v);
+                    }
+                }
+                assert(low.union(bd) =~= bd);
+                lemma_scope(store, tof(&**body), sh, low, low, bd, k as nat);
+            }
+            let r = match find_read(Ghost(store), memo, *b, body, &shields, k) {
+                Some(i) => {
+                    let ghost w = memo.done@[i as int];
+                    proof {
+                        assert(read_right(store, w));
+                        lemma_fvr_deeper(store, tof(&**body), low, low, w.k as nat, k as nat);
+                    }
+                    add_unbound(&memo.done[i].ends, stack, out);
+                    true
+                },
+                None => {
+                    let mut own_stack = copy_binders(&shields);
+                    let mut own = BTreeSet::new();
+                    proof {
+                        lemma_inner_zero(own_stack@);
+                    }
+                    let r = free_in(store, body, k, &mut own_stack, 0, &mut own, memo);
+                    if r {
+                        let ends = members(&own);
+                        proof {
+                            assert(ends@.to_set() =~= fvr(store, tof(&**body), low, low, k as nat));
+                        }
+                        add_unbound(&ends, stack, out);
+                        let older = memo.latest.get(b).copied();
+                        let at = memo.done.len();
+                        let ghost before = memo.done@;
+                        memo.done.push(Read { body: share(body), shields, k, ends, older });
+                        memo.latest.insert(*b, at);
+                        proof {
+                            assert forall|i: int| 0 <= i < memo.done@.len() implies read_right(
+                                store,
+                                #[trigger] memo.done@[i],
+                            ) by {
+                                if i < before.len() {
+                                    assert(memo.done@[i] == before[i]);
+                                }
+                            }
+                        }
+                    }
+                    r
+                },
+            };
             let _ = stack.pop();
             proof {
                 reveal_with_fuel(fvr, 2);
                 reveal_with_fuel(short, 2);
                 assert(stack@ == st0);
+                if r {
+                    assert(out@ =~= old(out)@.union(fvr(store, tof(&**body), sh, bd, k as nat)));
+                }
             }
             r
         },
@@ -1511,20 +1990,23 @@ pub fn free_through(
     }
 }
 
-/// [`free_through`] for a row.
-pub fn free_through_row(
+/// [`free_in`] for a row.
+fn free_in_row(
     store: &Store,
     r: &Row,
     k: u32,
     stack: &mut Vec<u32>,
     from: usize,
     out: &mut BTreeSet<u32>,
+    memo: &mut Memo,
 ) -> (ok: bool)
     requires
         store.wf(),
         store.now(),
         from <= old(stack)@.len(),
+        memo_wf(store, *old(memo)),
     ensures
+        memo_wf(store, *final(memo)),
         final(stack)@ == old(stack)@,
         ok == !short_r(store, rw_of(*r), inner(old(stack)@, from as int), k as nat),
         ok ==> final(out)@ == old(out)@.union(
@@ -1568,34 +2050,77 @@ pub fn free_through_row(
                     }
                     false
                 } else {
-                    let end = stack.len();
-                    proof {
-                        lemma_inner_end(stack@);
-                    }
-                    let ok = free_through_row(store, rc, k - 1, stack, end, out);
+                    broadcast use vstd::std_specs::hash::group_hash_axioms;
+
+                    let ghost bd = stack@.to_set();
+                    let ghost u = rwo(&**rc);
+                    let j = k - 1;
                     proof {
                         reveal_with_fuel(fvr_r, 2);
                         reveal_with_fuel(short_r, 2);
+                        assert(Set::<u32>::empty().union(bd) =~= bd);
+                        lemma_scope_r(
+                            store,
+                            u,
+                            Set::empty(),
+                            Set::empty(),
+                            Set::empty(),
+                            bd,
+                            j as nat,
+                        );
                     }
-                    ok
+                    match memo.rows.get(v) {
+                        Some(e) if e.k <= j => {
+                            proof {
+                                assert(row_read_right(store, *v, *e));
+                                lemma_fvr_r_deeper(store, u, e.k as nat, j as nat);
+                            }
+                            add_unbound(&e.ends, stack, out);
+                            true
+                        },
+                        _ => {
+                            let mut own_stack: Vec<u32> = Vec::new();
+                            let mut own = BTreeSet::new();
+                            proof {
+                                lemma_inner_zero(own_stack@);
+                                assert(own_stack@.to_set() =~= Set::<u32>::empty());
+                            }
+                            let ok = free_in_row(store, rc, j, &mut own_stack, 0, &mut own, memo);
+                            if ok {
+                                let ends = members(&own);
+                                proof {
+                                    assert(ends@.to_set() =~= fvr_r(
+                                        store,
+                                        u,
+                                        Set::empty(),
+                                        Set::empty(),
+                                        j as nat,
+                                    ));
+                                }
+                                add_unbound(&ends, stack, out);
+                                memo.rows.insert(*v, Ends { k: j, ends });
+                            }
+                            ok
+                        },
+                    }
                 }
             },
         },
         Row::Extend { field, method, rest, .. } => {
             let ghost out0 = out@;
-            if !free_through(store, field, k, stack, from, out) {
+            if !free_in(store, field, k, stack, from, out, memo) {
                 proof {
                     reveal_with_fuel(short_r, 2);
                 }
                 return false;
             }
-            if !free_through(store, method, k, stack, from, out) {
+            if !free_in(store, method, k, stack, from, out, memo) {
                 proof {
                     reveal_with_fuel(short_r, 2);
                 }
                 return false;
             }
-            let ok = free_through_row(store, rest, k, stack, from, out);
+            let ok = free_in_row(store, rest, k, stack, from, out, memo);
             proof {
                 reveal_with_fuel(fvr_r, 2);
                 reveal_with_fuel(short_r, 2);
@@ -1623,13 +2148,13 @@ pub fn free_through_row(
             }
             match e {
                 End::Present => {
-                    if !free_through(store, field, k, stack, from, out) {
+                    if !free_in(store, field, k, stack, from, out, memo) {
                         return false;
                     }
-                    if !free_through(store, method, k, stack, from, out) {
+                    if !free_in(store, method, k, stack, from, out, memo) {
                         return false;
                     }
-                    let ok = free_through_row(store, rest, k, stack, from, out);
+                    let ok = free_in_row(store, rest, k, stack, from, out, memo);
                     proof {
                         if ok {
                             assert(out@ =~= out0.union(
@@ -1646,7 +2171,7 @@ pub fn free_through_row(
                     ok
                 },
                 End::Absent => {
-                    let ok = free_through_row(store, rest, k, stack, from, out);
+                    let ok = free_in_row(store, rest, k, stack, from, out, memo);
                     proof {
                         if ok {
                             assert(out@ =~= out0.union(
@@ -1673,13 +2198,13 @@ pub fn free_through_row(
                     proof {
                         assert(out1 =~= out0.union(leaf(w, stack@.to_set())));
                     }
-                    if !free_through(store, field, k, stack, from, out) {
+                    if !free_in(store, field, k, stack, from, out, memo) {
                         return false;
                     }
-                    if !free_through(store, method, k, stack, from, out) {
+                    if !free_in(store, method, k, stack, from, out, memo) {
                         return false;
                     }
-                    let ok = free_through_row(store, rest, k, stack, from, out);
+                    let ok = free_in_row(store, rest, k, stack, from, out, memo);
                     proof {
                         if ok {
                             assert(out@ =~= out0.union(
@@ -1707,6 +2232,7 @@ pub fn free_through_row(
 mod tests {
     use super::*;
     use crate::span::Span;
+    use crate::stats::Stats;
     use crate::testing::entry;
     use crate::types::ty::PLAIN;
     use crate::unifier::Unifier;
@@ -1824,5 +2350,111 @@ mod tests {
         let mut u = unifier();
         u.store.bind_ty(10, std::rc::Rc::new(Ty::Int));
         assert_eq!(through(&u, &maybe(10, Row::Empty), 100), None);
+    }
+
+    /// The nodes one walk of `ty` visits, which a debug build counts.
+    fn visits(u: &Unifier, ty: &Ty) -> u64 {
+        let (drain, counted) = (Stats::default(), Stats::default());
+        drain.step_walked();
+        assert!(through(u, ty, 100).is_some());
+        counted.step_walked();
+        counted.steps()
+    }
+
+    fn func(args: Vec<Ty>, ret: Ty) -> Ty {
+        Ty::Func(args, Arc::new(ret))
+    }
+
+    #[test]
+    fn a_binding_mentioned_along_many_paths_is_read_once() {
+        let mut u = unifier();
+        for v in 1..=16 {
+            let next = func(vec![Ty::Var(v + 1)], Ty::Var(v + 1));
+            u.store.bind_ty(v, std::rc::Rc::new(next));
+            let row = entry(
+                "a",
+                Ty::Var(101 + v),
+                entry("b", Ty::Var(101 + v), Row::Empty),
+            );
+            u.store.bind_ty(100 + v, std::rc::Rc::new(Ty::Record(row)));
+        }
+        for (start, end) in [(1, 17), (101, 117)] {
+            assert_eq!(
+                through(&u, &Ty::Var(start), 100),
+                Some(BTreeSet::from([end]))
+            );
+            if cfg!(debug_assertions) {
+                let seen = visits(&u, &Ty::Var(start));
+                assert!(seen <= 200, "{seen} nodes for 16 bindings");
+            }
+        }
+    }
+
+    #[test]
+    fn a_shared_body_under_different_binders_is_read_once() {
+        let mut shared = Ty::Rec(1, Arc::new(func(vec![Ty::Var(1)], Ty::Var(2))));
+        for level in 0..16 {
+            let binder = 10 + 3 * level;
+            let under = |b| Ty::Rec(b, Arc::new(func(vec![shared.clone()], Ty::Var(b))));
+            let both = func(vec![under(binder + 1)], under(binder + 2));
+            shared = Ty::Rec(binder, Arc::new(both));
+        }
+        let u = unifier();
+        assert_eq!(through(&u, &shared, 100), Some(BTreeSet::from([2])));
+        if cfg!(debug_assertions) {
+            let seen = visits(&u, &shared);
+            assert!(seen <= 1000, "{seen} nodes for 16 levels");
+        }
+    }
+
+    /// What is remembered of a binding or a body is read without the binders around a mention,
+    /// so each mention removes its own.
+    #[test]
+    fn each_mention_removes_only_the_binders_around_it() {
+        let mut u = unifier();
+        u.store
+            .bind_ty(3, std::rc::Rc::new(func(vec![Ty::Var(1)], Ty::Var(2))));
+        let body = Arc::new(func(vec![Ty::Var(3), Ty::Var(5)], Ty::Unit));
+        let inner = Ty::Rec(4, body);
+        let inside = |ty: &Ty| {
+            let shielding = Ty::Rec(1, Arc::new(func(vec![ty.clone()], Ty::Unit)));
+            Ty::Rec(5, Arc::new(shielding))
+        };
+        for mention in [Ty::Var(3), inner] {
+            for ty in [
+                func(vec![inside(&mention)], mention.clone()),
+                func(vec![mention.clone()], inside(&mention)),
+                inside(&mention),
+            ] {
+                assert_eq!(through(&u, &ty, 100), Some(by_resolving(&u, &ty)), "{ty:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_body_read_under_a_bound_binder_is_read_again_without_it() {
+        let mut u = unifier();
+        u.store.bind_ty(1, std::rc::Rc::new(Ty::Var(2)));
+        let inner = Ty::Rec(4, Arc::new(func(vec![Ty::Var(1)], Ty::Unit)));
+        let shielded = Ty::Rec(1, Arc::new(func(vec![inner.clone()], Ty::Unit)));
+        for ty in [
+            func(vec![shielded.clone()], inner.clone()),
+            func(vec![inner], shielded),
+        ] {
+            assert_eq!(through(&u, &ty, 100), Some(BTreeSet::from([2])), "{ty:?}");
+        }
+    }
+
+    #[test]
+    fn a_binding_read_at_a_greater_depth_is_not_reused_at_a_lesser_one() {
+        let mut u = unifier();
+        for v in 1..6 {
+            u.store.bind_ty(v, std::rc::Rc::new(Ty::Var(v + 1)));
+        }
+        u.store.bind_ty(10, std::rc::Rc::new(Ty::Var(1)));
+        u.store.bind_ty(11, std::rc::Rc::new(Ty::Var(10)));
+        let ty = func(vec![Ty::Var(1)], Ty::Var(11));
+        assert_eq!(through(&u, &ty, 100), Some(BTreeSet::from([6])));
+        assert_eq!(through(&u, &ty, 6), None);
     }
 }

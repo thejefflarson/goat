@@ -62,14 +62,14 @@ pub fn trap_text(runtime: Runtime, src: &str) -> String {
         Runtime::Interp => {
             let checked = crate::interp::check_turtle(src).expect("program type-checks");
             let program =
-                goat_mir::mono_for(&checked, default_profile()).expect("program monomorphizes");
+                crate::interp::mono(&checked, default_profile()).expect("program monomorphizes");
             match interp::run(&program) {
                 Err(InterpError::Trap(message)) => format!("trap: {message}"),
                 _ => panic!("the program should halt: {src}"),
             }
         }
         Runtime::Wasmtime | Runtime::Wamr | Runtime::Native => {
-            let wasm = goat::compile(src, goat::Target::Wasm(Profile::Desktop), &host)
+            let wasm = goat::compile(src, wasm_target(runtime, Profile::Desktop), &host)
                 .map(|c| c.code)
                 .expect("compiles");
             match execute(runtime, &wasm) {
@@ -77,6 +77,21 @@ pub fn trap_text(runtime: Runtime, src: &str) -> String {
                 Err(error) => error,
             }
         }
+    }
+}
+
+/// The wasm target `runtime` runs: under the Pulley lane wasmtime gets the module whose counts go
+/// through the mutex-taking host routines, so the whole suite exercises them.
+pub fn wasm_target(runtime: Runtime, profile: Profile) -> goat::Target {
+    if runtime == Runtime::Wasmtime
+        && profile == Profile::Desktop
+        && goat_wasmtime::pulley_selected()
+    {
+        goat::Target::Pulley
+    } else if runtime == Runtime::Wamr && profile == Profile::Desktop {
+        goat::Target::Wamr
+    } else {
+        goat::Target::Wasm(profile)
     }
 }
 
@@ -138,7 +153,7 @@ fn wasm(
     src: &str,
     host: &goat::HostInterface,
 ) -> (Vec<String>, u32) {
-    let wasm = goat::compile(src, goat::Target::Wasm(profile), host)
+    let wasm = goat::compile(src, wasm_target(runtime, profile), host)
         .map(|c| c.code)
         .expect("program compiles");
     let run = execute(runtime, &wasm).expect("wasm runs");

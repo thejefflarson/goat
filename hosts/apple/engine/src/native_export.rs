@@ -1,11 +1,12 @@
-//! Export App as machine code: `goat build -o Name.app`'s own code
-//! (`goat_cli::native_build`), called in process. The caller names the toolchain
-//! and runtime, because the sandboxed editor has no `PATH` that finds them.
+//! The Mac app's machine-code exports, which are `goat build`'s own code
+//! (`goat_cli`) called in process. The caller names the toolchain and runtimes,
+//! because the sandboxed editor has no `PATH` that finds them.
 
 use goat::hosts::detect::detect;
 use goat::{HostInterface, HostKind};
-use goat_cli::native_build;
+pub use goat_cli::ios_project::Runtimes;
 pub use goat_cli::native_build::Toolchain;
+use goat_cli::{ios_project, native_build};
 use std::path::Path;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -21,6 +22,22 @@ pub fn export_native(
     app: &Path,
     toolchain: &Toolchain,
 ) -> Result<(), NativeExportError> {
+    let ll = interactive_ir(source)?;
+    native_build::bundle(&ll, source, app, toolchain).map_err(NativeExportError::Failed)
+}
+
+/// Writes `source` as an Xcode project for iPhone and iPad in the folder `dir`,
+/// as `goat build --target ios --xcode` does.
+pub fn export_xcode(
+    source: &str,
+    dir: &Path,
+    runtimes: &Runtimes,
+) -> Result<(), NativeExportError> {
+    let ll = interactive_ir(source)?;
+    ios_project::write(&ll, source, dir, runtimes).map_err(NativeExportError::Failed)
+}
+
+fn interactive_ir(source: &str) -> Result<String, NativeExportError> {
     let host = detect(source)
         .host()
         .map(HostKind::from)
@@ -38,5 +55,5 @@ pub fn export_native(
     if !native_build::is_interactive(&ll) {
         return Err(NativeExportError::NotInteractive);
     }
-    native_build::bundle(&ll, source, app, toolchain).map_err(NativeExportError::Failed)
+    Ok(ll)
 }

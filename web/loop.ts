@@ -4,14 +4,13 @@
 // the model, and every animation frame `goat_draw` streams the picture through
 // the scene renderer.
 //
-// The module carries no execution bound; the host owns preemption (ADR 0021).
-// Inside the worker (worker-core.ts) the supervisor's wall-clock deadline stops a
-// runaway call. On the main thread (a native host's web view) the host's own
-// watchdog does, fed by `around`. A call that returns but took longer than a
-// frame budget stops the loop too.
+// Nothing bounds how long a call runs (ADR 0049). Inside the worker
+// (worker-core.ts) Stop terminates it; on the main thread a call that never
+// returns takes the page with it.
 
 import type { Policy } from "./policy.ts";
-import { createHost, readString, stopMessage } from "./runtime.ts";
+import type { Outbox } from "./printed.ts";
+import { CaughtTasks, type Printer, type TaskExports, createHost, readString, stopMessage } from "./runtime.ts";
 import {
   CanvasScene,
   type DrawingContext,
@@ -23,7 +22,6 @@ import {
   subscriptions,
 } from "./scene.ts";
 
-export const FRAME_BUDGET_MS = 1000;
 export const NOT_RUNNING_MESSAGE = "the program is not running";
 
 export interface DomEvent {
@@ -50,12 +48,9 @@ export interface LoopEnv {
   keys: ListenerTarget;
   raf(callback: (time: number) => void): number;
   cancelRaf(handle: number): void;
-  now(): number;
   onError(message: string): void;
-  // The frame step and the stuck message, which goat decides (ADR 0018).
-  policy: Pick<Policy, "clampStep" | "stuckMessage">;
-  // Wraps every call into goat, so a host can mark when goat is running.
-  around?<T>(call: () => T): T;
+  // The frame step, which goat decides (ADR 0018).
+  policy: Pick<Policy, "clampStep">;
 }
 
 export interface InteractiveExports extends WebAssembly.Exports {
@@ -152,16 +147,10 @@ export function startLoop(initial: InteractiveExports, env: LoopEnv): Loop {
   let healthy = true;
   let last: number | undefined;
 
-  // One call into goat: run it, and stop the loop if it traps or overruns.
+  // One call into goat: run it, and stop the loop if it traps.
   const guarded = <T>(call: () => T): T | undefined => {
-    const started = env.now();
     try {
-      const result = env.around ? env.around(call) : call();
-      if (env.now() - started > FRAME_BUDGET_MS) {
-        fail(env.policy.stuckMessage);
-        return undefined;
-      }
-      return result;
+      return call();
     } catch (e) {
       fail(`your program stopped: ${stopMessage(e)}`);
       return undefined;
@@ -180,8 +169,11 @@ export function startLoop(initial: InteractiveExports, env: LoopEnv): Loop {
     if (handle !== undefined) env.cancelRaf(handle);
     removers.forEach((remove) => remove());
     if (healthy) {
-      exports.goat_release_model(model);
-      exports.goat_shutdown();
+      // Letting go of the model can report a failed task nobody received from.
+      guarded(() => {
+        exports.goat_release_model(model);
+        exports.goat_shutdown();
+      });
     }
   };
 
@@ -210,20 +202,18 @@ export function startLoop(initial: InteractiveExports, env: LoopEnv): Loop {
 
   const reload = (first: InteractiveExports, restart: () => InteractiveExports): Reloaded => {
     if (!running) throw new Error(NOT_RUNNING_MESSAGE);
-    const call = <T>(f: () => T): T => (env.around ? env.around(f) : f());
     let next = first;
     // A new module that cannot start throws here, and the old one keeps running.
-    let fresh = call(() => next.goat_setup());
+    let fresh = next.goat_setup();
     const old = exports;
-    const started = env.now();
 
     // A trap or a 0 from here on is a reset, never a stop: the snapshot has
     // already taken the old model apart, so the new `init` is the model left.
     let rebuilt = 0;
     let trapped = false;
     try {
-      const image = call(() => old.goat_snapshot(model));
-      rebuilt = call(() => next.goat_refresh(image, fresh));
+      const image = old.goat_snapshot(model);
+      rebuilt = next.goat_refresh(image, fresh);
     } catch {
       trapped = true;
     }
@@ -231,7 +221,7 @@ export function startLoop(initial: InteractiveExports, env: LoopEnv): Loop {
     if (trapped) {
       try {
         next = restart();
-        fresh = call(() => next.goat_setup());
+        fresh = next.goat_setup();
       } catch (e) {
         fail(e instanceof Error ? e.message : String(e));
         return { outcome: "reset", reason: { kind: "reshaped", args: [] } };
@@ -239,7 +229,6 @@ export function startLoop(initial: InteractiveExports, env: LoopEnv): Loop {
       model = fresh;
       outcome = { outcome: "reset", reason: { kind: "reshaped", args: [] } };
     } else if (rebuilt !== 0) {
-      call(() => next.goat_release_model(fresh));
       model = rebuilt;
       outcome = { outcome: "refreshed" };
     } else {
@@ -248,13 +237,13 @@ export function startLoop(initial: InteractiveExports, env: LoopEnv): Loop {
     }
     exports = next;
     wanted = new Set(subscriptions(next));
+    if (outcome.outcome === "refreshed") guarded(() => next.goat_release_model(fresh));
     if (!trapped) {
       guarded(() => {
         old.goat_shutdown();
         old.goat_free_static();
       });
     }
-    if (running && env.now() - started > FRAME_BUDGET_MS) fail(env.policy.stuckMessage);
     return outcome;
   };
 
@@ -306,17 +295,19 @@ const HOSTED_HEAP_START = 232;
 // Where the allocator's free-list table begins; mirrors `goat_wasm::DATA_BASE`.
 const HOSTED_TABLE_START = 8;
 
-// The memory and allocator state every reloadable module of one program shares,
+// The memory, allocator state and tasks every reloadable module of one program shares,
 // so a model built by one is valid in the next (ADR 0015, addendum).
 export interface Hosted {
   memory: WebAssembly.Memory;
   heap: WebAssembly.Global;
   live: WebAssembly.Global;
+  tasks: CaughtTasks;
 }
 
 export function createHosted(): Hosted {
   const cell = (value: number) => new WebAssembly.Global({ value: "i32", mutable: true }, value);
-  return { memory: new WebAssembly.Memory({ initial: 1 }), heap: cell(HOSTED_HEAP_START), live: cell(0) };
+  const memory = new WebAssembly.Memory({ initial: 1 });
+  return { memory, heap: cell(HOSTED_HEAP_START), live: cell(0), tasks: new CaughtTasks() };
 }
 
 // Forgets every object in the shared heap: empties the free lists, rewinds the
@@ -326,6 +317,7 @@ export function resetHosted(hosted: Hosted): void {
   new Uint8Array(hosted.memory.buffer, HOSTED_TABLE_START, HOSTED_HEAP_START - HOSTED_TABLE_START).fill(0);
   hosted.heap.value = HOSTED_HEAP_START;
   hosted.live.value = 0;
+  hosted.tasks.clear();
 }
 
 export function isReloadableModule(module: WebAssembly.Module): boolean {
@@ -339,8 +331,9 @@ export async function instantiateWithScene(
   moduleBytes: BufferSource,
   scene: Scene,
   hosted?: Hosted,
+  printer?: Printer,
 ): Promise<InteractiveExports> {
-  return instantiateCompiled(await WebAssembly.compile(moduleBytes), scene, hosted);
+  return instantiateCompiled(await WebAssembly.compile(moduleBytes), scene, hosted, printer);
 }
 
 // `instantiateWithScene` for a module already compiled, which a reload can do
@@ -349,14 +342,23 @@ export function instantiateCompiled(
   module: WebAssembly.Module,
   scene: Scene,
   hosted?: Hosted,
+  printer?: Printer,
 ): InteractiveExports {
   let memory: WebAssembly.Memory | undefined = hosted?.memory;
-  const host = createHost(() => memory!);
+  let program: TaskExports | undefined;
+  const host = createHost(
+    () => memory!,
+    () => program!,
+    hosted?.tasks,
+    printer,
+  );
+  const shared = hosted && { memory: hosted.memory, heap: hosted.heap, live: hosted.live };
   const instance = new WebAssembly.Instance(module, {
-    goat: { ...host.imports.goat, ...hosted },
+    goat: { ...host.imports.goat, ...shared },
     ...sceneImports(() => memory!, scene),
   });
   memory = instance.exports.memory as WebAssembly.Memory;
+  program = instance.exports as unknown as TaskExports;
   return instance.exports as InteractiveExports;
 }
 
@@ -365,7 +367,8 @@ export const instantiateInteractive = (
   moduleBytes: BufferSource,
   ctx: DrawingContext,
   hosted?: Hosted,
-): Promise<InteractiveExports> => instantiateWithScene(moduleBytes, new CanvasScene(ctx), hosted);
+  printer?: Printer,
+): Promise<InteractiveExports> => instantiateWithScene(moduleBytes, new CanvasScene(ctx), hosted, printer);
 
 // Instantiates an interactive module against a canvas and starts its loop.
 export async function runInteractive(
@@ -373,17 +376,21 @@ export async function runInteractive(
   canvas: HTMLCanvasElement,
   onError: (message: string) => void,
   policy: LoopEnv["policy"],
-  around?: LoopEnv["around"],
+  printed: Outbox,
 ): Promise<Loop> {
-  const exports = await instantiateInteractive(moduleBytes, canvas.getContext("2d") as DrawingContext);
-  return startLoop(exports, {
+  const ctx = canvas.getContext("2d") as DrawingContext;
+  const exports = await instantiateInteractive(moduleBytes, ctx, undefined, printed.printer);
+  const loop = startLoop(exports, {
     canvas,
     keys: canvas,
-    raf: (callback) => requestAnimationFrame(callback),
+    raf: printed.framed((callback) => requestAnimationFrame(callback)),
     cancelRaf: (handle) => cancelAnimationFrame(handle),
-    now: () => performance.now(),
-    onError,
+    onError: (message) => {
+      printed.end();
+      onError(message);
+    },
     policy,
-    around,
   });
+  printed.flush();
+  return loop;
 }

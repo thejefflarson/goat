@@ -13,7 +13,7 @@ use super::{FnCx, Funcs, Imports, Layouts, Subst, payload_fields, positional_fie
 use crate::canon::{canonical, ground_fields};
 use crate::mir::*;
 use goat_checker::hir::{Builtin, Span};
-use goat_checker::ty::{Row, Ty, foreign_short};
+use goat_checker::ty::{Row, Ty, foreign_short, surface_name};
 use std::collections::HashMap;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -680,7 +680,7 @@ impl Deriver<'_> {
         let mut arms = Vec::new();
         for (label, payload) in tags(row) {
             let tag = self.layouts.tags[label];
-            let mut parts = vec![self.text(label)];
+            let mut parts = vec![self.text(surface_name(label))];
             let slots = payload_fields(payload);
             if !slots.is_empty() {
                 parts.push(self.text("("));
@@ -987,7 +987,7 @@ impl Deriver<'_> {
                 .enumerate()
                 .map(|(i, slot)| self.describe(cx, slot, Expr::Payload(v, tag, i)))
                 .collect();
-            arms.push((tag, self.described_tag(label, args)));
+            arms.push((tag, self.described_tag(surface_name(label), args)));
         }
         Self::switch_on(v, arms)
     }

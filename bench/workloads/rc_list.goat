@@ -1,0 +1,29 @@
+# Reference counts under load: lists of 2,000 numbers are built, each cell shared between two
+# lists, mapped, joined and walked, 300 times over. Almost every operation is a count going up or
+# down, so this measures what atomic counts cost.
+size = 2000
+rounds = 300
+
+upto = program(n, acc) do
+  if n == 0 then acc else upto(n - 1, link(n, acc)) done
+done
+
+total = program(xs, sum) do
+  match xs do
+    [x, ...later] then total(later, sum + x)
+    [] then sum
+  done
+done
+
+one_round = program(n) do
+  xs = upto(size, [])
+  doubled = change_each(xs, program(x) do x * 2 done)
+  both = join(xs, doubled)
+  total(both, 0) + total(xs, 0) + n
+done
+
+rounds_left = program(n, sum) do
+  if n == 0 then sum else rounds_left(n - 1, sum + one_round(n)) done
+done
+
+print(rounds_left(rounds, 0))

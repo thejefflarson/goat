@@ -1,7 +1,7 @@
 ; goat native backend: textual LLVM IR
 
 %goat_host = type { i32, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr }
-%goat_instance = type { i32, i32, i32, i32, i32, ptr, i64, ptr, ptr, [8 x i64], i64, i64, [55 x ptr], ptr, ptr, ptr, ptr, i32, i32, ptr, ptr }
+%goat_instance = type { i32, i32, i32, i32, i32, ptr, i64, ptr, ptr, [8 x i64], i64, i64, [55 x ptr], ptr, ptr, ptr, ptr, i32, i32, ptr, ptr, i32 }
 %goat_value = type { i32, i64, i64 }
 
 declare ptr @llvm.frameaddress.p0(i32 immarg)
@@ -21,17 +21,19 @@ entry:
   %v6 = icmp ult i64 %v2, %v5
   br i1 %v6, label %trap7, label %go8
 trap7:
-  %v9 = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 7
-  %v10 = load ptr, ptr %v9
-  %v11 = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 8
-  %v12 = load ptr, ptr %v11
-  %v13 = getelementptr inbounds %goat_host, ptr %v10, i32 0, i32 9
-  %v14 = load ptr, ptr %v13
-  call void %v14(ptr %v12, ptr @goat.text.0, i64 36) noreturn nounwind
+  %v9 = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 21
+  store i32 3, ptr %v9
+  %v10 = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 7
+  %v11 = load ptr, ptr %v10
+  %v12 = getelementptr inbounds %goat_instance, ptr %inst, i32 0, i32 8
+  %v13 = load ptr, ptr %v12
+  %v14 = getelementptr inbounds %goat_host, ptr %v11, i32 0, i32 9
+  %v15 = load ptr, ptr %v14
+  call void %v15(ptr %v13, ptr @goat.text.0, i64 36) noreturn nounwind
   unreachable
 go8:
-  %v15 = call tailcc i64 @goat_f1(ptr %inst, i64 20, i64 22)
-  ret i64 %v15
+  %v16 = call tailcc i64 @goat_f1(ptr %inst, i64 20, i64 22)
+  ret i64 %v16
 }
 
 define internal tailcc i64 @goat_f1(ptr %inst, i64 %l0, i64 %l1) nounwind {
@@ -62,7 +64,7 @@ bad_host:
   ret i32 1
 check_instance:
   %instance_version = load i32, ptr %inst
-  %instance_old = icmp ult i32 %instance_version, 5
+  %instance_old = icmp ult i32 %instance_version, 6
   br i1 %instance_old, label %bad_instance, label %run
 bad_instance:
   ret i32 2

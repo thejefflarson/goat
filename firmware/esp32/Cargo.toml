@@ -11,18 +11,33 @@ publish = false
 [workspace]
 
 [features]
-# How the goat program runs: `wamr` interprets a module (and is what takes new
-# modules over serial for development), `native` links the program's machine
-# code in (release). Enable exactly one; `build.sh` picks.
+# How the goat program runs: `wamr` interprets a module embedded in the image
+# (development), `native` links the program's machine code in (release). Enable exactly one; `build.sh` picks.
 default = ["wamr"]
 wamr = ["goat_board/wamr"]
 native = ["goat_board/atomic-libcalls"]
 # Exactly one chip, which also picks the Rust target (see build.sh).
-c3 = ["esp-hal/esp32c3", "esp-println/esp32c3", "esp-bootloader-esp-idf/esp32c3"]
-c6 = ["esp-hal/esp32c6", "esp-println/esp32c6", "esp-bootloader-esp-idf/esp32c6"]
+c3 = [
+    "esp-hal/esp32c3",
+    "esp-println/esp32c3",
+    "esp-bootloader-esp-idf/esp32c3",
+    "esp-storage?/esp32c3",
+]
+c6 = [
+    "esp-hal/esp32c6",
+    "esp-println/esp32c6",
+    "esp-bootloader-esp-idf/esp32c6",
+    "esp-storage?/esp32c6",
+]
+# One image that runs whatever module a flasher stored beside it (ADR 0053),
+# with no program built in.
+loader = ["wamr", "dep:esp-storage"]
 # The console: USB-Serial-JTAG on a board, UART0 under QEMU. Enable one.
 jtag = ["esp-println/jtag-serial"]
 uart = ["esp-println/uart"]
+# Pushes scripted presses and ends a program with events, for QEMU, which has no
+# button.
+rehearsal = []
 # Bring-up images that skip WAMR (see src/probe.rs).
 probe = []
 probe-a = ["probe"]
@@ -32,9 +47,11 @@ probe-c = ["probe-b"]
 probe-led = []
 
 [dependencies]
+critical-section = "1.2.0"
 esp-bootloader-esp-idf = "0.6.0"
-esp-hal = "1.2.3"
+esp-hal = { version = "1.2.3", features = ["unstable"] }
 esp-println = { version = "0.18.0", default-features = false, features = ["critical-section"] }
+esp-storage = { version = "0.10.0", optional = true }
 goat_board = { version = "0.1.0", path = "../../board" }
 
 [build-dependencies]

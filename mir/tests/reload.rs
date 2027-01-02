@@ -61,3 +61,20 @@ fn a_reload_keeps_the_data_and_rebinds_the_methods() {
     assert_eq!(session.shutdown().unwrap(), 0, "leaked");
     assert_eq!(circles(&host.commands), vec![17.0, 27.0]);
 }
+
+#[test]
+fn a_reload_rebinds_methods_that_read_a_name_taken_out_of_a_list() {
+    let balls = |speed: &str| BALLS.replace("speed = 5", &format!("xs = [{speed}]\n[speed] = xs"));
+    let old = compile(&balls("5"));
+    let new = compile(&balls("7"));
+    let mut host = SceneHost::default();
+    let (mut session, mut model) = Session::setup(&old, &mut host).unwrap();
+    model = tick(&mut session, model);
+    let (mut model, reason) = session.reload(&new, model).unwrap();
+    assert_eq!(reason, None);
+    model = tick(&mut session, model);
+    session.draw(model).unwrap();
+    session.release_model(model).unwrap();
+    assert_eq!(session.shutdown().unwrap(), 0, "leaked");
+    assert_eq!(circles(&host.commands), vec![12.0, 22.0]);
+}

@@ -81,9 +81,10 @@ gt <- '>'
 _term <- negation / _primary _postfix*
 @nest
 negation <- minus (negation / _primary _postfix*)
-_postfix <- access / take / call
+_postfix <- access / take / call / try_op
 access <- '.' name@expect
 take <- '::' name@expect
+try_op <- '?'
 @sync(';')
 call <- '(' arguments? ')'@expect
 arguments <- expr (',' expr)* ','?

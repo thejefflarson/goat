@@ -37,6 +37,30 @@ fn an_interactive_program_exports_the_contract_and_no_main() {
     );
 }
 
+fn llvm(source: &str, host: goat::HostKind) -> String {
+    goat::compile(
+        source,
+        goat::Target::Llvm(Profile::Desktop),
+        &HostInterface::of(host),
+    )
+    .map(goat::Compiled::into_text)
+    .unwrap()
+}
+
+#[test]
+fn an_interactive_program_that_spawns_exports_the_entry_a_thread_runs_a_task_at() {
+    let spawning = llvm(
+        include_str!("../../examples/canvas/background.goat"),
+        goat::HostKind::Canvas,
+    );
+    assert!(spawning.contains("@goat_task_main("), "{spawning}");
+    let still = llvm(
+        include_str!("../../examples/interactive.goat"),
+        goat::HostKind::Turtle,
+    );
+    assert!(!still.contains("@goat_task_main("), "{still}");
+}
+
 #[test]
 fn a_desktop_call_checks_the_stack_and_an_embedded_one_counts_depth() {
     let recursive = "f = program(n) do f(n) + 1 done\nf(1)";

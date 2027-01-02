@@ -4,6 +4,7 @@
 
 use super::Inferer;
 use super::diagnose::cycle_route;
+use super::held::clashing_pair;
 use crate::error::ErrorKind;
 use crate::hir::Span;
 use crate::kinds::{Kind, Kinds, violation_message};
@@ -252,4 +253,53 @@ fn a_constraint_a_row_variable_hands_on_is_reported_in_words() {
         inf.solver.diag.errors[0].message,
         "arithmetic needs numbers or records of numbers, but this is `{y: Bool | t1001}`"
     );
+}
+
+fn kinded(inf: &mut Inferer, kind: Kind) -> Ty {
+    let var = inf.solver.u.fresh();
+    inf.solver.u.constrain(&var, Kinds::of(kind)).unwrap();
+    var
+}
+
+#[test]
+fn the_first_clashing_pair_is_the_one_a_comparison_of_all_pairs_finds() {
+    let mut inf = inferer();
+    let number = kinded(&mut inf, Kind::Numeric);
+    let another_number = kinded(&mut inf, Kind::Numeric);
+    let appendable = kinded(&mut inf, Kind::Appendable);
+    let holding = |v: &Ty| Ty::Record(extend("v", v.clone(), Row::Empty));
+    let alphabet = [
+        number.clone(),
+        another_number,
+        appendable,
+        inf.solver.u.fresh(),
+        Ty::Float,
+        Ty::Str,
+        Ty::func(Vec::new(), Ty::Unit),
+        holding(&number),
+        holding(&Ty::Str),
+        Ty::Foreign("Image".to_string()),
+        Ty::Foreign("Sound".to_string()),
+    ];
+    let u = &inf.solver.u;
+    let mut sequences: Vec<Vec<&Ty>> = vec![Vec::new()];
+    for _ in 0..4 {
+        sequences = sequences
+            .iter()
+            .flat_map(|head| {
+                alphabet.iter().map(move |ty| {
+                    let mut longer = head.clone();
+                    longer.push(ty);
+                    longer
+                })
+            })
+            .collect();
+        for items in &sequences {
+            let every_pair = items.iter().enumerate().find_map(|(i, a)| {
+                let b = items[i + 1..].iter().find(|b| u.fields_clash(a, b))?;
+                Some(((*a).clone(), (*b).clone()))
+            });
+            assert_eq!(clashing_pair(u, items), every_pair, "{items:?}");
+        }
+    }
 }

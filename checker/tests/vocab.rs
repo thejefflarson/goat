@@ -76,6 +76,7 @@ fn toy() -> Vocab {
         ],
         keys: pad,
         prelude: PAD_OF.into(),
+        run_once: Vec::new(),
     }
 }
 

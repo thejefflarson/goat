@@ -7,6 +7,9 @@
   ratified while integrating #164 (closes #100). `prelude/turtle.goat`,
   `cli/src/turtle.rs`.
 
+> The command cap is superseded by
+> [ADR 0049](0049-goat-does-not-limit-a-users-program.md).
+
 ## Context
 
 The turtle is the Phase 8.5/9 payoff: a kid writes `forward(100); right(90)` and

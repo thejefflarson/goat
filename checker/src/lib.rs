@@ -2,18 +2,22 @@
 //! The goat type checker: parse → lower (name resolution) → Hindley-Milner
 //! inference. The entry point is [`check`].
 
+pub mod board;
 pub mod captures;
 pub mod error;
 pub mod export;
 pub mod flow;
+mod groups;
 pub mod hir;
 pub mod infer;
 mod invariant;
 pub mod kinds;
 pub mod lower;
+mod must_handle;
 mod order;
 pub(crate) mod partition;
 pub mod query;
+mod tries;
 pub mod ty;
 pub mod vocab;
 
@@ -74,8 +78,7 @@ impl<'a> CheckOptions<'a> {
 
 /// Parse, name-resolve, and type-check `source` against the prelude and host
 /// vocabulary of `options`, adding what the unifier counted to `stats`, accepted
-/// or not. Every accepted program is also shown to certification shadowing
-/// ([`export::shadow`]).
+/// or not. A program is accepted only when its certificate verifies (ADR 0045).
 ///
 /// Returns every diagnostic found. Lowering (name resolution) and inference
 /// errors are reported together; parse errors are returned without the rest. The
@@ -96,7 +99,7 @@ pub fn check(
     if options.prune && shown && !kept_print {
         (checked, _) = check_keeping(prelude, source, options.prune, true, stats)?;
     }
-    export::shadow(&checked);
+    export::require_certificate(&checked, source).map_err(|refused| vec![refused])?;
     Ok(checked)
 }
 
@@ -156,9 +159,21 @@ fn check_keeping(
     };
     let mut facts = infer::ProgramFacts::new(lowered.dot_calls, lowered.takes, source.to_string());
     facts.pruned_matches = matched;
+    facts.known = lowered.known.clone();
     facts.groups = lowered.groups;
+    facts.replaced = lowered.replaced;
     let mut typed = infer::infer_program(&root, lowered.interactive.as_ref(), vocab, facts, stats)?;
     typed.warnings.splice(0..0, lowered.warnings);
+    // Order is judged on the names the source writes: a function still uses a
+    // generalized value it names, however mono later lowers that value.
+    let named = captures::capture_sets(&root, &HashSet::new());
+    let mut errors = must_handle::check(&root, &lowered.known, &typed, source);
+    errors.extend(order::check(&root, &named));
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    let mut root = root;
+    tries::rewrite(&mut root, &mut typed, &lowered.known);
     let generalized = typed
         .schemes
         .iter()
@@ -166,13 +181,6 @@ fn check_keeping(
         .map(|(symbol, _)| *symbol)
         .collect();
     let captures = captures::capture_sets(&root, &generalized);
-    // Order is judged on the names the source writes: a function still uses a
-    // generalized value it names, however mono later lowers that value.
-    let named = captures::capture_sets(&root, &HashSet::new());
-    let errors = order::check(&root, &named);
-    if !errors.is_empty() {
-        return Err(errors);
-    }
     let checked = Checked {
         root,
         typed,

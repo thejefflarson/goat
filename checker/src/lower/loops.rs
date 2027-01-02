@@ -1,5 +1,6 @@
 //! Loops: `repeat`, `for`, and the recursive functions they desugar to.
 
+use super::tries;
 use super::*;
 use crate::invariant::required;
 
@@ -53,6 +54,7 @@ impl Lower {
         (start, stop, compare): (Expr, Expr, BinOp),
         body: Option<Node>,
     ) -> Expr {
+        self.known.loop_bounds.extend([start.id, stop.id]);
         let start_symbol = self.fresh_symbol();
         let stop_symbol = self.fresh_symbol();
         let go = self.fresh_symbol();
@@ -127,7 +129,7 @@ impl Lower {
         let link = MatchArm {
             pattern: Pattern {
                 tag: "Link".into(),
-                group: self.tags.by_name.get("Link").cloned().flatten(),
+                group: self.tags.list_group("Link"),
                 span,
                 payload: PatternPayload::Fields(vec![
                     ("0".into(), param(item, name_pair.text())),
@@ -139,7 +141,7 @@ impl Lower {
         let empty = MatchArm {
             pattern: Pattern {
                 tag: "Empty".into(),
-                group: self.tags.by_name.get("Empty").cloned().flatten(),
+                group: self.tags.list_group("Empty"),
                 span,
                 payload: PatternPayload::None,
             },
@@ -160,10 +162,13 @@ impl Lower {
     }
 
     pub(super) fn lower_loop_body(&mut self, span: Span, body: Option<Node>) -> Expr {
-        match body {
+        let outer = std::mem::replace(&mut self.returns, tries::Returns::Loop);
+        let lowered = match body {
             Some(body) => self.lower_expr(body),
             None => self.node(span, ExprKind::Unit),
-        }
+        };
+        self.returns = outer;
+        lowered
     }
 
     pub(super) fn var_node(&mut self, span: Span, symbol: Symbol, name: &str) -> Expr {
@@ -189,6 +194,9 @@ impl Lower {
         (go, params, body): (Symbol, Vec<Param>, Expr),
         rest: Expr,
     ) -> Expr {
+        if let ExprKind::App { callee, .. } = &rest.kind {
+            self.known.loops.push((go, callee.id));
+        }
         let func = self.node(
             span,
             ExprKind::Func {

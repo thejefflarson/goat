@@ -116,9 +116,14 @@ pub fn host_ty(t: &Typ) -> bool {
     }
 }
 
-/// The prelude's `tag Lookup = Missing | Found(_)`: a bare tag, then a tag with one slot of code 6.
-fn lookup_group(w: &Gdecl) -> bool {
+/// The prelude's `tag Option = None | Some(_)`: a bare tag, then a tag with one slot of code 6.
+fn option_group(w: &Gdecl) -> bool {
     w.tags == [vec![], vec![6]]
+}
+
+/// The prelude's `tag Result = Ok(_) | Err(_)`: two tags of one slot, of codes 6 and 7.
+fn result_group(w: &Gdecl) -> bool {
+    w.tags == [vec![6], vec![7]]
 }
 
 /// `var a` as the body's quantified variable.
@@ -141,17 +146,45 @@ fn send_ty(t: &Typ, a: Atom, h: Atom) -> bool {
     matches!(t, Typ::Arrow(p, r) if is_var(p, h) && consumer(r, a))
 }
 
-/// `h -> Lookup(a -> Unit)`.
+/// `h -> Option(a -> Unit)`.
 fn try_receive_ty(t: &Typ, a: Atom, h: Atom) -> bool {
     matches!(t, Typ::Arrow(p, r) if is_var(p, h)
-        && matches!(&**r, Typ::Grp(w, arg) if lookup_group(w) && consumer(arg, a)))
+        && matches!(&**r, Typ::Grp(w, arg) if option_group(w) && consumer(arg, a)))
 }
 
-/// `{ receive: h -> a, try_receive: h -> Lookup(a -> Unit) }`, the labels distinct.
+/// `Result(a, String)`.
+fn outcome(t: &Typ, a: Atom) -> bool {
+    matches!(t, Typ::Grp(w, args) if result_group(w)
+        && matches!(&**args, Typ::Arrow(value, why) if is_var(value, a)
+            && matches!(&**why, Typ::Arrow(text, end)
+                if **text == Typ::String && **end == Typ::Unit)))
+}
+
+/// `h -> Result(a, String)`.
+fn task_receive_ty(t: &Typ, a: Atom, h: Atom) -> bool {
+    matches!(t, Typ::Arrow(p, r) if is_var(p, h) && outcome(r, a))
+}
+
+/// `h -> Option(Result(a, String) -> Unit)`.
+fn task_try_receive_ty(t: &Typ, a: Atom, h: Atom) -> bool {
+    matches!(t, Typ::Arrow(p, r) if is_var(p, h)
+        && matches!(&**r, Typ::Grp(w, arg) if option_group(w)
+            && matches!(&**arg, Typ::Arrow(found, end) if outcome(found, a) && **end == Typ::Unit)))
+}
+
+/// A closed row of two fields with distinct labels, typed as `first` and `second` say.
+fn pair(r: &Row, first: impl Fn(&Typ) -> bool, second: impl Fn(&Typ) -> bool) -> bool {
+    matches!(r, Row::Ext(l, t, rest) if first(t)
+        && matches!(&**rest, Row::Ext(m, u, end) if l != m && second(u) && **end == Row::Empty))
+}
+
+/// `{ receive: h -> Result(a, String), try_receive: h -> Option(Result(a, String) -> Unit) }`.
 fn task_handle(r: &Row, a: Atom, h: Atom) -> bool {
-    matches!(r, Row::Ext(lr, receive, rest) if receive_ty(receive, a, h)
-        && matches!(&**rest, Row::Ext(lt, try_receive, end)
-            if lr != lt && try_receive_ty(try_receive, a, h) && **end == Row::Empty))
+    pair(
+        r,
+        |t| task_receive_ty(t, a, h),
+        |t| task_try_receive_ty(t, a, h),
+    )
 }
 
 /// Whether the row labels a field `l`.
@@ -159,10 +192,12 @@ fn row_labels(r: &Row, l: Label) -> bool {
     matches!(r, Row::Ext(m, _, rest) if *m == l || row_labels(rest, l))
 }
 
-/// The task handle with `send: h -> a -> Unit` in front, the three labels distinct.
+/// `{ send: h -> a -> Unit, receive: h -> a, try_receive: h -> Option(a -> Unit) }`, the labels
+/// distinct.
 fn channel_handle(r: &Row, a: Atom, h: Atom) -> bool {
     matches!(r, Row::Ext(ls, send, rest)
-        if send_ty(send, a, h) && task_handle(rest, a, h) && !row_labels(rest, *ls))
+        if send_ty(send, a, h) && !row_labels(rest, *ls)
+            && pair(rest, |t| receive_ty(t, a, h), |t| try_receive_ty(t, a, h)))
 }
 
 /// `Unit -> channel`, `Int -> channel`, or `(Unit -> a) -> task`, over the variables `a` and `h`.

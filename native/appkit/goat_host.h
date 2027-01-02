@@ -19,16 +19,16 @@ typedef struct {
     void *(*update)(const void *, void *, void *, void *, void *);
     void (*draw)(const void *, void *, void *, void *);
     void *(*alloc)(const void *, void *, void *, uint32_t);
+    /* goat_task_main, or null for a program that starts no task on a thread. */
+    void *(*task_main)(const void *, void *, void *, void *);
     const GoatEvent *events;
     uint64_t event_count;
 } GoatProgram;
 
-enum { GOAT_STOP_TRAP = 0, GOAT_STOP_STUCK = 1 };
-
 typedef struct {
     void *user;
     void (*frame)(void *user, const uint8_t *bytes, uint64_t len);
-    void (*stopped)(void *user, int32_t reason, const uint8_t *message, uint64_t len);
+    void (*stopped)(void *user, const uint8_t *message, uint64_t len);
 } GoatCallbacks;
 
 /* The program and its source, defined by the entry code that goat build writes. */

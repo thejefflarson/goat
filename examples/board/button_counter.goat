@@ -1,0 +1,28 @@
+# A button counter for a board: `goat check --board c3` checks it. The board
+# sends a Tick about 60 times a second, ButtonPressed when the button on GPIO9
+# goes down, and Missed(n) when the program fell so far behind that n events
+# were dropped. Only the events `update` names are sent. A board draws nothing,
+# so `draw` returns an empty list.
+led = foreign "gpio" "write" (Int, Bool) -> Unit
+
+init = {ticks: 0, presses: 0, dropped: 0, lit: false}
+
+update = program(model, event) do
+  match event do
+    Tick(dt) then
+      if model.ticks == 9 then print("ten ticks") done;
+      {...model, ticks: model.ticks + 1}
+    ButtonPressed(at) then
+      if model.presses == 0 then print("pressed") done;
+      led(2, not model.lit);
+      {...model, presses: model.presses + 1, lit: not model.lit}
+    Missed(n) then
+      print("missed");
+      print(n);
+      {...model, dropped: model.dropped + n}
+  done
+done
+
+draw = program(model) do
+  []
+done

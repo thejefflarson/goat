@@ -4,7 +4,7 @@ import ImageIO
 /// `--headless FRAMES [--key NAME]... [--png FILE]` runs the program with no window: it
 /// sends each key once after the first picture, waits for `FRAMES` more
 /// pictures, prints the last one a shape to a line (and writes it to `FILE` as a PNG) and exits zero. A program
-/// that traps or gets stuck prints its message to stderr and exits one. This is
+/// that traps prints its message to stderr and exits one. This is
 /// what the tests drive, since a window needs a display.
 enum Headless {
     struct Options {
@@ -58,15 +58,11 @@ enum Headless {
             FileHandle.standardError.write(Data("goat: \(message)\n".utf8))
             exit(1)
         }
-        link.onStopped = { message, _ in
+        link.onStopped = { message in
             FileHandle.standardError.write(Data("goat: \(message)\n".utf8))
             exit(1)
         }
         link.start()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 30) {
-            FileHandle.standardError.write(Data("goat: no picture in 30 seconds\n".utf8))
-            exit(2)
-        }
         dispatchMain()
     }
 

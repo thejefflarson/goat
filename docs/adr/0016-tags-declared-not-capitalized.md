@@ -180,3 +180,66 @@ one `_` slot of a group value widen as list items do (ADR 0040), through one
 path for the built-in list and user groups; a slot written with a type does not
 widen. A tag declared with a payload and written bare is an error ("`Just`
 takes a value: write `Just(…)`"), as is a bare-declared tag given one.
+
+2026-12-23: a tag whose one value is the `_` slot widens too, as a tag with several does, so
+`[Box(w), Box(2.5)]` is a list of `Box`es of `Float`s. It also follows the other rules of a slot,
+so a few programs that divide a parameter and also box it are now
+refused, as with two values ([ADR 0012](0012-built-in-constraints-and-derived-functions.md)). A
+parameter that is only an `Int` where it is used directly, and reaches a `Float` through a slot,
+stays an `Int` and is converted there.
+
+## Amendment (2026-12-22): a program's tags win over the prelude's
+
+A program may declare a tag whose name the prelude also uses, `Empty` and `Link`
+among them. Otherwise every name the prelude takes, now or later, is one a
+program loses.
+
+1. **Throughout the program the name means the program's tag.** The prelude's
+   definitions keep their own, so a prelude function still answers the prelude's
+   tag. The two are different constructors, and a program cannot name the
+   prelude's one. Naming both waits for modules.
+2. **List syntax is not a name.** `[..]`, list patterns and `for` mean the
+   prelude's list, whatever the program calls its tags.
+3. **Host tags stay reserved**, and one program still declares a name once.
+4. **The program's tag carries a label no source can spell** inside the compiler.
+   It never reaches `print`, a type, a completion or a message. A reload image
+   keeps it, so a prelude tag in an old model is never taken for the program's.
+5. **There is no warning.** Replacing a built-in function warns; declaring
+   `tag Weapon = None | Sword` is ordinary. A `match` that mistakes one tag for
+   the other says whose each is, and a prelude group whose name the program also
+   uses is called goat's in messages.
+
+The typing calculus identifies a tag by its group and position, so no typing rule
+changes. The proved parser semantics resolves a written tag with the program's
+declarations first, and list syntax with the prelude's first.
+
+## Amendment (2026-12-24): an arm of a list `match` is lowered once
+
+A `match` on list patterns is a tree of matches on `Empty` and `Link`, one level for each item a
+pattern reads. An arm that fits lists of several lengths sits at several leaves of that tree.
+Copying its body into each leaf multiplies the program's size at every level of nesting, which
+took a program-wide limit on leaves to bound. Each body is instead lowered once:
+
+1. **An arm the tree reaches once stays at its leaf** and uses the cells read on the way there. A
+   `match` where that is every arm lowers as a plain tree.
+2. **Otherwise the tree first chooses.** From the first level that reaches a repeated arm downward,
+   the tree is walked to answer a number: each repeated arm's own, or one for "none of them".
+   `@arm = tree` is followed by the repeated arm of that number, or by the same tree walked again,
+   in which every other arm is at its leaf and the leaves of the repeated ones are traps that never
+   run. Above that level the tree is unchanged.
+3. **A repeated arm reads again only what it names.** It takes apart the cells below that level up
+   to the last one its body mentions. The tree has already shown that the list fits, so the other
+   branch of each of those reads never runs.
+
+The calculus needs nothing new: the result is `let`, `if`, `==`, `<`, numbers and `match`, and the
+denotation (`lmatch`) builds the same term. There is no tag, closure or allocation. The cost is in
+a `match` that has a repeated arm, below the choice: the tree is written twice, and a list that an
+unrepeated arm takes is walked twice. There is no limit on list patterns; only the nesting limit
+counts them.
+
+Running every arm after the tree was rejected: each arm then reads its cells again from the start,
+so a `match` whose only repeated arm is its `else` grows with the sum of the pattern lengths several
+times over, and a few hundred lines of source took gigabytes to compile. A generated local function
+for each shared arm changes what a `?` in the arm returns from and how the arm's names generalize.
+A join point would remove the second walk, and needs a new construct in every stage and in the
+calculus.

@@ -45,13 +45,13 @@ Everything is imported from the `goat` crate root, except the runner, which is i
 | `HostInterface::of(kind)`, `HostKind` | experimental | The interface of a host goat ships: `Turtle` (the reference client), `Canvas`, `Editor` or `Theme`. |
 | `HostInterface::prelude()`, `vocab()` | experimental | Read back what the interface carries. |
 | `compile(source, target, &host)` | stable | Source to `Compiled` (its `code`, whether it is `interactive`, and the checker's `warnings`), or the checker's errors. |
-| `Target`, `Profile` | experimental | What `compile` emits: `Wasm(profile)`, with `Profile::Desktop` (`Int` is `i64`, `Float` is `f64`) or `Profile::Embedded` (`i32`, `f32`); `Embedded(limits)`; `Reloadable`, an interactive program whose memory the host owns, so `Interactive::reload` can swap it in; `Live`, reloadable only when interactive; `Llvm(profile)`, LLVM IR for the native backend. |
+| `Target`, `Profile` | experimental | What `compile` emits: `Wasm(profile)`, with `Profile::Desktop` (`Int` is `i64`, `Float` is `f64`) or `Profile::Embedded` (`i32`, `f32`); `Wamr`, the desktop module for WAMR, with no task calls; `Embedded(limits)`; `Reloadable`, an interactive program whose memory the host owns, so `Interactive::reload` can swap it in; `Live`, reloadable only when interactive; `Llvm(profile)`, LLVM IR for the native backend. |
 | `hosts::detect::detect(source)`, `Detected` | experimental | Whether a program is written for the turtle or the canvas, read from the names it uses. |
 | `Host`, `HostValue`, `Boundary`, `NoHost` | stable | The `foreign` boundary: implement `Host` to answer calls. Values crossing are `Number`, `Int`, `Bool`, `Unit` and `Str`; a string is copied. |
 | `SceneSink`, `Scene`, `SceneCommand`, `SceneHost`, `check_color` | experimental | Where an interactive program's frames go. |
 | `format_number`, `format_bool` | experimental | Format values the way `print` does. |
-| `goat_wasmtime::run_to_end`, `run_to_end_within` | experimental | Run a run-once program against a `Host`; a trap becomes `Finished.result`'s `Err(Stopped)`, with the source range to blame. |
-| `goat_wasmtime::Interactive` | experimental | Drive `init`/`update`/`draw`: `new`, `with_timeout`, `send`, `draw`, `reload`, `subscriptions`, `finish`. |
+| `goat_wasmtime::run_to_end`, `run_to_end_in` | experimental | Run a run-once program against a `Host`; a trap becomes `Finished.result`'s `Err(Stopped)`, with the source range to blame. |
+| `goat_wasmtime::Interactive` | experimental | Drive `init`/`update`/`draw`: `new`, `with_timeout`, `in_engine`, `send`, `draw`, `reload`, `subscriptions`, `finish`. |
 | `goat_wasmtime::Event` | experimental | The turtle vocabulary's events: `Tick`, `KeyDown`, `KeyUp`, `PointerMove`, `PointerDown`, `PointerUp`. |
 | `goat_wasmtime::EventValue`, `Payload` | experimental | An event as data: the `goat_event_<Tag>` tag and its constructor's arguments (`Float`, `Text`, `Point`, `TextInt`, `IntPair`). `Interactive::send` takes one; `Event::value` builds the turtle's. |
 | `goat_wasmtime::Guest` | experimental | The raw wasmtime instance the runners are built on. |
@@ -65,6 +65,18 @@ Known gaps in the facade, each a reason not to mark more as stable:
   encoded frame per draw that `Host::frame` replays (ADR 0015, second
   addendum), so a vocabulary whose shapes do not stream through those calls
   still needs a `Guest` with its own `Host` that implements `Host::frame`.
+
+## What a module asks of its host
+
+Beside your `foreign` functions, a module imports goat's own calls from the module `goat`: the
+printing calls and `trap`. `goat_wasmtime` and `web/runtime.ts` answer them.
+
+A program that spawns a task also imports `goat.task-new`, `task-start`, `task-wait`, `task-ready`,
+`task-why`, `task-drop` and, with a channel, `stuck`, and exports `goat_task_main` for the host to run
+the task with (ADR 0048, ADR 0050). The host answers them by running the task inside `task-start` and
+keeping what it failed with. A host without them cannot instantiate such a module: instantiation
+fails naming the first one, `goat::task-new`. A module for `Target::Wamr`, `Target::Embedded` or the
+embedded profile imports none, and a failed task stops it.
 
 ## Tutorial: embed goat in a Rust app
 
@@ -141,7 +153,9 @@ logged: ["hello from goat"]
 
 `finished.result` is `Ok(live_blocks)` on a clean finish (zero for a correct
 program) or `Err(Stopped)` if the script trapped; `printed` holds the output
-either way. Use `run_to_end_within` to stop a script that runs too long.
+either way. Nothing bounds how long a script runs (ADR 0049). To end one, build the
+engine with `interruptible`, pass `run_to_end_in` a closure that says whether to
+stop, and call `Engine::increment_epoch` after making it say so.
 
 ### 5. Interactive programs and hot reload
 
@@ -173,7 +187,8 @@ The steps, in order:
    blocks.
 
 A trap stops an `Interactive` for good, except that a reload rescues it.
-`Interactive::with_timeout` bounds each call into the script.
+`Interactive::with_timeout` gives each call into the script a time budget, and
+`Interactive::in_engine` with `Cutoff::Request` ends a call when you ask.
 
 ## Adding a turtle host call
 

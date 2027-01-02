@@ -18,9 +18,9 @@ One `-R . Goat` mapping in `_CoqProject` gives every file a logical name from it
 | Directory | Holds |
 | --- | --- |
 | `Syntax/` | The grammar (`Grammar.v`, generated from `grammar/goat.peg`), the PEG semantics (`Peg/`), the lexer (`Lexer/`), operator precedence (`Precedence/`), the shape of parse trees (`Shape.v`), the denotation of a parse tree as a term (`Denotation/`, `Groups/`), the printer (`Printer/`) and the round trip (`Roundtrip/`). |
-| `Calculus/` | The calculus. The declarative type system and small-step semantics are in `Defs.v`, which re-exports `Types`, `Values`, `Operators`, `Unroll`, `Typing`, `Step` and `Multistep`. Around it: rows (`Rows`, `RowKinds`, `RowNormalForm`, `Presence`), conversion (`Conversion`, `ConvEq`), substitution (`Subst`, `SubstHM`), tag groups, iso-recursive types (`IsoRecursive`, `UnrollEqb`, `UnrollInv`) and their elaboration (`Elab`), renaming of a binder's variable (`Renaming`), equi-recursive types (`Equi`, `TypingEq*`), spread, restrict and record arithmetic. |
+| `Calculus/` | The calculus. The declarative type system and small-step semantics are in `Defs.v`, which re-exports `Types`, `Values`, `Operators`, `Unroll`, `Typing`, `Step` and `Multistep`. Around it: rows (`Rows`, `RowKinds`, `RowNormalForm`, `Presence`), conversion (`Conversion`), substitution (`Subst`, `SubstHM`), tag groups, iso-recursive types (`IsoRecursive`, `UnrollEqb`, `UnrollInv`) and their elaboration (`Elab`), renaming of a binder's variable (`Renaming`), equi-recursive types (`ConvEq`, `ConvEqCheck`, `TypingEq*`), spread, restrict and record arithmetic. |
 | `Soundness/` | Progress and preservation for `typing` (`Meta.v`, `Sound.v`, each re-exporting the files that hold its parts) and for `typing_eq` (`TypingEqMeta.v`, `TypingEqSound.v`). |
-| `Certificate/` | `VTyping.v`, the checkable reading of `typing`, with its soundness (`vtyping_sound`); `CanonicalForms.v` and `ReceiverUnroll.v`, which justify the certificate checker's decision procedures. |
+| `Certificate/` | `VTyping.v`, the checkable reading of `typing_eq`, with its soundness (`vtyping_sound`); `CanonicalForms.v` and `ReceiverUnroll.v`, which justify the certificate checker's decision procedures. |
 | `Examples/` | Worked programs, one file per feature; each states what has a derivation and what has none. |
 | `Extract/` | The files `make differential` extracts to OCaml: the lexer and the parser. |
 
@@ -84,21 +84,49 @@ The headline theorems are the list in `assumptions.expected`. By subject:
   to one message type. Progress never needs the value, because a host name may always trap
   (`tr_host_poly`). The scheme gives a handle's own type as a second quantified variable, since
   each function of a handle takes the handle and ignores it; the checker's recursive handle type
-  is an instance, equal to its unrolling in `typing_eq`. `send`, `receive` and `try_receive` are
+  is an instance, equal to its unrolling in `typing_eq`. A channel's `receive` gives the message
+  and a task's gives `Result(a, String)`. `send`, `receive` and `try_receive` are
   fields of the records the built-ins return, not names.
 - **Recursive types.** `typing` has iso-recursive `fold` and `unfold`; `typing_eq` has none and
-  treats a recursive type as equal to its unrolling (`Calculus/Equi.v`, `ceq`: the union of all
-  bisimulations). `typing_typing_eq` carries a fold-free `typing` derivation to `typing_eq`, and
+  treats a recursive type as equal to its unrolling, anywhere in a type
+  (`Calculus/ConvEq.v`, `geq_conv_eq`: the union of all bisimulations; `checked_sound` in
+  `ConvEqCheck.v` proves a finite check for it sound). `typing_typing_eq` carries a fold-free `typing` derivation to `typing_eq`, and
   `soundness_fold_free` states type safety for it
   ([design](../docs/design/equi-recursive-conversion.md)).
 - **Elaboration.** `erase_step`, `erase_traps`, `coerce_typing`: a term with the `fold`s and
   `unfold`s of recursive types written in behaves as its erasure.
 - **The syntax.** `peg_deterministic` (T2): a token stream has at most one parse.
   `parse_denotes_lc` (T1): every parse of the top rule either is a tree that lowering reports as
-  a `Reject` (a spread that is not first or a second one, a `match` that mixes pattern kinds) or
-  denotes a term that is locally closed. `print_parse_roundtrip` (T3): printing a term and parsing
-  the result gives it back. The lexer's results (`lex_concat`, `step_longest`, `word_boundary`,
+  a `Reject` (a spread that is not first or a second one, a `match` that mixes pattern kinds, a
+  `?` at the top level or in a loop's body) or denotes a term that is locally closed and has no
+  mark of a `?` left in it. A `?` denotes
+  the `match` the checker rewrites it to
+  ([ADR 0051](../docs/adr/0051-question-mark-is-rewritten-to-match.md)):
+  `Denotation/Tries.v` models that rewrite, and T1 holds for every assignment of option or result
+  to each `?`, which types decide and a parse does not. `try_at_head`, `take_success` and
+  `take_failure` (`Denotation/TryStep.v`) say how the rewritten term reduces: on a success it goes
+  on with the payload, on a failure its value is that failure. They do not cover reaching a `?`
+  nested in a larger expression or after a branch. A list destructuring in a block has two
+  readings, as the checker lowers it two ways: a `match` with the rest of the block inside its
+  arm, or a chain that checks and reads one cell at a time and binds each name as a link of the
+  block (`DK_chain_list`), so a line above may call a function below. The relation admits both
+  and does not say which the checker picks. Around the same rest of the block and the same list,
+  `list_forms_fit` (`Denotation/ListChain.v`) says both reach that rest with the same values, and
+  `list_forms_fail` that on a length the pattern does not take neither ever returns (the calculus
+  has no trap message); `chain_links_in_order` says the links are that chain when nothing is
+  called across them. A `match` on list patterns denotes `lmatch`: a tree of matches on `Empty`
+  and `Link`, with each arm written once. Where the tree would run an arm from two leaves, it is
+  walked from that depth down to choose: that arm runs after it, reading again the cells below that
+  depth which it names, or the tree is walked again with every other arm at its leaf (`lchoice`,
+  `lchosen`,
+  [ADR 0016](../docs/adr/0016-tags-declared-not-capitalized.md)). No theorem says `lmatch` runs
+  the first arm that fits; `parse_denotes_lc` covers it and `make differential` compares it with
+  lowering. `print_parse_roundtrip` (T3): printing a term and parsing
+  the result gives it back. A block's names are resolved and its functions grouped by
+  `Denotation/Blocks.v` (ADR 0003); `assemble_in_order` says that a block which names nothing
+  ahead except a function of the same run reads top to bottom, which is what the printer emits. The lexer's results (`lex_concat`, `step_longest`, `word_boundary`,
   `edits_preserve_tokens`, `edits_preserve_parse`) and `parse_text_denotes` connect text to terms.
+  T3's printer writes no `?`, as it writes no loop.
 - **Certificates.** `vtyping_sound`: a `vtyping` derivation, the form the certificate checker
   verifies, gives a `typing` derivation.
 
@@ -145,7 +173,7 @@ versions when the switch is missing.
 | `make check-gates` | Run `check-names.py`, `check-axioms.py` and `check-assumptions.py` on a scratch project with injected cheats and fail unless each is rejected (`gates-test.sh`). |
 | `make differential` | Extract the lexer and the parser to OCaml and compare them with the Rust ones (`differential/README.md`). |
 | `make check-cache` | Self-test `cache.sh` on a two-file project. |
-| `make ci` | `check-gen`, `check-grammar`, `check-admits`, `check-links`, `check-cache`, `check-gates`, `coq`, `check-names`, `check-axioms`, `check-assumptions`, `differential`. |
+| `make ci` | `check-gen`, `check-grammar`, `check-admits`, `check-links`, `check-cache`, `check-gates`, `coq`, `check-names`, `check-axioms`, `check-assumptions`, `differential`, then `check-axioms.py` again so that no step leaves compiled files beside a source. |
 
 `FILETIMES=1` prints `TIME <seconds> <file>` after each compiled file, and `ci` prints a
 `==> <time> <phase>` line before each phase; CI writes both to the job summary.

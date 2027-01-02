@@ -17,7 +17,7 @@ source text
 CST
   │  goat_checker       lower: name resolution to an owned tree (the HIR)
   │                     infer: Hindley-Milner inference, with goat_unify doing unification
-  │                     export::shadow: certificate for the accepted program (goat_cert)
+  │                     export: a program is accepted only if its certificate verifies (goat_cert)
   ▼
 HIR + types   ── every user-facing error comes from here, with a source span ──
   │  goat_mir           mono (monomorphization) → MIR, then rc, reuse, hoist, verify
@@ -69,10 +69,11 @@ dependency; the second group is native-only or hosts a runtime.
 | --- | --- | --- |
 | `goat_wasmtime` | [`wasmtime/`](../wasmtime/) | The wasmtime runtime: `run_to_end`, the `Interactive` frame driver, the canvas runner and the formatter's host. Only crates that run wasm under wasmtime depend on it ([ADR 0046](adr/0046-clean-architecture-and-file-size-policy.md)). |
 | `goat_cli` | [`cli/`](../cli/) | The `goat` binary: `run`, `check`, `build` (native by default, `--wasm` for a module), the turtle host, and the native build driver. |
-| `goat_native` | [`native/`](../native/) | The native runtime a built binary links, as an rlib and as `libgoat_native.a`: the host table and instance, traps, the watchdog and the window and headless adapters. Depends only on `goat_abi` and `goat_turtle`, never the compiler, so the CLI, macOS, an iOS app and a board link the same small archive ([ADR 0042](adr/0042-a-second-backend-emits-llvm-ir-for-native-binaries.md), 2026-12-19 amendment). |
+| `goat_native` | [`native/`](../native/) | The native runtime a built binary links, as an rlib and as `libgoat_native.a`: the host table and instance, traps and the window and headless adapters. Depends only on `goat_abi` and `goat_turtle`, never the compiler, so the CLI, macOS, an iOS app and a board link the same small archive ([ADR 0042](adr/0042-a-second-backend-emits-llvm-ir-for-native-binaries.md), 2026-12-19 amendment). |
+| `goat_tasks` | [`tasks/`](../tasks/) | The scheduler every host that runs tasks on threads shares ([ADR 0048](adr/0048-concurrency-primitives-on-platform-threads.md)): channels, tasks, stuck-program detection, the trap-holder rule and the deterministic baton. It starts no thread; `goat_native` and `goat_wasmtime` do. Depends only on `goat_abi`. |
 | `goat_native_driver` | [`native_driver/`](../native_driver/) | The driver for the LLVM backend: runs clang, `dlopen`s the result, and drives it against a Rust `Host`. Holds the tests that compile programs and run them natively. Depends on the compiler and on `goat_native`. |
 | `goat_wamr` | [`wamr/`](../wamr/) | Runs compiled modules under WAMR's fast interpreter, the runtime the boards use ([ADR 0019](adr/0019-on-device-wasm-runtime.md)). A conformance driver ([ADR 0018](adr/0018-native-first-test-drivers.md)): same `Host` and `Finished` as the wasmtime driver. |
-| `goat_board` | [`board/`](../board/) | What a board provides to a module: the one table of imports it links, and the `Board` trait a firmware implements. |
+| `goat_board` | [`board/`](../board/) | What a board provides to a module: the one table of imports it links, and the `Board` trait a firmware implements. A board's strip of lights is painted and encoded in `strip`. A board's events pass through its interrupt ring ([ADR 0052](adr/0052-board-events-come-from-an-interrupt-ring.md)). |
 | `goat_apple` | [`hosts/apple/engine/`](../hosts/apple/engine/) | The in-process engine the Apple apps embed, on wasmtime's Pulley interpreter, behind a C header ([ADR 0043](adr/0043-apple-apps-run-goat-in-process-and-export-apps.md)). The SwiftUI apps are in `hosts/apple/`. |
 | `goat_conformance` | [`conformance/`](../conformance/) | The conformance suite ([ADR 0018](adr/0018-native-first-test-drivers.md)): one set of goat programs run on every runtime. |
 | `goat_testkit` | [`testkit/`](../testkit/) | Helpers every checker test crate shares: check a program, expect an error, panic naming the source. Its `corpus` binary (`testkit/src/bin/corpus/`) writes the differential corpus. |
@@ -82,6 +83,42 @@ scripts and lockfiles), [`proofs/`](../proofs/) (Rocq and Verus, below), [`diffe
 (the OCaml drivers that compare the extracted lexer and parser with the Rust ones), [`prelude/`](../prelude/)
 and [`editor/`](../editor/) (goat source the compiler embeds), [`examples/`](../examples/), and
 [`web/`](../web/) beside its Rust crate (the editor's TypeScript).
+
+### The web editor
+
+goat's own editor is the only one, with no third-party editor library
+([ADR 0047](adr/0047-goat-owns-the-editor-document.md)). The page imports the compiled TypeScript
+modules directly, with no bundling step.
+
+- [`web/surface.ts`](../web/surface.ts) is the widget: a `<textarea>` that types and composes, an
+  overlay that paints the same text in colour with its underlines, one block per line so that a
+  keystroke rebuilds only the lines it changed, and a gutter.
+- [`web/document.ts`](../web/document.ts) links it to `editor/document.goat`, which owns the text,
+  the undo history and the editing commands, in a supervised worker. When that worker cannot run,
+  the textarea edits and undoes by itself.
+- [`web/popup.ts`](../web/popup.ts) is completion, which [`web/completer.ts`](../web/completer.ts)
+  asks of a worker. [`web/problems.ts`](../web/problems.ts) and
+  [`web/problems-view.ts`](../web/problems-view.ts) are the problems list, and `formatter.ts`,
+  `highlighter.ts` and `theme.ts` run the other `editor/*.goat` programs.
+- [`web/editor.browser.ts`](../web/editor.browser.ts) checks alignment, popup placement, undo and
+  the rest of what only a browser shows, in headless Chrome and Firefox. It runs by hand, since CI's
+  runners have no browser.
+
+### The web editor's printed output
+
+A run-once program's lines appear together, all of them, when it finishes or stops with an error.
+A program with a window prints as it runs: its worker sends the first line of a frame at once and
+the rest when the frame ends, and the page keeps the last 2,000 lines, as the Goat app does, saying
+how many older ones it no longer shows. The program itself is never limited
+([ADR 0049](adr/0049-goat-does-not-limit-a-users-program.md)). Run clears the lines and Stop keeps
+them. An edit with Live on keeps them when the model is kept, and clears them when the program
+starts over; either way the new `init` runs, so what it prints is added. Stop ends the worker, so
+lines it had not yet sent, at most a frame's, are not shown.
+
+The output box is at most 20rem tall, or half the window, and then scrolls
+([`web/output-box.ts`](../web/output-box.ts)). It stays on the newest line until the reader scrolls
+up, and holds the lines being read in place while older ones are trimmed. A run-once program's
+output is read from the top.
 
 ## Dependency direction
 
@@ -135,7 +172,7 @@ Each large module is split along a responsibility it holds, not a size
 | `plain/rows/` | Row unification: `tail` (the walk and the record and variant arms), `ext` (two extensions), `entries` (entries of uncertain presence, absent labels), `push`, `surface` (finding or growing an entry), `steps`. |
 | `equiv/` | `kt.rs` finished types and rows up to `req`, as an equivalence relation; `req.rs` the specifications of type equality side by side. |
 | `scheme/`, `env/`, `free_vars.rs`, `rec.rs`, `widen.rs`, `cut.rs` | The pieces of the inference engine moved under proof: instantiation and generalization (`scheme/inst.rs`, `scheme/quantify.rs`), the environment index and its sync (`env/index.rs`, `env/track.rs`), the variables a type ends in, introducing a recursive type, numeric widening, reachability for the held-equation cycle cut. |
-| `budget.rs`, `stats.rs`, `span.rs` | The limits that stop a runaway unification (with `Extent` and `Sizes`); debug-only counters; source spans. |
+| `budget.rs`, `stats.rs`, `span.rs` | The limits that stop a runaway unification (measured by `Tally`, then `Extent`); debug-only counters; source spans. |
 
 ### `goat_checker` (`checker/src/`)
 
@@ -145,7 +182,8 @@ Each large module is split along a responsibility it holds, not a size
 | `infer/` | Inference: `mod` (the walk), `expr`, `calls`, `bindings`, `records` (spread, restrict, dot calls), `scheme`, `held` (held equations), `numbers` (widening), `contract` (host contracts), `diagnose` (messages). |
 | `hir/`, `error.rs`, `ty.rs`, `kinds.rs` | The owned tree; diagnostics with spans; re-exports of `goat_unify`'s types with the plain-language messages added. |
 | `vocab.rs`, `query.rs`, `captures.rs`, `order.rs`, `flow.rs`, `invariant.rs` | Host vocabularies ([ADR 0020](adr/0020-host-vocabulary.md)); editor queries over a half-typed buffer; captures shared with mono; the evaluation-order check ([ADR 0003](adr/0003-binding-semantics.md)); the numeric-flow solver; the one place that states "this cannot be absent". |
-| `export/` | The exporter from the HIR to the calculus's term: `read` (the reader the differential test uses), `cert` (the certificate builder `shadow` calls), `sexp`, `slots`. |
+| `tries.rs` | Rewrites each `?` to a `match` after inference ([ADR 0051](adr/0051-question-mark-is-rewritten-to-match.md)). |
+| `export/` | The exporter from the HIR to the calculus's term: `read` (the reader the differential test uses), `cert` (the certificate builder), `enforce` (which `check` calls to refuse an unverified program), `sexp`, `slots`. |
 | `partition.rs` | A set of items split into groups, merged by joining two items (union-find); inference uses it for held equations. |
 
 ### `goat_cert` (`cert/src/`)
@@ -181,7 +219,7 @@ Each large module is split along a responsibility it holds, not a size
 - `llvm/src/`: `closures`, `frames`, `heap`, `heap_nodes`, `host_calls`, `tail` (tail calls),
   `interactive`.
 - `native/src/` (the runtime): `abi` (the `goat_host` table and `goat_instance` the generated code
-  sees), `session` (the windowed binary's loop and watchdog), `standalone`, `appkit`, `turtle` (the
+  sees), `session` (the windowed binary's loop), `standalone`, `appkit`, `turtle` (the
   SVG replay of the shared turtle's log), `adapter`, `stack`.
 - `native_driver/src/`: `driver` (clang and `dlopen`) and `interactive` (a loaded program's raw exports, for tests).
 
@@ -196,8 +234,8 @@ Each large module is split along a responsibility it holds, not a size
 - **Backends.** `mir/tests/` (interpreter, mono, reference counting), `wasm/tests/` and
   `llvm/tests/` (emission, with golden files).
 - **Examples.** Programs in [`examples/`](../examples/) are compiled and run by the suites.
-- **Proof-side tests.** `cert/tests/` (certificates), and `checker/tests/certify*.rs` (shadow
-  mode across the corpus). The differential tests are in [`verification.md`](verification.md#layer-4-differential-testing).
+- **Proof-side tests.** `cert/tests/` (certificates), and `checker/tests/certify*.rs` (certification
+  across the corpus). The differential tests are in [`verification.md`](verification.md#layer-4-differential-testing).
 
 ## CI structure and the structure lints
 

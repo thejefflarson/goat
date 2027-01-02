@@ -71,11 +71,12 @@ impl Builtin {
                 "queue_new",
                 "queue_put",
                 "queue_is_empty",
+                "queue_is_full",
                 "queue_first",
                 "queue_rest",
                 "queue_peek",
             ],
-            Builtin::Spawn => &["task_peek"],
+            Builtin::Spawn => &["task_finished", "task_failed", "task_peek"],
             _ => &[],
         }
     }
@@ -355,6 +356,8 @@ pub enum ExprKind {
     Builtin(Builtin),
     /// `trap("message")`: stops the program with `message`; has any type.
     Trap(String),
+    /// `trap` of a message the program computes.
+    TrapText(Box<Expr>),
     /// `foreign "module" "name" (params) -> ret`: the host function `name`
     /// of import module `module`. It is only ever the value of a `Let`, whose
     /// scheme is the fixed `(params) -> ret`; the binding is a capture-free
@@ -394,6 +397,9 @@ pub enum ExprKind {
     },
     /// `not operand`.
     Not(Box<Expr>),
+    /// `operand?` (ADR 0050). Inference decides whether it takes an option or a result, and
+    /// [`crate::tries`] then rewrites it to a `match`, so no later phase sees it.
+    Try(Box<Expr>),
     /// `name = value rest` — a let binding. `rest` is the expression the name is
     /// in scope for; absent when the declaration is the trailing form `name =
     /// value`, whose value is then the whole expression's value.

@@ -47,7 +47,7 @@ pub enum Deriv {
     V_Record { pf: Box<FDeriv> },
     V_Obj { rt: SRow, pf: Box<FDeriv> },
     V_Proj { r: SRow, p1: Box<Deriv> },
-    V_Conv { t0: STyp, p1: Box<Deriv> },
+    V_Conv { t0: STyp, v: Seq<(STyp, STyp)>, p1: Box<Deriv> },
     V_Unit,
     V_Str,
     V_If { p1: Box<Deriv>, p2: Box<Deriv>, p3: Box<Deriv> },
@@ -56,8 +56,6 @@ pub enum Deriv {
     V_Spread { pp: STyp, p1: Box<Deriv>, p2: Box<Deriv> },
     V_SpreadL { p1: Box<Deriv>, p2: Box<Deriv> },
     V_Restrict { r0: SRow, t: STyp, p1: Box<Deriv> },
-    V_Fold { p1: Box<Deriv> },
-    V_Unfold { b: STyp, p1: Box<Deriv> },
     V_Con { ts: Seq<STyp>, p1: Box<Deriv> },
     V_Match { ts: Seq<STyp>, p1: Box<Deriv>, pa: Box<ADeriv> },
 }
@@ -181,7 +179,12 @@ pub open spec fn valid(dv: Deriv, d: Denv, g: Ctx, e: SExp, t: STyp) -> bool
             ),
             _ => false,
         },
-        Deriv::V_Conv { t0, p1 } => valid(*p1, d, g, e, t0) && teq_d(d, t0, t),
+        Deriv::V_Conv { t0, v, p1 } => valid(*p1, d, g, e, t0) && checked(d, v) && agree(
+            d,
+            v,
+            t0,
+            t,
+        ),
         Deriv::V_Unit => e == SExp::Unit && uniq(g) && t == STyp::Unit,
         Deriv::V_Str => (e is Str) && uniq(g) && t == STyp::String,
         Deriv::V_If { p1, p2, p3 } => match e {
@@ -228,26 +231,6 @@ pub open spec fn valid(dv: Deriv, d: Denv, g: Ctx, e: SExp, t: STyp) -> bool
                 *e1,
                 STyp::Record(Box::new(r0)),
             ) && rm(l, r0, tt, *r),
-            _ => false,
-        },
-        Deriv::V_Fold { p1 } => match (e, t) {
-            (SExp::Fold(e1), STyp::Mu(b)) => lct(0, t) && guarded(*b) && valid(
-                *p1,
-                d,
-                g,
-                *e1,
-                open_typ(0, t, *b),
-            ),
-            _ => false,
-        },
-        Deriv::V_Unfold { b, p1 } => match e {
-            SExp::Unfold(e1) => lct(0, STyp::Mu(Box::new(b))) && guarded(b) && valid(
-                *p1,
-                d,
-                g,
-                *e1,
-                STyp::Mu(Box::new(b)),
-            ) && t == open_typ(0, STyp::Mu(Box::new(b)), b),
             _ => false,
         },
         Deriv::V_Con { ts, p1 } => match e {

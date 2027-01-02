@@ -275,7 +275,8 @@ shows a `μ` or a raw type variable.
 | `MAX_KNOTS_PER_UNIFY` | 16 | knots tied in one top-level unify; each mints fresh binders, so the assumed-equal set cannot bound it. A trip is the infinite-type error. |
 | `MAX_UNFOLDINGS_PER_UNIFY` | 256 | distinct pairs of recursive types one top-level unify compares |
 | `MAX_UNFOLDED_TERMS` | 4 × `MAX_TYPE_TERMS` (32768) | terms in a type being unfolded, or in the type a variable or row variable is bound to |
-| `MAX_TYPE_TERMS` | 8192 | terms in one expression's type, followed through the substitution. A record literal of n methods has a type of about n² terms, so this leaves room for about thirty. |
+| `MAX_TYPE_TERMS` | 8192 | terms in one expression's type, followed through the substitution. Each distinct recursive body counts once, so a record literal of n methods has a type of about n terms, and `MAX_TYPE_DEPTH` is what limits it: 187 methods and one field (2026-12-26 amendment). |
+| `MAX_WRITTEN_TERMS` | 2²³ (8,388,608) | terms of the same type with every recursive body written out at each mention |
 | `MAX_TYPE_DEPTH` and `MAX_UNFOLDED_DEPTH` | 384 and 1536 | how deep a type nests, a row counting one level per field. The checker recurses as deep as the type does, so depth, not term count, keeps the stack from overflowing; raising the term limit would otherwise have raised the stack depth with it. |
 
 The same pass compares a row mention up to unfolding the enclosing `μ`
@@ -302,3 +303,35 @@ cost, not a crash.
 The test `checker/tests/knot_budget.rs` pins the three-method model
 (`m.nudge().update().draw()` and `m = run(init(), 4); m.draw()`): both must
 finish in under 2 s in a debug build and may end in either error.
+
+### Amendment 2026-12-26: a recursive body is charged once
+
+Every method of a record literal mentions the whole receiver, so a literal of n
+methods has a type of about n² terms when each mention is written out, and
+`MAX_TYPE_TERMS` refused the thirty-second method. The mentions share one body
+in memory. The budget now charges each distinct body once, and the walks over a
+type visit each body once. Two bodies are the same when they have the same
+binder and the same content, compared field by field whatever the order of the
+fields, so a verdict depends neither on which mentions share memory nor on the
+order a program is written in.
+
+What limits a single literal is now `MAX_TYPE_DEPTH`, since a row nests one
+level per field: 187 methods beside one field.
+
+Comparing two copies of a type that share no memory still walks the written-out
+type, and objects whose methods return other objects multiply it at each level.
+`MAX_WRITTEN_TERMS` bounds that. Methods per object at each limit, and the time
+to check the program in a native release build on an Apple laptop, for objects that each
+return the one before:
+
+| Limit | one object | 2 objects | 3 objects | 4 objects |
+|---|---|---|---|---|
+| 2¹⁸ | 179, 9 ms | 24, 5 ms | 8, 4 ms | 4, 4 ms |
+| 2²⁰ | 187, 8 ms | 39, 9 ms | 12, 6 ms | 5, 4 ms |
+| **2²³** | 187, 9 ms | 79, 30 ms | 21, 20 ms | 9, 18 ms |
+| 2²⁶ | 187, 8 ms | 91, 38 ms | 36, 109 ms | 14, 94 ms |
+| 2³⁰ | 187, 8 ms | 91, 38 ms | 59, 665 ms | 26, 1,484 ms |
+
+At 2²³ the slowest of these checks takes 30 ms, and certifying any of them takes
+less than checking it. Every type the earlier limits accepted is at most 2¹⁵
+terms written out, so this limit refuses nothing they accepted.

@@ -165,6 +165,75 @@ pub fn run_once(
     }
 }
 
+/// An instance that lives across calls, for a program the host drives.
+pub struct Running {
+    instance: Instance,
+    env: ExecEnv,
+}
+
+/// A function of a [`Running`] instance.
+#[derive(Clone, Copy)]
+pub struct Export(Function);
+
+impl Running {
+    pub fn new(module: Module, stack_bytes: u32) -> Result<Running, ErrorText> {
+        let mut error = [0 as c_char; 96];
+        // SAFETY: `error` has the size passed, and the instance is released by `drop`.
+        unsafe {
+            let instance =
+                wasm_runtime_instantiate(module.0, stack_bytes, 0, error.as_mut_ptr(), 96);
+            if instance.is_null() {
+                return Err(ErrorText::from_c(error.as_ptr()));
+            }
+            let env = wasm_runtime_create_exec_env(instance, stack_bytes);
+            if env.is_null() {
+                wasm_runtime_deinstantiate(instance);
+                return Err(ErrorText::new("no execution environment"));
+            }
+            Ok(Running { instance, env })
+        }
+    }
+
+    pub fn export(&self, name: &CStr) -> Option<Export> {
+        // SAFETY: the instance is live and `name` is a C string.
+        let function = unsafe { wasm_runtime_lookup_function(self.instance, name.as_ptr()) };
+        (!function.is_null()).then_some(Export(function))
+    }
+
+    /// Calls `export` with `args`, each one 32-bit cell, and returns its result,
+    /// which is 0 for a function without one.
+    pub fn call(&mut self, export: Export, args: &[u32]) -> Result<u32, ErrorText> {
+        let mut cells = [0u32; 2];
+        let Some(used) = cells.get_mut(..args.len()) else {
+            return Err(ErrorText::new("too many arguments"));
+        };
+        used.copy_from_slice(args);
+        // SAFETY: the function belongs to this instance, and `cells` holds its
+        // arguments and has room for its result.
+        let ran = unsafe {
+            wasm_runtime_call_wasm(self.env, export.0, args.len() as u32, cells.as_mut_ptr())
+        };
+        if ran {
+            Ok(cells[0])
+        } else {
+            // SAFETY: the instance is live.
+            Err(ErrorText::from_c(unsafe {
+                wasm_runtime_get_exception(self.instance)
+            }))
+        }
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        // SAFETY: both handles are live and released once.
+        unsafe {
+            wasm_runtime_destroy_exec_env(self.env);
+            wasm_runtime_deinstantiate(self.instance);
+        }
+    }
+}
+
 unsafe fn call(instance: Instance, env: ExecEnv) -> Result<u32, ErrorText> {
     // SAFETY: `instance` and `env` are live.
     unsafe {

@@ -441,14 +441,14 @@ fn reused_record() -> Program {
     let body = let_(
         0,
         alloc_record(40),
-        let_(
-            1,
-            Expr::Hollow(Local(0)),
-            let_(
+        Expr::TakeFields(
+            Local(0),
+            Vec::new(),
+            Box::new(let_(
                 2,
-                Expr::RefillRecord(Local(1), RECORD, vec![int(41)]),
+                Expr::RefillRecord(Local(0), RECORD, vec![int(41)]),
                 let_(3, Expr::Field(Local(2), 0), let_(4, drop_(2), local(3))),
-            ),
+            )),
         ),
     );
     program(vec![func(MTy::Int, body)])
@@ -487,6 +487,37 @@ fn poison_is_emitted_only_when_asked_for() {
     for ir in [&poisoned, &plain] {
         assert!(ir.contains("a heap block was released twice"));
         assert!(ir.contains("a freed heap block was written to"));
+    }
+}
+
+/// The basic blocks of `ir` that trap with `message`.
+fn traps_with<'a>(ir: &'a str, message: &str) -> Vec<&'a str> {
+    let text = ir
+        .lines()
+        .find(|line| line.starts_with("@goat.text.") && line.contains(message))
+        .and_then(|line| line.split_whitespace().next())
+        .expect("the message is in the module");
+    ir.split(":\n")
+        .filter(|block| block.contains(&format!("ptr {text}, i64")))
+        .collect()
+}
+
+#[test]
+fn a_damaged_heap_is_marked_as_a_fault() {
+    let ir = emit_with_options(&heap(), CHECKED).unwrap();
+    let fault = format!(
+        "store i32 {}, ptr %stop.",
+        goat_abi::tasks::Stop::Fault as u32
+    );
+    for message in [
+        "a heap block was released twice",
+        "a freed heap block was written to",
+    ] {
+        let traps = traps_with(&ir, message);
+        assert!(!traps.is_empty(), "{message}");
+        for block in traps {
+            assert!(block.contains(&fault), "{message}: {block}");
+        }
     }
 }
 
@@ -1030,15 +1061,29 @@ fn arguments_past_the_register_budget_go_through_the_spill_area() {
 }
 
 #[test]
-fn a_call_with_more_arguments_than_the_spill_area_holds_is_unsupported() {
+fn a_call_with_more_arguments_than_the_spill_area_holds_passes_a_block() {
     let many = "f = program(a, b, c, d, e, g, h, i, j, k, l, m) do a + b + c + d + e + g + h + i + j + k + l + m done\n\
                 f(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12)";
     let program = compiled(Profile::Desktop, many);
-    assert!(matches!(
-        emit_with_options(&program, abi(2, 1, true)),
-        Err(EmitError::Unsupported(..))
-    ));
-    assert!(emit_with_options(&program, CHECKED).is_ok());
+    let block = emit_with_options(&program, abi(2, 1, true)).unwrap();
+    assert!(block.contains("alloca [4 x i64]"), "{block}");
+    assert!(
+        !emit_with_options(&program, CHECKED)
+            .unwrap()
+            .contains("alloca [4 x")
+    );
+}
+
+#[test]
+fn a_tail_call_that_passes_a_block_is_an_ordinary_call() {
+    let many = "f = program(a, b, c, d, e, g, h, i, j, k, l, m) do a + b + c + d + e + g + h + i + j + k + l + m done\n\
+                t = program(x) do f(x, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12) done\n\
+                t(1)";
+    let program = compiled(Profile::Desktop, many);
+    let ir = emit_with_options(&program, abi(2, 1, true)).unwrap();
+    assert!(ir.contains("alloca [4 x i64]"), "{ir}");
+    assert!(!ir.contains("musttail call tailcc i64 @goat_f2"), "{ir}");
+    assert!(ir.contains("call tailcc i64 @goat_f2"), "{ir}");
 }
 
 #[test]

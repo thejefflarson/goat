@@ -200,6 +200,11 @@ four mechanisms, layered:
    tree-sitter swallowed a whole `match` *and* the following binding into one
    `ERROR` node: goat's anchors make `done` and top-level `;` hard walls.
 
+**What the cap counts.** The `expr` after a destructuring is the rest of its
+block, so it is not a level (ADR 0003, 2026-12-28 amendment). The engine keeps the
+constructs it has entered on the heap, so a long run of them costs no native
+stack.
+
 **Termination invariant (stated explicitly, because the spike hit the bug).** The
 spike's rowan prototype was first *exponential*: after hitting a depth cap it
 re-entered the same nesting from every level. The engine therefore maintains the

@@ -123,8 +123,16 @@ test("an invalid color and a non-finite number trap", async () => {
 });
 
 test("a trap in the program reaches the host with its message", async () => {
-  const empty = await compileOk("first([]) + 1");
-  await assert.rejects(run(empty), /first of an empty list/);
+  const empty = await compileOk('expect(first([]), "no first item") + 1');
+  await assert.rejects(run(empty), /no first item/);
+});
+
+test("a computed trap message reaches the host: empty, long and non-ASCII", async () => {
+  const long = "né 日本 🐐".repeat(200);
+  for (const message of ["", "bad goat", long]) {
+    const wasm = await compileOk(`text = join_text("", "${message}")\ntrap(text)`);
+    await assert.rejects(run(wasm), (e) => (e as Error).message === message);
+  }
 });
 
 test("a comparison nested too deeply stops in goat's words, not the engine's", async () => {

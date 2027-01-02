@@ -139,9 +139,8 @@ stay 8 bytes wide.
 - **Host boundary.** `print_number`, `write_number`, `print_int`, `write_int`,
   and every foreign import keep `f64` and `i64` whatever the profile, so one
   host serves both; the module converts at the edge. A host `Int` past 2^31 traps on the way in.
-- **Not yet supported:** interactive programs on the embedded profile (the
-  event exports take `Float` payloads at the program's own width).
-  The heap budget and bounded stack are separate decisions.
+- **Events.** An interactive program's event exports take their payloads at the
+  program's own width, `f32` and `i32` (ADR 0052). The heap budget and bounded stack are separate decisions.
 
 `GOAT_PROFILE=embedded cargo test -p goat_cli` runs the differential suites on
 the embedded profile; the failures there are the differences listed in

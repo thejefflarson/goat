@@ -83,6 +83,10 @@ pub fn read_params<'a>(pattern: &Ty, actual: &'a Ty, params: &mut [Option<&'a Ty
 /// The types at a use of a tag's slots that have no code of their own, in the
 /// order `group_slots` numbers them as further parameters.
 pub(super) fn uncoded_slots<'a>(group: &Group, pattern: &Ty, actual: &'a Ty) -> Vec<&'a Ty> {
+    let slots = payload_slots(pattern);
+    if slots.iter().all(|slot| slot_code(slot, group).is_some()) {
+        return Vec::new();
+    }
     let uses: Vec<&Ty> = match pattern {
         Ty::Unit => Vec::new(),
         Ty::Record(row) if positional_fields(row).is_some() => match actual {
@@ -91,7 +95,7 @@ pub(super) fn uncoded_slots<'a>(group: &Group, pattern: &Ty, actual: &'a Ty) -> 
         },
         _ => vec![actual],
     };
-    payload_slots(pattern)
+    slots
         .into_iter()
         .zip(uses)
         .filter(|(slot, _)| slot_code(slot, group).is_none())

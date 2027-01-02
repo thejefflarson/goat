@@ -75,17 +75,16 @@ final class NativeEngineTests: XCTestCase {
         XCTAssertEqual(try inkedPixels(engine), 0)
     }
 
-    func testAStuckProgramShowsItsMessageAndRunWorksAgain() async {
+    func testStopEndsASpinningProgramAndRunWorksAgain() async {
         let engine = await readyEngine()
         engine.run(source: presses(spinning: true))
         await waitFor(engine, "the first frame") { !engine.frames.current.isEmpty }
 
         engine.key("a", down: true)
-        await waitFor(engine, "the stuck program to be stopped") {
-            if case .failed = engine.phase { true } else { false }
-        }
-        guard case .failed(let message) = engine.phase else { return }
-        XCTAssertTrue(message.contains("got stuck"), message)
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        XCTAssertEqual(engine.phase, .running)
+        engine.stop()
+        XCTAssertEqual(engine.phase, .ready)
 
         engine.run(source: presses())
         await waitFor(engine, "the new program to run") { engine.phase == .running && self.lineEnd(engine) == 0 }

@@ -25,7 +25,8 @@ unsafe impl Send for Handoff {}
 pub struct Finished<H> {
     pub instance: Instance,
     pub adapter: Adapter<H>,
-    pub result: Handoff,
+    /// `None` when the thunk never returned: its trap left it.
+    pub result: Option<Handoff>,
 }
 
 /// Runs `thunk` on `closure` on a new thread over `instance`, which should come
@@ -69,7 +70,8 @@ pub fn spawn_with<H: Host + Send + 'static, R: Send + 'static>(
             let (ctx, raw) = (adapter.ctx(), instance.as_ptr());
             // SAFETY: the table, the context and the instance outlive the call;
             // the thunk is the program's export, which takes them and a closure.
-            let result = Handoff(unsafe { thunk(&table, ctx, raw, closure.0) });
+            let result =
+                crate::leave::guarded(|| Handoff(unsafe { thunk(&table, ctx, raw, closure.0) }));
             after(Finished {
                 instance,
                 adapter: *adapter,
@@ -132,12 +134,18 @@ mod tests {
             })
             .collect();
         let done: Vec<_> = runs.into_iter().map(|run| run.join().unwrap()).collect();
-        let blocks: Vec<usize> = done.iter().map(|d| d.result.0 as usize).collect();
+        let blocks: Vec<usize> = done
+            .iter()
+            .map(|d| d.result.as_ref().unwrap().0 as usize)
+            .collect();
         assert_ne!(blocks[0], blocks[1]);
         assert!(blocks[0].abs_diff(blocks[1]) >= 64);
         for (done, tag) in done.iter().zip([0x11usize, 0x22]) {
             // SAFETY: the block lies in the heap, which `main` keeps alive.
-            assert_eq!(unsafe { done.result.0.cast::<usize>().read() }, tag);
+            assert_eq!(
+                unsafe { done.result.as_ref().unwrap().0.cast::<usize>().read() },
+                tag
+            );
         }
         let limits: Vec<usize> = done
             .iter()

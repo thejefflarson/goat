@@ -155,7 +155,7 @@ fold_in = program(spans, g) do
   shift = total_growth(spans_of(before))
   match inside do
     [first_place, ...more] then
-      last_one = item(inside, length(inside) - 1)
+      last_one = expect(item(inside, length(inside) - 1), "inside has a first place")
       shift_all = shift + total_growth(spans_of(inside))
       start = smaller(g.from, first_place.from)
       stop = larger(g.to, last_one.to)
@@ -583,7 +583,7 @@ edited = program(model, time, edits, place) do
     [first_edit, ...more] then
       text = model.text
       from = first_edit.at
-      cut = edit_end(item(edits, -1)) - from
+      cut = edit_end(expect(item(edits, -1), "edits has a first edit")) - from
       put = concat(pieces(text, edits, from))
       selection = place(model.anchor, model.head, change_each(edits, program(e) do
         {at: e.at, cut: e.cut, put: byte_length(e.text)}
@@ -712,7 +712,10 @@ comment = program(model, time) do
       carried
     )
   else
-    column = smallest(change_each(lines, program(s) do indent_width(text, s) done))
+    column = expect(
+      smallest(change_each(lines, program(s) do indent_width(text, s) done)),
+      "a selection covers a line"
+    )
     edited(
       model,
       time,

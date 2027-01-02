@@ -1,6 +1,6 @@
-(* The checkable reading of [typing] (ADR 0045, decision 2).
+(* The checkable reading of [typing_eq] (ADR 0045, decisions 2 and 5).
 
-   [vtyping] has one constructor per constructor of [typing], and a derivation
+   [vtyping] has one constructor per constructor of [typing_eq], and a derivation
    of it is a certificate: every choice the declarative rules leave to the
    proof is data in the constructor.
    - A binder opens its body at one atom the certificate names, with the
@@ -10,16 +10,20 @@
      variables as finite maps, and its type is the scheme's body under them.
    - A [let] and a [letrec] carry the generalized variables and the sort and
      row kind chosen for each, as finite maps defaulting to [Any].
-   - [V_Conv] is the only rule that changes a type, and carries the target.
+   - [V_Conv] is the only rule that changes a type.  It carries the target and
+     a list of assumed pairs that is [checked] (Calculus/ConvEqCheck.v), so the
+     two types are equal with every recursive type unrolled where need be.  It
+     has no [fold] or [unfold] rule: beside this conversion they would let a
+     [fold] sit at an arrow type, where an application of it is stuck.
 
-   Every side condition is decidable by a procedure over the data, with two
-   exceptions.  [teqD] is conversion up to unrolling: the verifier decides it
-   soundly (possibly rejecting a true equation) rather than completely.  The
-   environment [D] is a pair of functions here; the verifier represents it by
-   finite maps whose default is [Any].  The rest ([sat], [rkok], [rlacksD],
-   [bin_sig], [lct], [guarded], [arms_wf], [fn_group], [no_meth], [NoDup],
-   [rm], [is_gen_value], [lit_pinned]) range over finite structure, and
-   [meths_shared] reads a bounded unrolling whose fuel [MS_meth] carries. *)
+   Every side condition is decidable by a procedure over the data.  [checked] and
+   [agree] are: the verifier builds the list itself and decides [teqD] soundly
+   (possibly rejecting a true equation) rather than completely.  The environment
+   [D] is a pair of functions here; the verifier represents it by finite maps
+   whose default is [Any].  The rest ([sat], [rkok], [rlacksD], [bin_sig],
+   [lct], [arms_wf], [fn_group], [no_meth], [NoDup], [rm], [is_gen_value],
+   [lit_pinned]) range over finite structure, and [meths_shared] reads a bounded
+   unrolling whose fuel [MS_meth] carries. *)
 
 Require Import Metalib.Metatheory.
 Require Import Goat.Goat_ott.
@@ -30,6 +34,11 @@ Require Import Goat.Calculus.TagGroups.
 Require Import Goat.Soundness.Meta.
 Require Import Goat.Calculus.Subst.
 Require Import Goat.Calculus.Renaming.
+Require Import Goat.Calculus.ConvEq.
+Require Import Goat.Calculus.ConvEqCheck.
+Require Import Goat.Calculus.TypingEq.
+Require Import Goat.Calculus.TypingEqSubst.
+Require Import Goat.Calculus.TypingEqRename.
 Require Import Stdlib.Lists.List.
 Import ListNotations.
 
@@ -168,8 +177,8 @@ Inductive vtyping : denv -> ctx -> exp -> typ -> Prop :=
      vtyping D G (e_rec fs) (typ_Record R)
  | V_Proj : forall D G e l T R,
      vtyping D G e (typ_Record (row_Ext l T R)) -> vtyping D G (e_proj e l) T
- | V_Conv : forall D G e T T',
-     vtyping D G e T -> teqD D T T' -> vtyping D G e T'
+ | V_Conv : forall D G e T T' V,
+     vtyping D G e T -> checked D V -> agree D V T T' -> vtyping D G e T'
  | V_Unit : forall D G, uniq G -> vtyping D G e_unit typ_Unit
  | V_Str : forall D G q, uniq G -> vtyping D G (e_str q) typ_String
  | V_If : forall D G e1 e2 e3 T,
@@ -189,12 +198,6 @@ Inductive vtyping : denv -> ctx -> exp -> typ -> Prop :=
  | V_Restrict : forall D G e l R0 T R,
      vtyping D G e (typ_Record R0) -> rm l R0 T R ->
      vtyping D G (e_restrict e l) (typ_Record R)
- | V_Fold : forall D G e B,
-     lct 0 (typ_Mu B) -> guarded B ->
-     vtyping D G e (open_typ 0 (typ_Mu B) B) -> vtyping D G (e_fold e) (typ_Mu B)
- | V_Unfold : forall D G e B,
-     lct 0 (typ_Mu B) -> guarded B ->
-     vtyping D G e (typ_Mu B) -> vtyping D G (e_unfold e) (open_typ 0 (typ_Mu B) B)
  | V_Con : forall D G w tg e Ts,
      tg < length (gtags w) ->
      vtyping D G e (tag_payload w Ts tg) ->
@@ -237,23 +240,23 @@ Combined Scheme vtyping_mutind from vtyping_ind', vfield_typing_ind', varms_ind'
 (* The derivation at the one atom the certificate names gives the derivation
    at every fresh atom, which is what the cofinite rules ask for. *)
 Lemma open_all_fresh : forall D G x sc e T,
-  typing D ((x ~ sc) ++ G) (open_exp_wrt_exp e (e_fvar_f x)) T ->
+  typing_eq D ((x ~ sc) ++ G) (open_exp_wrt_exp e (e_fvar_f x)) T ->
   x `notin` dom G `union` fv_exp e ->
   forall y, y `notin` dom G `union` fv_exp e `union` {{x}} ->
-  typing D ((y ~ sc) ++ G) (open_exp_wrt_exp e (e_fvar_f y)) T.
+  typing_eq D ((y ~ sc) ++ G) (open_exp_wrt_exp e (e_fvar_f y)) T.
 Proof.
   intros D G x sc e T H Hx y Hy.
-  apply (typing_rename_var D G x y sc e T H); fsetdec.
+  apply (typing_rename_var_q D G x y sc e T H); fsetdec.
 Qed.
 
 Lemma open_fields_all_fresh : forall D G x sc fs R,
-  field_typing D ((x ~ sc) ++ G) (open_fields_wrt_exp fs (e_fvar_f x)) R ->
+  field_typing_eq D ((x ~ sc) ++ G) (open_fields_wrt_exp fs (e_fvar_f x)) R ->
   x `notin` dom G `union` fv_fields fs ->
   forall y, y `notin` dom G `union` fv_fields fs `union` {{x}} ->
-  field_typing D ((y ~ sc) ++ G) (open_fields_wrt_exp fs (e_fvar_f y)) R.
+  field_typing_eq D ((y ~ sc) ++ G) (open_fields_wrt_exp fs (e_fvar_f y)) R.
 Proof.
   intros D G x sc fs R H Hx y Hy.
-  pose proof (proj2 (typing_rename_var_mut x y sc G) _ _ _ _ H nil eq_refl) as H'.
+  pose proof (proj2 (typing_rename_var_mut_q x y sc G) _ _ _ _ H nil eq_refl) as H'.
   simpl in H'. rewrite (subst_intro_fields fs x (e_fvar_f y)) by fsetdec.
   apply H'. simpl. fsetdec.
 Qed.
@@ -268,71 +271,71 @@ Proof.
 Qed.
 
 Theorem vtyping_sound_mut :
-  (forall D G e T, vtyping D G e T -> typing D G e T) /\
-  (forall D G fs R, vfield_typing D G fs R -> field_typing D G fs R) /\
+  (forall D G e T, vtyping D G e T -> typing_eq D G e T) /\
+  (forall D G fs R, vfield_typing D G fs R -> field_typing_eq D G fs R) /\
   (forall D G w Ts T ars, varms D G w Ts T ars ->
      exists (L : vars),
        (forall tg body, arms_find tg ars = Some body ->
           forall x, x `notin` L ->
-            typing D ((x ~ sch_mono (tag_payload w Ts tg)) ++ G) (open_exp_wrt_exp body (e_fvar_f x)) T) /\
-       (forall e0, arms_default ars = Some e0 -> typing D G e0 T)).
+            typing_eq D ((x ~ sch_mono (tag_payload w Ts tg)) ++ G) (open_exp_wrt_exp body (e_fvar_f x)) T) /\
+       (forall e0, arms_default ars = Some e0 -> typing_eq D G e0 T)).
 Proof.
   apply vtyping_mutind.
   - (* V_Var *)
-    intros D G x s cs cr Hu Hb Hv. eapply T_Var; [ exact Hu | exact Hb | apply vinst_inst; exact Hv ].
-  - intros; eapply T_Num; eauto.
-  - intros; apply T_Dec; auto.
-  - intros; apply T_True; auto.
-  - intros; apply T_False; auto.
+    intros D G x s cs cr Hu Hb Hv. eapply TQ_Var; [ exact Hu | exact Hb | apply vinst_inst; exact Hv ].
+  - intros; eapply TQ_Num; eauto.
+  - intros; apply TQ_Dec; auto.
+  - intros; apply TQ_True; auto.
+  - intros; apply TQ_False; auto.
   - (* V_Abs *)
     intros D G e T1 T2 x Hx _ IH.
-    apply T_Abs with (L := dom G `union` fv_exp e `union` {{x}}).
+    apply TQ_Abs with (L := dom G `union` fv_exp e `union` {{x}}).
     intros y Hy. eapply open_all_fresh; eauto.
-  - intros; eapply T_App; eauto.
+  - intros; eapply TQ_App; eauto.
   - (* V_Let *)
     intros D G e1 e2 T1 T2 Tm Vt Vr ks rks x Hgv Ht Hr Hlp _ IH1 Hx _ IH2.
-    apply T_Let with (L := dom G `union` fv_exp e2 `union` {{x}}) (T1 := T1)
+    apply TQ_Let with (L := dom G `union` fv_exp e2 `union` {{x}}) (T1 := T1)
       (k := sortfn_of ks) (rk := rkfn_of rks) (Tm := Tm).
     + exact Hgv.
     + intros Hc a Ha. apply (Hlp Hc a). rewrite Ht. exact Ha.
-    + eapply typing_pw; [ exact IH1 | ].
+    + eapply typing_pw_q; [ exact IH1 | ].
       apply gen_env_denv_eq; [ symmetry; exact Ht | symmetry; exact Hr ].
     + intros y Hy. eapply open_all_fresh; eauto.
   - (* V_LetMono *)
     intros D G e1 e2 T1 T2 x _ IH1 Hx _ IH2.
-    apply T_LetMono with (L := dom G `union` fv_exp e2 `union` {{x}}) (T1 := T1); [ exact IH1 | ].
+    apply TQ_LetMono with (L := dom G `union` fv_exp e2 `union` {{x}}) (T1 := T1); [ exact IH1 | ].
     intros y Hy. eapply open_all_fresh; eauto.
   - (* V_Letrec *)
     intros D G fs e2 R T Vt Vr ks rks p q Hfg Ht Hr Hp _ IHf Hq _ IH2.
-    apply T_Letrec with (L := dom G `union` fv_fields fs `union` fv_exp e2 `union` {{p}} `union` {{q}})
+    apply TQ_Letrec with (L := dom G `union` fv_fields fs `union` fv_exp e2 `union` {{p}} `union` {{q}})
       (R := R) (k := sortfn_of ks) (rk := rkfn_of rks).
     + exact Hfg.
     + intros y Hy.
-      eapply field_typing_pw.
+      eapply field_typing_eq_pw.
       * eapply open_fields_all_fresh; [ exact IHf | exact Hp | fsetdec ].
       * apply gen_env_denv_eq; [ symmetry; exact Ht | symmetry; exact Hr ].
     + intros y Hy. eapply open_all_fresh; [ exact IH2 | exact Hq | fsetdec ].
-  - intros D G fs R _ IH Hnm Hd. apply T_Record; assumption.
-  - intros D G fs R Rt _ IH Hms Hd. eapply T_Obj; eassumption.
-  - intros; eapply T_Proj; eauto.
-  - intros; eapply T_ConvD; eauto.
-  - intros; apply T_Unit; auto.
-  - intros; apply T_Str; auto.
-  - intros; apply T_If; auto.
-  - intros; eapply T_ToFloat; eauto.
-  - intros; eapply T_Bin; eauto.
-  - intros; eapply T_Spread; eauto.
-  - intros; eapply T_SpreadL; eauto.
-  - intros; eapply T_Restrict; eauto.
-  - intros; apply T_Fold; auto.
-  - intros; apply T_Unfold; auto.
-  - intros; eapply T_Con; eauto.
+  - intros D G fs R _ IH Hnm Hd. apply TQ_Record; assumption.
+  - intros D G fs R Rt _ IH Hms Hd. eapply TQ_Obj; eassumption.
+  - intros; eapply TQ_Proj; eauto.
+  - (* V_Conv *)
+    intros D G e T T' V _ IH Hc Ha. eapply TQ_Conv; [ exact IH | ].
+    exact (checked_sound D V Hc T T' Ha).
+  - intros; apply TQ_Unit; auto.
+  - intros; apply TQ_Str; auto.
+  - intros; apply TQ_If; auto.
+  - intros; eapply TQ_ToFloat; eauto.
+  - intros; eapply TQ_Bin; eauto.
+  - intros; eapply TQ_Spread; eauto.
+  - intros; eapply TQ_SpreadL; eauto.
+  - intros; eapply TQ_Restrict; eauto.
+  - intros; eapply TQ_Con; eauto.
   - (* V_Match *)
     intros D G w Ts e ars T _ IHe Hwf _ (L & Hr & Hd).
-    eapply T_Match with (L := L); eauto.
-  - intros; apply FT_nil; auto.
-  - intros; eapply FT_cons; eauto.
-  - intros; eapply FT_meth; eauto.
+    eapply TQ_Match with (L := L); eauto.
+  - intros; apply FQ_nil_typing_eq; auto.
+  - intros; eapply FQ_cons_typing_eq; eauto.
+  - intros; eapply FQ_meth; eauto.
   - (* VA_nil_vtyping *)
     intros D G w Ts T. exists {}. split; intros; discriminate.
   - (* VA_else_vtyping *)
@@ -349,8 +352,8 @@ Proof.
     + intros e0 H. cbn [arms_default] in H. apply Hd. exact H.
 Qed.
 
-Theorem vtyping_sound : forall D G e T, vtyping D G e T -> typing D G e T.
+Theorem vtyping_sound : forall D G e T, vtyping D G e T -> typing_eq D G e T.
 Proof. exact (proj1 vtyping_sound_mut). Qed.
 
-Theorem vfield_typing_sound : forall D G fs R, vfield_typing D G fs R -> field_typing D G fs R.
+Theorem vfield_typing_sound : forall D G fs R, vfield_typing D G fs R -> field_typing_eq D G fs R.
 Proof. exact (proj1 (proj2 vtyping_sound_mut)). Qed.

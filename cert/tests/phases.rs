@@ -9,7 +9,7 @@ mod common;
 use common::{L0, L1, TA, XA, app, bx, field, no_host as cert, rejected, var};
 use goat_cert::env::Sort;
 use goat_cert::syntax::*;
-use goat_cert::{ArmDeriv, Cert, Deriv, check};
+use goat_cert::{TreeArm as ArmDeriv, TreeCert as Cert, TreeDeriv as Deriv};
 use std::sync::Arc;
 
 const XB: Atom = 3;
@@ -59,7 +59,7 @@ fn abs_d(x: Atom, t1: Typ, body: Deriv) -> Deriv {
 }
 
 fn accepted(cert: &Cert) {
-    assert_eq!(check(cert), Ok(()));
+    assert_eq!(cert.check(), Ok(()));
 }
 
 // ---- Phase 1: base types, operators, coercion ----
@@ -658,7 +658,7 @@ fn every_mutant_fails(base: fn() -> Cert, mutations: &[Mutation]) {
     for (name, mutate) in mutations {
         let mut forged = base();
         mutate(&mut forged);
-        assert!(check(&forged).is_err(), "the mutant `{name}` verified");
+        assert!(forged.check().is_err(), "the mutant `{name}` verified");
     }
 }
 

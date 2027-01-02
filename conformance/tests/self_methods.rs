@@ -56,6 +56,37 @@ fn twenty_updating_methods_run(runtime: Runtime) {
     assert_eq!(run(runtime, &src), "20");
 }
 
+fn assert_runs_with_methods(runtime: Runtime, methods: usize) {
+    let last = methods - 1;
+    let src = format!(
+        "{}print(ball.m0().m{last}().m{}().x)",
+        updating_record(methods),
+        methods / 2
+    );
+    assert_eq!(run(runtime, &src), "3");
+}
+
+fn thirty_two_updating_methods_run(runtime: Runtime) {
+    assert_runs_with_methods(runtime, 32);
+}
+
+fn a_hundred_updating_methods_run(runtime: Runtime) {
+    assert_runs_with_methods(runtime, 100);
+}
+
+fn as_many_methods_as_a_type_is_deep_run(runtime: Runtime) {
+    assert_runs_with_methods(runtime, 187);
+}
+
+fn an_object_spread_into_another_runs_the_methods_of_both(runtime: Runtime) {
+    let src = "a = {x: 1, twice: program(self, k) do self.x * k done,
+            me: program(self) do self done,
+            moved: program(self) do {...self, x: self.x + 1} done}
+        b = {...a, x: 7, both: program(self, o) do {...self, x: o.x} done}
+        print(b.moved().both(b).x + a.moved().me().twice(2))";
+    assert_eq!(run(runtime, src), "11");
+}
+
 fn ten_methods_calling_siblings_run(runtime: Runtime) {
     let fields: Vec<String> = (0..9)
         .map(|i| format!("m{i}: program(self) do self.m{}() done", i + 1))
@@ -134,4 +165,4 @@ print(counter.three().n)";
     assert_eq!(run(runtime, src), "3");
 }
 
-conformance::suite!(Wasmtime Native; a_chain_of_three_methods_runs a_looped_three_method_model_runs an_extension_of_a_record_with_methods_runs_its_methods a_method_added_in_a_spread_literal_runs methods_of_two_records_with_the_same_shape_run_in_a_list twenty_updating_methods_run ten_methods_calling_siblings_run a_method_called_on_a_siblings_result_runs a_ten_call_chain_in_a_method_runs twenty_methods_some_of_them_chaining_run a_method_declared_after_the_method_that_chains_on_it_runs a_method_reaching_a_later_sibling_through_a_helper_runs);
+conformance::suite!(Wasmtime Native; a_chain_of_three_methods_runs a_looped_three_method_model_runs an_extension_of_a_record_with_methods_runs_its_methods a_method_added_in_a_spread_literal_runs methods_of_two_records_with_the_same_shape_run_in_a_list twenty_updating_methods_run thirty_two_updating_methods_run a_hundred_updating_methods_run as_many_methods_as_a_type_is_deep_run an_object_spread_into_another_runs_the_methods_of_both ten_methods_calling_siblings_run a_method_called_on_a_siblings_result_runs a_ten_call_chain_in_a_method_runs twenty_methods_some_of_them_chaining_run a_method_declared_after_the_method_that_chains_on_it_runs a_method_reaching_a_later_sibling_through_a_helper_runs);

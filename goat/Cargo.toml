@@ -13,8 +13,12 @@ goat_mir = { path = "../mir" }
 goat_parser = { version = "0.1.0", path = "../parser" }
 goat_wasm = { path = "../wasm" }
 
+[features]
+board = ["goat_interface/board"]
+
 [dev-dependencies]
 goat_testkit = { path = "../testkit" }
+wasmparser = "0.264.0"
 
 [lints]
 workspace = true

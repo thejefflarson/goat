@@ -4,8 +4,8 @@
 //! scene (and the bytes of every frame) must be the same.
 
 use goat::{
-    Boundary, Event, EventValue, Host, HostInterface, HostValue, Payload, Scene, SceneCommand,
-    SceneHost,
+    Boundary, Event, EventValue, Host, HostInterface, HostValue, Payload, Reloaded, ResetReason,
+    Scene, SceneCommand, SceneHost,
 };
 use goat_native_driver::interactive::Arg;
 use goat_native_driver::{Guest, Library, build, clang_available};
@@ -228,4 +228,118 @@ fn an_optimized_build_runs_and_counts_allocations() {
     program.draw();
     assert!(program.guest.allocations() > setup);
     assert_eq!(program.finish().1, 0);
+}
+
+const BACKGROUND: &str = include_str!("../../examples/canvas/background.goat");
+
+/// A program whose task waits for a message nobody sends, and keeps the handle in its model.
+const WAITING: &str = r#"
+start = program(inbox) do
+  {inbox: inbox, job: spawn(program() do inbox.receive() done), ticks: 0}
+done
+init = start(channel())
+update = program(model, event) do
+  match event do
+    Frame(dt) then model
+    else model
+  done
+done
+draw = program(model) do [Dot({x: 10, y: 10, r: 5, fill: "red"})] done
+"#;
+
+const STILL: &str = r#"
+init = {ticks: 0}
+update = program(model, event) do
+  match event do
+    Frame(dt) then model
+    else model
+  done
+done
+draw = program(model) do [Dot({x: 10, y: 10, r: 5, fill: "red"})] done
+"#;
+
+fn canvas_library(source: &str) -> Library {
+    build(
+        goat::Profile::Desktop,
+        source,
+        &HostInterface::of(goat::HostKind::Canvas),
+    )
+    .unwrap_or_else(|e| panic!("{source}\n{e}"))
+}
+
+fn draws_a_bar(frame: &[u8]) -> bool {
+    let mut bar = false;
+    goat_mir::frame::replay(frame, |name, _| {
+        bar |= name == "rect";
+        Ok(())
+    })
+    .unwrap();
+    bar
+}
+
+#[test]
+fn a_task_that_outlives_each_update_answers_a_later_frame_and_nothing_leaks() {
+    need_clang!();
+    let host = Recording {
+        inner: SceneHost::default(),
+        frames: Vec::new(),
+    };
+    let mut guest = Guest::new(canvas_library(BACKGROUND), host).unwrap();
+    let mut model = guest.setup().unwrap();
+    let mut frames = 0;
+    while !guest
+        .host_mut()
+        .frames
+        .last()
+        .is_some_and(|f| draws_a_bar(f))
+    {
+        let frame = guest.event("Frame", &[Arg::Float(16.0)]).unwrap();
+        model = guest.update(model, frame).unwrap();
+        guest.draw(model).unwrap();
+        frames += 1;
+        assert!(frames < 100_000, "the job never answered");
+    }
+    guest.release_model(model).unwrap();
+    guest.shutdown().unwrap();
+    assert_eq!(guest.live_allocs(), 0, "leaked");
+}
+
+#[test]
+fn a_reload_with_tasks_running_starts_over_and_says_why() {
+    need_clang!();
+    let host = Scene(SceneHost::default());
+    let mut guest = Guest::new(canvas_library(WAITING), host).unwrap();
+    guest.setup().unwrap();
+    assert_eq!(guest.tasks_running(), 1);
+    let (mut guest, reloaded) = guest.reload(canvas_library(WAITING)).unwrap();
+    let Reloaded::Reset(reason) = reloaded else {
+        panic!("a program with tasks running cannot carry over: {reloaded:?}");
+    };
+    assert_eq!(reason.kind, "tasks_running");
+    assert_eq!(
+        reason.says(),
+        "Your sketch started over because it had tasks running, and they can't carry over."
+    );
+    assert_eq!(guest.tasks_running(), 0, "the old tasks are gone");
+    guest.setup().unwrap();
+    assert_eq!(guest.tasks_running(), 1, "the new program started its own");
+}
+
+#[test]
+fn a_reload_with_no_tasks_running_starts_over_without_blaming_them() {
+    need_clang!();
+    let mut guest = Guest::new(canvas_library(STILL), Scene(SceneHost::default())).unwrap();
+    guest.setup().unwrap();
+    let (_, reloaded) = guest.reload(canvas_library(STILL)).unwrap();
+    assert_eq!(reloaded, Reloaded::Reset(ResetReason::reshaped()));
+}
+
+#[test]
+fn dropping_a_program_with_a_task_waiting_ends_it_before_the_library_unloads() {
+    need_clang!();
+    for _ in 0..20 {
+        let mut guest = Guest::new(canvas_library(WAITING), Scene(SceneHost::default())).unwrap();
+        guest.setup().unwrap();
+        drop(guest);
+    }
 }

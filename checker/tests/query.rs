@@ -77,6 +77,36 @@ fn item(marked: &str, label: &str) -> Item {
 }
 
 #[test]
+fn every_function_of_a_block_is_in_scope_above_it() {
+    let below = "bee = program() do 2 done";
+    for marked in [
+        format!("|\n{below}"),
+        format!("x = 1;\nbe|;\n{below}"),
+        format!("x = be|\n;{below}"),
+        format!("wrap = program() do\nbe|;\n{below}\ndone"),
+        format!("wrap = program() do\n|\n{below}\ndone"),
+        format!("be|;\n{{n}} = {{n: 1}}\n{below}"),
+        format!("a = program() do\nbe|;\ndone;\n{below}"),
+    ] {
+        assert!(own_names(&marked).contains(&"bee".to_string()), "{marked}");
+        assert!(labels(&marked).contains(&"bee".to_string()), "{marked}");
+    }
+}
+
+#[test]
+fn a_binding_above_shadows_a_later_function_of_its_name() {
+    let marked = "x = 1\n|\nx = program() do \"a\" done";
+    assert_eq!(own(marked), [pair("x", "Number")]);
+    let above = "|\nx = 1\nx = program() do \"a\" done";
+    assert_eq!(own(above), [pair("x", "() -> String")]);
+}
+
+#[test]
+fn a_later_value_is_not_in_scope() {
+    assert!(own_names("|\nm = 5").is_empty());
+}
+
+#[test]
 fn scope_lists_earlier_bindings_latest_first_with_their_types() {
     assert_eq!(
         own("a = 1\nb = \"x\"\n|"),
@@ -124,20 +154,18 @@ fn a_user_binding_shadows_a_prelude_name() {
 #[test]
 fn scope_shows_a_parameter_only_inside_its_function() {
     let found = own("f = program(s, k) do\n  s == \"a\" and |\ndone");
-    assert_eq!(found.len(), 2, "{found:?}");
+    assert_eq!(found.len(), 3, "{found:?}");
     assert_eq!(found[0].0, "k");
     assert_eq!(found[1], pair("s", "String"));
+    assert_eq!(found[2].0, "f");
     assert_eq!(own_names("f = program(n, m) do\n  n\ndone\n|"), ["f"]);
-    assert_eq!(
-        own_names("f = program(n|, m) do\n  n\ndone"),
-        Vec::<String>::new()
-    );
+    assert_eq!(own_names("f = program(n|, m) do\n  n\ndone"), ["f"]);
 }
 
 #[test]
-fn a_function_is_in_scope_inside_its_own_body_after_it_is_defined() {
+fn a_function_is_in_scope_inside_its_own_body() {
     let names = own_names("f = program(n) do\n  1\ndone\ng = program(k) do\n  |\ndone");
-    assert_eq!(names, ["k", "f"]);
+    assert_eq!(names, ["k", "f", "g"]);
 }
 
 #[test]
@@ -337,6 +365,42 @@ fn a_binding_value_leaves_out_the_name_being_defined_and_later_names() {
     assert!(!found.contains(&"later".to_string()));
 }
 
+const WINDOW: &str = "init = program() do 0 done;\n\
+    update = program(s, e) do s done;\n\
+    draw = program(s) do [] done;\n";
+
+#[test]
+fn a_window_program_is_not_offered_the_commands_it_is_refused() {
+    for marked in [
+        format!("{WINDOW}fo|"),
+        format!("fo|;\n{WINDOW}"),
+        format!("{WINDOW}go = program() do\n  fo|\ndone;"),
+    ] {
+        assert_eq!(labels(&marked), ["for"], "{marked:?}");
+    }
+    let all = labels(&format!("{WINDOW}x = |"));
+    for command in ["forward", "back", "left", "right"] {
+        assert!(!all.contains(&command.to_string()), "{command}");
+    }
+    assert!(all.contains(&"print".to_string()));
+}
+
+#[test]
+fn a_window_programs_own_function_of_a_commands_name_is_offered() {
+    let marked = format!("forward = program(steps) do steps done;\n{WINDOW}forw|");
+    assert_eq!(item(&marked, "forward").detail, "(steps)");
+}
+
+#[test]
+fn a_program_that_is_not_yet_a_window_program_is_offered_the_commands() {
+    for bound in [
+        "init = program() do 0 done;\nupdate = program(s, e) do s done;\n",
+        "init = 0;\nupdate = 0;\ndraw = 0;\ndraw = 1;\n",
+    ] {
+        assert_eq!(labels(&format!("{bound}forw|")), ["forward"], "{bound:?}");
+    }
+}
+
 #[test]
 fn declared_tags_are_offered_ahead_of_the_hosts() {
     let found = labels("tag Blob\ntag Shape = Circle(Number) | Dot\nx = |");
@@ -479,4 +543,321 @@ fn completing_never_panics_on_any_prefix_of_a_program() {
         let _ = complete(PRELUDE, lowered(), &source[..end], end);
     }
     let _ = complete(PRELUDE, lowered(), "é = 1\né.", 7);
+}
+
+#[test]
+fn a_question_mark_in_the_buffer_leaves_completion_working() {
+    for source in [
+        "f = program(o) do p = {x: 1}; o?; p.|",
+        "f = program(o) do p = {x: 1}; q = o?; p.|",
+        "f = program(o) do p = {x: 1}; q = o?; p.|; p.x done;",
+        "f = program(o) do p = {x: 1}; o? + p.|; 2 done;",
+        "f = program() do p = Some({x: 1})?; p.|; Some(1) done;",
+    ] {
+        assert_eq!(labels(source)[0], "x", "{source}");
+    }
+}
+
+const RECORD: &str = "p = {x: 1, y: 2};\n";
+
+fn assert_offers_the_fields(sites: &[&str]) {
+    let returned = "make = program() do {x: 1, y: 2} done;\np = make();\n";
+    for record in [RECORD, returned] {
+        for site in sites {
+            let marked = format!("{record}{site}");
+            assert_eq!(
+                complete_at(&marked).map(|c| c.items.into_iter().map(|i| i.label).collect()),
+                Some(vec!["x".to_string(), "y".to_string()]),
+                "{marked:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_field_completes_before_a_semicolon() {
+    assert_offers_the_fields(&[
+        "p.|;",
+        "p. |;",
+        "f = program() do p.|; forward(1) done; f();",
+        "q = p.|;\nforward(1);",
+    ]);
+}
+
+#[test]
+fn a_field_completes_wherever_a_value_goes() {
+    assert_offers_the_fields(&[
+        "q = [p.|",
+        "q = [p.|]",
+        "q = [p.|, 2]",
+        "q = [1, p.|]",
+        "add = program(a, b) do a + b done;\nadd(p.|, 2);",
+        "forward(p.|);",
+        "q = 1 + p.| * 2",
+        "q = -p.|",
+        "q = not (p.| == 1)",
+        "if p.| > 0 then forward(1) done;",
+        "match p.| do 1 then 2 else 3 done",
+        "q = {a: p.|, b: 2}",
+        "repeat p.| times do forward(1) done",
+        "for i from p.| to 3 do done",
+    ]);
+}
+
+#[test]
+fn a_loop_variable_completes_in_a_body_that_is_a_unit() {
+    assert_offers_the_fields(&[
+        "for v in [p] do v.| done",
+        "for v in [p] do\n  v.|\ndone",
+        "for v in [p] do v.|; done",
+        "for v in [p] do v.x; v.| done",
+        "repeat 2 times do p.| done",
+        "for v in [p] do for w in [v] do w.| done done",
+        "xs = [p];\nfor v in xs do forward(v.x); v.| done",
+    ]);
+}
+
+#[test]
+fn a_half_typed_dot_call_and_a_take_complete_before_a_semicolon() {
+    let record = "p = {x: 1, moved: program(self) do self.x done};\n";
+    assert_eq!(labels(&format!("{record}p.mo|();")), ["moved"]);
+    assert_eq!(labels(&format!("{record}p.|moved();")), ["x", "moved"]);
+    let record = "m = {twice: program(n) do n * 2 done};\n";
+    assert_eq!(labels(&format!("{record}m::|;")), ["twice"]);
+}
+
+#[test]
+fn a_field_that_is_a_condition_completes_before_then() {
+    assert_eq!(
+        labels("b = {on: true};\nif b.| then forward(1) done;"),
+        ["on"]
+    );
+}
+
+#[test]
+fn a_field_completes_after_an_access_with_no_name() {
+    assert_offers_the_fields(&["q = p.;\np.|", "q = p::;\np.|", "forward(p.);\np.|"]);
+}
+
+#[test]
+fn a_field_of_a_chain_completes_before_a_semicolon() {
+    let marked = "w = {pos: {x: 1, y: 2}};\nw.pos.|;";
+    assert_eq!(labels(marked), ["x", "y"]);
+    assert_eq!(
+        labels("w = {pos: {x: 1, y: 2}};\nq = [w.pos.|]"),
+        ["x", "y"]
+    );
+}
+
+#[test]
+fn a_field_completes_after_a_statement_with_no_semicolon() {
+    assert_offers_the_fields(&[
+        "print(1)\np.|",
+        "p.|\nforward(2)",
+        "print(1)\np.|;",
+        "print(1)\np.|\nforward(2)",
+        "print(1)\nforward(2)\np.|",
+        "f = program() do\n  print(1)\n  p.|\ndone",
+    ]);
+    let marked = "p = {heading: 1};\nprint(1)\np.he|";
+    let found = complete_at(marked).unwrap();
+    assert_eq!(found.from, marked.len() - 3);
+}
+
+#[test]
+fn a_parameter_offers_the_fields_its_body_uses() {
+    assert_eq!(labels("f = program(v) do forward(v.x); v.| done;"), ["x"]);
+    assert_eq!(labels("for v in [] do v.x; v.| done"), ["x"]);
+}
+
+#[test]
+fn text_comments_numbers_and_values_without_fields_offer_no_fields() {
+    for site in [
+        "print(\"at p.|\");",
+        "print(\"at {p.|}\")",
+        "print(\"at |{p.x}\")",
+        "print(\"at {|p.x}\")",
+        "print(\"at {p|.x}\")",
+        "print(\"at {p.x|}\")",
+        "print(\"at {p.x}|\")",
+        "q = [\"{p.|}\"]",
+        "for v in [p] do print(\"{v.|}\") done",
+        "# p.|;",
+        "q = 1.|;",
+        "n = 3;\nn.|;",
+        "n = 3\nprint(1)\nn.|",
+        "for v in [1] do v.| done",
+    ] {
+        let marked = format!("{RECORD}{site}");
+        assert_eq!(complete_at(&marked).map(|c| c.items), None, "{marked:?}");
+    }
+}
+
+#[test]
+fn completing_never_panics_on_any_prefix_of_a_program_with_fields() {
+    let source = "p = {x: 1, y: [1, 2]}\nprint(1)\np.x;\nq = [p.x, -p.x + 2];\n\
+        for v in [p] do v.y::x; done\nprint(\"é {p.x}\")\nif p.x.z(1) then 1 done # p.\n";
+    for end in (0..=source.len()).filter(|&i| source.is_char_boundary(i)) {
+        let _ = complete(PRELUDE, lowered(), &source[..end], end);
+        let _ = complete(PRELUDE, lowered(), source, end);
+    }
+}
+
+/// A window program whose names are bound past a line that takes a list apart.
+const APART: &str = "xs = [3]\n[k] = xs\ninit = {x: k};\n\
+    update = program(m, e) do m done;\ndraw = program(model) do [] done;\n";
+
+#[test]
+fn a_window_program_past_a_list_destructuring_is_analyzed_as_one() {
+    assert_eq!(labels(&format!("{APART}fo|")), ["for"]);
+    let inside = "xs = [3]\n[k] = xs\ninit = {x: k};\n\
+        update = program(model, e) do model done;\ndraw = program(model) do init.| done;\n";
+    assert_eq!(labels(inside), ["x"]);
+    let own = own(&format!("{APART}q = k|"));
+    let names: Vec<&str> = own.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["draw", "update", "init", "k", "xs"]);
+    assert_eq!(
+        own[2..4],
+        [pair("init", "{x: Number}"), pair("k", "Number")]
+    );
+}
+
+#[test]
+fn a_mistake_in_a_function_past_a_list_destructuring_leaves_the_rest_typed() {
+    let marked = "xs = [3]\n[k] = xs\ninit = {x: k};\n\
+        update = program(m, e) do join_text(m.x, 1) done;\ndraw = program(m) do [] done;\nq = k|";
+    let (analysis, source, _) = analyze(marked);
+    let at = source.rfind('k').unwrap();
+    let found = analysis.type_of_span(at..at + 1);
+    assert_eq!(analysis.show(&found.unwrap()), "Number");
+}
+
+/// The fields a completion offers, each with its type.
+fn fields(marked: &str) -> Vec<(String, String)> {
+    complete_at(marked)
+        .map_or_else(Vec::new, |found| found.items)
+        .into_iter()
+        .map(|i| (i.label, i.detail))
+        .collect()
+}
+
+const INIT: &str = "init = {x: 1, name: \"a\"};\n";
+const UPDATE: &str = "update = program(m, e) do {...m, x: m.x + 1} done;\n";
+const DRAW: &str = "draw = program(m) do [] done;\n";
+
+fn model_fields() -> [(String, String); 2] {
+    [pair("x", "Number"), pair("name", "String")]
+}
+
+#[test]
+fn draw_is_offered_the_model_the_contract_gives_it() {
+    for draw in [
+        "draw = program(m) do m.| done;",
+        "draw = program(m) do [circle(m.|)] done;",
+        "draw = program(m) do y = m.x; m.| done;",
+        "draw = program(world) do world.| done;",
+        "draw = program(m) do f = program() do m.| done; [] done;",
+    ] {
+        let marked = format!("{INIT}{UPDATE}{draw}");
+        assert_eq!(fields(&marked), model_fields(), "{draw}");
+    }
+    let inside = format!("{INIT}{UPDATE}draw = program(m) do init.| done;");
+    assert_eq!(fields(&inside), model_fields());
+}
+
+#[test]
+fn update_is_offered_the_model_the_contract_gives_it() {
+    for update in [
+        "update = program(m, e) do m.| done;",
+        "update = program(m, e) do {...m, x: m.|} done;",
+        "update = program(state, event) do {...state, x: state.|} done;",
+        "update = program(m, e) do y = m.x; m.| done;",
+    ] {
+        let marked = format!("{INIT}{update}\n{DRAW}");
+        assert_eq!(fields(&marked), model_fields(), "{update}");
+    }
+    let event = format!("{INIT}update = program(m, e) do e.| done;\n{DRAW}");
+    assert!(fields(&event).is_empty());
+}
+
+#[test]
+fn the_model_is_known_when_init_comes_last() {
+    for marked in [
+        format!("{UPDATE}draw = program(m) do m.| done;\n{INIT}"),
+        format!("update = program(m, e) do m.| done;\n{DRAW}{INIT}"),
+    ] {
+        assert_eq!(fields(&marked), model_fields(), "{marked}");
+    }
+}
+
+#[test]
+fn a_half_typed_window_program_still_offers_the_model() {
+    for marked in [
+        format!("{INIT}{UPDATE}draw = program(m) do m.|"),
+        format!("{INIT}{UPDATE}draw = program(m) do [circle(m.|"),
+        format!("{INIT}{UPDATE}draw = program(m) do m.na|"),
+        format!("{INIT}{DRAW}update = program(m, e) do {{...m, x: m.|"),
+        format!("{INIT}update = program(m, e) do {{...m, x: m.| done;\n{DRAW}"),
+        format!("{INIT}update = program(m, e) do\n    m.|\ndone;\n{DRAW}"),
+    ] {
+        let found = fields(&marked);
+        assert!(
+            found.contains(&pair("name", "String")),
+            "{marked}: {found:?}"
+        );
+    }
+}
+
+#[test]
+fn a_field_of_the_model_is_offered_its_own_fields() {
+    let init = "init = {ball: {at: {x: 1}, color: \"red\"}};\n";
+    let update = "update = program(m, e) do m done;\n";
+    let ball = format!("{init}{update}draw = program(m) do m.ball.| done;");
+    assert_eq!(
+        fields(&ball),
+        [pair("at", "{x: Number}"), pair("color", "String")]
+    );
+    let at = format!("{init}{update}draw = program(m) do m.ball.at.| done;");
+    assert_eq!(fields(&at), [pair("x", "Number")]);
+}
+
+#[test]
+fn a_model_holding_a_method_and_a_list_offers_both() {
+    let init = "init = {items: [1], twice: program(self, n) do n * 2 done};\n";
+    let marked = format!("{init}update = program(m, e) do m done;\ndraw = program(m) do m.| done;");
+    let found = labels(&marked);
+    assert_eq!(found, ["items", "twice"]);
+    assert_eq!(item(&marked, "items").detail, "List(Number)");
+}
+
+#[test]
+fn a_mistake_elsewhere_leaves_the_model_offered() {
+    for mistake in [
+        "bad = join_text(\"a\", 1);\n",
+        "bad = program() do 1 + \"a\" done;\n",
+    ] {
+        let marked = format!("{mistake}{INIT}{UPDATE}draw = program(m) do m.| done;");
+        assert_eq!(fields(&marked), model_fields(), "{mistake}");
+    }
+    let marked = format!("{INIT}update = program(m, e) do 1 done;\ndraw = program(m) do m.| done;");
+    assert_eq!(fields(&marked), model_fields());
+}
+
+#[test]
+fn without_all_three_a_parameter_has_only_what_its_body_uses() {
+    for marked in [
+        format!("{INIT}draw = program(m) do y = m.x; m.| done;"),
+        format!("{UPDATE}draw = program(m) do y = m.x; m.| done;"),
+        format!("{INIT}update = program(m, e) do y = m.x; m.| done;"),
+        format!("{INIT}{UPDATE}{DRAW}other = program(m) do y = m.x; m.| done;"),
+    ] {
+        let found = labels(&marked);
+        assert_eq!(found, ["x"], "{marked}");
+    }
+}
+
+#[test]
+fn a_model_of_no_known_shape_leaves_the_parameter_its_own_fields() {
+    let marked = format!("init = 1;\n{UPDATE}draw = program(m) do y = m.x; m.| done;");
+    assert_eq!(labels(&marked), ["x"]);
 }

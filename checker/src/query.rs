@@ -9,13 +9,16 @@
 //! Healing sets aside what the parser could not place (`ERROR` nodes), the
 //! half-typed word at the cursor (`.fo`, an arm head `Ci`), and fills each
 //! `MISSING` piece with text that checks: a keyword, a bracket, or
-//! `trap("")`, an expression of any type.
+//! `trap("")`, an expression of any type. The unfinished access at the cursor
+//! becomes such an expression too, one that holds its receiver.
+
+mod model;
 
 use crate::hir::walk::for_each_node;
-use crate::hir::{Builtin, Expr, ExprKind, FileId};
+use crate::hir::{Builtin, Expr, ExprId, ExprKind, FileId};
 use crate::infer::{ProgramFacts, Typed, infer_partial};
-use crate::lower::{PreludeLowered, RECEIVER_NAME};
-use crate::ty::{Row, Scheme, Ty};
+use crate::lower::{PreludeLowered, RECEIVER_NAME, is_program_literal};
+use crate::ty::{Row, Scheme, Ty, surface_name};
 use crate::vocab::Vocab;
 use goat_parser::cst::{Child, Cst, Goat, Match, Node, TagCase};
 use goat_parser::interp::parse_recovering;
@@ -23,6 +26,7 @@ use goat_parser::lexer;
 use goat_parser::query::Role;
 use goat_parser::rule::Rule;
 use goat_unify::stats::Stats;
+use model::ModelRead;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
@@ -59,7 +63,11 @@ struct Known {
 
 struct Program {
     root: Expr,
+    /// Whether it binds what makes it a window program.
+    interactive: bool,
     typed: Typed,
+    /// The prelude's tag names the program has replaced.
+    replaced: HashSet<String>,
 }
 
 /// A buffer made checkable: its text, and where the fills went.
@@ -84,6 +92,15 @@ impl Healed {
     }
 }
 
+/// Which expressions [`Analysis::type_of`] can be asked about.
+enum Asked {
+    Any,
+    /// The one at this span of the buffer, or none at all.
+    Only(Option<Range<usize>>),
+    /// The record a field is being completed on, at this span.
+    Receiver(Range<usize>),
+}
+
 pub struct Analysis {
     cst: Cst,
     healed: Healed,
@@ -92,6 +109,8 @@ pub struct Analysis {
     binders: HashMap<(String, usize), Known>,
     prelude: Vec<Binding>,
     tags: Vec<TagInfo>,
+    /// The [`Asked::Receiver`]'s type, when it reads a window program's model.
+    model_receiver: Option<Ty>,
 }
 
 impl Analysis {
@@ -99,29 +118,65 @@ impl Analysis {
     /// `prelude` source and its `lowered` form. `cursor` picks the half-typed
     /// word to set aside.
     pub fn new(prelude: &str, lowered: &PreludeLowered, cst: Cst, cursor: usize) -> Analysis {
+        Analysis::asking(prelude, lowered, cst, cursor, Asked::Any)
+    }
+
+    /// Writing a type out costs its whole size, so only those `asked` for are written, with the
+    /// ones the binders take theirs from.
+    fn asking(
+        prelude: &str,
+        lowered: &PreludeLowered,
+        cst: Cst,
+        cursor: usize,
+        asked: Asked,
+    ) -> Analysis {
         let vocab = lowered.vocab();
         let mut healed = heal(&cst, cursor);
-        let lowered = lowered.lower_user(&healed.source).or_else(|_| {
+        let user = lowered.lower_user(&healed.source).or_else(|_| {
             healed = Healed::default();
             lowered.lower_user("")
         });
-        let program = lowered.ok().map(|lowered| {
-            let mut facts =
-                ProgramFacts::new(lowered.dot_calls, lowered.takes, healed.source.clone());
-            facts.groups = lowered.groups;
+        let mut model_receiver = None;
+        let program = user.ok().map(|user| {
+            let mut facts = ProgramFacts::new(user.dot_calls, user.takes, healed.source.clone());
+            facts.known = user.known;
+            facts.groups = user.groups;
+            let replaced = user.replaced.keys().cloned().collect();
+            facts.replaced = user.replaced;
+            let model = match (&asked, &user.interactive) {
+                (Asked::Receiver(span), Some(contract)) => {
+                    node_at(&user.root, &healed, span.clone())
+                        .and_then(|receiver| ModelRead::of(&user.root, contract, receiver))
+                }
+                _ => None,
+            };
+            facts.reads = match asked {
+                Asked::Any => None,
+                Asked::Only(span) => Some(types_read(&user.root, &healed, span)),
+                Asked::Receiver(span) => Some(types_read(&user.root, &healed, Some(span))),
+            };
+            if let (Some(reads), Some(model)) = (&mut facts.reads, &model) {
+                reads.insert(model.init);
+            }
             let (typed, _) = infer_partial(
-                &lowered.root,
-                lowered.interactive.as_ref(),
+                &user.root,
+                user.interactive.as_ref(),
                 vocab,
                 facts,
                 &mut Stats::default(),
             );
+            model_receiver = model.and_then(|model| model.record(&typed));
             Program {
-                root: lowered.root,
+                interactive: user.interactive.is_some(),
+                root: user.root,
                 typed,
+                replaced,
             }
         });
-        let (binders, prelude_names) = program.as_ref().map(read_binders).unwrap_or_default();
+        let (binders, prelude_names) = program
+            .as_ref()
+            .map(|program| read_binders(program, lowered))
+            .unwrap_or_default();
         Analysis {
             tags: tags(prelude, vocab, &cst),
             cst,
@@ -129,6 +184,7 @@ impl Analysis {
             program,
             binders,
             prelude: prelude_names,
+            model_receiver,
         }
     }
 
@@ -144,29 +200,8 @@ impl Analysis {
     /// [`Analysis::type_of`] for the expression at `span`.
     pub fn type_of_span(&self, span: Range<usize>) -> Option<Ty> {
         let program = self.program.as_ref()?;
-        let (start, end) = (
-            self.healed.map(span.start, false),
-            self.healed.map(span.end, true),
-        );
-        let slack = |to: usize| {
-            self.healed
-                .source
-                .get(end..to)
-                .is_some_and(|s| s.trim().is_empty())
-        };
-        let mut found = None;
-        for_each_node(&program.root, &mut |e| {
-            let at = e.span;
-            if found.is_none()
-                && at.file == FileId::User
-                && at.start == start
-                && at.end >= end
-                && slack(at.end)
-            {
-                found = Some(e.id);
-            }
-        });
-        program.typed.node_types.get(&found?).cloned()
+        let found = node_at(&program.root, &self.healed, span)?;
+        program.typed.node_types.get(&found.id).cloned()
     }
 
     /// `ty` as a kid reads it: a group by its name, a type variable as a letter.
@@ -225,6 +260,46 @@ impl Analysis {
     }
 }
 
+/// The expression of `root` that `span` of the buffer covers.
+fn node_at<'a>(root: &'a Expr, healed: &Healed, span: Range<usize>) -> Option<&'a Expr> {
+    let (start, end) = (healed.map(span.start, false), healed.map(span.end, true));
+    let slack = |to: usize| {
+        healed
+            .source
+            .get(end..to)
+            .is_some_and(|s| s.trim().is_empty())
+    };
+    let mut found = None;
+    for_each_node(root, &mut |e| {
+        let at = e.span;
+        if found.is_none()
+            && at.file == FileId::User
+            && at.start == start
+            && at.end >= end
+            && slack(at.end)
+        {
+            found = Some(e);
+        }
+    });
+    found
+}
+
+/// The expressions whose types an analysis reads: the functions, whose types give their
+/// parameters', and the one `asked` for.
+fn types_read(root: &Expr, healed: &Healed, asked: Option<Range<usize>>) -> HashSet<ExprId> {
+    let mut read: HashSet<ExprId> = asked
+        .and_then(|span| node_at(root, healed, span))
+        .map(|e| e.id)
+        .into_iter()
+        .collect();
+    for_each_node(root, &mut |e| {
+        if e.span.file == FileId::User && matches!(e.kind, ExprKind::Func { .. }) {
+            read.insert(e.id);
+        }
+    });
+    read
+}
+
 /// A scheme's type for the editor: a quantified variable that can only be a
 /// number reads as `Number`, not as a bare variable.
 fn shown(typed: &Typed, scheme: &Scheme) -> Ty {
@@ -247,8 +322,11 @@ fn known(typed: &Typed, symbol: &u32, value: &Expr) -> Known {
 }
 
 /// The program's binders with their types, keyed by name and start offset, and
-/// the names the prelude defines.
-fn read_binders(program: &Program) -> (HashMap<(String, usize), Known>, Vec<Binding>) {
+/// the names the prelude defines for it.
+fn read_binders(
+    program: &Program,
+    lowered: &PreludeLowered,
+) -> (HashMap<(String, usize), Known>, Vec<Binding>) {
     let typed = &program.typed;
     let mut binders = HashMap::new();
     for_each_node(&program.root, &mut |e| {
@@ -309,7 +387,8 @@ fn read_binders(program: &Program) -> (HashMap<(String, usize), Known>, Vec<Bind
         if span.file != FileId::Prelude {
             break;
         }
-        if name != "_" {
+        let refused = program.interactive && lowered.is_run_once(*symbol);
+        if name != "_" && !refused {
             let known = known(typed, symbol, value);
             prelude.push(Binding {
                 name: name.clone(),
@@ -428,8 +507,35 @@ fn passed(cst: &Cst, node: Node, word: &str, offset: usize) -> bool {
     })
 }
 
-/// The names bound before `offset` that are still in scope there, outermost
-/// binding first, each with the offset of its name.
+/// The functions of `block` and of what follows its destructurings, the last
+/// first, each with the offset of its name.
+fn block_functions(block: Node) -> Vec<(String, usize)> {
+    let mut found = Vec::new();
+    let mut next = Some(block);
+    while let Some(links) = next.take() {
+        for link in links.children() {
+            match link.rule() {
+                Some(Rule::Declaration)
+                    if link
+                        .child(Rule::Value)
+                        .is_some_and(|value| is_program_literal(&value)) =>
+                {
+                    if let Some(name) = link.child(Rule::Name) {
+                        found.push((name.text().to_string(), name.span().start));
+                    }
+                }
+                Some(Rule::Destructure) => next = link.child(Rule::Expr),
+                _ => {}
+            }
+        }
+    }
+    found.reverse();
+    found
+}
+
+/// The names in scope at `offset`, a later entry shadowing an earlier one, each
+/// with the offset of its name: what is bound above, and every function of the
+/// blocks around.
 fn visible_names(cst: &Cst, offset: usize) -> Vec<(String, usize)> {
     let path = cst.enclosing_path(offset);
     let mut found = Vec::new();
@@ -440,6 +546,10 @@ fn visible_names(cst: &Cst, offset: usize) -> Vec<(String, usize)> {
                 && !(child.is_open() && Some(child.span()) == unfinished)
         };
         let Some(rule) = node.rule() else { continue };
+        let continues = i > 0 && path[i - 1].is_rule(Rule::Destructure);
+        if rule == Rule::Expr && !continues {
+            found.extend(block_functions(*node));
+        }
         match rule {
             Rule::Expr | Rule::Local => {
                 for decl in node.children_of(Rule::Declaration).filter(before) {
@@ -477,7 +587,22 @@ fn visible_names(cst: &Cst, offset: usize) -> Vec<(String, usize)> {
             _ => {}
         }
     }
+    if let Some(block) = path.last().and_then(|node| block_ahead(cst, *node, offset)) {
+        found.extend(block_functions(block));
+    }
     found
+}
+
+/// The block `node` holds that only trivia separates from a cursor before it.
+fn block_ahead<'a>(cst: &Cst, node: Node<'a>, offset: usize) -> Option<Node<'a>> {
+    let tokens = cst.root().tokens();
+    node.children_of(Rule::Expr).find(|block| {
+        let start = block.trimmed_span().start;
+        offset <= start
+            && tokens
+                .iter()
+                .all(|t| t.is_trivia() || t.end <= offset || t.start >= start)
+    })
 }
 
 /// Whether `expected`, a `MISSING` node's label, is text the grammar spells
@@ -492,7 +617,6 @@ fn fill(expected: &str) -> String {
         return format!(" {expected} ");
     }
     match expected {
-        "name" => " _hole ",
         "tag_case" => " Hole ",
         "number" => " 0 ",
         "string" => " \"\" ",
@@ -502,9 +626,66 @@ fn fill(expected: &str) -> String {
     .into()
 }
 
+/// Text to write around a receiver so that it keeps its type, whatever that is,
+/// and the whole can stand wherever the access could have: a statement, a
+/// loop's body, a condition, a callee. It opens with `{`, which cannot turn the
+/// line above into a call.
+const HOLD: (&str, &str) = ("{receiver: ", ", any: trap(\"\")}.any");
+
+/// The receiver of the access the cursor is in, and where that access's dot is.
+fn receiver_at(cst: &Cst, cursor: usize) -> Option<(Range<usize>, usize)> {
+    let context = cst.token_context(cursor);
+    match context.role {
+        Role::Field { base } => Some((base, context.previous?.start)),
+        _ => None,
+    }
+}
+
+/// Whether the parser placed all of `node`.
+fn is_whole(node: Node) -> bool {
+    let mut pending = vec![node];
+    while let Some(node) = pending.pop() {
+        if node.is_error() || node.is_missing() {
+            return false;
+        }
+        pending.extend(node.children());
+    }
+    true
+}
+
+/// For each `for x in xs do` around `offset`, a binding of `x` to one of the
+/// items of `xs`, to write after its `do`. A loop is a function of its own that
+/// works on any list, so without this `x` has only the type its uses give it.
+fn loop_items(cst: &Cst, offset: usize) -> Vec<(usize, String)> {
+    cst.enclosing_path(offset)
+        .into_iter()
+        .filter(|node| node.is_rule(Rule::EachLoop))
+        .filter_map(|node| {
+            let name = node.child(Rule::Name)?.text();
+            let list = node
+                .child(Rule::Expr)
+                .filter(|list| is_whole(*list))?
+                .text();
+            let after_do = node.elements().find_map(|e| match e {
+                Child::Token(t) if t.end <= offset && &cst.source()[t.start..t.end] == "do" => {
+                    Some(t.end)
+                }
+                _ => None,
+            })?;
+            let binding = format!(
+                " {name} = match {list} do [head, ...tail] then head else trap(\"\") done; "
+            );
+            Some((after_do, binding))
+        })
+        .collect()
+}
+
 fn heal(cst: &Cst, cursor: usize) -> Healed {
+    let receiver = receiver_at(cst, cursor);
     let mut blanks: Vec<Range<usize>> = Vec::new();
-    let mut fills: Vec<(usize, String)> = Vec::new();
+    let mut fills = receiver
+        .as_ref()
+        .map_or_else(Vec::new, |(_, dot)| loop_items(cst, *dot));
     let mut pending = vec![cst.root()];
     while let Some(node) = pending.pop() {
         let span = node.trimmed_span();
@@ -521,6 +702,10 @@ fn heal(cst: &Cst, cursor: usize) -> Healed {
             Some(Rule::Access | Rule::Take)
                 if touches || node.children().any(|c| c.is_missing()) =>
             {
+                if let Some((base, _)) = receiver.as_ref().filter(|(_, dot)| *dot == span.start) {
+                    fills.push((base.start, HOLD.0.into()));
+                    fills.push((span.end, HOLD.1.into()));
+                }
                 blanks.push(span)
             }
             Some(Rule::Arm)
@@ -659,6 +844,36 @@ fn payload_detail(analysis: &Analysis, payload: &Ty) -> String {
     }
 }
 
+/// How many times a buffer is punctuated and read again. The parser gives up on
+/// the rest of a statement at a forgotten `;`, so one reading can hide the next.
+const PUNCTUATION_ROUNDS: usize = 8;
+
+/// The tree of the buffer with each `;` forgotten before `offset` written in,
+/// and `offset` in that text: nothing is known about what follows such a gap.
+fn punctuate(mut cst: Cst, mut offset: usize) -> (Cst, usize) {
+    for _ in 0..PUNCTUATION_ROUNDS {
+        let mut gaps = Vec::new();
+        let mut pending = vec![cst.root()];
+        while let Some(node) = pending.pop() {
+            if node.expected() == Some(";") && node.span().start < offset {
+                gaps.push(node.span().start);
+            }
+            pending.extend(node.children());
+        }
+        if gaps.is_empty() {
+            break;
+        }
+        gaps.sort_unstable();
+        let mut source = cst.source().to_string();
+        for &gap in gaps.iter().rev() {
+            source.insert(gap, ';');
+        }
+        offset += gaps.len();
+        cst = parse_recovering(&source).cst;
+    }
+    (cst, offset)
+}
+
 /// Complete `source` at the byte `offset`, with a host's `prelude` source and
 /// its `lowered` form. `None` where nothing completes: a comment, a string, a
 /// number, a name being introduced.
@@ -672,19 +887,28 @@ pub fn complete(
     while !source.is_char_boundary(offset) {
         offset -= 1;
     }
-    let cst = parse_recovering(source).cst;
-    let context = cst.token_context(offset);
+    let (cst, at) = punctuate(parse_recovering(source).cst, offset);
+    let context = cst.token_context(at);
     if context.role == Role::Nothing && context.expected.is_empty() {
         return None;
     }
-    let analysis = Analysis::new(prelude, lowered, cst, offset);
+    let asked = match &context.role {
+        Role::Field { base } => Asked::Receiver(base.clone()),
+        Role::ArmPattern { scrutinee, .. } => Asked::Only(scrutinee.clone()),
+        _ => Asked::Only(None),
+    };
+    let analysis = Analysis::asking(prelude, lowered, cst, at, asked);
+    let source = analysis.cst().source();
     let prefix = &source[context.prefix.clone()];
     let lowered = prefix.to_lowercase();
 
     let mut items: Vec<Item> = Vec::new();
     match &context.role {
         Role::Field { base } => {
-            let ty = analysis.type_of_span(base.clone())?.unfold_head();
+            let ty = match &analysis.model_receiver {
+                Some(model) => model.clone(),
+                None => analysis.type_of_span(base.clone())?.unfold_head(),
+            };
             let Ty::Record(row) = ty else { return None };
             items.extend(
                 row_fields(&row)
@@ -697,10 +921,17 @@ pub fn complete(
                 .clone()
                 .and_then(|span| analysis.type_of_span(span))
                 .map(|ty| ty.unfold_head());
-            let (known, open) = match &variant {
+            let (mut known, open) = match &variant {
                 Some(Ty::Variant(row)) => (row_fields(row), row_is_open(row)),
                 _ => (Vec::new(), true),
             };
+            // An arm can't name a goat tag the program's own has replaced.
+            let replaced = analysis.program.as_ref().map(|p| &p.replaced);
+            known.retain(|(label, _)| replaced.is_none_or(|r| !r.contains(*label)));
+            let known: Vec<_> = known
+                .into_iter()
+                .map(|(label, ty)| (surface_name(label), ty))
+                .collect();
             let declared = |tag: &TagInfo| {
                 let payload = known
                     .iter()
@@ -772,7 +1003,28 @@ pub fn complete(
             && seen.insert(i.label.clone())
     });
     Some(Completions {
-        from: context.prefix.start,
+        from: offset - prefix.len(),
         items,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lower::lower_prelude;
+
+    #[test]
+    fn completion_writes_out_only_the_types_it_reads() {
+        let lowered = lower_prelude("", &Vocab::empty()).expect("an empty prelude lowers");
+        let source = "a = {x: 1, y: 2}\nf = program(p) do p.x + a.y done\nf(a)";
+        let written = |asked| {
+            let cst = parse_recovering(source).cst;
+            let analysis = Analysis::asking("", &lowered, cst, 0, asked);
+            analysis.program.expect("a program").typed.node_types.len()
+        };
+        let argument = source.len() - 2..source.len() - 1;
+        assert_eq!(written(Asked::Only(None)), 1, "the one function");
+        assert_eq!(written(Asked::Only(Some(argument))), 2);
+        assert!(written(Asked::Any) > 10);
+    }
 }

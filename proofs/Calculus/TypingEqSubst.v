@@ -12,7 +12,6 @@ Require Import Goat.Calculus.IsoRecursive.
 Require Import Goat.Soundness.Meta.
 Require Import Goat.Calculus.Conversion.
 Require Import Goat.Calculus.Subst.
-Require Import Goat.Calculus.Equi.
 Require Import Goat.Calculus.ConvEq.
 Require Import Goat.Calculus.TypingEq.
 Require Import Goat.Soundness.TypingEqMeta.

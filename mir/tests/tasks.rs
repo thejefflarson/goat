@@ -189,7 +189,7 @@ fn try_receive_takes_a_message_only_when_one_is_there() {
         "talk = channel();\nprint(talk.try_receive());\ntalk.send(7);\n\
          print(talk.try_receive());\nprint(talk.try_receive())",
     );
-    assert_eq!(lines, ["Missing", "Found(7)", "Missing"]);
+    assert_eq!(lines, ["None", "Some(7)", "None"]);
     assert_eq!(live, 0);
 }
 
@@ -217,7 +217,7 @@ fn a_task_runs_when_it_is_spawned() {
         "job = spawn(program() do print(\"working\");\n6 * 7 done);\nprint(\"spawned\");\n\
          print(job.receive());\nprint(job.try_receive())",
     );
-    assert_eq!(lines, ["working", "spawned", "42", "Found(42)"]);
+    assert_eq!(lines, ["working", "spawned", "Ok(42)", "Some(Ok(42))"]);
     assert_eq!(live, 0);
 }
 
@@ -296,6 +296,25 @@ fn a_task_that_would_wait_says_the_device_cannot_yet_on_the_embedded_profile() {
 }
 
 #[test]
+fn a_task_that_would_wait_says_it_cannot_here_on_a_page_without_threads() {
+    for src in [
+        "talk = channel();\ntalk.receive()",
+        "full = bounded_channel(1);\nfull.send(1);\nfull.send(2)",
+        "talk = channel();\nspawn(program() do talk.receive() done)",
+    ] {
+        let checked = check_with_prelude(PRELUDE, src).expect("checks");
+        let p = mono_with(&checked, Profile::Desktop, Tasks::InPage).expect("lowers");
+        assert_eq!(verify(&p), Ok(()), "{src}");
+        match run(&p) {
+            Err(InterpError::Trap(message)) => {
+                assert_eq!(message, "tasks can't wait for messages here", "{src}")
+            }
+            other => panic!("expected a trap, got {other:?}"),
+        }
+    }
+}
+
+#[test]
 fn a_task_that_does_not_wait_runs_on_the_embedded_profile() {
     let checked = check_with_prelude(
         PRELUDE,
@@ -352,7 +371,7 @@ talk.receive()",
     );
     let task = lower(
         "job = spawn(program() do 1 done);
-job.receive()",
+unwrap(job.receive())",
     );
     assert_eq!(functions_that_replace_a_field(&task), 0);
 }
@@ -369,7 +388,7 @@ fn a_channel_made_in_a_loop_is_a_new_channel_each_time() {
 fn the_built_ins_work_as_values() {
     let (lines, _) = printed(
         "make = channel;\nc = make();\nc.send(5);\nprint(c.receive());\n\
-         start = spawn;\nj = start(program() do 9 done);\nprint(j.receive())",
+         start = spawn;\nj = start(program() do 9 done);\nprint(unwrap(j.receive()))",
     );
     assert_eq!(lines, ["5", "9"]);
 }
@@ -391,7 +410,7 @@ fn host_calls(p: &Program) -> Vec<&str> {
 
 #[test]
 fn spawn_on_threads_calls_the_host_and_names_the_entry_a_thread_starts_at() {
-    let src = "job = spawn(program() do 6 * 7 done);\njob.receive()";
+    let src = "job = spawn(program() do 6 * 7 done);\nunwrap(job.receive())";
     let p = threaded(src, Tasks::Threads, Profile::Desktop);
     assert!(p.task_main.is_some());
     let calls = host_calls(&p);
@@ -429,7 +448,7 @@ fn channels_on_threads_lock_around_every_queue_change() {
 #[test]
 fn the_embedded_profile_keeps_running_tasks_at_spawn() {
     let p = threaded(
-        "spawn(program() do 1 done).receive()",
+        "unwrap(spawn(program() do 1 done).receive())",
         Tasks::Threads,
         Profile::Embedded,
     );

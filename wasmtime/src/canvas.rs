@@ -5,14 +5,9 @@
 use crate::{EventValue, Interactive, Payload};
 use goat::{HostInterface, HostKind, SceneCommand, SceneHost, Target, compile};
 use std::fmt::Write;
-use std::time::Duration;
 
 pub const WIDTH: u32 = 400;
 pub const HEIGHT: u32 = 300;
-
-/// Bounds one call into a script, so a runaway `update` or `draw` traps
-/// instead of hanging the host (ADR 0021).
-const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
@@ -80,7 +75,7 @@ pub struct Canvas {
 impl Canvas {
     pub fn new(wasm: &[u8]) -> Result<Canvas, String> {
         Ok(Canvas {
-            script: Interactive::with_timeout(wasm, SceneHost::default(), CALL_TIMEOUT)?,
+            script: Interactive::new(wasm, SceneHost::default())?,
         })
     }
 
@@ -180,11 +175,13 @@ pub fn to_svg(picture: &[SceneCommand]) -> String {
                 number(origin.1),
                 escape(text)
             ),
+            SceneCommand::PolylineBegin(color) => {
+                write!(svg, "<polyline fill=\"none\" stroke=\"{color}\" points=\"")
+            }
+            SceneCommand::Vertex(x, y) => write!(svg, "{},{} ", number(*x), number(*y)),
+            SceneCommand::PolylineEnd => writeln!(svg, "\"/>"),
             SceneCommand::Begin
             | SceneCommand::End
-            | SceneCommand::PolylineBegin(_)
-            | SceneCommand::Vertex(..)
-            | SceneCommand::PolylineEnd
             | SceneCommand::Span { .. }
             | SceneCommand::Edit { .. }
             | SceneCommand::Swatch { .. }

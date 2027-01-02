@@ -12,8 +12,8 @@ use crate::hir::{
     Interactive, MatchArm, Param, Pattern, PatternPayload, Span, Symbol,
 };
 use crate::invariant::required;
-use crate::ty::{Group, Row, Ty, TypeVar};
-use crate::vocab::{self, LIST_TAGS, Vocab};
+use crate::ty::{Group, Row, SHADOW_MARK, Ty, TypeVar, surface_name};
+use crate::vocab::{self, LIST_TAGS, RunOnce, Vocab};
 use goat_parser::cst::{Children, Goat, Node};
 use goat_parser::interp;
 use goat_parser::rule::Rule;
@@ -24,16 +24,21 @@ use std::sync::Arc;
 mod decl;
 mod expr;
 mod interactive;
+mod known;
 mod lists;
 mod loops;
 mod matches;
+pub(crate) use matches::is_program_literal;
+mod nested;
 pub mod payload;
 mod prune;
 mod suggest;
 mod tags;
 #[cfg(test)]
 mod tests;
+mod tries;
 
+pub use known::{Known, PreludeFn};
 pub use prune::{Pruned, prune_unreached_prelude};
 use prune::{defined_names, graft};
 
@@ -43,11 +48,6 @@ use prune::{defined_names, graft};
 // small (2 MB) thread stack, so any expression the checker accepts is safe to
 // walk. No real program nests this deep; pathological input gets a clean error.
 const MAX_DEPTH: usize = 256;
-
-/// Most arm bodies a program's list patterns may expand to. A pattern like
-/// `[a, ...rest]` after `[a, b, c, d]` re-lowers its body at each place the
-/// decision tree reaches it, so nested patterns multiply.
-const MAX_LIST_LEAVES: usize = 4096;
 
 /// Most `_` slots one tag group declares; each is a parameter of the group.
 const MAX_GROUP_SLOTS: usize = 256;
@@ -61,6 +61,10 @@ const _: () = assert!(Group::param(MAX_GROUP_SLOTS) > LIST_SLOT_BINDER);
 
 /// The name generated bindings for the pieces of a list carry.
 const LIST_NAME: &str = "list";
+
+/// The name the number of a `match`'s chosen arm is bound to, which no source
+/// can mention.
+const ARM_NAME: &str = "@arm";
 
 /// The name a `;`-sequenced value is bound to, which no source can mention.
 const DISCARD_NAME: &str = "_";
@@ -119,6 +123,7 @@ pub struct Lowered {
     pub dot_calls: HashMap<ExprId, DotCall>,
     /// Each `r::f`'s `Field`, by id.
     pub takes: HashMap<ExprId, Take>,
+    pub known: Known,
     pub errors: Vec<GoatError>,
     pub warnings: Vec<GoatError>,
     pub interactive: Option<Interactive>,
@@ -130,6 +135,8 @@ pub struct Lowered {
     pub tag_groups: Vec<Vec<String>>,
     /// The named groups, which a message calls their types by.
     pub groups: Vec<Arc<Group>>,
+    /// Each prelude tag the program replaces, with the program's group.
+    pub replaced: HashMap<String, Arc<Group>>,
 }
 
 /// Parse and lower `source` on its own, with no prelude and no host.
@@ -163,6 +170,8 @@ pub struct PreludeLowered {
     ctx: Lower,
     root: Expr,
     vocab: Vocab,
+    /// The prelude's functions from the modules of `vocab.run_once`.
+    run_once: HashMap<Symbol, RunOnce>,
 }
 
 /// Parse and lower `prelude` with the tags and decoders of `vocab` in scope.
@@ -180,12 +189,13 @@ pub fn lower_prelude(prelude: &str, vocab: &Vocab) -> Result<PreludeLowered, Vec
         ctx.tags.rank(tag);
         ctx.tags.host.insert(tag.clone());
     }
-    ctx.tags
-        .groups
-        .push(key.tags.iter().map(|(tag, _)| tag.clone()).collect());
+    ctx.tags.declared.push(key);
     let root = ctx.lower_source(prelude, FileId::Prelude)?;
+    ctx.tags.prelude = ctx.tags.by_name.clone();
     ctx.names.prelude_scope = defined_names(&root);
+    let run_once = interactive::run_once_functions(&root, &vocab.run_once);
     Ok(PreludeLowered {
+        run_once,
         ctx,
         root,
         vocab: vocab.clone(),
@@ -197,6 +207,11 @@ impl PreludeLowered {
         &self.vocab
     }
 
+    /// Whether a window program is refused the prelude's `symbol`.
+    pub(crate) fn is_run_once(&self, symbol: Symbol) -> bool {
+        self.run_once.contains_key(&symbol)
+    }
+
     /// Lower `source` after the prelude, making it the `rest` of the prelude's
     /// chain of `Let`s, so every prelude name is in scope for it. Spans keep
     /// the file they came from. Parse errors abort; name-resolution errors
@@ -205,7 +220,18 @@ impl PreludeLowered {
     pub fn lower_user(&self, source: &str) -> Result<Lowered, Vec<GoatError>> {
         let mut ctx = self.ctx.clone();
         let mut prelude_root = self.root.clone();
-        let user_root = ctx.lower_source(source, FileId::User)?;
+        let mut user_root = ctx.lower_source(source, FileId::User)?;
+        // Each unpacking nests the rest of its block in a `match`, which lowers to less code
+        // than the flat form, so that form is only for a program the nested one can't hold.
+        // If the flat one can't either, the program really is nested: keep the first errors.
+        if ctx.budget.exceeded {
+            let mut flat = self.ctx.clone();
+            flat.budget.flat_unpackings = true;
+            let flat_root = flat.lower_source(source, FileId::User)?;
+            if !flat.budget.exceeded {
+                (ctx, user_root) = (flat, flat_root);
+            }
+        }
 
         let mut root = if matches!(prelude_root.kind, ExprKind::Unit) {
             user_root
@@ -216,21 +242,30 @@ impl PreludeLowered {
             prelude_root
         };
         let interactive = ctx.make_interactive(&mut root, &self.vocab);
-        let mut groups: Vec<Arc<Group>> = Vec::new();
-        for group in ctx.tags.by_name.values().flatten() {
-            if !group.name.is_empty() && !groups.iter().any(|g| Arc::ptr_eq(g, group)) {
-                groups.push(group.clone());
-            }
+        if interactive.is_some() {
+            ctx.refuse_contract_tries(&mut root);
+            ctx.refuse_run_once_uses(&root, &self.run_once);
         }
+        let groups = ctx.tags.named_groups(self.ctx.tags.declared.len());
+        let diagnostics = ctx.diag.errors.iter_mut().chain(&mut ctx.diag.warnings);
+        diagnostics.for_each(GoatError::unmark_tags);
+        let replaced = ctx.tags.replacements();
+        let tag_groups = ctx.tags.group_labels();
+        let mut known = ctx.known;
+        known.prelude = PreludeFn::bound_in(&self.ctx.names.prelude_scope);
+        known.option = ctx.tags.prelude.get("Some").cloned().flatten();
+        known.result = ctx.tags.prelude.get("Ok").cloned().flatten();
         Ok(Lowered {
+            replaced,
             root,
             dot_calls: ctx.rewrites.dot_calls,
             takes: ctx.rewrites.takes,
+            known,
             errors: ctx.diag.errors,
             warnings: ctx.diag.warnings,
             interactive,
             tag_ranks: ctx.tags.ranks,
-            tag_groups: ctx.tags.groups,
+            tag_groups,
             groups,
         })
     }
@@ -338,6 +373,14 @@ struct Names {
     /// binding's name: `Some` is its reserved symbol, `None` a repeat of an
     /// earlier name in the group, which shadows it.
     grouped: HashMap<usize, Option<Symbol>>,
+    /// The starts of the expressions that continue a block whose functions
+    /// are already bound.
+    continuations: HashSet<usize>,
+    /// Every binding some use has resolved to.
+    used: HashSet<Symbol>,
+    /// The starts of the top-level list destructurings that the
+    /// `init`/`update`/`draw` contract needs in the block's chain.
+    contract_chains: HashSet<usize>,
     /// The names the prelude defines, in scope for the user's source.
     prelude_scope: HashMap<String, Symbol>,
     /// The foreign types in scope by the symbol their declaration binds, each
@@ -349,20 +392,75 @@ struct Names {
 /// The tag namespace.
 #[derive(Clone, Default)]
 struct Tags {
-    /// Every declared tag, built-in and written: one flat namespace for the
-    /// whole program, each tag with the closed group it belongs to, if any.
+    /// Every tag the source being lowered can name, each with the closed group
+    /// it belongs to, if any. A program's own tag takes its name from the
+    /// prelude's.
     by_name: HashMap<String, Option<Arc<Group>>>,
+    /// The names as the prelude left them, which list syntax still means.
+    prelude: HashMap<String, Option<Arc<Group>>>,
+    /// The names whose program tag replaces a prelude tag (ADR 0016).
+    replaced: HashSet<String>,
+    /// Every declared group, the prelude's first, shadowed ones included.
+    declared: Vec<Arc<Group>>,
     /// The tags the host provides, which a program may not declare again.
     host: HashSet<String>,
     /// Each tag's place in declaration order, which `<` follows (ADR 0036).
     ranks: HashMap<String, u32>,
-    groups: Vec<Vec<String>>,
 }
 
 impl Tags {
     fn rank(&mut self, tag: &str) {
         let next = self.ranks.len() as u32;
         self.ranks.entry(tag.to_string()).or_insert(next);
+    }
+
+    /// The label of the tag the source writes as `name`.
+    fn label(&self, name: &str) -> String {
+        match self.replaced.contains(name) {
+            true => format!("{name}{SHADOW_MARK}"),
+            false => name.to_string(),
+        }
+    }
+
+    /// The group of the list's tag `name`: the prelude's, whatever the program
+    /// calls its own tags, and the program's only where there is no prelude.
+    fn list_group(&self, name: &str) -> Option<Arc<Group>> {
+        self.prelude
+            .get(name)
+            .or_else(|| self.by_name.get(name))
+            .cloned()
+            .flatten()
+    }
+
+    /// The labels of each declared group.
+    fn group_labels(&self) -> Vec<Vec<String>> {
+        let labels = |g: &Arc<Group>| g.tags.iter().map(|(label, _)| label.clone()).collect();
+        self.declared.iter().map(labels).collect()
+    }
+
+    fn replacements(&self) -> HashMap<String, Arc<Group>> {
+        let group = |name: &String| Some((name.clone(), self.by_name.get(name)?.clone()?));
+        self.replaced.iter().filter_map(group).collect()
+    }
+
+    /// The groups a message calls by name. One of the prelude's first
+    /// `built_in` whose name the program also uses is called goat's.
+    fn named_groups(&self, built_in: usize) -> Vec<Arc<Group>> {
+        let (prelude, program) = self.declared.split_at(built_in);
+        let taken: HashSet<&str> = program.iter().map(|g| g.name.as_str()).collect();
+        let prelude = prelude
+            .iter()
+            .map(|group| match taken.contains(group.name.as_str()) {
+                true => Arc::new(Group {
+                    name: format!("goat's {}", group.name),
+                    ..(**group).clone()
+                }),
+                false => group.clone(),
+            });
+        prelude
+            .chain(program.iter().cloned())
+            .filter(|g| !g.name.is_empty())
+            .collect()
     }
 }
 
@@ -378,11 +476,14 @@ struct Rewrites {
     unclaimed_methods: HashMap<ExprId, Span>,
 }
 
-/// How much of the nesting and expansion limits the program has used.
+/// How much of the nesting limit the program has used.
 #[derive(Clone, Default)]
 struct Budget {
     depth: usize,
-    list_leaves: usize,
+    /// Something was refused for passing [`MAX_DEPTH`].
+    exceeded: bool,
+    /// A block's unpackings are lowered beside each other, not each inside the last.
+    flat_unpackings: bool,
 }
 
 #[derive(Clone, Default)]
@@ -392,8 +493,11 @@ struct Lower {
     names: Names,
     tags: Tags,
     rewrites: Rewrites,
+    known: Known,
     budget: Budget,
     file: FileId,
+    /// What a `?` here would hand its failure back to.
+    returns: tries::Returns,
 }
 
 impl Lower {
@@ -411,6 +515,9 @@ impl Lower {
             return Err(diagnostics
                 .into_iter()
                 .map(|d| {
+                    if let Some(error) = nested::nested_pattern(recovered.cst.root(), &d, file) {
+                        return error;
+                    }
                     let message = if d.too_deep {
                         d.message
                     } else {
@@ -424,7 +531,7 @@ impl Lower {
             Goat::cast(recovered.cst.root()),
             "the root is the goat node",
         );
-        debug_assert!(self.names.grouped.is_empty());
+        debug_assert!(self.names.grouped.is_empty() && self.names.continuations.is_empty());
         for decl in goat.tag_decls() {
             tags::declare_tags(&mut self.tags, &mut self.diag, file, decl.node());
         }
@@ -448,6 +555,11 @@ impl Lower {
             ));
         }
         Ok(root)
+    }
+
+    fn refuse_depth(&mut self, span: Span, message: &str) {
+        self.budget.exceeded = true;
+        self.diag.errors.push(GoatError::new(span, message));
     }
 
     fn span_of(&self, pair: &Node) -> Span {

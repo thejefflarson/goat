@@ -4,7 +4,7 @@
 
 use goat_checker::Vocab;
 use goat_checker::ty::{Group, Row, Ty};
-use goat_checker::vocab::{Decode, EventTag, SceneCalls, ShapeTag, payload_list};
+use goat_checker::vocab::{Decode, EventTag, RunOnce, SceneCalls, ShapeTag, payload_list};
 
 /// The `foreign` declarations of the turtle host.
 pub const DECLARATIONS: &str = include_str!("../../prelude/turtle.goat");
@@ -117,10 +117,14 @@ pub fn vocab() -> Vocab {
         ],
         keys,
         prelude: KEYS.to_string(),
+        run_once: vec![RunOnce {
+            module: goat_turtle::MODULE.to_string(),
+            instead: "Line".to_string(),
+        }],
     }
 }
 
-pub use goat_turtle::{Command, MAX_COMMANDS, Stroke, TurtleHost};
+pub use goat_turtle::{Command, Stroke, TurtleHost};
 
 #[cfg(test)]
 mod tests {

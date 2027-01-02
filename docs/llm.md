@@ -33,10 +33,23 @@ goat build program.goat -o out   # a standalone native executable
 goat build game.goat -o Game.app # a signed macOS app bundle (interactive programs)
 ```
 
+`check`, `build` and `run` work out from the names a program uses whether it is
+written for the turtle or the canvas; `--turtle` and `--canvas` choose instead.
+All of them print the same warnings on stderr, and a warning changes no exit
+status. A canvas program cannot be built for a board (`--target embedded`).
+With `--board c3|c6|rp2040`, `check` and `build` refuse a program that names a `foreign` function
+the board does not provide: the turtle's `forward`, or a `foreign` line of your own for hardware the
+board does not have ("this board has no `forward`"). Declaring one without naming it is fine. The
+boards provide `gpio` `write` `(Int, Bool) -> Unit`, `timer` `delay` `(Int) -> Unit`, `timer`
+`millis` `() -> Int` and `serial` `print` `(String) -> Unit`. The c3 also provides `strip` `set`
+`(Int, Int, Int, Int) -> Unit` and `strip` `show` `(Int) -> Unit` for a WS2812 ("NeoPixel") strip:
+`set(index, red, green, blue)` colours one light of 64, counting from 0, with colours from 0 to
+255, and `show(pin)` sends them all to the strip on that pin. A value out of range changes nothing.
+
 `goat build` emits LLVM IR and has clang link it with `libgoat_native.a`,
 which the `goat` binary carries (`cargo build -p goat_cli` builds it in; a copy
 beside the executable or at `$GOAT_NATIVE_LIB` takes precedence). `$GOAT_CLANG` picks the clang; otherwise
-it tries `clang-23`, `clang-17`, then `clang`. `$GOAT_CLANG_EXTRA` adds clang flags to a run-once link; it exists for the ThreadSanitizer CI leg (`-fsanitize=thread`, with a runtime built to match via `$GOAT_NATIVE_LIB`) and is not a supported interface. The executable prints to stdout,
+it tries `clang-23`, `clang-17`, then `clang`. The executable prints to stdout,
 reports a trap on stderr as `goat run` does and exits non-zero, and takes
 `-o OUT.svg` to save the turtle's drawing. An interactive program opens an
 AppKit window on macOS. When `-o` ends in `.app`, the build writes a macOS app
@@ -184,11 +197,38 @@ apply = program(f, x) do f(x) done
 apply(double, 21)   # 42
 ```
 
-Functions defined together in a scope are **mutually recursive** — order does
-not matter; each can call the others and itself. That includes the values
-between them: a function may be defined above or below a value that uses it,
-and the whole group is typed before such a value is, so the value does not
-fix the types the functions can take.
+Every function of a block is visible **from the top of the block**, so order
+does not matter: functions call each other and themselves, and a line may call
+one written below it. A function a value uses is typed before the value is, so
+the value does not fix the types it can take.
+
+```goat
+x = twice(4)
+twice = program(n) do n * 2 done
+x                # 8
+```
+
+Running a function before a value it reads exists is refused:
+
+```goat error
+b();             # error: `b` uses `m` before it is defined
+m = 5
+b = program() do m done
+b()
+```
+
+A function's name wins in its whole block over a built-in and over an enclosing
+block or parameter: with your own `sum`, lines above it call yours. A value of
+the same name shadows it from the line where the value is written, as any value
+does, until the function's own line:
+
+```goat
+print(f());      # 2: the function
+f = 1
+print(f);        # 1: the value
+f = program() do 2 done
+f()              # 2: the function again
+```
 
 ### Closures
 
@@ -339,6 +379,12 @@ Every tag belongs to a group, and a group is closed: a `match` over it must
 handle every tag, with no `else`. Tags that go together are declared together,
 `tag Shape = Circle(Number) | Dot`, and a lone `tag Done` is a group of one. Two
 groups never mix, so `if c then Done else Dot done` is an error.
+
+A tag of yours may use a name the prelude uses, such as `Some`, `None`,
+`Ok`, `Err`, `Empty` or `Link`. Throughout your program the name then means your tag, and you
+cannot name the prelude's one. The prelude's functions still answer their own,
+and `[..]`, list patterns and `for` still mean the built-in list. Within one
+program a name is declared once.
 
 A payload type is `Number`, `Int`, `Bool`, `Unit`, `String`, a record or list of
 those, the group's own name, or `_`. Each `_` leaves a type to each use, so a
@@ -514,7 +560,8 @@ print(y)     # 1
 
 Lists come with a toolbox, no setup needed: `length`, `first`, `rest`, `item`
 (counts from 0; a negative position counts from the end), `add`, `join`, `reverse`, `sort`, `sum`, `biggest`, `smallest`,
-`has`, `each`, `change_each`, `keep` and `count`.
+`has`, `each`, `change_each`, `keep` and `count`. `first`, `rest`, `item`, `biggest` and
+`smallest` may find nothing, so they answer an [option](#options-something-or-nothing).
 
 ```goat
 scores = [7, 1, 9, 4]
@@ -522,7 +569,7 @@ big = program(n) do n > 3 done
 double = program(n) do n * 2 done
 print(sort(scores));                          # [1, 4, 7, 9]
 print(change_each(keep(scores, big), double)); # [14, 18, 8]
-print(item(scores, 2));                       # 1
+print(item(scores, 2));                       # Some(1)
 print(join(scores, [5, 6]));                  # [7, 1, 9, 4, 5, 6]
 print(has(scores, 4));                        # true
 sum(scores)                                   # 21
@@ -565,7 +612,8 @@ sort(h)                              # [[1, 9], [2, 3], [2, 8]]
 ```
 
 `sort`, `biggest`, `smallest` and `insert_sorted` use the same order, so they
-work on strings, records and lists too: `sort(["pear", "apple", "fig"])`.
+work on strings, records and lists too: `sort(["pear", "apple", "fig"])`. `None`
+is below every `Some`.
 
 ```goat error
 f = program(n) do n done
@@ -581,14 +629,14 @@ every rule.
 Use `dict()` where you would use an object as a map in JavaScript. It maps keys
 to values and keeps them in key order. `set` and `remove` don't change the
 dictionary; they give back a new one, so they chain and the old one stays as it
-was. `get` gives back `Found(value)` or `Missing`, so a lookup never fails.
+was. `get` gives back `Some(value)` or `None`, so a lookup never fails.
 
 ```goat
 scores = dict().set("ana", 3).set("bo", 5)
 more = scores.set("cy", 1)
 points = match more.get("ana") do
-  Found(n) then n
-  Missing then 0
+  Some(n) then n
+  None then 0
 done
 print(points);                 # 3
 print(more.has("bo"));         # true
@@ -613,6 +661,96 @@ change_each(people.keys(), program(p) do p.name done)   # ["Amy", "Zed"]
 
 Each operation takes about log2(n) steps (`size` visits every entry).
 
+### Options: something or nothing
+
+Some lookups may find nothing: `item`, `first`, `rest`, `biggest`, `smallest`,
+`char_at`, a dictionary's `get` and `try_receive`. They answer an option, which
+is `Some(value)` when there is something and `None` when there isn't. An option
+is a value of its own, not the thing inside it, so `item(xs, 0) + 1` is an error.
+
+```goat
+colors = ["red", "green", "blue"];
+print(first(colors));                          # Some("red")
+print(item(colors, 9));                        # None
+match item(colors, 1) do
+  Some(color) then print(color)                # green
+  None then print("no such color")
+done;
+print(unwrap_or(item(colors, 9), "gray"));     # gray
+print(expect(first(colors), "no colors"));     # red
+print(first(colors) == Some("red"));           # true
+half = program(n) do if n % 2 == 0 then Some(n // 2) else None done done;
+print(and_then(half(12), half));               # Some(3)
+print(and_then(half(6), half))                 # None
+```
+
+- `unwrap_or(option, fallback)` is what is inside, or `fallback` for `None`.
+- `expect(option, why)` is what is inside, and stops the program with the text `why` for `None`.
+- `and_then(option, next)` hands what is inside to `next`, which answers an option itself, and
+  stays `None` for `None`.
+
+A program may make options of its own with `Some` and `None`. Dropping an option as a statement
+is fine. `byte_at` and `byte_slice` are not options: a bad position stops the program.
+
+### Results: it worked, or why it didn't
+
+A result is `Ok(value)` when something worked and `Err(why)` when it didn't.
+
+```goat
+prices = dict().set("tea", 3);
+price = program(thing) do
+  ok_or(prices.get(thing), join_text("no price for ", thing))
+done;
+match price("pie") do
+  Ok(coins) then print(coins)
+  Err(why) then print(why)                     # no price for pie
+done;
+print(unwrap(price("tea")));                   # 3
+print(to_option(price("pie")));                # None
+ignored = price("pie");                        # dropped on purpose
+print(price("tea"))                            # Ok(3)
+```
+
+- `ok_or(option, why)` is `Ok` of what is inside, or `Err(why)` for `None`.
+- `unwrap(result)` is what `Ok` holds. For `Err(why)` it stops the program with `why`, which
+  has to be text.
+- `to_option(result)` is `Some` of what `Ok` holds, or `None`; the reason is dropped.
+
+`unwrap_or`, `expect` and `and_then` are for options, not results.
+
+**You may not drop a result.** A result, or an option holding one, is refused when it is thrown
+away: before a `;`, as a loop's body, or as the program's last value. `match` it, `unwrap` it, or
+give it a name (`ignored = …`) to drop it on purpose. The checker cannot see this inside a general
+function, where the value's type is not yet known, or when `each` is given a function that answers
+a result.
+
+```goat error
+price = program(thing) do ok_or(dict().set("tea", 3).get(thing), "no price") done;
+price("pie");
+print("done")
+```
+
+### `?`: hand a failure back
+
+Inside a `program`, `e?` takes the value out of `Ok` or `Some`. For `Err(why)` or `None` the
+`program` stops there and answers that failure, so the `program` must answer a result or an option
+itself.
+
+```goat
+prices = dict().set("tea", 3).set("cake", 5);
+price = program(thing) do ok_or(prices.get(thing), join_text("no price for ", thing)) done;
+total = program(a, b) do Ok(price(a)? + price(b)?) done;   # not: price(a)? + price(b)?
+print(total("tea", "cake"));                  # Ok(8)
+print(total("pie", "cake"))                   # Err("no price for pie")
+```
+
+- Wrap the answer yourself, in `Ok(…)` or `Some(…)`.
+- `?` returns from the nearest `program` only, and works in an `if` and a `match` arm.
+- Both sides are results, holding the same kind of `Err`, or both are options. To cross over
+  write `ok_or(option, why)?` in a result and `to_option(result)?` in an option.
+- `?` is refused at the top level, inside a loop's body, and in `update` and `draw`: use `match`.
+- goat has to be able to tell which of the two it is. When nothing says, use `match`.
+
 ### Turtle drawing
 
 `forward`, `back`, `left`, `right` take a number (degrees for turns), `pen_up`
@@ -635,6 +773,16 @@ through. The host calls `update(model, event)` for each event, which returns the
 new model, and `draw(model)`, which returns a list of shapes. Only the events
 `update` names are sent. See `examples/interactive.goat`, `examples/shapes.goat`
 and `examples/canvas/` for the events and shapes each host knows.
+
+An interactive program has no turtle: `forward`, `color` and the other turtle
+commands are errors in it, even in a function nothing calls. Return shapes from
+`draw` instead.
+
+`goat run` runs an interactive program with no window, to check what it prints and draws: it calls
+`draw`, then sends 60 frame events (`Tick` or `Frame`, 16 milliseconds each) and calls `draw` after
+each, with no key or pointer events. What the program prints goes to stdout, `goat: ran 60 frames`
+goes to stderr, and `-o OUT.svg` saves the last picture. A program whose `update` names no frame
+event is drawn once. `--interpret` does not run interactive programs.
 
 ```goat
 init = {ticks: 0}
@@ -677,15 +825,17 @@ one character.
 print(char_count("goat"));       # 4
 print(char_count("é"));          # 1 (byte_length says 2)
 print(char_count("日本"));        # 2
-print(char_at("goat", 0));       # "g", a new one-character String
-print(char_at("日本", 1));        # "本"
-print(char_at("日本", -1));       # "本": -1 is the last character
-print(char_at("goat", 0) == "g") # true
+print(char_at("goat", 0));       # Some("g")
+print(expect(char_at("日本", 1), "two characters"));    # 本
+print(unwrap_or(char_at("日本", -1), "?"));            # 本: -1 is the last character
+print(char_at("日本", 2));        # None
+print(char_at("goat", 0) == Some("g")) # true
 ```
 
 `char_at(s, i)` counts from 0, like `item(xs, 0)`, and a negative position
-counts from the end. A position before the first character or past the last one
-stops the program with a trap pointing at the call. Both read
+counts from the end. It answers `Some(character)`, or `None` for a position
+before the first character or past the last one, so take the character out as
+below. `char_count` and `char_at` read
 the whole string up to the position, so use them for short words, not in a hot
 loop over a long text.
 
@@ -725,6 +875,20 @@ That is fine for a line or a label and slow for a large document.
 turn a number into text; `examples/building_text.goat` writes a whole number out
 digit by digit with `byte_slice("0123456789", d, 1)`.
 
+### Stopping on purpose: `trap`
+
+`trap` stops the program with a message. It fits wherever a value is expected, and the
+message is any text, written out or built while the program runs:
+
+```goat
+half = program(n) do
+  if n % 2 == 0 then n // 2 else trap(join_text("not even: ", "odd")) done
+done
+print(half(4))
+```
+
+This prints `2`. The message must be text (`trap(3)` is an error), and there is exactly one.
+
 ### Working together: `change_together`
 
 ```goat
@@ -740,8 +904,8 @@ would in `change_each`. It is written in goat on top of `spawn`; see `prelude/pr
 
 `agent(inbox, state, update)` is the other helper: a task that owns `state` and changes it one
 message at a time. Messages go to `inbox`, a `channel()`. For each one the task asks
-`update(state, message)`, which answers `Found(new_state)` to go on or `Missing` to stop; the
-handle's `receive()` is then the state it stopped with. A message can carry a reply channel for the
+`update(state, message)`, which answers `Some(new_state)` to go on or `None` to stop; the
+handle's `receive()` is then `Ok` of the state it stopped with. A message can carry a reply channel for the
 agent to answer on. See `examples/creatures.goat`, and `examples/canvas/mandelbrot.goat` for
 `change_together`.
 
@@ -749,13 +913,38 @@ agent to answer on. See `examples/creatures.goat`, and `examples/canvas/mandelbr
 
 ```goat
 job = spawn(program() do 6 * 7 done);
-print(job.receive())                   # 42
+print(job.receive());                  # Ok(42)
+print(unwrap(job.receive()) + 1)       # 43
 ```
 
 `spawn(task)` runs `task`, a program with no parameters, and gives back a handle whose
-`receive()` is the task's result, waiting for it if it is not done. `spawn(work())` is rejected:
-`spawn` takes the program to run, `spawn(program() do work() done)`. A trap in a task comes out of
-the `receive()` that asks for its result.
+`receive()` waits for the task to finish and answers a `Result`: `Ok(answer)` for a task that
+finished. `unwrap(job.receive())` takes the answer out, or `match` it. As with any result, a
+program that drops `job.receive()` is refused; to wait for a task and ignore its answer, write
+`ignored = job.receive()`. `spawn(work())` is rejected: `spawn` takes the program to run,
+`spawn(program() do work() done)`.
+
+A task that fails answers `Err` with the words the program would have stopped with, and the
+program carries on:
+
+```goat
+divide = program(n) do spawn(program() do 12 // n done) done;
+match divide(0).receive() do
+  Ok(x) then print(x)
+  Err(why) then print(why)             # division by zero
+done
+```
+
+That covers a `trap`, a call to the host that fails, an arithmetic stop such as `1 // 0`, and a list
+pattern that doesn't fit. `unwrap(job.receive())` stops the program with those words. Running out of
+memory, calling yourself too deeply, Stop, and waiting for a message nobody can send still stop the
+program. So does a failure nobody listens to: at once when no handle is left, when the last handle
+is dropped, or at the latest when the program ends.
+
+This holds everywhere except on a board, where a failed task still stops the program at its
+`spawn`; `--target embedded` builds and runs behave like a board. A window never ends, so a task's
+handle kept in the model is checked for a failure nobody heard when the model lets go of it, or when
+the window closes.
 
 A task is a thread of the computer, so tasks can run at the same time and what they print can come
 out in any order; a program whose channels each have one sender, whose tasks wait only in
@@ -784,18 +973,18 @@ type of message, and `c = channel()` fixes it at the first `send`.
 
 ```goat
 talk = channel();
-print(talk.try_receive());             # Missing: nothing has arrived
+print(talk.try_receive());             # None: nothing has arrived
 talk.send(7);
-print(talk.try_receive())              # Found(7)
+print(talk.try_receive())              # Some(7)
 ```
 
-`try_receive()` on a channel is `Found(message)` when one is waiting, taking it off, and `Missing`
-when none is; it never waits. On a task's handle it is `Found(result)` once the task is done and
-`Missing` before, so a program that must not stand still, such as an interactive one, can start a
+`try_receive()` on a channel is `Some(message)` when one is waiting, taking it off, and `None`
+when none is; it never waits. On a task's handle it is `Some(Ok(answer))` once the task is done and
+`None` before (`match` the `Some`, then `match` what it holds), so a program that must not stand still, such as an interactive one, can start a
 task in `init` and ask on every frame. See `examples/canvas/background.goat`.
 
-On the hosts that run a task to the end when it is spawned (the interpreter, wasm, the window
-hosts and the boards) a `receive` that finds nothing waiting, or a `send` on a full bounded
+On the hosts that run a task to the end when it is spawned (the interpreter, wasm, the editor's
+and the web's windows and the boards) a `receive` that finds nothing waiting, or a `send` on a full bounded
 channel, would wait for a task that cannot run, so the program stops with "waiting for a message
 nobody can send", pointing at the call; on a board (`--target embedded`) the message is "tasks
 can't wait for messages on this device yet". Send a task's messages before it starts if it must run
@@ -924,7 +1113,11 @@ sum(change_each([1, 2, 3], triple)) / 3
   with `::` (`tools::double(5)`); never `ball::moved()` or `tools.double(5)`.
 - Keep the result of a method: `ball2 = ball.moved()`. A method never changes
   `ball`.
-- Use `dict()` for a map (`dict().set(k, v)`, `.get(k)` is `Found(v)` or
-  `Missing`), not a record with computed keys.
+- Use `dict()` for a map (`dict().set(k, v)`, `.get(k)` is `Some(v)` or
+  `None`), not a record with computed keys.
+- `item`, `first`, `rest`, `biggest`, `smallest` and `char_at` answer an option:
+  `match` it, or use `unwrap_or`, `expect` or `and_then`.
+- Never drop a result: `match` it, `unwrap` it, or name it (`ignored = price("pie")`).
+- `?` only works inside a `program` that itself answers a result or an option.
 - No field assignment, no `::` namespaces, no methods on strings or lists.
 - No type annotations anywhere.

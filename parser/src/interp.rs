@@ -12,7 +12,9 @@ use std::fmt;
 use std::ops::Range;
 
 /// Expression levels, the bound lowering applies to the same program: deeper
-/// nesting fails the parse, so a pathological program cannot overflow the stack.
+/// nesting fails the parse, so a pathological program cannot overflow the passes
+/// that walk its tree. What follows a destructuring is the rest of its block, not
+/// a level.
 const MAX_NESTING: usize = 256;
 
 pub const TOO_DEEP: &str = "expression nested too deeply";
@@ -150,6 +152,48 @@ struct Run<'a> {
     sync: &'static [String],
     /// The token at which nesting first hit the cap.
     too_deep: Option<usize>,
+    /// The rule whose `expr` is not a level.
+    destructure: Option<u16>,
+}
+
+/// A construct that has been entered and waits for the piece inside it. The
+/// interpreter keeps these on the heap, so a long block costs no native stack.
+enum Frame {
+    Rule {
+        id: u16,
+        mark: Mark,
+        walls: usize,
+        sync: &'static [String],
+        anchors: usize,
+        nests: bool,
+    },
+    Seq {
+        items: &'static [Expr],
+        next: usize,
+        mark: Mark,
+    },
+    Choice {
+        alternatives: &'static [Expr],
+        next: usize,
+        mark: Mark,
+    },
+    Opt(Mark),
+    Repeat {
+        inner: &'static Expr,
+        plus: bool,
+        count: usize,
+        mark: Mark,
+    },
+    Expect {
+        inner: &'static Expr,
+        mark: Mark,
+        skipped: bool,
+    },
+}
+
+enum Step {
+    Enter(&'static Expr),
+    Done(bool),
 }
 
 impl<'a> Run<'a> {
@@ -168,6 +212,7 @@ impl<'a> Run<'a> {
             walls: 0,
             sync: &[],
             too_deep: None,
+            destructure: grammar.id("destructure"),
         }
     }
 
@@ -207,140 +252,251 @@ impl<'a> Run<'a> {
     }
 
     fn rule(&mut self, id: u16) -> bool {
-        let grammar = self.grammar;
-        let rule = grammar.rule(id);
-        if rule.nest && self.nesting == MAX_NESTING {
-            let last = self.tokens.len().saturating_sub(1);
-            self.too_deep.get_or_insert(self.position.min(last));
-            return false;
-        }
-        let mark = self.mark();
-        let (walls, sync) = (self.walls, self.sync);
-        let anchors = self.anchors.len();
-        if !rule.silent {
-            self.events.push(Event::Open(Kind::Rule(id)));
-            self.walls = anchors;
-            self.sync = &rule.sync;
-        }
-        self.anchors.extend(rule.anchors.iter().map(String::as_str));
-        self.nesting += usize::from(rule.nest);
-        let matched = self.expr(&rule.body);
-        self.nesting -= usize::from(rule.nest);
-        self.anchors.truncate(anchors);
-        (self.walls, self.sync) = (walls, sync);
-        if !matched {
-            self.reset(mark);
-            return false;
-        }
-        if !rule.silent {
-            self.events.push(Event::Close);
-        }
-        true
+        let mut stack = Vec::new();
+        let step = self.enter_rule(id, &mut stack);
+        self.drive(step, stack)
     }
 
     fn expr(&mut self, expr: &'static Expr) -> bool {
-        match expr {
-            Expr::Rule(id) => self.rule(*id),
-            Expr::Terminal(terminal) => self.terminal(terminal),
-            Expr::Seq(items) => self.sequence(items),
-            Expr::Choice(alternatives) => self.choice(alternatives),
-            Expr::Opt(inner) => {
-                self.optional(inner);
-                true
-            }
-            Expr::Star(inner) => {
-                self.repeat(inner);
-                true
-            }
-            Expr::Plus(inner) => self.repeat(inner) > 0,
-            Expr::Expect(inner) => self.expect(inner),
+        self.drive(Step::Enter(expr), Vec::new())
+    }
+
+    fn drive(&mut self, mut step: Step, mut stack: Vec<Frame>) -> bool {
+        loop {
+            step = match step {
+                Step::Enter(expr) => self.enter(expr, &mut stack),
+                Step::Done(matched) => match stack.pop() {
+                    Some(frame) => self.resume(frame, matched, &mut stack),
+                    None => return matched,
+                },
+            };
         }
     }
 
-    fn sequence(&mut self, items: &'static [Expr]) -> bool {
-        let mark = self.mark();
-        for (i, item) in items.iter().enumerate() {
-            if i > 0 {
+    fn enter(&mut self, expr: &'static Expr, stack: &mut Vec<Frame>) -> Step {
+        let (frame, inner) = match expr {
+            Expr::Rule(id) => return self.enter_rule(*id, stack),
+            Expr::Terminal(terminal) => return Step::Done(self.terminal(terminal)),
+            Expr::Seq(items) => match items.first() {
+                Some(first) => {
+                    let mark = self.mark();
+                    let next = 1;
+                    (Frame::Seq { items, next, mark }, first)
+                }
+                None => return Step::Done(true),
+            },
+            Expr::Choice(alternatives) => match alternatives.first() {
+                Some(first) => {
+                    let mark = self.mark();
+                    let next = 1;
+                    let frame = Frame::Choice {
+                        alternatives,
+                        next,
+                        mark,
+                    };
+                    (frame, first)
+                }
+                None => return Step::Done(false),
+            },
+            Expr::Opt(inner) => (Frame::Opt(self.mark()), &**inner),
+            Expr::Star(inner) | Expr::Plus(inner) => {
+                let frame = Frame::Repeat {
+                    inner,
+                    plus: matches!(expr, Expr::Plus(_)),
+                    count: 0,
+                    mark: self.mark(),
+                };
+                (frame, &**inner)
+            }
+            Expr::Expect(inner) => {
+                let frame = Frame::Expect {
+                    inner,
+                    mark: self.mark(),
+                    skipped: false,
+                };
+                (frame, &**inner)
+            }
+        };
+        stack.push(frame);
+        Step::Enter(inner)
+    }
+
+    fn enter_rule(&mut self, id: u16, stack: &mut Vec<Frame>) -> Step {
+        let grammar = self.grammar;
+        let rule = grammar.rule(id);
+        let nests = rule.nest && !self.is_rest_of_block(stack);
+        if nests && self.nesting == MAX_NESTING {
+            let last = self.tokens.len().saturating_sub(1);
+            self.too_deep.get_or_insert(self.position.min(last));
+            return Step::Done(false);
+        }
+        stack.push(Frame::Rule {
+            id,
+            mark: self.mark(),
+            walls: self.walls,
+            sync: self.sync,
+            anchors: self.anchors.len(),
+            nests,
+        });
+        if !rule.silent {
+            self.events.push(Event::Open(Kind::Rule(id)));
+            self.walls = self.anchors.len();
+            self.sync = &rule.sync;
+        }
+        self.anchors.extend(rule.anchors.iter().map(String::as_str));
+        self.nesting += usize::from(nests);
+        Step::Enter(&rule.body)
+    }
+
+    /// Whether a rule entered now sits directly in a destructuring, whose one
+    /// nesting rule is the `expr` after it.
+    fn is_rest_of_block(&self, stack: &[Frame]) -> bool {
+        let enclosing = stack.iter().rev().find_map(|frame| match frame {
+            Frame::Rule { id, .. } => Some(*id),
+            _ => None,
+        });
+        enclosing.is_some() && enclosing == self.destructure
+    }
+
+    /// Carry on with `frame`, whose piece `matched` or did not.
+    fn resume(&mut self, frame: Frame, matched: bool, stack: &mut Vec<Frame>) -> Step {
+        match frame {
+            Frame::Rule {
+                id,
+                mark,
+                walls,
+                sync,
+                anchors,
+                nests,
+            } => {
+                self.nesting -= usize::from(nests);
+                self.anchors.truncate(anchors);
+                (self.walls, self.sync) = (walls, sync);
+                if !matched {
+                    self.reset(mark);
+                } else if !self.grammar.rule(id).silent {
+                    self.events.push(Event::Close);
+                }
+                Step::Done(matched)
+            }
+            Frame::Seq { items, next, mark } => {
+                if !matched {
+                    self.reset(mark);
+                    return Step::Done(false);
+                }
+                let Some(item) = items.get(next) else {
+                    return Step::Done(true);
+                };
                 self.events.push(Event::Skip);
+                let next = next + 1;
+                stack.push(Frame::Seq { items, next, mark });
+                Step::Enter(item)
             }
-            if !self.expr(item) {
+            Frame::Choice {
+                alternatives,
+                next,
+                mark,
+            } => {
+                if matched {
+                    return Step::Done(true);
+                }
                 self.reset(mark);
-                return false;
+                let Some(alternative) = alternatives.get(next) else {
+                    return Step::Done(false);
+                };
+                stack.push(Frame::Choice {
+                    alternatives,
+                    next: next + 1,
+                    mark,
+                });
+                Step::Enter(alternative)
             }
+            Frame::Opt(mark) => {
+                if !matched {
+                    self.reset(mark);
+                }
+                Step::Done(true)
+            }
+            // Match `inner` as many times as it will.
+            Frame::Repeat {
+                inner,
+                plus,
+                count,
+                mark,
+            } => {
+                if !matched {
+                    self.reset(mark);
+                    return Step::Done(!plus || count > 0);
+                }
+                if self.position == mark.position {
+                    return Step::Done(true);
+                }
+                let mark = self.mark();
+                self.events.push(Event::Skip);
+                stack.push(Frame::Repeat {
+                    inner,
+                    plus,
+                    count: count + 1,
+                    mark,
+                });
+                Step::Enter(inner)
+            }
+            Frame::Expect {
+                inner,
+                mark,
+                skipped,
+            } => {
+                if matched {
+                    return Step::Done(true);
+                }
+                if !skipped {
+                    self.reset(mark);
+                    if !self.recover {
+                        return Step::Done(false);
+                    }
+                    if self.skip_to(inner) {
+                        stack.push(Frame::Expect {
+                            inner,
+                            mark,
+                            skipped: true,
+                        });
+                        return Step::Enter(inner);
+                    }
+                }
+                self.missing(inner);
+                Step::Done(true)
+            }
+        }
+    }
+
+    /// A required piece is absent. When the keyword it spells lies ahead within
+    /// reach, the tokens up to it become an `ERROR` node, to try `inner` again
+    /// there. It is out of reach past a token an enclosing rule anchors or this
+    /// rule syncs on.
+    fn skip_to(&mut self, inner: &'static Expr) -> bool {
+        let Expected::Text(text) = self.expected(inner) else {
+            return false;
+        };
+        let mut end = self.position;
+        while end < self.tokens.len() && self.text(end) != text && !self.is_wall(end) {
+            end += 1;
+        }
+        if end >= self.tokens.len() || self.text(end) != text {
+            return false;
+        }
+        let message = format!("unexpected input, expected `{text}`");
+        if text == "done" {
+            self.statement_junk(end, &message);
+        } else {
+            self.junk(end, &message);
         }
         true
     }
 
-    fn choice(&mut self, alternatives: &'static [Expr]) -> bool {
-        let mark = self.mark();
-        for alternative in alternatives {
-            if self.expr(alternative) {
-                return true;
-            }
-            self.reset(mark);
-        }
-        false
-    }
-
-    fn optional(&mut self, inner: &'static Expr) {
-        let mark = self.mark();
-        if !self.expr(inner) {
-            self.reset(mark);
-        }
-    }
-
-    /// Match `inner` as many times as it will, returning how many.
-    fn repeat(&mut self, inner: &'static Expr) -> usize {
-        let mut count = 0;
-        loop {
-            let mark = self.mark();
-            if count > 0 {
-                self.events.push(Event::Skip);
-            }
-            if !self.expr(inner) {
-                self.reset(mark);
-                return count;
-            }
-            count += 1;
-            if self.position == mark.position {
-                return count;
-            }
-        }
-    }
-
-    /// A required piece. When it is absent and recovery is on, the tokens up to
-    /// the keyword it spells, if that keyword lies ahead within reach, become an
-    /// `ERROR` node and the keyword matches; otherwise a `MISSING` node stands
-    /// in for it and the tokens stay for an enclosing rule. The keyword is out of reach past a token an enclosing rule
-    /// anchors or this rule syncs on.
-    fn expect(&mut self, inner: &'static Expr) -> bool {
-        let mark = self.mark();
-        if self.expr(inner) {
-            return true;
-        }
-        self.reset(mark);
-        if !self.recover {
-            return false;
-        }
-        let expected = self.expected(inner);
-        if let Expected::Text(text) = expected {
-            let mut end = self.position;
-            while end < self.tokens.len() && self.text(end) != text && !self.is_wall(end) {
-                end += 1;
-            }
-            if end < self.tokens.len() && self.text(end) == text {
-                let message = format!("unexpected input, expected `{text}`");
-                if text == "done" {
-                    self.statement_junk(end, &message);
-                } else {
-                    self.junk(end, &message);
-                }
-                if self.expr(inner) {
-                    return true;
-                }
-            }
-        }
-        let (label, message) = match expected {
+    /// A `MISSING` node stands in for the piece and the tokens stay for an
+    /// enclosing rule.
+    fn missing(&mut self, inner: &'static Expr) {
+        let (label, message) = match self.expected(inner) {
             Expected::Text(text) => (text, format!("expected `{text}`")),
             Expected::Named(name) => (name, format!("expected {name}")),
         };
@@ -350,7 +506,6 @@ impl<'a> Run<'a> {
             too_deep: false,
         });
         self.events.push(Event::Missing(label));
-        true
     }
 
     fn expected(&self, expr: &'static Expr) -> Expected {
@@ -653,7 +808,7 @@ mod tests {
             ("1 +", 3),
             ("match x do", 10),
             ("if a then b", 11),
-            ("x ? y", 2),
+            ("x $ y", 2),
             ("tag", 3),
             ("1 )", 2),
         ] {

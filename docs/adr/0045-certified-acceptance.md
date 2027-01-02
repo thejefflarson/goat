@@ -88,6 +88,24 @@ certificate fail to verify, which is visible, instead of making a bad program ru
    above, "`T_Fold` and `T_Unfold` stay, no existing derivation changes", now describes
    `typing` only; `typing_eq` has neither rule.
 
+   *Amendment 2026-12-25.* The conversion of `typing_eq` is a congruence everywhere: two types
+   convert when writing both out forever gives the same tree, including under record entries, tag
+   groups and `mu`, with rows read at the row-variable kinds (`geq_conv_eq D`,
+   `proofs/Calculus/ConvEq.v`). It replaces both `ceq` and the earlier relation, which compared
+   record and group components without unrolling. The narrower relation cannot equate two
+   spellings of one recursive type that differ inside a method, and a certificate built by hand
+   must then pick spellings that agree (#1086). No other rule of the calculus changes, and the
+   safety theorems keep their statements. `checked_sound` (`proofs/Calculus/ConvEqCheck.v`)
+   proves a finite check for the equality, in place of the coinductive algorithm over
+   contractive types named above: it needs no contractiveness, only that both sides of an
+   assumed pair have a head. The certificate checker does not use this equality yet.
+
+   *Amendment 2026-12-25 (the certificate relation).* `vtyping` reads `typing_eq`, not `typing`:
+   it has no `V_Fold` or `V_Unfold`, its one conversion rule takes a `checked` set of pairs, and
+   `vtyping_sound` concludes `typing_eq`. Decision 2's "sound against `typing`" now reads
+   `typing_eq`. A certificate does not carry the set; the certificate checker builds it, so the
+   certificate's size does not grow with the types a conversion unrolls.
+
 6. **Trusted seams.** The proof leaves these on trust, and each is named so it can be shrunk:
    - **The exporter from HIR to `exp`.** It turns the checker's tree into the certificate's
      term, inserting `float` where the checker widens an `Int`, curry functions, and desugar
@@ -154,3 +172,34 @@ construct with no rule. Three findings shape the milestones:
 Decision 3 says the shadow verifier reports disagreement "in CI and in the nightly fuzz". The
 nightly fuzz is retired (ADR 0037, 2026-12-16 amendment), so a disagreement is reported through CI
 alone: the per-PR tests and the differential.
+
+## Amendment (2026-12-25): the exporter attests the checker's types
+
+The exporter derives a node at the checker's type by a conversion the verifier judges, and compares
+no types itself. It MUST NOT add a writing that types a program at an instance of the checker's
+types to make it verify, beyond the substitutions listed under "Layer 3" in
+[`docs/verification.md`](../verification.md). A program that would need one stays uncertified until
+the verifier's rules cover it.
+
+## Amendment (2026-12-29): enforcement is on
+
+Decision 3's last step is taken, on the owner's approval. `goat_checker::check` accepts a program
+only when `goat_cert` verifies its certificate, in every target, and shadow mode with its
+`GOAT_CERT_SHADOW` switch is gone. Nothing turns enforcement off.
+
+- A refused certificate and an exporter failure are one error: goat has a bug, the program is not
+  at fault, please report it. It blames the whole program, and a note carries the failure.
+- A program the checker rejects is not certified, so its errors are what they were. Editor queries
+  over a half-typed program do not certify.
+- No shipped code can force a refusal. The test of one builds a `Checked` with a wrong type inside
+  `goat_checker`.
+- The owner's limit on cost replaces the earlier 25%: certifying may add 25 ms or a third of
+  checking time, whichever is larger. About 8,000 second names for one value and one function of
+  more than about 2,000 parameters are over it.
+- A group of functions that all call each other is within the limit. Projecting member `l` of the
+  group's record needs a row with `l` first, and writing each such row out costs the square of the
+  group: 1.4 GB at 8,000 functions. The exporter now shares the rows of the other members, and
+  `goat_cert` decides those conversions by a check proved sound against the same `converts`
+  specification. A ring of 8,000 takes 0.3 s of CPU and 138 MB, against 0.24 s and 106 MB without
+  certifying.
+

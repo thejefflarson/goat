@@ -9,13 +9,15 @@ pub mod host;
 mod lower;
 pub mod mir_build;
 pub mod mir_infer;
+pub mod stack;
 pub mod turtle;
 
 pub use check::{
-    accepted, checks, exact_type_of, exact_type_or_error, shown_type_of, type_of, type_or_error,
-    warnings_of,
+    accepted, assert_no_goat_bug, checks, exact_type_of, exact_type_or_error, shown_type_of,
+    type_of, type_or_error, warnings_of,
 };
 pub use diagnostics::{blame, covered, errors_of, first_error, spanned_error};
+pub use goat_interface as interface;
 pub use lower::lowered_root;
 
 /// The prelude of a test that wants nothing in scope but the host's tags.

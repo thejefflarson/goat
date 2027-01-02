@@ -63,13 +63,14 @@ goat_engine *goat_engine_new(goat_engine_callbacks callbacks);
 /*
  * Compiles and runs UTF-8 `source`. While an interactive program is live, an
  * interactive `source` reloads it instead, and a program with errors leaves it
- * running and sends only diagnostics. A program that traps, or runs longer
- * than its budget (1 second for a frame, 10 seconds for setup, a reload or a
- * run-once program), is stopped with a failed state; the next run starts clean.
+ * running and sends only diagnostics. A program that traps is stopped with a
+ * failed state; the next run starts clean. Nothing limits how long a program
+ * runs. A call still running a second after this one is ended, silently, and
+ * `source` starts over.
  */
 void goat_engine_run(const goat_engine *engine, const uint8_t *source, size_t len);
 
-/* Stops the program. */
+/* Stops the program, ending any call it is in. */
 void goat_engine_stop(const goat_engine *engine);
 
 /* A key press or release; `key` is UTF-8 named as KeyboardEvent.key names it. */
@@ -133,14 +134,16 @@ void goat_editor_pressed(const goat_editor *editor, uint64_t ticket, int64_t bas
 void goat_editor_free(goat_editor *editor);
 
 /*
- * The style engine: the editor's theme (editor/theme.goat) and highlighter
- * (editor/highlight.goat) on a thread of their own. Its callbacks are
+ * The style engine: the editor's theme (editor/theme.goat), highlighter
+ * (editor/highlight.goat) and completion on a thread of their own. Its callbacks are
  * goat_engine_callbacks; `frame` is never called. Control messages are JSON:
  *
  *   {"type":"theme","swatches":[{"role":"keyword","light":"#4a2fb8","dark":"#b4a3ff"}]}
  *   {"type":"theme_failed","message":"..."}
  *   {"type":"ready"}
  *   {"type":"spans","ticket":7,"spans":[{"from":0,"to":2,"kind":"keyword"}]}
+ *   {"type":"completions","ticket":8,"from":4,
+ *    "options":[{"kind":"function","label":"forward","detail":"(Number) -> Unit"}]}
  *   {"type":"failed","message":"..."}
  *
  * The theme runs once, before `ready`. Spans are 0-based UTF-8 byte offsets,
@@ -155,6 +158,18 @@ goat_style *goat_style_new(goat_engine_callbacks callbacks);
 
 /* The widget's text is now `text`; the spans message that answers carries `ticket`. */
 void goat_style_edited(const goat_style *style, uint64_t ticket, const uint8_t *text, size_t len);
+
+/*
+ * Asks what can be typed at byte `cursor` of UTF-8 `text`; the completions
+ * message that answers carries `ticket`. A cursor past `len` is the end, and one
+ * inside a character is its start. In the answer, `from` is the byte where the
+ * word being typed starts, or null with no options where nothing completes, and
+ * the options are best first, each of kind variable, function, keyword, tag or
+ * field. `text` is copied before this returns, and there is nothing to free. An
+ * ask that a newer one replaces before the engine reaches it is not answered.
+ */
+void goat_style_complete(const goat_style *style, uint64_t ticket, const uint8_t *text, size_t len,
+                         size_t cursor);
 
 /* Frees the style engine; `closed` is called once before this returns. Never call it from a callback. */
 void goat_style_free(goat_style *style);
@@ -175,7 +190,18 @@ int32_t goat_native_export(const uint8_t *source, size_t len, const char *app,
                            const char *clang, const char *swiftc, const char *sdk,
                            const char *runtime, char **error);
 
-/* Releases a message goat_native_export returned. */
+/*
+ * macOS only. Writes UTF-8 `source` as an Xcode project for iPhone and iPad in
+ * the folder at the NUL-terminated path `dir`, as `goat build --target ios
+ * --xcode` does, linking the runtime library at `device_runtime` and, when not
+ * NULL, the one at `simulator_runtime`. It runs no compiler or tool. Returns and
+ * sets `*error` as goat_native_export does.
+ */
+int32_t goat_xcode_export(const uint8_t *source, size_t len, const char *dir,
+                          const char *device_runtime,
+                          const char *simulator_runtime, char **error);
+
+/* Releases a message an export returned. */
 void goat_string_free(char *message);
 
 #ifdef __cplusplus

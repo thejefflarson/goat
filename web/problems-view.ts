@@ -1,156 +1,75 @@
-// Diagnostics in the editor: underlines (wavy for errors, dotted for notes, so
-// the difference is a shape and not only a colour), a bold line number, the
-// problems list, the bar for the problem at the caret, and F8 / Shift-F8.
+// The DOM for what the checker finds: the problems list, its summary, the bar for the
+// problem at the caret, and the polite announcements. The words and the order come from
+// problems.ts.
 
-import { type Extension, RangeSet, StateEffect, StateField } from "@codemirror/state";
-import { Decoration, EditorView, GutterMarker, ViewPlugin, type ViewUpdate, keymap, lineNumberMarkers } from "@codemirror/view";
 import type { LintDiagnostic } from "./lint.ts";
-import { type Problem, type ProblemsUi, cleared, diagnosticAt, groupProblems, place, stepProblem, summary } from "./problems.ts";
+import { type ProblemsUi, cleared, diagnosticAt, groupProblems, summary, whereIs } from "./problems.ts";
 
-const CHECK_DELAY_MS = 200;
 const ANNOUNCE_GAP_MS = 50;
 
-export type { ProblemsUi };
-
-const setDiagnostics = StateEffect.define<LintDiagnostic[]>();
-
-const diagnosticsField = StateField.define<LintDiagnostic[]>({
-  create: () => [],
-  update(found, transaction) {
-    for (const effect of transaction.effects) if (effect.is(setDiagnostics)) return effect.value;
-    if (!transaction.docChanged) return found;
-    const { changes } = transaction;
-    return found.map((d) => {
-      const from = changes.mapPos(d.from, 1);
-      return { ...d, from, to: Math.max(from, changes.mapPos(d.to, -1)) };
-    });
-  },
-  provide: (field) => [
-    EditorView.decorations.from(field, (found) =>
-      Decoration.set(
-        found
-          .filter(({ from, to }) => from < to)
-          .map(({ from, to, severity }) =>
-            Decoration.mark({ class: severity === "error" ? "cm-problem-error" : "cm-problem-note" }).range(from, to),
-          ),
-        true,
-      ),
-    ),
-    lineNumberMarkers.compute([field], (state) => {
-      const lines = new Set(
-        state.field(field).flatMap(({ from, severity }) => (severity === "error" ? [state.doc.lineAt(from).from] : [])),
-      );
-      return RangeSet.of([...lines].map((line) => problemLine.range(line)), true);
-    }),
-  ],
-});
-
-class ProblemLine extends GutterMarker {
-  elementClass = "cm-problem-line";
-}
-const problemLine = new ProblemLine();
-
-function problemsOf(view: EditorView): Problem[] {
-  return groupProblems(view.state.field(diagnosticsField));
+// A live region speaks only what changes, so it is emptied first and filled a moment later.
+export function speakIn(region: HTMLElement, message: string): void {
+  region.textContent = "";
+  setTimeout(() => (region.textContent = message), ANNOUNCE_GAP_MS);
 }
 
-function goTo(view: EditorView, position: number) {
-  view.dispatch({ selection: { anchor: position }, scrollIntoView: true });
-  view.focus();
-}
+export class ProblemsView {
+  #ui: ProblemsUi;
+  #goTo: (position: number) => void;
+  #count = 0;
+  #said = "";
 
-function entry(view: EditorView, { from, message }: LintDiagnostic): HTMLLIElement {
-  const item = document.createElement("li");
-  const button = document.createElement("button");
-  button.type = "button";
-  button.textContent = place(view.state.doc.toString(), from);
-  button.addEventListener("click", () => goTo(view, from));
-  const text = document.createElement("span");
-  text.textContent = ` ${message}`;
-  item.append(button, text);
-  return item;
-}
+  constructor(ui: ProblemsUi, goTo: (position: number) => void) {
+    this.#ui = ui;
+    this.#goTo = goTo;
+  }
 
-function renderList(view: EditorView, list: HTMLElement) {
-  list.replaceChildren(
-    ...problemsOf(view).map(({ error, notes }) => {
-      const item = entry(view, error);
-      if (notes.length > 0) {
-        const nested = document.createElement("ul");
-        nested.append(...notes.map((note) => entry(view, note)));
-        item.append(nested);
-      }
-      return item;
-    }),
-  );
-}
-
-function renderBar(view: EditorView, bar: HTMLElement) {
-  const found = diagnosticAt(problemsOf(view), view.state.selection.main.head);
-  bar.textContent = found ? `${place(view.state.doc.toString(), found.from)}: ${found.message}` : "";
-}
-
-// Runs `check` on the text 200 ms after it stops changing and shows what it finds.
-export function diagnosing(check: (text: string) => Promise<LintDiagnostic[]>, ui?: ProblemsUi): Extension {
-  const announce = (message: string) => {
-    if (!ui) return;
-    ui.announce.textContent = "";
-    setTimeout(() => (ui.announce.textContent = message), ANNOUNCE_GAP_MS);
-  };
-  const step = (forward: boolean) => (view: EditorView) => {
-    const found = stepProblem(problemsOf(view), view.state.selection.main.head, forward);
-    if (!found) return false;
-    goTo(view, found.problem.error.from);
-    if (found.wrapped) announce(found.wrapped);
-    return true;
-  };
-  const plugin = ViewPlugin.fromClass(
-    class {
-      #timer: ReturnType<typeof setTimeout> | undefined;
-      #count = 0;
-      view: EditorView;
-      constructor(view: EditorView) {
-        this.view = view;
-        this.#schedule(0);
-      }
-      update(update: ViewUpdate) {
-        if (update.docChanged) this.#schedule(CHECK_DELAY_MS);
-        const fresh = update.transactions.some((t) => t.effects.some((e) => e.is(setDiagnostics)));
-        if (!ui) return;
-        if (fresh) this.#renderProblems(ui);
-        if (fresh || update.docChanged || update.selectionSet) renderBar(update.view, ui.bar);
-      }
-      destroy() {
-        clearTimeout(this.#timer);
-      }
-      #schedule(delay: number) {
-        clearTimeout(this.#timer);
-        this.#timer = setTimeout(async () => {
-          const text = this.view.state.doc.toString();
-          const found = await check(text);
-          if (this.view.state.doc.toString() === text) this.view.dispatch({ effects: setDiagnostics.of(found) });
-        }, delay);
-      }
-      // The summary changes only when the count does, so the live region stays
-      // quiet while a kid types and the checker keeps finding the same thing.
-      #renderProblems({ list, summary: region }: ProblemsUi) {
-        renderList(this.view, list);
-        const count = problemsOf(this.view).length;
-        if (count !== this.#count) {
-          region.textContent = summary(count);
-          const message = cleared(this.#count, count);
-          if (message) announce(message);
+  // The summary is written only when it changes, so the live region stays quiet
+  // while a kid types and the checker keeps finding the same thing.
+  render(text: string, found: LintDiagnostic[]): void {
+    const problems = groupProblems(found);
+    this.#ui.list.replaceChildren(
+      ...problems.map(({ error, notes }) => {
+        const item = this.#entry(text, error);
+        if (notes.length > 0) {
+          const nested = document.createElement("ul");
+          nested.append(...notes.map((note) => this.#entry(text, note)));
+          item.append(nested);
         }
-        this.#count = count;
-      }
-    },
-  );
-  return [
-    diagnosticsField,
-    plugin,
-    keymap.of([
-      { key: "F8", run: step(true), preventDefault: true },
-      { key: "Shift-F8", run: step(false), preventDefault: true },
-    ]),
-  ];
+        return item;
+      }),
+    );
+    const said = summary(problems);
+    if (said !== this.#said) {
+      this.#ui.summary.textContent = said;
+      const message = cleared(this.#count, problems.length);
+      if (message) this.announce(message);
+    }
+    this.#said = said;
+    this.#count = problems.length;
+  }
+
+  renderBar(text: string, found: LintDiagnostic[], caret: number): void {
+    const at = diagnosticAt(groupProblems(found), caret);
+    this.#ui.bar.textContent = at ? `${whereIs(text, at)}: ${at.message}` : "";
+  }
+
+  announce(message: string): void {
+    speakIn(this.#ui.announce, message);
+  }
+
+  #entry(text: string, diagnostic: LintDiagnostic): HTMLLIElement {
+    const { from, message, wholeProgram } = diagnostic;
+    const item = document.createElement("li");
+    const where = document.createElement(wholeProgram ? "span" : "button");
+    where.textContent = whereIs(text, diagnostic);
+    if (!wholeProgram) {
+      where.setAttribute("type", "button");
+      where.addEventListener("click", () => this.#goTo(from));
+    }
+    const words = document.createElement("span");
+    words.textContent = `${wholeProgram ? ":" : ""} ${message}`;
+    item.append(where, words);
+    return item;
+  }
 }

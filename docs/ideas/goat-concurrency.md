@@ -24,11 +24,11 @@ The owner's direction, in order:
 
 | Call | Type (inferred, ordinary let-polymorphism) | Does |
 |---|---|---|
-| `channel()` | `() -> {send: (a) -> Unit, receive: () -> a, try_receive: () -> Lookup(a)}` | makes a new channel |
+| `channel()` | `() -> {send: (a) -> Unit, receive: () -> a, try_receive: () -> Option(a)}` | makes a new channel |
 | `send` | the record's `send` field | puts a value on the channel |
 | `receive` | the record's `receive` field | waits for the next value |
-| `try_receive` | the record's `try_receive` field | `Found(v)` if a value has arrived, `Missing` otherwise |
-| `spawn(f)` | `(() -> a) -> {receive: () -> a, try_receive: () -> Lookup(a)}` | runs `f` on a new thread; its result arrives on the returned handle |
+| `try_receive` | the record's `try_receive` field | `Some(v)` if a value has arrived, `None` otherwise |
+| `spawn(f)` | `(() -> a) -> {receive: () -> a, try_receive: () -> Option(a)}` | runs `f` on a new thread; its result arrives on the returned handle |
 
 - **No new syntax and no new type.** A handle is a record of functions the runtime creates. This
   follows goat's records-over-named-types direction (ADR 0031, ADR 0032) and gives capabilities

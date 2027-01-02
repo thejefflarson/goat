@@ -63,18 +63,6 @@ Definition thead_tag (T : typ) : nat :=
 Lemma teq_thead : forall T1 T2, teq T1 T2 -> thead_tag T1 = thead_tag T2.
 Proof. induction 1; simpl in *; congruence. Qed.
 
-Lemma teq_Int_inv : forall T, teq typ_Int T -> T = typ_Int.
-Proof.
-  intros T H. apply teq_thead in H; simpl in H.
-  destruct T; simpl in H; try discriminate; reflexivity.
-Qed.
-
-Lemma teq_Float_inv : forall T, teq typ_Float T -> T = typ_Float.
-Proof.
-  intros T H. apply teq_thead in H; simpl in H.
-  destruct T; simpl in H; try discriminate; reflexivity.
-Qed.
-
 Lemma teq_Bool_inv : forall T, teq typ_Bool T -> T = typ_Bool.
 Proof.
   intros T H. apply teq_thead in H; simpl in H.
@@ -82,12 +70,6 @@ Proof.
 Qed.
 
 Lemma teq_Unit_inv : forall T, teq typ_Unit T -> T = typ_Unit.
-Proof.
-  intros T H. apply teq_thead in H; simpl in H.
-  destruct T; simpl in H; try discriminate; reflexivity.
-Qed.
-
-Lemma teq_String_inv : forall T, teq typ_String T -> T = typ_String.
 Proof.
   intros T H. apply teq_thead in H; simpl in H.
   destruct T; simpl in H; try discriminate; reflexivity.

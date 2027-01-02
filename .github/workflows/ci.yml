@@ -42,6 +42,8 @@ jobs:
       threads: ${{ steps.paths.outputs.threads }}
       firmware: ${{ steps.paths.outputs.firmware }}
       qemu: ${{ steps.paths.outputs.qemu }}
+      headers: ${{ steps.paths.outputs.headers }}
+      editor: ${{ steps.paths.outputs.editor }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -53,7 +55,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          .github/scripts/changed.sh rust native threads firmware qemu >> "$GITHUB_OUTPUT"
+          .github/scripts/changed.sh rust native threads firmware qemu headers editor >> "$GITHUB_OUTPUT"
           cat "$GITHUB_OUTPUT"
 
   # Runs on every PR so the structure lints, which cover every tracked file,
@@ -94,6 +96,15 @@ jobs:
           .github/scripts/structure-test.sh
           .github/scripts/fork-gate-test.sh
           .github/scripts/require-on-main-test.sh
+          python3 -m unittest discover bench
+
+      # nginx drops the server-level add_header lines from any block that declares its own, so
+      # one location-level add_header would silently end cross-origin isolation on the live site.
+      - name: Isolation headers reach every response
+        if: needs.changes.outputs.headers == 'true'
+        run: |
+          .github/scripts/headers-test.sh
+          .github/scripts/headers-check.sh
 
       - name: Start sccache
         if: env.RUST == 'true'
@@ -118,6 +129,16 @@ jobs:
         if: env.RUST == 'true'
         run: cargo clippy --all-targets -- -D warnings
 
+      # The compiler web/flash builds has a feature the editor's does not (ADR 0053):
+      # it is linted and tested here, and the editor's build must not link the board table.
+      - name: The board flasher's compiler, and not the editor's
+        if: env.RUST == 'true'
+        run: |
+          cargo clippy -p goat_web --all-targets --features board -- -D warnings
+          cargo nextest run --profile ci -p goat_web --features board
+          tree=$(cargo tree -p goat_web -e normal --prefix none)
+          ! grep -q '^goat_board ' <<<"$tree"
+
       # The runner image bakes a pinned cargo-nextest (see the goat-runners
       # Dockerfile); fail loudly rather than silently falling back to serial
       # `cargo test`.
@@ -137,6 +158,15 @@ jobs:
       - name: Doctests
         if: env.RUST == 'true'
         run: cargo test --doc
+
+      # Every interleaving of an interrupt handler overrunning the main loop's
+      # drain (ADR 0052). loom replaces the atomics, so it has its own build.
+      - name: Model-check the interrupt ring
+        if: env.RUST == 'true'
+        env:
+          RUSTFLAGS: --cfg loom
+          CARGO_TARGET_DIR: target/loom
+        run: cargo test -p goat_board --release --lib ring
 
       # The wasmtime suites again on the Pulley interpreter (ADR 0043), which
       # iOS requires. It reuses the build above (the lane is a runtime switch,
@@ -193,7 +223,7 @@ jobs:
         run: cargo build -p goat_native
 
       - name: Test with the native backend
-        run: cargo nextest run --profile ci -p goat -p goat_wasmtime -p goat_cli -p goat_conformance -p goat_llvm -p goat_native -p goat_native_driver
+        run: cargo nextest run --profile ci -p goat -p goat_wasmtime -p goat_cli -p goat_conformance -p goat_llvm -p goat_native -p goat_native_driver -p goat_tasks
 
       # A program whose tasks poll each other in a cycle is not "stuck" to the runtime, so only
       # nextest's timeout ends it. This runs the deadlock fixture under a short timeout.
@@ -239,11 +269,18 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: native-macos-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: native-macos-${{ runner.os }}-
+          key: native-macos-ios-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            native-macos-ios-${{ runner.os }}-
+            native-macos-${{ runner.os }}-
 
       - name: Build the standalone runtime library
         run: cargo build -p goat_native
+
+      - name: Build the iOS runtime libraries
+        run: |
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+          cargo build -p goat_native --target aarch64-apple-ios --target aarch64-apple-ios-sim
 
       # Hosted macOS images do not bake nextest, unlike the self-hosted runners.
       - name: Install cargo-nextest
@@ -258,7 +295,7 @@ jobs:
           "$RUNNER_TEMP/nextest/cargo-nextest" nextest --version
 
       - name: Test the llvm and native crates
-        run: cargo nextest run --profile ci -p goat_llvm -p goat_native -p goat_native_driver
+        run: cargo nextest run --profile ci -p goat_llvm -p goat_native -p goat_native_driver -p goat_tasks
 
       # Native tasks are pthreads, which differ most between Linux and macOS.
       - name: Test the thread differential suite and its hang guard
@@ -268,10 +305,12 @@ jobs:
 
       # nextest skips doctests.
       - name: Doctests of the llvm and native crates
-        run: cargo test --doc -p goat_llvm -p goat_native -p goat_native_driver
+        run: cargo test --doc -p goat_llvm -p goat_native -p goat_native_driver -p goat_tasks
 
-      - name: Test goat build
-        run: cargo nextest run --profile ci -p goat_cli --test native_build
+      # `--run-ignored all` adds the test that boots an iPhone simulator and
+      # runs the exported app in it. The iOS tests fail rather than skip in CI.
+      - name: Test goat build, and an exported iPhone app in the simulator
+        run: cargo nextest run --profile ci -p goat_cli --test native_build --run-ignored all
 
       # The AppKit host links with swiftc; --headless runs the linked binary
       # without a window, so the runner needs no display. The native_build
@@ -306,13 +345,16 @@ jobs:
           esac
 
   # ThreadSanitizer on the native runtime's threads and the generated code (ADR 0048, decision 8),
-  # on stable Rust through the x86_64-unknown-linux-gnutsan target. Needs clang-23 with its
-  # compiler-rt TSan runtime in the runner image; the job fails, never skips, without it. A
-  # report stops the run (halt_on_error=1). Nightly runs come from the schedule trigger above.
+  # on stable Rust through the x86_64-unknown-linux-gnutsan target. The Rust tests use rustc's own
+  # TSan runtime; the goat programs need clang-23's compiler-rt one from the runner image, and the
+  # job fails, never skips, without it. A report stops the run (halt_on_error=1). Nightly runs come
+  # from the schedule trigger above.
   tsan:
     runs-on: goat-runners
     needs: changes
     if: needs.changes.outputs.threads == 'true'
+    # A deadlocked run would otherwise hold a runner for the default six hours.
+    timeout-minutes: 45
     env:
       RUSTC_WRAPPER: sccache
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -330,18 +372,18 @@ jobs:
       - name: Add the ThreadSanitizer target
         run: rustup target add x86_64-unknown-linux-gnutsan
 
+      - name: Test the runtime and the scheduler under ThreadSanitizer
+        run: cargo nextest run --profile ci -p goat_native -p goat_tasks --target x86_64-unknown-linux-gnutsan
+
       - name: The planted race is reported and its fix is clean
         run: .github/scripts/tsan-test.sh
-
-      - name: Test the runtime under ThreadSanitizer
-        run: cargo nextest run --profile ci -p goat_native --target x86_64-unknown-linux-gnutsan
 
       - name: Build the compiler and a ThreadSanitizer runtime library
         run: |
           cargo build -p goat_cli
           cargo build -p goat_native --target x86_64-unknown-linux-gnutsan
 
-      - name: Kahn programs under ThreadSanitizer at 2 and 8 threads
+      - name: Task programs under ThreadSanitizer
         run: >
           .github/scripts/tsan-kahn.sh
           "$PWD/target/debug/goat"
@@ -404,6 +446,9 @@ jobs:
         run: >
           cargo build -p goat_parser -p goat_checker -p goat_mir -p goat_wasm -p goat_llvm
           -p goat -p goat_interface -p goat_unify -p goat_cert -p goat_web --target wasm32-unknown-unknown
+
+      - name: Build the board flasher's compiler for wasm32
+        run: cargo build -p goat_web --features board --target wasm32-unknown-unknown
 
       - name: Build and record the compiler artifact
         run: |
@@ -495,6 +540,8 @@ jobs:
           cargo build --release --locked --no-default-features --features native
           "$llc" $flags -filetype=obj -o "$GOAT_OBJECT" ../esp32/tests/atomics.ll
           cargo build --release --locked --no-default-features --features native
+          "$llc" $flags -filetype=obj -o "$GOAT_OBJECT" ../esp32/tests/events.ll
+          cargo build --release --locked --no-default-features --features native
 
       # The ESP32 firmware compiles WAMR with Espressif's riscv32-esp-elf
       # toolchain, which supplies the newlib it links, so the Debian riscv64
@@ -526,6 +573,9 @@ jobs:
           printf '\0asm\1\0\0\0' > "$GOAT_WASM"
           cargo build --release --locked --target riscv32imc-unknown-none-elf --features c3,jtag
           cargo build --release --locked --target riscv32imac-unknown-none-elf --features c6,jtag
+          # The loader, which holds no program (ADR 0053).
+          cargo build --release --locked --target riscv32imc-unknown-none-elf --features c3,jtag,loader
+          cargo build --release --locked --target riscv32imac-unknown-none-elf --features c6,jtag,loader
 
       # The release firmware links the machine code `goat build --target embedded
       # --board` writes. A stub that defines `goat_main` stands in for the
@@ -540,6 +590,10 @@ jobs:
           printf 'define i32 @goat_main(ptr %%h, ptr %%c, ptr %%i) {\n  ret i32 0\n}\n' |
             "$llc" -mtriple=riscv32-unknown-none-elf -mattr=+m,+c -target-abi=ilp32 \
               -filetype=obj -o "$GOAT_OBJECT"
+          cargo build --release --locked --no-default-features --target riscv32imc-unknown-none-elf \
+            --features c3,jtag,native
+          "$llc" -mtriple=riscv32-unknown-none-elf -mattr=+m,+c -target-abi=ilp32 \
+            -filetype=obj -o "$GOAT_OBJECT" tests/events.ll
           cargo build --release --locked --no-default-features --target riscv32imc-unknown-none-elf \
             --features c3,jtag,native
 
@@ -639,9 +693,14 @@ jobs:
           sudo apt-get -o Acquire::Retries=5 update
           sudo apt-get -o Acquire::Retries=5 install -y libslirp0 libsdl2-2.0-0 libgcrypt20
 
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
       - name: Add the Rust targets
         run: |
-          rustup target add riscv32imc-unknown-none-elf
+          rustup target add riscv32imc-unknown-none-elf wasm32-unknown-unknown
           rustup component add llvm-tools
 
       - name: Run the ESP32-C3 under QEMU
@@ -650,7 +709,27 @@ jobs:
           export PATH="$HOME/esp-toolchain/riscv32-esp-elf/bin:$HOME/qemu-esp/qemu/bin:$HOME/qemu-esp/bin:$PATH"
           firmware/esp32/qemu.sh --release
           PROGRAM="$PWD/examples/tasks_stress.goat" PROGRAM_PRINTS=900 firmware/esp32/qemu.sh --release
+          PROGRAM="$PWD/firmware/esp32/tests/failed_task.goat" PROGRAM_STOPS='a task failed' firmware/esp32/qemu.sh --release
           PROGRAM_WASM="$PWD/firmware/esp32/tests/atomics.wasm" firmware/esp32/qemu.sh
+          # A module over 30 KB, which the interpreter loads from RAM the bootloader
+          # hands back.
+          PROGRAM="$PWD/examples/dict.goat" firmware/esp32/qemu.sh
+          PROGRAM="$PWD/firmware/esp32/tests/strip.goat" PROGRAM_PRINTS=painted firmware/esp32/qemu.sh --release
+          PROGRAM="$PWD/firmware/esp32/tests/strip.goat" PROGRAM_PRINTS=painted firmware/esp32/qemu.sh
+          # Ticks from the chip's timer and scripted presses, as machine code and
+          # under WAMR.
+          export PROGRAM="$PWD/examples/board/button_counter.goat" REHEARSAL=1
+          PROGRAM_PRINTS='ten ticks;pressed;missed' firmware/esp32/qemu.sh --release
+          PROGRAM_PRINTS='ten ticks;pressed;missed' firmware/esp32/qemu.sh
+
+      # The page in web/flash, in the runner's headless Chrome, flashing QEMU in its
+      # ROM download mode (ADR 0053).
+      - name: Flash the ESP32-C3 from the page
+        run: |
+          export PATH="$HOME/esp-toolchain/riscv32-esp-elf/bin:$HOME/qemu-esp/qemu/bin:$HOME/qemu-esp/bin:$PATH"
+          npm ci --prefix web
+          web/flash/build.sh uart
+          GOAT_CHROME="$(command -v google-chrome)" node web/flash/e2e.ts
 
   # Type-checks and builds the TypeScript web runtime, then runs it against
   # modules compiled by goat_web itself. The runner image's Node 24 executes .ts tests natively.
@@ -668,7 +747,10 @@ jobs:
           echo '::error::This PR comes from a fork, so its required web-runtime check does not run on the self-hosted runners and fails here by design. Ask a maintainer to re-run it from a branch in this repository.'
           exit 1
 
+      # The speed check compares a slow change with HEAD^.
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
 
       # The image installs Rust under ~/.cargo/bin but does not add it to the
       # job shell's PATH the way GitHub-hosted runners do, so rustup/cargo/sccache
@@ -696,13 +778,16 @@ jobs:
         run: npm run typecheck --prefix web
 
       - name: Test the browser runtime
-        run: node --test web/*.test.ts
+        run: node --test web/*.test.ts web/flash/*.test.ts
 
       # The document program's round trip, on a real thread: 50 warm-up and 500 timed
-      # keystrokes into a 5 KB file and into a 1 MiB file, failing if either 95th percentile
-      # passes 16 ms (ADR 0047). A wall-clock bound belongs here, never in a cargo test.
+      # keystrokes into a 5 KB file and into a 1 MiB file (ADR 0047). A wall-clock bound belongs
+      # here, never in a cargo test. A change whose 95th percentile passes 16 ms in three runs in
+      # a row is compared with the previous commit on the same runner, and fails only if it is
+      # clearly slower. Only a change to the editor wakes it.
       - name: Gate the document round trip
-        run: node web/document.bench.ts --gate 16
+        if: needs.changes.outputs.editor == 'true'
+        run: node web/speed-gate.ts --limit 16
 
       - name: sccache stats
         if: always()

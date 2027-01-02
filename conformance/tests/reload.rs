@@ -204,7 +204,7 @@ fn a_reload_keeps_what_it_can_when_a_method_body_changes() {
 const MIXED: &str = r##"
 tag Mode = Run(_) | Idle
 init = {
-  built: char_at("hello", 1),
+  built: unwrap_or(char_at("hello", 1), ""),
   literal: "lit",
   mode: Run(3),
   idle: Idle,
@@ -545,7 +545,7 @@ fn ten_thousand_balls_reload_in_well_under_a_frame_and_every_method_is_rebound()
     );
     assert!(
         carried.as_millis() < 1000,
-        "snapshot and refresh took {carried:?}, over the 1000 ms frame budget"
+        "snapshot and refresh took {carried:?}, over 1000 ms"
     );
     assert!(program.send(&Event::Tick(16.0).value()).unwrap());
     program.draw().unwrap();
@@ -643,4 +643,43 @@ fn a_trap_while_carrying_the_model_over_resets_as_reshaped_on_both_backends() {
         "the new program's setup drew: {:?}",
         host.commands
     );
+}
+
+/// A program whose model holds what a prelude lookup answered, under the
+/// declarations in `tags`.
+fn holding(tags: &str, held: &str, arms: &str) -> String {
+    format!(
+        "{tags}\n\
+         init = {{held: {held}, n: 1}}\n\
+         update = program(model, event) do match event do Tick(dt) then model done done\n\
+         draw = program(model) do\n\
+           r = match model.held do {arms} done\n\
+           [Circle({{x: r, y: 0, r: 1, color: \"red\"}})]\n\
+         done\n"
+    )
+}
+
+#[test]
+fn a_preludes_tag_is_never_taken_for_the_programs() {
+    let goats = holding("", "dict().get(1)", "None then 5 else 6");
+    let own = holding("tag Gap = None | Some(_)", "None", "None then 7 else 8");
+    let trace = agree(&[&goats, &own], &[Reload(1), Draw]);
+    assert_eq!(trace.outcomes, [reason("reshaped", &[])]);
+    assert_eq!(circles(&trace), [7.0]);
+    let trace = agree(&[&own, &goats], &[Reload(1), Draw]);
+    assert_eq!(trace.outcomes, [reason("reshaped", &[])]);
+    assert_eq!(circles(&trace), [5.0]);
+}
+
+#[test]
+fn a_programs_own_tag_survives_a_reload() {
+    let own = holding(
+        "tag Gap = None | Some(_)",
+        "Some(3)",
+        "Some(x) then x else 8",
+    );
+    let edited = own.replace("then x else 8", "then x + 1 else 8");
+    let trace = agree(&[&own, &edited], &[Reload(1), Draw]);
+    assert_eq!(trace.outcomes, [None]);
+    assert_eq!(circles(&trace), [4.0]);
 }

@@ -44,7 +44,6 @@ function inProcessWorker(): WorkerLike {
     },
     raf: () => 0,
     cancelRaf: () => {},
-    now: () => performance.now(),
   });
   return worker;
 }

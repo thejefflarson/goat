@@ -2,14 +2,13 @@
 //! on a thread of its own, apart from the thread that runs the user's program.
 //! The host sends each event with a ticket, and the thread answers with the
 //! `Doc` and the chords the program drew, carrying the ticket of the event it
-//! answers. Every call into goat runs under the same epoch budget a user
-//! program does, so a stuck editor program is stopped rather than freezing
-//! the app.
+//! answers. It is our program, so every call into it has a time budget, and a
+//! stuck one is stopped rather than freezing the app.
 
 use crate::engine::{Outbox, SharedSink, Sink, deliver, locked};
 use crate::worker::wasm_engine;
-use goat::{EventValue, HostInterface, HostKind, Leaf, Payload, Profile, SceneSink, Target};
-use goat_wasmtime::Interactive;
+use goat::{EventValue, HostInterface, HostKind, Leaf, Payload, SceneSink, Target};
+use goat_wasmtime::{Cutoff, Interactive};
 use serde_json::{Value, json};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -119,14 +118,14 @@ fn answer(ticket: u64, sink: &mut DocSink) -> Result<String, String> {
 
 fn start(budgets: EditorBudgets) -> Result<Interactive<DocSink>, String> {
     let interface = HostInterface::of(HostKind::Document);
-    let compiled = goat::compile(DOCUMENT, Target::Wasm(Profile::Desktop), &interface)
+    let compiled = goat::compile(DOCUMENT, Target::Pulley, &interface)
         .map_err(|errors| format!("the document program does not compile: {errors:?}"))?;
     let wasm = wasm_engine()?;
     Interactive::in_engine(
         &wasm,
         &compiled.code,
         DocSink::default(),
-        budgets.call,
+        Cutoff::Budget(budgets.call),
         Some(budgets.heap),
     )
 }

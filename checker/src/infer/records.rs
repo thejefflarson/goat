@@ -1,4 +1,5 @@
 use super::bindings::{inference_order, is_method};
+use super::diagnose::told_apart;
 use super::{Inferer, Solver};
 use crate::error::{ErrorKind, GoatError};
 use crate::hir::{Expr, ExprKind, Span};
@@ -188,11 +189,7 @@ impl Inferer {
 /// `ty` with every part equal to the record type `receiver` replaced by the
 /// variable `binder`.
 pub(super) fn abstract_receiver(ty: &Ty, receiver: &Ty, binder: TypeVar) -> Ty {
-    if ty == receiver {
-        Ty::Var(binder)
-    } else {
-        ty.map_children(&|part| abstract_receiver(part, receiver, binder))
-    }
+    ty.replacing(&|part| (part == receiver).then_some(Ty::Var(binder)))
 }
 
 /// `row` without its first `n` fields.
@@ -373,17 +370,40 @@ impl Solver {
         if matches!(copied, Copied::Instance) {
             return self.unify(old, new, span);
         }
-        let (shown_old, shown_new) = (self.u.shown(old), self.u.shown(new));
+        let mark = self.u.mark();
         let before = self.diag.errors.len();
         self.unify(old, new, span);
+        if self.diag.errors.len() == before {
+            return;
+        }
+        // Writing the types out costs their whole size, so only a mismatch that can be put in
+        // the kid's terms does it, reading them as they stood before the failure.
+        self.u.view(mark);
+        let shown = (!self.has_unknown(old) && !self.has_unknown(new))
+            .then(|| (self.u.shown(old), self.u.shown(new)));
+        self.u.view_now();
         let known = |ty: &Ty| {
             let mut vars = BTreeSet::new();
             ty.free_vars(&mut vars);
             vars.is_empty()
         };
-        if self.diag.errors.len() > before && known(&shown_old) && known(&shown_new) {
+        if let Some((shown_old, shown_new)) = shown
+            && known(&shown_old)
+            && known(&shown_new)
+        {
             self.diag.errors.truncate(before);
-            let (shown_old, shown_new) = (self.diag.text(&shown_old), self.diag.text(&shown_new));
+            let remedy = match (&shown_old, &shown_new) {
+                (Ty::Int, Ty::Float) => "Make the new value whole with `round`, `floor` or `truncate`, or give it its own field.".to_string(),
+                (Ty::Float, Ty::Int) => "Multiply the new value by `1.0`, or give it its own field.".to_string(),
+                _ => format!("To keep the text too, give it its own field, like `{label}_text`."),
+            };
+            let (is, becomes) = told_apart(&shown_old, &shown_new, &self.diag.names)
+                .unwrap_or_else(|| {
+                    (
+                        format!("a `{}`", self.diag.text(&shown_old)),
+                        format!("a `{}`", self.diag.text(&shown_new)),
+                    )
+                });
             let (in_record, spread_of) = match copied {
                 Copied::Named(name) => (format!("`{name}`"), name.as_str()),
                 Copied::Anonymous | Copied::Instance => {
@@ -393,10 +413,20 @@ impl Solver {
             self.diag.errors.push(GoatError::new(
                 span,
                 format!(
-                    "`{label}` is a `{shown_old}` in {in_record}, and `{{...{spread_of}, {label}: …}}` keeps each field's type, so `{label}` can't become a `{shown_new}`. To keep the text too, give it its own field, like `{label}_text`."
+                    "`{label}` is {is} in {in_record}, and `{{...{spread_of}, {label}: …}}` keeps each field's type, so `{label}` can't become {becomes}. {remedy}"
                 ),
             ));
         }
+    }
+
+    /// Whether part of `ty` is certainly still unknown, found without writing the type out. A
+    /// number's variable is shown as a number, and a receiver stands for a record that may hold
+    /// no unknown, so neither counts.
+    fn has_unknown(&self, ty: &Ty) -> bool {
+        let mut vars = BTreeSet::new();
+        self.u.resolve(ty).free_vars(&mut vars);
+        vars.iter()
+            .any(|var| !self.u.is_scalar(*var) && !self.u.store.self_defs.contains_key(var))
     }
 
     /// `row` with `label` set to a value of type `ty`, a method when `flag` is

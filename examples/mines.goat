@@ -1,0 +1,24 @@
+# How many mines are next to a square? A square off the edge of the board isn't
+# there, so `square` answers `None` for it and the count just carries on.
+board = [
+  [".", "*", "."],
+  [".", ".", "*"],
+  [".", ".", "."]
+]
+
+# `item(xs, -1)` is the last item, so left of the edge and above it need a check.
+square = program(x, y) do
+  if x < 0 or y < 0 then None
+  else and_then(item(board, y), program(row) do item(row, x) done)
+  done
+done
+
+steps = [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 1]]
+
+mines_near = program(x, y) do
+  count(steps, program([across, down]) do square(x + across, y + down) == Some("*") done)
+done
+
+for y from 0 to 2 do
+  print(change_each([0, 1, 2], program(x) do mines_near(x, y) done))
+done

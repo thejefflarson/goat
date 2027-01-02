@@ -10,23 +10,25 @@
 # read with include_str! or fs::read, and the scripts the check job runs.
 rust ^Cargo\.(toml|lock)$
 rust ^\.config/
-rust ^(parser|checker|mir|wasm|llvm|goat|wasmtime|interface|cli|wamr|board|web|native|native_driver|turtle|unify|cert|testkit|conformance|abi)/
+rust ^(parser|checker|mir|wasm|llvm|goat|wasmtime|interface|cli|wamr|board|web|native|native_driver|turtle|unify|cert|testkit|conformance|abi|tasks)/
 rust ^hosts/apple/engine/
 rust ^hosts/apple/GoatKit/Sources/GoatCanvas/
 rust ^(prelude|editor|examples|grammar)/
+rust ^bench/workloads/
 rust ^docs/llm\.md$
 rust ^firmware/wamr-defines\.txt$
-rust ^firmware/esp32/tests/atomics\.(wat|wasm)$
+rust ^firmware/esp32/tests/(atomics\.(wat|wasm)|[^/]+\.goat)$
 rust ^proofs/(goat_ln\.ott|Syntax/(Shape|Precedence/Table|Printer/Table|Printer/TagTable)\.v)$
 rust ^\.github/workflows/ci\.yml$
 rust ^\.github/scripts/
 
 # ci.yml: native-macos. Only what Apple's clang, linker and swiftc see differently from Linux; the
 # rest of the crates it builds are covered by `rust` on Linux.
-native ^(llvm|native|native_driver|turtle|mir|abi)/
+native ^(llvm|native|native_driver|turtle|mir|abi|tasks)/
 native ^cli/src/native_build\.rs$
 native ^cli/src/ios_project\.rs$
 native ^cli/tests/native_build\.rs$
+native ^examples/canvas/(bounce|catch)\.goat$
 native ^conformance/tests/threads\.rs$
 native ^\.config/nextest\.toml$
 native ^\.github/scripts/hang-guard-test\.sh$
@@ -36,24 +38,33 @@ native ^\.github/workflows/ci\.yml$
 # ci.yml: tsan. The runtime and the code generator whose threads ThreadSanitizer watches, the
 # conformance and driver tests that run them, and what the job's scripts read.
 threads ^Cargo\.(toml|lock)$
-threads ^(native|native_driver|llvm|mir|abi|turtle|checker|parser|goat|cli)/
+threads ^(native|native_driver|tasks|llvm|mir|abi|turtle|checker|parser|goat|cli)/
 threads ^(prelude|grammar)/
 threads ^conformance/tests/threads\.rs$
+threads ^examples/(channels|creatures|tasks_stress)\.goat$
 threads ^\.config/nextest\.toml$
 threads ^\.github/scripts/tsan-
 threads ^\.github/workflows/ci\.yml$
+
+# ci.yml: web-runtime's document round-trip gate. What the editor's document program and the
+# browser host it runs in are built from.
+editor ^(web|editor|wasm|interface|mir|goat)/
+editor ^prelude/
+editor ^\.github/workflows/ci\.yml$
 
 # ci.yml: firmware. The firmware crates carry their own lockfiles under firmware/.
 firmware ^(firmware|board|wamr|abi)/
 firmware ^\.github/workflows/ci\.yml$
 
 # ci.yml: firmware-qemu. Builds the goat CLI (every crate the compiler and `goat build` reach) and the
-# ESP32 firmware, then runs the programs the job names.
+# ESP32 firmware, then runs the programs the job names, and flashes it from the page in web/flash
+# (with the compiler as wasm and the browser driver it uses).
 qemu ^Cargo\.(toml|lock)$
-qemu ^(parser|checker|mir|wasm|llvm|goat|wasmtime|interface|cli|wamr|board|native|native_driver|turtle|unify|cert|abi)/
+qemu ^(parser|checker|mir|wasm|llvm|goat|wasmtime|interface|cli|wamr|board|native|native_driver|turtle|unify|cert|abi|tasks)/
 qemu ^(prelude|grammar)/
 qemu ^firmware/
-qemu ^examples/(blink|tasks_stress)\.goat$
+qemu ^examples/((blink|dict|tasks_stress)\.goat$|board/)
+qemu ^web/(flash/|src/|(build\.rs|Cargo\.toml|compile\.ts|offsets\.ts|serve\.ts|browser-driver\.fixture\.ts|package\.json|package-lock\.json|tsconfig\.json)$)
 qemu ^\.github/workflows/ci\.yml$
 
 # coq.yml: the proofs, the grammar, and the parser examples and testkit corpus binary (and their
@@ -74,10 +85,18 @@ verus ^\.github/workflows/verus\.yml$
 
 # docker-publish.yml: the build context web/Dockerfile.dockerignore allowlists.
 docker ^Cargo\.(toml|lock)$
-docker ^(parser|checker|unify|cert|testkit|conformance|mir|wasm|llvm|native|native_driver|turtle|goat|wasmtime|interface|cli|hosts|wamr|board|abi|grammar|web|editor|prelude|examples)/
+docker ^(parser|checker|unify|cert|testkit|conformance|mir|wasm|llvm|native|native_driver|turtle|goat|wasmtime|interface|cli|hosts|wamr|board|abi|tasks|grammar|web|editor|prelude|examples)/
 docker ^\.github/workflows/docker-publish\.yml$
+
+# ci.yml: headers. The isolation headers every response of the editor image must carry: the nginx
+# config they are declared in, the scripts that check it, and the page that depends on them.
+headers ^web/nginx\.conf$
+headers ^\.github/scripts/headers-
+headers ^\.github/workflows/ci\.yml$
 
 # apple.yml: the SwiftUI hosts. The engine's Rust crates are covered by `rust` on Linux.
 apple ^hosts/apple/
 apple ^editor/document\.goat$
+apple ^native/appkit/AppIcon\.icns$
+apple ^native/uikit/Assets\.xcassets/
 apple ^\.github/workflows/apple\.yml$

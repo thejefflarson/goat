@@ -5,11 +5,11 @@
 //! the host each picture as one `scene.frame` buffer. The host draws; it never
 //! calls into goat.
 //!
-//! goat cannot be preempted from inside, so a watchdog thread owns the clock: a
-//! call into the program that outlives its budget is reported as stuck and its
-//! thread is parked for good (ADR 0021). A trap does the same without the wait.
-//! Either way the instance is dead (ADR 0042) and the session ends in
-//! [`Output::stopped`]; the host decides whether the process goes on.
+//! Nothing bounds how long a call into the program runs (ADR 0049): the host's
+//! main thread never calls goat, so closing the window ends the process whatever
+//! the worker is doing. A trap parks the worker for good, since the instance is
+//! dead (ADR 0042), and the session ends in [`Output::stopped`]; the host
+//! decides whether the process goes on.
 //!
 //! The C entry points at the bottom are the whole interface the Swift host
 //! sees; `native/appkit/goat_host.h` declares them.
@@ -17,13 +17,14 @@
 use crate::abi::{Ctx, DEFAULT_HEAP_BYTES, GoatHost, GoatInstance, Instance, STR_BYTES, STR_LEN};
 use crate::adapter::Adapter;
 use crate::tasks::{Role, TaskLink, Tasks};
-use goat_abi::pacing::{STUCK_MESSAGE, clamp_step};
+use crate::thread::Thunk;
+use goat_abi::pacing::clamp_step;
 use goat_abi::render::render_trap;
 use goat_abi::{Boundary, Host, HostValue};
 use std::ffi::{CStr, c_char, c_int, c_void};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::sync::{Arc, Once, OnceLock};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 /// Stack for the worker: address space, not memory, so a deep recursion reaches
@@ -33,7 +34,8 @@ pub(crate) const STACK_BYTES: usize = 256 << 20;
 /// The gap between frame events, about sixty a second.
 const TICK: Duration = Duration::from_millis(16);
 
-const WATCHDOG_POLL: Duration = Duration::from_millis(20);
+/// What tasks still waiting see when their session ends.
+const SESSION_ENDED: &str = "the program ended";
 
 type Export0 = unsafe extern "C" fn(*const GoatHost, Ctx, *mut GoatInstance) -> *mut u8;
 type Draw = unsafe extern "C" fn(*const GoatHost, Ctx, *mut GoatInstance, *mut u8);
@@ -64,6 +66,8 @@ pub struct GoatProgram {
     pub update: Export2,
     pub draw: Draw,
     pub alloc: Alloc,
+    /// `goat_task_main`, null for a program that starts no task on a thread.
+    pub task_main: Option<Thunk>,
     pub events: *const GoatEvent,
     pub event_count: u64,
 }
@@ -85,14 +89,6 @@ pub enum Pointer {
     Up,
 }
 
-/// Why a session ended.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(C)]
-pub enum Stop {
-    Trap = 0,
-    Stuck = 1,
-}
-
 /// Where a session's pictures and its end go. Both are called off the host's
 /// main thread.
 pub trait Output: Send + Sync {
@@ -100,59 +96,17 @@ pub trait Output: Send + Sync {
     fn frame(&self, bytes: &[u8]);
 
     /// The program is done for good; `message` says why, as a user reads it.
-    fn stopped(&self, reason: Stop, message: &str);
+    fn stopped(&self, message: &str);
 }
 
-/// How long a call into the program may run before the watchdog stops it.
-#[derive(Clone, Copy, Debug)]
-pub struct Limits {
-    /// One `update` or `draw`.
-    pub call: Duration,
-    /// `setup`, which runs the program's top-level code.
-    pub setup: Duration,
-}
-
-impl Default for Limits {
-    fn default() -> Limits {
-        Limits {
-            call: Duration::from_secs(1),
-            setup: Duration::from_secs(10),
-        }
-    }
-}
-
-/// State the worker and the watchdog share.
+/// State the host's handle and the worker share.
 struct Shared {
-    clock: Instant,
-    /// Nanoseconds past `clock` by which the call in progress must finish, plus
-    /// one; zero when the program is idle.
-    deadline: AtomicU64,
     stopped: AtomicBool,
-    /// The worker's `pthread_t`, for the watchdog to park it.
-    worker: AtomicUsize,
-    limits: Limits,
-    /// The program's tasks, which the watchdog parks with the worker (ADR 0021).
+    /// The program's tasks, which a trap ends with the worker.
     tasks: OnceLock<Arc<Tasks>>,
 }
 
 impl Shared {
-    fn enter(&self, budget: Duration) {
-        let by = self.clock.elapsed() + budget;
-        self.deadline
-            .store(by.as_nanos() as u64 + 1, Ordering::Release);
-    }
-
-    fn leave(&self) {
-        self.deadline.store(0, Ordering::Release);
-    }
-
-    fn overdue(&self) -> bool {
-        match self.deadline.load(Ordering::Acquire) {
-            0 => false,
-            by => self.clock.elapsed().as_nanos() as u64 >= by - 1,
-        }
-    }
-
     /// Whether this call ended the session, which only one caller can.
     fn stop(&self) -> bool {
         !self.stopped.swap(true, Ordering::AcqRel)
@@ -172,31 +126,17 @@ impl Session {
         program: GoatProgram,
         source: String,
         output: Arc<dyn Output>,
-        limits: Limits,
     ) -> std::io::Result<Session> {
         let shared = Arc::new(Shared {
-            clock: Instant::now(),
-            deadline: AtomicU64::new(0),
             stopped: AtomicBool::new(false),
-            worker: AtomicUsize::new(0),
-            limits,
             tasks: OnceLock::new(),
         });
         let (input, inbox) = channel();
-        let (worker_shared, worker_output) = (shared.clone(), output.clone());
+        let worker_shared = shared.clone();
         std::thread::Builder::new()
             .name("goat".into())
             .stack_size(STACK_BYTES)
-            .spawn(move || {
-                worker_shared
-                    .worker
-                    .store(unsafe { libc::pthread_self() } as usize, Ordering::Release);
-                Worker::run(program, source, worker_output, worker_shared, inbox)
-            })?;
-        let watching = shared.clone();
-        std::thread::Builder::new()
-            .name("goat-watchdog".into())
-            .spawn(move || watch(&watching, output.as_ref()))?;
+            .spawn(move || Worker::run(program, source, output, worker_shared, inbox))?;
         Ok(Session { input, shared })
     }
 
@@ -220,46 +160,10 @@ impl Session {
 }
 
 impl Drop for Session {
-    /// Ends the watchdog. The worker leaves when its inbox closes, unless it is
-    /// inside the program, which the process exit then ends.
+    /// The worker leaves when its inbox closes, unless it is inside the
+    /// program, which the process exit then ends.
     fn drop(&mut self) {
         self.shared.stopped.store(true, Ordering::Release);
-    }
-}
-
-fn watch(shared: &Shared, output: &dyn Output) {
-    while !shared.stopped.load(Ordering::Acquire) {
-        std::thread::sleep(WATCHDOG_POLL);
-        if shared.overdue() && shared.stop() {
-            park(shared.worker.load(Ordering::Acquire) as libc::pthread_t);
-            if let Some(tasks) = shared.tasks.get() {
-                tasks.park_all();
-            }
-            output.stopped(Stop::Stuck, STUCK_MESSAGE);
-        }
-    }
-}
-
-/// Makes the worker thread sleep for good, wherever it is. A signal reaches a
-/// thread that spins inside generated code, which no flag could. A thread
-/// parked inside the host's allocator would keep its lock, but a call that
-/// outlives its budget is in generated code, which allocates from the
-/// instance's own heap.
-pub(crate) fn park(thread: libc::pthread_t) {
-    static HANDLER: Once = Once::new();
-    HANDLER.call_once(|| {
-        extern "C" fn sleep_forever(_: c_int) {
-            loop {
-                // SAFETY: `pause` is async-signal-safe.
-                unsafe { libc::pause() };
-            }
-        }
-        // SAFETY: the handler only calls `pause`.
-        unsafe { libc::signal(libc::SIGUSR2, sleep_forever as *const () as usize) };
-    });
-    if thread != 0 {
-        // SAFETY: `thread` is the worker's id, and the worker never exits.
-        unsafe { libc::pthread_kill(thread, libc::SIGUSR2) };
     }
 }
 
@@ -312,9 +216,11 @@ unsafe extern "C" fn trap(ctx: Ctx, message: *const u8, len: u64) -> ! {
     let site = unsafe { pictures.instance.as_ref() }.and_then(GoatInstance::site);
     if pictures.shared.stop() {
         let report = render_trap(&pictures.source, &message, site);
-        pictures.output.stopped(Stop::Trap, &report);
+        pictures.output.stopped(&report);
     }
-    pictures.shared.leave();
+    if let Some(tasks) = pictures.shared.tasks.get() {
+        tasks.abandon(&message);
+    }
     loop {
         std::thread::park();
     }
@@ -378,6 +284,7 @@ struct Worker {
     adapter: Box<Adapter<Pictures>>,
     table: Box<GoatHost>,
     shared: Arc<Shared>,
+    tasks: Arc<Tasks>,
     constructors: Vec<Constructor>,
 }
 
@@ -390,6 +297,8 @@ impl Worker {
         inbox: Receiver<Input>,
     ) {
         let mut instance = Instance::new(DEFAULT_HEAP_BYTES);
+        let (stopper, stopper_source, stopper_output) =
+            (Arc::downgrade(&shared), source.clone(), output.clone());
         let pictures = Pictures {
             output: output.clone(),
             shared: shared.clone(),
@@ -397,13 +306,19 @@ impl Worker {
             instance: instance.as_ptr(),
             picture: Vec::new(),
         };
-        // A window host has no thread to hand a task to yet, so the program has no entry to start
-        // one at; its tasks still answer to the watchdog.
-        let tasks = Arc::new(Tasks::new(&instance, None));
+        // A task nobody holds that traps ends the session, as the worker's own trap does.
+        let tasks = Arc::new(
+            Tasks::new(&instance, program.task_main).on_stop(move |message| {
+                if stopper.upgrade().is_some_and(|shared| shared.stop()) {
+                    let report = render_trap(&stopper_source, message, None);
+                    stopper_output.stopped(&report);
+                }
+            }),
+        );
         tasks.enter_root();
         let _ = shared.tasks.set(tasks.clone());
         let adapter = Box::new(Adapter::new(pictures, trap).with_tasks(TaskLink {
-            shared: tasks,
+            shared: tasks.clone(),
             role: Role::Root,
         }));
         let table = Box::new(adapter.table());
@@ -424,41 +339,34 @@ impl Worker {
             adapter,
             table,
             shared,
+            tasks,
             constructors,
         };
         worker.serve(&output, inbox);
+        worker.tasks.abandon(SESSION_ENDED);
     }
 
-    /// Runs `call` against the table, the context and the instance, with the
-    /// watchdog's clock running.
-    fn call<R>(
-        &mut self,
-        budget: Duration,
-        call: impl FnOnce(*const GoatHost, Ctx, *mut GoatInstance) -> R,
-    ) -> R {
+    /// Runs `call` against the table, the context and the instance.
+    fn call<R>(&mut self, call: impl FnOnce(*const GoatHost, Ctx, *mut GoatInstance) -> R) -> R {
         self.instance.set_stack_limit(crate::stack::limit());
         let table: *const GoatHost = &*self.table;
         let (ctx, raw) = (self.adapter.ctx(), self.instance.as_ptr());
-        self.shared.enter(budget);
-        let result = call(table, ctx, raw);
-        self.shared.leave();
-        result
+        call(table, ctx, raw)
     }
 
     fn serve(&mut self, output: &Arc<dyn Output>, inbox: Receiver<Input>) {
         let program = self.program;
-        let setup = self.shared.limits.setup;
         // SAFETY: `program` holds the exports `goat_llvm` emits, which take the
         // table, the context and the instance this worker keeps alive.
-        let status = self.call(setup, |t, c, i| unsafe { (program.attach)(t, c, i) });
+        let status = self.call(|t, c, i| unsafe { (program.attach)(t, c, i) });
         if status != 0 {
             let message = "the program's runtime is out of step with its code";
             if self.shared.stop() {
-                output.stopped(Stop::Trap, message);
+                output.stopped(message);
             }
             return;
         }
-        let mut model = self.call(setup, |t, c, i| unsafe { (program.setup)(t, c, i) });
+        let mut model = self.call(|t, c, i| unsafe { (program.setup)(t, c, i) });
         self.draw(model);
 
         let ticks = self
@@ -466,7 +374,7 @@ impl Worker {
             .iter()
             .any(|c| matches!(c, Constructor::Tick(_)));
         let mut last = Instant::now();
-        loop {
+        while !self.shared.stopped.load(Ordering::Acquire) {
             let first = if ticks {
                 match inbox.recv_timeout(TICK.saturating_sub(last.elapsed())) {
                     Ok(input) => Some(input),
@@ -496,32 +404,30 @@ impl Worker {
     }
 
     fn update(&mut self, model: *mut u8, event: *mut u8) -> *mut u8 {
-        let (update, budget) = (self.program.update, self.shared.limits.call);
+        let update = self.program.update;
         // SAFETY: `update` consumes the model and the event, which this worker
         // owns, and returns the next model.
-        self.call(budget, |t, c, i| unsafe { update(t, c, i, model, event) })
+        self.call(|t, c, i| unsafe { update(t, c, i, model, event) })
     }
 
     fn draw(&mut self, model: *mut u8) {
-        let (draw, budget) = (self.program.draw, self.shared.limits.call);
+        let draw = self.program.draw;
         // SAFETY: `draw` only reads the model.
-        self.call(budget, |t, c, i| unsafe { draw(t, c, i, model) });
+        self.call(|t, c, i| unsafe { draw(t, c, i, model) });
     }
 
     fn tick(&mut self, step: f64) -> Option<*mut u8> {
-        let budget = self.shared.limits.call;
         let make = self.constructors.iter().find_map(|c| match c {
             Constructor::Tick(make) => Some(*make),
             _ => None,
         })?;
         // SAFETY: the constructor takes the frame's milliseconds.
-        Some(self.call(budget, |t, c, i| unsafe { make(t, c, i, step) }))
+        Some(self.call(|t, c, i| unsafe { make(t, c, i, step) }))
     }
 
     /// The event `input` stands for, or `None` when the program does not handle
     /// that kind of event.
     fn event(&mut self, input: &Input) -> Option<*mut u8> {
-        let budget = self.shared.limits.call;
         match input {
             Input::Key { down, text } => {
                 let make = self.constructors.iter().find_map(|c| match c {
@@ -530,7 +436,7 @@ impl Worker {
                 })?;
                 let key = self.string(text)?;
                 // SAFETY: the constructor takes a goat string, which it consumes.
-                Some(self.call(budget, |t, c, i| unsafe { make(t, c, i, key) }))
+                Some(self.call(|t, c, i| unsafe { make(t, c, i, key) }))
             }
             Input::Pointer { kind, x, y } => {
                 let make = self.constructors.iter().find_map(|c| match c {
@@ -538,7 +444,7 @@ impl Worker {
                     _ => None,
                 })?;
                 // SAFETY: the constructor takes the pointer's two coordinates.
-                Some(self.call(budget, |t, c, i| unsafe { make(t, c, i, *x, *y) }))
+                Some(self.call(|t, c, i| unsafe { make(t, c, i, *x, *y) }))
             }
         }
     }
@@ -547,9 +453,9 @@ impl Worker {
     fn string(&mut self, text: &str) -> Option<*mut u8> {
         let len = u32::try_from(text.len()).ok()?;
         let size = (STR_BYTES as u32).checked_add(len)?;
-        let (alloc, budget) = (self.program.alloc, self.shared.limits.call);
+        let alloc = self.program.alloc;
         // SAFETY: `goat_alloc` returns a block of the size asked for.
-        let at = self.call(budget, |t, c, i| unsafe { alloc(t, c, i, size) });
+        let at = self.call(|t, c, i| unsafe { alloc(t, c, i, size) });
         let written = self
             .instance
             .write(at as usize + STR_LEN, &len.to_le_bytes())
@@ -568,7 +474,7 @@ impl Worker {
 pub struct GoatCallbacks {
     pub user: *mut c_void,
     pub frame: unsafe extern "C" fn(*mut c_void, *const u8, u64),
-    pub stopped: unsafe extern "C" fn(*mut c_void, Stop, *const u8, u64),
+    pub stopped: unsafe extern "C" fn(*mut c_void, *const u8, u64),
 }
 
 struct CallbackOutput(GoatCallbacks);
@@ -584,23 +490,10 @@ impl Output for CallbackOutput {
         unsafe { (self.0.frame)(self.0.user, bytes.as_ptr(), bytes.len() as u64) }
     }
 
-    fn stopped(&self, reason: Stop, message: &str) {
+    fn stopped(&self, message: &str) {
         // SAFETY: as `frame`.
-        unsafe { (self.0.stopped)(self.0.user, reason, message.as_ptr(), message.len() as u64) }
+        unsafe { (self.0.stopped)(self.0.user, message.as_ptr(), message.len() as u64) }
     }
-}
-
-/// The limits for a window host: `$GOAT_STUCK_MS` replaces the default budget
-/// of one call, which a test sets small.
-fn host_limits() -> Limits {
-    let mut limits = Limits::default();
-    if let Some(ms) = std::env::var("GOAT_STUCK_MS")
-        .ok()
-        .and_then(|ms| ms.parse().ok())
-    {
-        limits.call = Duration::from_millis(ms);
-    }
-    limits
 }
 
 /// Starts `program` and returns the session, or null if a thread would not
@@ -627,7 +520,7 @@ pub unsafe extern "C" fn goat_session_start(
     };
     let source = String::from_utf8_lossy(source).into_owned();
     let output = Arc::new(CallbackOutput(callbacks));
-    match Session::start(program, source, output, host_limits()) {
+    match Session::start(program, source, output) {
         Ok(session) => Box::into_raw(Box::new(session)),
         Err(_) => std::ptr::null_mut(),
     }

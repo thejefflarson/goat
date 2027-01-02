@@ -3,6 +3,7 @@
 //! `include/goat_engine.h`. Native only; the compiler crates stay wasm32-clean
 //! and this one is not among them.
 
+mod completion;
 mod editor;
 mod engine;
 mod events;
@@ -19,5 +20,5 @@ pub use engine::{Budgets, Engine, Sink};
 pub use events::Pointer;
 pub use ffi::*;
 #[cfg(target_os = "macos")]
-pub use native_export::{NativeExportError, Toolchain, export_native};
+pub use native_export::{NativeExportError, Runtimes, Toolchain, export_native, export_xcode};
 pub use style::{Highlighter, StyleEngine};

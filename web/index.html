@@ -28,6 +28,7 @@
     font: 16px/1.4 system-ui, sans-serif;
   }
   main { max-width: 72rem; margin: 0 auto; display: grid; gap: 16px; }
+  main > * { min-width: 0; }
   @media (min-width: 48rem) {
     main { grid-template-columns: 1fr 1fr; }
     header, #problems, #output { grid-column: 1 / -1; }
@@ -46,7 +47,7 @@
   #problems { border: 1px solid var(--error); border-radius: 6px; padding: 8px; background: var(--panel); }
   #problems:has(#problem-list:empty):has(#problem-text[hidden]) { display: none; }
   #problems h2 { margin: 0 0 4px; font-size: 1rem; color: var(--error); }
-  #problems pre { border: 0; padding: 0; color: var(--error); }
+  #problems pre { border: 0; padding: 0; color: var(--error); white-space: pre-wrap; }
   #problem-list { margin: 0; padding-left: 1.5rem; }
   #problem-list ul { padding-left: 1.25rem; }
   #problem-list button {
@@ -54,16 +55,19 @@
   }
   #problem-bar { margin-top: 8px; white-space: pre-wrap; color: var(--error); }
   #problem-bar:empty { display: none; }
+  #problem-bar, #problems, #status, #editor-status { overflow-wrap: anywhere; }
   .visually-hidden {
     position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
   }
-  #output { white-space: pre-wrap; overflow-wrap: anywhere; }
+  #output { white-space: pre-wrap; overflow-wrap: anywhere; max-height: min(20rem, 50vh); }
+  #output:focus-visible { outline: 2px solid var(--accent); }
   [hidden] { display: none; }
   button {
     font: inherit; padding: 8px 20px; border: 0; border-radius: 6px; margin-top: 8px;
     background: var(--accent); color: var(--accent-fg); cursor: pointer;
   }
   button:disabled { opacity: 0.5; cursor: progress; }
+  #stop:disabled { cursor: default; }
   label { margin-left: 12px; white-space: nowrap; }
   #status { margin-left: 12px; }
 </style>
@@ -75,6 +79,7 @@
     <div id="source"></div>
     <div id="problem-bar"></div>
     <button id="run" disabled>Run</button>
+    <button id="stop" type="button" disabled>Stop</button>
     <button id="format" type="button" disabled title="Format (Shift-Alt-F)">Format</button>
     <select id="example" aria-label="example program">
       <option value="arrow_draw">Arrow keys draw (interactive)</option>
@@ -98,17 +103,20 @@
     <ol id="problem-list"></ol>
     <pre id="problem-text" hidden></pre>
   </section>
-  <pre id="output" aria-label="printed output" hidden></pre>
+  <pre id="output" role="region" aria-label="printed output" tabindex="0" hidden></pre>
 </main>
 <script type="module">
-  import { compileLive, loadCompiler } from "./v/__BUILD__/dist/compile.js";
+  import { TOO_LARGE, compile, compileLive, loadCompiler } from "./v/__BUILD__/dist/compile.js";
   import { canSupervise, superviseCanvas, superviseHighlighter } from "./v/__BUILD__/dist/browser.js";
   import { GoatFormatter } from "./v/__BUILD__/dist/formatter.js";
   import { GoatHighlighter } from "./v/__BUILD__/dist/highlighter.js";
   import { isInteractiveModule } from "./v/__BUILD__/dist/loop.js";
+  import { elementView, OutputBox } from "./v/__BUILD__/dist/output-box.js";
+  import { PrintLog } from "./v/__BUILD__/dist/printed.js";
   import { reloadSays } from "./v/__BUILD__/dist/reload-says.js";
   import { ThemeEngine, themeApplier, themeStore } from "./v/__BUILD__/dist/theme.js";
-  import { mountEditor } from "./v/__BUILD__/dist/editor.bundle.js";
+  import { DOCUMENT_BUDGET_MS, DocumentLink } from "./v/__BUILD__/dist/document.js";
+  import { mountSurface } from "./v/__BUILD__/dist/surface.js";
 
   try { sessionStorage.removeItem("goat-stale-reload"); } catch {}
 
@@ -117,6 +125,7 @@
   const $ = (id) => document.getElementById(id);
   const [sourceHost, button, canvas, problems, output, example, live, status, themeButton, resetTheme, formatButton] =
     ["source", "run", "canvas", "problem-text", "output", "example", "live", "status", "theme", "reset-theme", "format"].map($);
+  const stopButton = $("stop");
   const RELOAD_DELAY_MS = 400;
 
   // An example names its vocabulary: the turtle's, or the canvas host's.
@@ -358,6 +367,9 @@ print("done")
     el.hidden = text === "";
   }
 
+  const outputBox = new OutputBox(elementView(output));
+  const printLog = new PrintLog((text, moved) => outputBox.show(text, moved), (draw) => requestAnimationFrame(draw));
+
   // goat runs in a worker the page can terminate; without cross-origin isolation
   // there is no safe way to run it, so the page refuses to start.
   let page;
@@ -397,16 +409,11 @@ print("done")
     }
   }
 
-  // ?editor=native swaps CodeMirror for the textarea surface (docs/ideas/goat-owned-editor.md).
-  const native = new URLSearchParams(location.search).get("editor") === "native";
-  const mount = native ? (await import("./v/__BUILD__/dist/surface.js")).mountSurface : mountEditor;
-
-  // On the native surface the document is editor/document.goat in a worker of its own.
-  // Without it the textarea edits and undoes by itself.
+  // The document is editor/document.goat in a worker of its own. Without it the
+  // textarea edits and undoes by itself.
   let documents;
-  if (native && compiler && canSupervise()) {
+  if (compiler && canSupervise()) {
     try {
-      const { DOCUMENT_BUDGET_MS, DocumentLink } = await import("./v/__BUILD__/dist/document.js");
       const source = await (await fetch("./v/__BUILD__/document.goat")).text();
       documents = (view) =>
         new DocumentLink({
@@ -424,7 +431,7 @@ print("done")
   }
 
   // Without the compiler the editor still edits; it just neither colors nor checks.
-  const editor = mount(sourceHost, EXAMPLES.arrow_draw, compiler, () => host, highlighter, formatter, {
+  const editor = mountSurface(sourceHost, EXAMPLES.arrow_draw, compiler, () => host, highlighter, formatter, {
     summary: $("problem-summary"),
     announce: $("problem-announce"),
     list: $("problem-list"),
@@ -432,7 +439,7 @@ print("done")
   }, documents);
   formatButton.addEventListener("click", async () => {
     await editor.format();
-    sourceHost.querySelector(".cm-content, textarea")?.focus();
+    sourceHost.querySelector("textarea")?.focus();
   });
   example.addEventListener("change", () => {
     if (editingTheme) setThemeMode(false);
@@ -523,7 +530,9 @@ print("done")
       if (edit !== edits) return;
       if (!compiled.ok) {
         show(problems, compiled.diagnostics);
-        return show(status, "There is a mistake, so the last good version keeps running");
+        return show(status, compiled.diagnostics === TOO_LARGE
+          ? "The last good version keeps running"
+          : "There is a mistake, so the last good version keeps running");
       }
       show(problems, "");
       if (page.supervisor.reload(compiled.module)) show(status, "Updating...");
@@ -540,31 +549,53 @@ print("done")
     show(status, "");
   });
 
+  stopButton.addEventListener("click", () => {
+    clearTimeout(reloadTimer);
+    page.supervisor.stop();
+    stopButton.disabled = true;
+    show(status, "Stopped");
+    button.focus();
+  });
+
   button.addEventListener("click", async () => {
     if (editingTheme) {
       clearTimeout(reloadTimer);
       return saveTheme();
     }
     page.supervisor.stop();
+    stopButton.disabled = true;
     clearTimeout(reloadTimer);
     button.disabled = true;
     show(problems, "");
-    show(output, "");
+    printLog.clear();
     show(status, "");
     try {
-      const compiled = await compileLive(compiler, editor.text(), host);
+      let compiled = await compileLive(compiler, editor.text(), host);
       if (!compiled.ok) return show(problems, compiled.diagnostics);
       const interactive = isInteractiveModule(await WebAssembly.compile(compiled.module));
+      // The page is cross-origin isolated (it has a supervisor), so a run-once program's tasks
+      // get a worker each over one shared memory.
+      if (!interactive) compiled = await compile(compiler, editor.text(), host, false, "threads");
+      if (!compiled.ok) return show(problems, compiled.diagnostics);
       page.supervisor.start(
         { mode: interactive ? "interactive" : "once", module: compiled.module, compiler },
         {
           onReady: () => page.stage.focus(),
-          onReloaded: (outcome) => show(status, reloadSays(compiler, outcome)),
+          onReloaded: (outcome) => {
+            printLog.reloaded(outcome.outcome);
+            show(status, reloadSays(compiler, outcome));
+          },
           onReloadFailed: (message) => show(status, message),
-          onOutput: (lines) => show(output, lines.join("\n")),
-          onFailed: (message) => show(problems, message),
+          onOutput: (lines) => printLog.replace(lines),
+          onPrinted: (lines, dropped) => printLog.append({ lines, dropped }),
+          onFinished: () => (stopButton.disabled = true),
+          onFailed: (message) => {
+            stopButton.disabled = true;
+            show(problems, message);
+          },
         },
       );
+      stopButton.disabled = false;
     } catch (e) {
       show(problems, String(e.message ?? e));
     } finally {

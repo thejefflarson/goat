@@ -16,6 +16,13 @@
 # With PROGRAM=examples/tasks_stress.goat PROGRAM_PRINTS=900 it runs that program in place of
 # blink and also fails unless it printed that line.
 #
+# With PROGRAM=tests/failed_task.goat PROGRAM_STOPS='a task failed' (and --release) it expects the
+# program to stop with that trap instead.
+#
+# With PROGRAM=examples/board/button_counter.goat REHEARSAL=1 it sends the program
+# ticks and scripted presses, then ends it, and fails unless it printed each of
+# $PROGRAM_PRINTS (lines separated by `;`).
+#
 # Needs qemu-system-riscv32 with the esp32c3 machine (idf_tools.py install
 # qemu-riscv32 puts it under ~/.espressif/tools/qemu-riscv32).
 set -euo pipefail
@@ -39,9 +46,17 @@ timeout "${QEMU_SECONDS:-20}" "$qemu" -M esp32c3 -nographic -m 4M \
   -drive "file=$root/target/firmware/esp32c3/$image,if=mtd,format=raw" \
   -nic none >"$log" 2>&1 || true
 grep '^goat:\|^blinking' "$log" | head -8
-grep -q '^goat: first run Ok(0)' "$log"
+[ -z "${REHEARSAL:-}" ] || tr -d '\r' <"$log" | grep -v '^goat:' | tail -12
+if [ -n "${PROGRAM_STOPS:-}" ]; then
+  tr -d '\r' <"$log" | grep -q "^goat: trap: $PROGRAM_STOPS"
+else
+  grep -q '^goat: first run Ok(0)' "$log"
+fi
 if [ -n "${PROGRAM_PRINTS:-}" ]; then
-  tr -d '\r' <"$log" | grep -qx "$PROGRAM_PRINTS"
+  IFS=';' read -r -a lines <<<"$PROGRAM_PRINTS"
+  for line in "${lines[@]}"; do
+    tr -d '\r' <"$log" | grep -qx "$line" || { echo "missing line: $line" >&2; exit 1; }
+  done
 fi
 if [ -n "${PROGRAM_WASM:-}" ]; then
   got="$(tr -d '\r' <"$log" | grep -E '^[0-9]+$' | head -12 | tr '\n' ' ')"

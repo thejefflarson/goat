@@ -3,7 +3,7 @@
 //! fields. A failure is data (a [`Raised`] with the [`Marks`] where it happened); the checker
 //! writes the message after unifying has gone on.
 
-use crate::budget::{Assumed, Budget, Extent, Knots, Sizes};
+use crate::budget::{Assumed, Budget, Knots, Measured};
 use crate::env::track;
 use crate::span::Span;
 use crate::stats::Stats;
@@ -18,6 +18,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
 use std::ops::Deref;
 use std::rc::Rc;
+use std::sync::Arc;
 use vstd::prelude::Ghost;
 
 mod classify;
@@ -40,6 +41,7 @@ pub use unify::{
 /// hasher's resistance to crafted keys buys nothing and costs a lookup most of
 /// its time.
 pub type IdMap<K, V> = HashMap<K, V, BuildHasherDefault<IdHasher>>;
+pub type IdSet<K> = HashSet<K, BuildHasherDefault<IdHasher>>;
 
 #[derive(Default)]
 pub struct IdHasher(u64);
@@ -113,6 +115,18 @@ pub struct Resolved {
     epoch: u64,
     vars: IdMap<TypeVar, Ty>,
     rows: IdMap<TypeVar, Row>,
+    /// Each recursive body resolved, by its address and the binders it is under that shield a
+    /// bound variable. A body mentioned at each method of a record is resolved once and stays
+    /// shared.
+    bodies: HashMap<(*const Ty, Vec<TypeVar>), ResolvedBody, BuildHasherDefault<FoldHasher>>,
+}
+
+#[derive(Clone)]
+struct ResolvedBody {
+    /// Kept so that no other body can take its address.
+    _original: Arc<Ty>,
+    /// `None` when resolving changes nothing.
+    resolved: Option<Arc<Ty>>,
 }
 
 /// A substitution that remembers which variables were bound since
@@ -391,7 +405,7 @@ pub struct Caches {
     shadowed: RefCell<Vec<TypeVar>>,
     /// Sizes measured while finishing, kept across types for the same reason:
     /// a large `μ` mentioned by many nodes is measured once.
-    finished_sizes: RefCell<Sizes>,
+    finished: RefCell<Measured>,
 }
 
 /// The working state of one top-level [`Unifier::unify`], cleared when it ends.
@@ -555,10 +569,9 @@ impl Unifier {
     /// sharing what earlier calls measured.
     pub fn within_finished_budget(&self, ty: &Ty) -> bool {
         let budget = Budget::for_unfolding();
-        let sizes = std::mem::take(&mut *self.caches.finished_sizes.borrow_mut());
-        let mut extent = Extent::new(&self.store, &self.caches, &budget, sizes);
-        let within = extent.ty(ty, 0).is_some();
-        *self.caches.finished_sizes.borrow_mut() = extent.sizes;
+        let mut measured = std::mem::take(&mut *self.caches.finished.borrow_mut());
+        let within = budget.fits(&self.store, &self.caches, ty, &mut measured);
+        *self.caches.finished.borrow_mut() = measured;
         within
     }
 
@@ -619,7 +632,9 @@ impl Unifier {
     }
 
     pub fn finish(&self, ty: &Ty) -> Ty {
-        resolve::finish(&self.store, &self.caches, ty)
+        let finished = resolve::finish(&self.store, &self.caches, ty);
+        self.stats.step_walked();
+        finished
     }
 
     pub fn shown(&self, ty: &Ty) -> Ty {
@@ -651,15 +666,13 @@ fn raise(report: &mut Report, mark: Marks, span: Span, failure: UnifyFailure) {
 }
 
 fn spend_on_ty(store: &Store, caches: &Caches, ty: &Ty, budget: &Budget) -> Option<()> {
-    Extent::new(store, caches, budget, Sizes::default())
-        .ty(ty, 0)
-        .map(drop)
+    budget
+        .fits(store, caches, ty, &mut Measured::default())
+        .then_some(())
 }
 
 fn spend_on_row(store: &Store, caches: &Caches, row: &Row, budget: &Budget) -> Option<()> {
-    Extent::new(store, caches, budget, Sizes::default())
-        .row(row, 0)
-        .map(drop)
+    budget.row_fits(store, caches, row).then_some(())
 }
 
 /// Reports a spent budget once per top-level unify.

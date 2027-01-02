@@ -164,3 +164,101 @@ final class EditorUndoTests: XCTestCase {
         wait(history, value: "undo", "new typing ends the redo")
     }
 }
+
+/// Completion in the real editor, by touch: typing opens the list over the window, clear of
+/// the keyboard, a row is chosen with a tap or Return, and one undo takes it back.
+final class CompletionTests: XCTestCase {
+    private var app = XCUIApplication()
+
+    private func launch() -> XCUIElement {
+        app = XCUIApplication()
+        app.launchArguments = ["-goat-ui-smoke"]
+        app.launch()
+        let editor = app.textViews["goat code"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 60), "editor did not open")
+        XCTAssertTrue(app.staticTexts["history"].waitForExistence(timeout: 60), "goat is not answering")
+        return editor
+    }
+
+    private func text(_ editor: XCUIElement) -> String { editor.value as? String ?? "" }
+
+    private func wait(_ editor: XCUIElement, _ message: String, until matches: @escaping (String) -> Bool) {
+        let predicate = NSPredicate { element, _ in matches((element as? XCUIElement)?.value as? String ?? "") }
+        wait(for: [expectation(for: predicate, evaluatedWith: editor)], timeout: 60)
+        XCTAssertTrue(matches(text(editor)), "\(message): \(text(editor))")
+    }
+
+    private func count(_ word: String, in editor: XCUIElement) -> Int {
+        text(editor).components(separatedBy: word).count - 1
+    }
+
+    /// goat makes the new line, so its answer can come after the next letter, and an answer
+    /// that changes the text closes the list: the word is typed once the lines are in.
+    private func type(_ word: String, after returns: Int, in editor: XCUIElement) {
+        let lines = count("\n", in: editor) + returns
+        editor.typeText(String(repeating: "\n", count: returns))
+        wait(editor, "Return made no line") { $0.components(separatedBy: "\n").count - 1 == lines }
+        editor.typeText(word)
+    }
+
+    private func attachScreen(_ name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    func testATappedSuggestionIsUsedAndOneUndoTakesItBack() {
+        let editor = launch()
+        editor.tap()
+        let before = count("forward", in: editor)
+        type("forw", after: 1, in: editor)
+        let row = app.tables["suggestions"].cells.matching(NSPredicate(format: "label BEGINSWITH 'forward'"))
+            .firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 60), "no suggestion in \(text(editor).debugDescription)")
+        XCTAssertTrue(row.isHittable, "the list is covered")
+        if app.keyboards.firstMatch.exists {
+            XCTAssertLessThanOrEqual(row.frame.maxY, app.keyboards.firstMatch.frame.minY, "behind the keyboard")
+        }
+        attachScreen("completion popup")
+        row.tap()
+        wait(editor, "the row was not used") { $0.components(separatedBy: "forward").count - 1 == before + 1 }
+        XCTAssertFalse(app.tables["suggestions"].exists, "the list stayed up")
+
+        app.buttons["undoLikeShake"].tap()
+        wait(editor, "undo did not take back the completion") {
+            $0.components(separatedBy: "forward").count - 1 == before
+        }
+        XCTAssertEqual(count("forw", in: editor), before + 1, "the typed word is still there")
+    }
+
+    func testTheListStaysAboveTheKeyboardForALineNearIt() {
+        let editor = launch()
+        editor.tap()
+        let typed = String(repeating: "\n", count: 14) + "forw"
+        type("forw", after: 14, in: editor)
+        let row = app.tables["suggestions"].cells.firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 60), "no suggestion in \(text(editor).debugDescription)")
+        XCTAssertTrue(text(editor).contains(typed), "typing was lost: \(text(editor).debugDescription)")
+        XCTAssertTrue(row.isHittable, "the list is covered")
+        let keyboard = app.keyboards.firstMatch
+        let floor = keyboard.exists ? keyboard.frame.minY : app.windows.firstMatch.frame.maxY
+        XCTAssertLessThanOrEqual(row.frame.maxY, floor, "behind the keyboard")
+        XCTAssertLessThanOrEqual(row.frame.maxX, app.windows.firstMatch.frame.maxX, "off the right edge")
+        attachScreen("completion popup near the keyboard")
+    }
+
+    func testReturnUsesTheActiveSuggestion() {
+        let editor = launch()
+        editor.tap()
+        let before = count("forward", in: editor)
+        type("forw", after: 1, in: editor)
+        XCTAssertTrue(
+            app.tables["suggestions"].waitForExistence(timeout: 60), "no suggestions in \(text(editor).debugDescription)")
+        editor.typeText("\n")
+        wait(editor, "Return did not use the suggestion") {
+            $0.components(separatedBy: "forward").count - 1 == before + 1
+        }
+        XCTAssertFalse(app.tables["suggestions"].exists, "the list stayed up")
+    }
+}

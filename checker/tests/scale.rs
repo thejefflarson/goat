@@ -22,6 +22,14 @@ const SHARED_STEPS_PER_BINDING: u64 = 8;
 /// revisits earlier bindings grows it with the count.
 const FAILING_STEPS_PER_BINDING: u64 = 655;
 
+/// The same for `many_functions_that_divide_a_whole_number`, over both runs of inference. Measured
+/// at 43.08; an operand or a numeral that waits past its function costs a step per later binding.
+const DIVIDING_STEPS_PER_BINDING: u64 = 44;
+
+/// Unifier steps one function may cost in `many_functions_that_pass_a_whole_number_to_a_float`,
+/// over both runs.
+const PASSING_STEPS_PER_BINDING: u64 = 46;
+
 struct Run {
     work: u64,
     steps: u64,
@@ -249,4 +257,146 @@ fn many_functions_that_spread_onto_a_parameter_scale_linearly() {
         },
         false,
     );
+}
+
+/// Each function's operand waits for a later statement to make it an `Int`, so the program is
+/// inferred twice, and every numeral and operand of the functions before it must stop waiting.
+#[test]
+fn many_functions_that_divide_a_whole_number_scale_linearly() {
+    let shape = |n| {
+        let functions = repeated(n, |i| {
+            format!("f{i} = fn(x, y) do b = x / 2 + x / (y + 1)\n byte_at(\"a\", x) + b done")
+        });
+        format!("{functions}\nf0(0, 1)")
+    };
+    assert_scales_linearly(shape, false);
+    let run = run(shape(LARGE));
+    assert_steps_within_budget(&run, LARGE, DIVIDING_STEPS_PER_BINDING);
+}
+
+/// Each function passes arguments to a `Float` parameter before a later statement makes one an
+/// `Int`, so the program is inferred twice. The arguments that are a numeral or a sum are
+/// variables no binding generalizes, which must not wait through the functions after theirs.
+#[test]
+fn many_functions_that_pass_a_whole_number_to_a_float_scale_linearly() {
+    let shape = |n| {
+        let functions = repeated(n, |i| {
+            format!(
+                "f{i} = fn(x, y) do b = sqrt(x) + sqrt(y + 1) + sqrt(2)\n byte_at(\"a\", x) + b done"
+            )
+        });
+        format!("{functions}\nf0(0, 1)")
+    };
+    assert_scales_linearly(shape, false);
+    let run = run(shape(LARGE));
+    assert_steps_within_budget(&run, LARGE, PASSING_STEPS_PER_BINDING);
+}
+
+/// Every spread of a parameter that may already hold `v` waits on one presence, and each
+/// binding looks through all that wait. Looking through them once per binding makes the steps
+/// grow with the square of the spreads, 16-fold here; comparing them in pairs, with the cube.
+#[test]
+fn spreads_waiting_on_one_presence_are_not_compared_in_pairs() {
+    for spread in [
+        "{...x, v: 1.5}",
+        "{...x, v: 1.5} / {...y, v: 2.5}",
+        "{...x, v: 1}",
+        "{...x, v: {a: 1}}",
+    ] {
+        let steps = |n| {
+            let body = repeated(n, |i| format!("  q{i} = {spread}"));
+            let run = run(format!("f = program(x, y) do\n{body}\n  0\ndone"));
+            assert_eq!(run.result, Ok(()));
+            run.steps
+        };
+        let (small, large) = (steps(100), steps(400));
+        if cfg!(debug_assertions) {
+            assert!(
+                large <= small * 20,
+                "`{spread}`: {small} steps for 100 spreads, {large} for 400"
+            );
+        }
+    }
+}
+
+/// Unifier steps one function may cost in the chains below, where every function waits for the
+/// one written after it. Measured at 9.0.
+const CHAIN_STEPS_PER_BINDING: u64 = 10;
+
+fn chain_of_functions(n: usize, after_the_first: &str) -> String {
+    let rest = repeated(n, |i| {
+        format!("f{} = program(x) do f{}(x) done", i + 1, i + 2)
+    });
+    format!(
+        "f0 = program(x) do f1(x) done\n{after_the_first}\n{rest}\n\
+         f{} = program(x) do x done\nf0(1)",
+        n + 1
+    )
+}
+
+#[test]
+fn a_chain_of_functions_defined_from_its_near_end_scales_linearly() {
+    for after_the_first in ["", "a = f0(2)"] {
+        let shape = |n| chain_of_functions(n, after_the_first);
+        assert_scales_linearly(shape, false);
+        let run = run(shape(LARGE));
+        assert_steps_within_budget(&run, LARGE, CHAIN_STEPS_PER_BINDING);
+    }
+}
+
+/// Unifier steps one function and one failing function may cost together in
+/// `failures_beside_many_joins_scale_linearly`. Measured at 16.03.
+const EXPLAINING_STEPS_PER_PAIR: u64 = 17;
+
+/// Each failure asks whether its value flows into what it is asked to be, which must not read
+/// the flows of every join before it.
+#[test]
+fn failures_beside_many_joins_scale_linearly() {
+    let joins = repeated(SMALL, |i| {
+        format!("j{i} = program(x) do y = if true then x else 1 done\n 1 == {{k: y}} done")
+    });
+    let run = run(format!("{joins}\n1"));
+    assert_eq!(run.result, Err(SMALL));
+    assert_steps_within_budget(&run, SMALL, EXPLAINING_STEPS_PER_PAIR);
+}
+
+/// Check that the steps of `shape` grow with its number of lists, not with the square of it. The
+/// types of the elements differ, so no two lists are one type.
+fn assert_steps_grow_with_the_lists(shape: impl Fn(usize) -> String) {
+    let steps = |lists| {
+        let run = run(shape(lists));
+        assert_eq!(run.result, Ok(()));
+        run.steps
+    };
+    let (small, large) = (steps(40), steps(160));
+    if cfg!(debug_assertions) {
+        assert!(small > 0, "the unifier counted no steps");
+        assert!(
+            large <= small * 5,
+            "{small} steps for 40 lists, {large} for 160"
+        );
+    }
+}
+
+fn lists(count: usize) -> Vec<String> {
+    (0..count).map(|i| format!("[{i}]")).collect()
+}
+
+#[test]
+fn a_record_of_many_lists_spread_many_times_takes_steps_for_each_list_once() {
+    assert_steps_grow_with_the_lists(|count| {
+        let fields = lists(count).into_iter().enumerate();
+        let fields: Vec<String> = fields.map(|(i, list)| format!("f{i}: {list}")).collect();
+        let spreads = repeated(20, |i| format!("s{i} = {{...r, f0: [{i}]}}"));
+        format!("r = {{{}}}\n{spreads}\n1", fields.join(", "))
+    });
+}
+
+#[test]
+fn a_function_of_many_lists_called_many_times_takes_steps_for_each_list_once() {
+    assert_steps_grow_with_the_lists(|count| {
+        let params: Vec<String> = (0..count).map(|i| format!("a{i}")).collect();
+        let calls = repeated(20, |i| format!("g{i} = f({})", lists(count).join(", ")));
+        format!("f = fn({}) do 1 done\n{calls}\n1", params.join(", "))
+    });
 }

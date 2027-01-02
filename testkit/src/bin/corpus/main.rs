@@ -57,32 +57,52 @@
 //! outside the class `unify_plain`'s most-general claim covers because a reading holds an entry
 //! of uncertain presence (`goat_unify::stats::CallClass`).
 //!
+//! With `--certify` it writes no corpus. It certifies each accepted program (ADR 0045), of the
+//! sources above and of the other test directories, and counts the outcomes.
+//!
 //! With `--coverage` it writes no corpus. It checks each source with the shipped prelude and
 //! counts, on stdout, the accepted programs that use a construct `typing` in `proofs/Calculus/Defs.v`
 //! has no rule for (`docs/design/certified-acceptance-inventory.md`).
+//!
+//! With `--tries` it writes the programs that hold a `?` instead, for the differential of the
+//! proofs' model of the rewrite (`differential/README.md`).
+//!
+//! With `--chain` it writes list destructurings lowered as a chain, for the differential of the
+//! proofs' `chain_links` (`differential/README.md`). With `--trees` it writes `match`es on list
+//! patterns, for the differential of the proofs' `lmatch`.
 //!
 //! With `--sources` it writes every source it collected, whether or not it is
 //! in the fragment, one per line as decimal code points: the programs the
 //! lexer's differential test reads (`parser/examples/lex_dump.rs`).
 
 mod certify;
+mod chain;
 mod coverage;
 mod emit;
 mod generate;
 mod known;
+mod tree;
+mod tries;
 mod walk;
 
 use std::path::Path;
 
 fn main() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let (sources, origins) = walk::collect(&root);
+    let (mut sources, origins) = walk::collect(&root);
     let flag = |name| std::env::args().any(|arg| arg == name);
 
     if flag("--coverage") {
         coverage::report(&sources, &origins);
     } else if flag("--certify") {
+        sources.extend(goat_testkit::corpus::other_test_programs());
         certify::report(&sources, flag("--samples"));
+    } else if flag("--chain") {
+        chain::write();
+    } else if flag("--trees") {
+        tree::write();
+    } else if flag("--tries") {
+        tries::write(&sources);
     } else if flag("--sources") {
         for source in &sources {
             let code_points: Vec<String> = source.chars().map(|c| (c as u32).to_string()).collect();

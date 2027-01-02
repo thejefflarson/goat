@@ -1,10 +1,12 @@
 use std::collections::HashMap;
 
 use super::arith::{compare, convert, float_op, int_op};
+use super::tasks::{self, Tasks};
 use super::{InterpError, Piece, Value};
 use crate::host::{Host, HostValue};
 use crate::mir::*;
 use goat_abi::layout::{MAX_REQUEST, STR_BYTES};
+use goat_abi::tasks::Stop;
 
 const IMMORTAL: u32 = u32::MAX;
 /// Most heap objects one run may allocate. Slots are never reused, so this
@@ -115,7 +117,8 @@ pub(super) struct Interp<'p> {
     /// The immortal record built from each distinct set of constant fields,
     /// as the wasm backend does: one object, not an allocation per evaluation.
     constant_records: Vec<(Vec<Value>, usize)>,
-    line: Vec<Piece>,
+    pub(super) line: Vec<Piece>,
+    pub(super) tasks: Tasks,
     pub(super) printed: Vec<Vec<Piece>>,
     /// The frame being encoded (`frame.rs`).
     frame: Vec<u8>,
@@ -138,6 +141,7 @@ impl<'p> Interp<'p> {
             strings: HashMap::new(),
             constant_records: Vec::new(),
             line: Vec::new(),
+            tasks: Tasks::default(),
             printed: Vec::new(),
             frame: Vec::new(),
         }
@@ -374,6 +378,7 @@ impl<'p> Interp<'p> {
         f: ForeignId,
         args: &[Local],
         frame: &Frame,
+        depth: usize,
     ) -> Result<Value, InterpError> {
         let program = self.program;
         let foreign = program
@@ -396,10 +401,15 @@ impl<'p> Interp<'p> {
                 }
             });
         }
-        let returned = self
-            .host
-            .call(&foreign.module, &foreign.name, &values)
-            .map_err(InterpError::Trap)?;
+        let returned = if foreign.module == tasks::MODULE {
+            self.task_call(&foreign.name, &values, depth)?
+        } else {
+            let answered = self.host.call(&foreign.module, &foreign.name, &values);
+            answered.map_err(|message| {
+                self.tasks.raised = Stop::HostCall;
+                InterpError::Trap(message)
+            })?
+        };
         match (foreign.ret, returned) {
             (MTy::Float, HostValue::Number(x)) => Ok(Value::Float(self.round(x))),
             (MTy::Int, HostValue::Int(n)) if !self.program.profile.fits_int(n) => {
@@ -503,8 +513,12 @@ impl<'p> Interp<'p> {
             .foreign
             .get(drop.0 as usize)
             .ok_or(InterpError::Malformed("unknown foreign function"))?;
+        let args = [HostValue::Foreign(n)];
+        if foreign.module == tasks::MODULE && foreign.name == "task-drop" {
+            return self.task_call(&foreign.name, &args, 0).map(|_| ());
+        }
         self.host
-            .call(&foreign.module, &foreign.name, &[HostValue::Foreign(n)])
+            .call(&foreign.module, &foreign.name, &args)
             .map(|_| ())
             .map_err(InterpError::Trap)
     }
@@ -539,23 +553,44 @@ impl<'p> Interp<'p> {
         Ok(Value::Ptr(addr))
     }
 
-    fn hollow(&mut self, x: Local, frame: &Frame) -> Result<Value, InterpError> {
+    /// Moves the taken fields of the record in `x` into their locals. Out of
+    /// line so `eval`, which nested source recurses through, keeps its frame
+    /// small.
+    #[inline(never)]
+    fn take_fields(
+        &mut self,
+        x: Local,
+        taken: &[(usize, Local)],
+        frame: &mut Frame,
+    ) -> Result<(), InterpError> {
         let Value::Ptr(addr) = frame.get(x)? else {
-            return Err(InterpError::Malformed("hollow of non-pointer"));
+            return Err(InterpError::Malformed("take from a non-pointer"));
         };
         let obj = self.obj(addr)?;
-        if obj.rc != 1 {
-            self.release(Value::Ptr(addr))?;
-            return Ok(Value::Unit);
-        }
-        let Body::Record(old) = &obj.body else {
-            return Err(InterpError::Malformed("hollow of non-record"));
+        let Body::Record(fields) = &obj.body else {
+            return Err(InterpError::Malformed("take from a non-record"));
         };
-        let old = old.clone();
-        for field in old {
-            self.release(field)?;
+        let fields = fields.clone();
+        let mut values = Vec::with_capacity(taken.len());
+        for &(i, bind) in taken {
+            let value = fields.get(i).ok_or(InterpError::Malformed("field index"))?;
+            values.push((bind, *value));
         }
-        Ok(Value::Ptr(addr))
+        if obj.rc == 1 {
+            for (i, field) in fields.iter().enumerate() {
+                if taken.iter().all(|&(t, _)| t != i) {
+                    self.release(*field)?;
+                }
+            }
+        } else {
+            for &(_, value) in &values {
+                self.retain(value)?;
+            }
+            self.release(Value::Ptr(addr))?;
+            frame.locals.insert(x, Value::Unit);
+        }
+        frame.locals.extend(values);
+        Ok(())
     }
 
     pub(super) fn call(
@@ -564,6 +599,7 @@ impl<'p> Interp<'p> {
         depth: usize,
     ) -> Result<Value, InterpError> {
         if depth > self.max_depth {
+            self.tasks.raised = Stop::StackOverflow;
             return Err(InterpError::Trap(STACK_OVERFLOW.into()));
         }
         loop {
@@ -635,6 +671,11 @@ impl<'p> Interp<'p> {
         index: usize,
         tag: Option<u32>,
     ) -> Result<Value, InterpError> {
+        let value = self.peek(addr, index, tag)?;
+        self.retain(value)
+    }
+
+    fn peek(&self, addr: Value, index: usize, tag: Option<u32>) -> Result<Value, InterpError> {
         let Value::Ptr(addr) = addr else {
             return Err(InterpError::Malformed("not a pointer"));
         };
@@ -645,7 +686,7 @@ impl<'p> Interp<'p> {
         }
         .copied()
         .ok_or(InterpError::Malformed("bad field access"))?;
-        self.retain(value)
+        Ok(value)
     }
 
     /// Moves the fields of the variant in `x` into `binds`. Out of line so
@@ -855,6 +896,11 @@ impl<'p> Interp<'p> {
                 let record = frame.get(*x)?;
                 self.field(record, *i, None)?
             }
+            Expr::Peek(load) => match **load {
+                Expr::Field(x, i) => self.peek(frame.get(x)?, i, None)?,
+                Expr::Payload(x, tag, i) => self.peek(frame.get(x)?, i, Some(tag))?,
+                _ => return Err(InterpError::Malformed("peek of no load")),
+            },
             Expr::AllocVariant(_, tag, fields) => {
                 let fields = self.values(fields, frame, depth)?;
                 self.alloc(Body::Variant(*tag, fields), 1)?
@@ -876,7 +922,10 @@ impl<'p> Interp<'p> {
                 }
             }
             Expr::ReuseRecord(x, _, fields) => self.reuse_record(*x, fields, frame, depth)?,
-            Expr::Hollow(x) => self.hollow(*x, frame)?,
+            Expr::TakeFields(x, taken, body) => {
+                self.take_fields(*x, taken, frame)?;
+                return self.eval(body, frame, depth);
+            }
             Expr::RefillRecord(x, _, fields) => {
                 let fields = self.values(fields, frame, depth)?;
                 match frame.get(*x)? {
@@ -980,7 +1029,7 @@ impl<'p> Interp<'p> {
             | Expr::Write(_) => {
                 return self.text_op(e, frame, depth).map(Flow::Val);
             }
-            Expr::CallForeign(f, args) => self.call_foreign(*f, args, frame)?,
+            Expr::CallForeign(f, args) => self.call_foreign(*f, args, frame, depth)?,
             Expr::Frame(op) => self.frame_op(op, frame)?,
             Expr::Dup(x) => {
                 self.retain(frame.get(*x)?)?;
@@ -991,6 +1040,10 @@ impl<'p> Interp<'p> {
                 Value::Unit
             }
             Expr::Trap(message) => return Err(InterpError::Trap(message.clone())),
+            Expr::TrapText(s) => {
+                let message = String::from_utf8_lossy(self.string_bytes(frame.get(*s)?)?);
+                return Err(InterpError::Trap(message.into_owned()));
+            }
             Expr::Site(..) => Value::Unit,
         };
         Ok(Flow::Val(value))

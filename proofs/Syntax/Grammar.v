@@ -43,6 +43,7 @@ Inductive rule : Type :=
   | R__postfix
   | R_access
   | R_take
+  | R_try_op
   | R_call
   | R_arguments
   | R__primary
@@ -182,11 +183,13 @@ Definition body (r : rule) : pexpr :=
   | R_negation =>
     (E_seq (E_rule R_minus) (E_alt (E_rule R_negation) (E_seq (E_rule R__primary) (E_star (E_rule R__postfix)))))
   | R__postfix =>
-    (E_alt (E_rule R_access) (E_alt (E_rule R_take) (E_rule R_call)))
+    (E_alt (E_rule R_access) (E_alt (E_rule R_take) (E_alt (E_rule R_call) (E_rule R_try_op))))
   | R_access =>
     (E_seq (E_term (T_text ".")) (E_expect (E_rule R_name)))
   | R_take =>
     (E_seq (E_term (T_text "::")) (E_expect (E_rule R_name)))
+  | R_try_op =>
+    (E_term (T_text "?"))
   | R_call =>
     (E_seq (E_term (T_text "(")) (E_seq (E_opt (E_rule R_arguments)) (E_expect (E_term (T_text ")")))))
   | R_arguments =>
@@ -318,6 +321,7 @@ Definition rule_name (r : rule) : string :=
   | R__postfix => "_postfix"
   | R_access => "access"
   | R_take => "take"
+  | R_try_op => "try_op"
   | R_call => "call"
   | R_arguments => "arguments"
   | R__primary => "_primary"

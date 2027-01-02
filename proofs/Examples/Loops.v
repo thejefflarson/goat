@@ -190,26 +190,26 @@ Lemma count_known : Forall (goat_known []) count_ts. Proof. known_all. Qed.
 Lemma each_known : Forall (goat_known []) each_ts. Proof. known_all. Qed.
 
 Example repeat_denotes_lc : forall var_of,
-  exists t e, repeat_ts = [t] /\ Den_goat var_of [] t e /\ lc_exp e /\ lc e.
+  exists t e, repeat_ts = [t] /\ Den_goat var_of [] (fun _ => false) t e /\ lc_exp e /\ lc e /\ has_try e = false.
 Proof.
   intros var_of.
-  exact (parse_denotes_accepted var_of [] repeat_program repeat_ts []
+  exact (parse_denotes_accepted var_of [] (fun _ => false) repeat_program repeat_ts []
            repeat_parses repeat_core repeat_complete repeat_known repeat_accepted).
 Qed.
 
 Example count_denotes_lc : forall var_of,
-  exists t e, count_ts = [t] /\ Den_goat var_of [] t e /\ lc_exp e /\ lc e.
+  exists t e, count_ts = [t] /\ Den_goat var_of [] (fun _ => false) t e /\ lc_exp e /\ lc e /\ has_try e = false.
 Proof.
   intros var_of.
-  exact (parse_denotes_accepted var_of [] count_program count_ts []
+  exact (parse_denotes_accepted var_of [] (fun _ => false) count_program count_ts []
            count_parses count_core count_complete count_known count_accepted).
 Qed.
 
 Example each_denotes_lc : forall var_of,
-  exists t e, each_ts = [t] /\ Den_goat var_of [] t e /\ lc_exp e /\ lc e.
+  exists t e, each_ts = [t] /\ Den_goat var_of [] (fun _ => false) t e /\ lc_exp e /\ lc e /\ has_try e = false.
 Proof.
   intros var_of.
-  exact (parse_denotes_accepted var_of [] each_program each_ts []
+  exact (parse_denotes_accepted var_of [] (fun _ => false) each_program each_ts []
            each_parses each_core each_complete each_known each_accepted).
 Qed.
 

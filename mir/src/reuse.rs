@@ -16,21 +16,18 @@ use crate::mir::*;
 
 type Set = BTreeSet<Local>;
 
-pub(crate) fn reuse_dead_records(program: &mut Program) {
-    let layouts = &program.layouts;
-    for func in &mut program.funcs {
-        let candidates = candidates(func, layouts);
-        if candidates.is_empty() {
-            continue;
-        }
-        let mut body = std::mem::replace(&mut func.body, Expr::Const(Const::Unit));
-        let mut cx = Cx {
-            candidates,
-            claimed: Set::new(),
-        };
-        cx.visit(&mut body, &Set::new(), &mut Vec::new());
-        func.body = body;
+pub(crate) fn reuse_dead_records(func: &mut Func, layouts: &[Layout]) {
+    let candidates = candidates(func, layouts);
+    if candidates.is_empty() {
+        return;
     }
+    let mut body = std::mem::replace(&mut func.body, Expr::Const(Const::Unit));
+    let mut cx = Cx {
+        candidates,
+        claimed: Set::new(),
+    };
+    cx.visit(&mut body, &Set::new(), &mut Vec::new());
+    func.body = body;
 }
 
 /// The scalar records `func` binds that are only ever read through `Field`.
@@ -50,6 +47,7 @@ fn candidates(func: &Func, layouts: &[Layout]) -> BTreeMap<Local, LayoutId> {
         .iter()
         .map(|p| p.0)
         .chain(func.locals.keys().copied())
+        .filter(|x| !func.borrowed.contains(x))
         .filter_map(|x| scalar_record(x).map(|l| (x, l)))
         .collect();
     func.body.for_each_node(&mut |e| {
@@ -62,12 +60,6 @@ fn candidates(func: &Func, layouts: &[Layout]) -> BTreeMap<Local, LayoutId> {
     found
 }
 
-fn uses(e: &Expr) -> Set {
-    let mut set = Set::new();
-    e.for_each_node(&mut |e| mentioned(e, &mut |x| _ = set.insert(x)));
-    set
-}
-
 struct Cx {
     candidates: BTreeMap<Local, LayoutId>,
     claimed: Set,
@@ -78,17 +70,7 @@ impl Cx {
     /// used once `e` has finished and `scope` the candidates bound at this point.
     fn visit(&mut self, e: &mut Expr, after: &Set, scope: &mut Vec<Local>) {
         match e {
-            Expr::Let(x, value, body) => {
-                self.visit(value, &(after | &uses(body)), scope);
-                let bound = self.candidates.contains_key(x);
-                if bound {
-                    scope.push(*x);
-                }
-                self.visit(body, after, scope);
-                if bound {
-                    scope.pop();
-                }
-            }
+            Expr::Let(..) => self.chain(e, after, scope),
             Expr::If(_, then, otherwise) => {
                 self.visit(then, after, scope);
                 self.visit(otherwise, after, scope);
@@ -117,11 +99,66 @@ impl Cx {
         }
     }
 
+    /// A run of `Let`s, in one pass: the locals used after each value are those used
+    /// after the run, and those the values further down and the tail still count.
+    fn chain(&mut self, mut e: &mut Expr, after: &Set, scope: &mut Vec<Local>) {
+        let mut uses_left: BTreeMap<Local, usize> = BTreeMap::new();
+        let mut rest = &*e;
+        while let Expr::Let(_, _, body) = rest {
+            if let Expr::Let(_, value, _) = body.as_ref() {
+                for x in self.uses(value) {
+                    *uses_left.entry(x).or_default() += 1;
+                }
+            } else {
+                for x in self.uses(body) {
+                    *uses_left.entry(x).or_default() += 1;
+                }
+            }
+            rest = body;
+        }
+        let mut live = after.clone();
+        live.extend(uses_left.keys().copied());
+        let depth = scope.len();
+        let mut first = true;
+        while let Expr::Let(x, value, body) = e {
+            if !first {
+                for used in self.uses(value) {
+                    let left = uses_left.entry(used).or_default();
+                    *left -= 1;
+                    if *left == 0 && !after.contains(&used) {
+                        live.remove(&used);
+                    }
+                }
+            }
+            first = false;
+            self.visit(value, &live, scope);
+            if self.candidates.contains_key(x) {
+                scope.push(*x);
+            }
+            e = body;
+        }
+        self.visit(e, after, scope);
+        scope.truncate(depth);
+    }
+
+    /// The candidates `e` mentions.
+    fn uses(&self, e: &Expr) -> Set {
+        let mut set = Set::new();
+        e.for_each_node(&mut |e| {
+            mentioned(e, &mut |x| {
+                if self.candidates.contains_key(&x) {
+                    set.insert(x);
+                }
+            });
+        });
+        set
+    }
+
     fn fields(&mut self, fields: &mut [Expr], after: &Set, scope: &mut Vec<Local>) {
         let mut later = after.clone();
         for field in fields.iter_mut().rev() {
             self.visit(field, &later, scope);
-            later.extend(uses(field));
+            later.extend(self.uses(field));
         }
     }
 }

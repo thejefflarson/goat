@@ -1,5 +1,6 @@
 mod arith;
 mod machine;
+mod tasks;
 
 use machine::{Body, Interp, Pending};
 
@@ -92,6 +93,9 @@ fn run_entry(program: &Program, mut interp: Interp) -> Result<Outcome, InterpErr
         args: Vec::new(),
     };
     let value = interp.call(entry, 0)?;
+    if let Some(message) = interp.tasks.caught.unheard() {
+        return Err(InterpError::Trap(message.clone()));
+    }
     let root_string = interp.root_string(value)?;
     Ok(Outcome {
         value,
@@ -206,15 +210,22 @@ impl<'p> Session<'p> {
         }
     }
 
+    fn reloads(&self) -> Result<&'p Reload, InterpError> {
+        self.interactive
+            .reload
+            .as_ref()
+            .ok_or(InterpError::Malformed("this program cannot be reloaded"))
+    }
+
     /// The image of `model`, which it consumes (ADR 0035).
     pub fn snapshot(&mut self, model: Value) -> Result<Value, InterpError> {
-        self.call(self.interactive.reload.snapshot, vec![model])
+        self.call(self.reloads()?.snapshot, vec![model])
     }
 
     /// Rebuild a model from `image`, which it consumes, with `fresh`, this
     /// program's own `init`, which it borrows.
     pub fn refresh(&mut self, image: Value, fresh: Value) -> Result<Refresh, InterpError> {
-        let reload = &self.interactive.reload;
+        let reload = self.reloads()?;
         let fresh = self.interp.retain(fresh)?;
         let sites = self.interp.retain(self.sites)?;
         let outcome = self.call(reload.refresh, vec![image, fresh, sites])?;
@@ -233,10 +244,7 @@ impl<'p> Session<'p> {
         let mut parts = Vec::new();
         loop {
             let reason = self.interp.retain(held)?;
-            let part = self.call(
-                self.interactive.reload.part,
-                vec![reason, Value::Int(parts.len() as i64)],
-            )?;
+            let part = self.call(reload.part, vec![reason, Value::Int(parts.len() as i64)])?;
             let text = String::from_utf8_lossy(self.interp.string_bytes(part)?).into_owned();
             self.interp.release(part)?;
             if text.is_empty() {

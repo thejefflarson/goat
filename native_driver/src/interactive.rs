@@ -4,15 +4,20 @@
 //! (ADR 0042): every call after one fails.
 
 use crate::driver::{Library, Trap};
-use goat::Host;
+use goat::{Host, Reloaded, ResetReason};
 use goat_native::abi::{
     Ctx, DEFAULT_HEAP_BYTES, GoatHost, GoatInstance, Instance, STR_BYTES, STR_LEN,
 };
 use goat_native::adapter::Adapter;
+use goat_native::tasks::{Role, TaskLink, Tasks};
+use goat_native::thread::Thunk;
+use std::sync::Arc;
 
 const SUBSCRIPTIONS: &str = "goat_subscriptions";
 
 const STOPPED: &str = "the program has stopped";
+
+const UNLOADED: &str = "the program was unloaded";
 
 /// The address of a goat object, as an export returned it. An object a
 /// constant program built (a record of constants) lives in the library, not the
@@ -127,9 +132,22 @@ impl Module {
     }
 }
 
+/// Ends a program's tasks before anything they run on goes away: their threads run the library's
+/// code over the instance's heap, so the tasks must have parked before either is freed. It is the
+/// first field of a [`Guest`], so it drops first.
+struct Teardown(Arc<Tasks>);
+
+impl Drop for Teardown {
+    fn drop(&mut self) {
+        self.0.abandon(UNLOADED);
+        self.0.quiesce();
+    }
+}
+
 /// A natively compiled interactive program, loaded: the raw exports of
 /// ADR 0015.
 pub struct Guest<H: Host> {
+    teardown: Teardown,
     core: Core<H>,
     module: Module,
 }
@@ -140,11 +158,20 @@ impl<H: Host> Guest<H> {
     pub fn new(library: Library, host: H) -> Result<Guest<H>, String> {
         // SAFETY: the shim defines `goat_shim_trap` as a `Trap`.
         let trap: Trap = unsafe { library.symbol("goat_shim_trap") }.map_err(|e| e.to_string())?;
-        let adapter = Box::new(Adapter::new(host, trap));
+        // SAFETY: the emitter defines `goat_task_main` as a `Thunk`.
+        let thunk = unsafe { library.symbol::<Thunk>("goat_task_main") }.ok();
+        let instance = Instance::new(DEFAULT_HEAP_BYTES);
+        let tasks = Arc::new(Tasks::new(&instance, thunk));
+        tasks.enter_root();
+        let adapter = Box::new(Adapter::new(host, trap).with_tasks(TaskLink {
+            shared: tasks.clone(),
+            role: Role::Root,
+        }));
         let table = Box::new(adapter.table());
         let mut guest = Guest {
+            teardown: Teardown(tasks),
             core: Core {
-                instance: Instance::new(DEFAULT_HEAP_BYTES),
+                instance,
                 adapter,
                 table,
             },
@@ -152,6 +179,26 @@ impl<H: Host> Guest<H> {
         };
         check_versions(&mut guest.module, &mut guest.core)?;
         Ok(guest)
+    }
+
+    /// How many tasks the program has started and not yet seen end.
+    pub fn tasks_running(&self) -> usize {
+        self.teardown.0.running()
+    }
+
+    /// Starts `library`'s program over in place of this one, answering its host calls from the same
+    /// host. A native module has no snapshot to carry a model across, so every reload starts over;
+    /// the reason says why a program with tasks running cannot be carried (ADR 0048). The old
+    /// program's tasks end, and have parked, before its library unloads. A program whose library
+    /// does not start is lost with the old one.
+    pub fn reload(self, library: Library) -> Result<(Guest<H>, Reloaded), String> {
+        let reason = if self.tasks_running() > 0 {
+            ResetReason::of(vec!["tasks_running".into()])
+        } else {
+            ResetReason::reshaped()
+        };
+        let guest = Guest::new(library, self.into_host())?;
+        Ok((guest, Reloaded::Reset(reason)))
     }
 
     /// The event labels the program handles, in the order it exports them.
@@ -219,8 +266,9 @@ impl<H: Host> Guest<H> {
         unsafe { std::slice::from_raw_parts((at + offset) as *const u8, len) }.to_vec()
     }
 
+    /// The heap blocks still allocated across the root's instance and every finished task's.
     pub fn live_allocs(&self) -> u32 {
-        self.core.instance.live()
+        self.teardown.0.live_blocks(&self.core.instance)
     }
 
     /// How far the heap has grown, in bytes.

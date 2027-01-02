@@ -192,26 +192,23 @@ fn strings_are_read_copied_and_compared() {
          print(byte_length(s));\n\
          print(char_count(s));\n\
          print(byte_at(s, 1));\n\
-         print(char_at(s, 1));\n\
-         print(char_at(s, 1) == \"\u{e9}\");\n\
+         print(expect(char_at(s, 1), \"inside\"));\n\
+         print(char_at(s, 1) == Some(\"\u{e9}\"));\n\
          char_at(s, 0)",
     )
     .run(NoHost)
     .unwrap();
-    assert_eq!(run.printed, ["6", "5", "195", "\u{e9}", "true", "h"]);
+    assert_eq!(
+        run.printed,
+        ["6", "5", "195", "\u{e9}", "true", "Some(\"h\")"]
+    );
     assert_eq!(run.result, Ok(()));
 }
 
 #[test]
 fn a_position_outside_a_string_traps() {
     need_clang!();
-    for source in [
-        "byte_at(\"hi\", 2)",
-        "byte_at(\"hi\", -3)",
-        "char_at(\"hi\", 2)",
-        "char_at(\"hi\", -3)",
-        "char_at(\"hi\", -9223372036854775807)",
-    ] {
+    for source in ["byte_at(\"hi\", 2)", "byte_at(\"hi\", -3)"] {
         let run = library(source).run(NoHost).unwrap();
         let stopped = run.result.expect_err(source);
         assert_eq!(stopped.message, BYTE_OUT_OF_RANGE, "{source}");
@@ -359,17 +356,17 @@ fn a_unique_record_is_overwritten_and_a_shared_one_is_not() {
 }
 
 #[test]
-fn a_hollowed_record_is_refilled_when_unique_and_replaced_when_shared() {
+fn a_record_that_gave_up_its_fields_is_refilled_when_unique_and_replaced_when_shared() {
     need_clang!();
     const HOLDER: LayoutId = LayoutId(4);
     let holder_program = |shared: bool| {
         let mut finish = add(local(5), local(7));
         if shared {
-            finish = let_(10, drop_(0), finish);
+            finish = let_(11, drop_(10), finish);
         }
         let mut refilled = let_(
             3,
-            Expr::RefillRecord(Local(2), HOLDER, vec![local(1), int(9)]),
+            Expr::RefillRecord(Local(0), HOLDER, vec![local(1), int(9)]),
             let_(
                 4,
                 Expr::Field(Local(3), 0),
@@ -384,9 +381,9 @@ fn a_hollowed_record_is_refilled_when_unique_and_replaced_when_shared() {
                 ),
             ),
         );
-        refilled = let_(2, Expr::Hollow(Local(0)), refilled);
+        refilled = Expr::TakeFields(Local(0), vec![(0, Local(1))], Box::new(refilled));
         if shared {
-            refilled = let_(9, Expr::Dup(Local(0)), refilled);
+            refilled = let_(9, Expr::Dup(Local(0)), let_(10, local(0), refilled));
         }
         let build = Expr::AllocRecord(
             HOLDER,
@@ -395,7 +392,7 @@ fn a_hollowed_record_is_refilled_when_unique_and_replaced_when_shared() {
                 int(7),
             ],
         );
-        let body = let_(0, build, let_(1, Expr::Field(Local(0), 0), refilled));
+        let body = let_(0, build, refilled);
         let mut p = with_lists(vec![func(MTy::Int, body)]);
         p.layouts.push(Layout::Record(vec![
             MTy::Ptr(HeapKind::Record(PAIR)),

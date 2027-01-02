@@ -170,10 +170,9 @@ pub unsafe extern "C" fn goat_native_export(
     runtime: *const std::ffi::c_char,
     error: *mut *mut std::ffi::c_char,
 ) -> i32 {
-    use crate::native_export::{NativeExportError, Toolchain, export_native};
+    use crate::native_export::{Toolchain, export_native};
     // SAFETY: the caller guarantees the pointers.
-    let (source, app) = unsafe { (text(source, len), std::ffi::CStr::from_ptr(app)) };
-    let app = std::path::Path::new(&*app.to_string_lossy()).to_path_buf();
+    let (source, app) = unsafe { (text(source, len), path(app)) };
     // SAFETY: the caller guarantees each pointer is null or a NUL-terminated string.
     let toolchain = unsafe {
         Toolchain {
@@ -182,10 +181,66 @@ pub unsafe extern "C" fn goat_native_export(
             sdk: optional_string(sdk).map(Into::into),
             native_lib: optional_string(runtime).map(Into::into),
             target_lib: None,
-            clang_extra: Vec::new(),
         }
     };
-    let (code, message) = match export_native(&source, &app, &toolchain) {
+    // SAFETY: the caller guarantees `error` is writable.
+    unsafe { report(export_native(&source, &app, &toolchain), error) }
+}
+
+/// Export `source` as an Xcode project for iPhone and iPad in the folder `dir`,
+/// linking `device_runtime` and, when not null, `simulator_runtime`. It returns
+/// what `goat_native_export` returns, with `*error` set the same way.
+///
+/// # Safety
+/// `source` is valid for `len` bytes, `dir` and `device_runtime` are
+/// NUL-terminated strings, `simulator_runtime` is null or one, and `error` is
+/// valid for a pointer write.
+#[cfg(target_os = "macos")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn goat_xcode_export(
+    source: *const u8,
+    len: usize,
+    dir: *const std::ffi::c_char,
+    device_runtime: *const std::ffi::c_char,
+    simulator_runtime: *const std::ffi::c_char,
+    error: *mut *mut std::ffi::c_char,
+) -> i32 {
+    use crate::native_export::{Runtimes, export_xcode};
+    // SAFETY: the caller guarantees the pointers.
+    let (source, dir, runtimes) = unsafe {
+        (
+            text(source, len),
+            path(dir),
+            Runtimes {
+                device: path(device_runtime),
+                simulator: optional_string(simulator_runtime).map(Into::into),
+            },
+        )
+    };
+    // SAFETY: the caller guarantees `error` is writable.
+    unsafe { report(export_xcode(&source, &dir, &runtimes), error) }
+}
+
+/// # Safety
+/// `pointer` is a NUL-terminated string.
+#[cfg(target_os = "macos")]
+unsafe fn path(pointer: *const std::ffi::c_char) -> std::path::PathBuf {
+    // SAFETY: the caller guarantees the pointer.
+    let string = unsafe { std::ffi::CStr::from_ptr(pointer) };
+    std::path::PathBuf::from(&*string.to_string_lossy())
+}
+
+/// The status and message an export returns to C.
+///
+/// # Safety
+/// `error` is valid for a pointer write.
+#[cfg(target_os = "macos")]
+unsafe fn report(
+    result: Result<(), crate::native_export::NativeExportError>,
+    error: *mut *mut std::ffi::c_char,
+) -> i32 {
+    use crate::native_export::NativeExportError;
+    let (code, message) = match result {
         Ok(()) => return 0,
         Err(NativeExportError::NotInteractive) => (1, "this program has no window".to_string()),
         Err(NativeExportError::Failed(message)) => (2, message),
@@ -196,10 +251,11 @@ pub unsafe extern "C" fn goat_native_export(
     code
 }
 
-/// Free a message `goat_native_export` returned.
+/// Free a message an export returned.
 ///
 /// # Safety
-/// `message` came from `goat_native_export` and is freed once, or is null.
+/// `message` came from `goat_native_export` or `goat_xcode_export` and is freed
+/// once, or is null.
 #[cfg(target_os = "macos")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn goat_string_free(message: *mut std::ffi::c_char) {
@@ -347,6 +403,27 @@ pub unsafe extern "C" fn goat_style_edited(
     // SAFETY: the caller guarantees both pointers.
     if let Some(style) = unsafe { style.as_ref() } {
         style.edited(ticket, &unsafe { text(text_, len) });
+    }
+}
+
+/// Ask what can be typed at the byte `cursor` of the widget's `text`; the
+/// `completions` message that answers carries `ticket`. The text is copied
+/// before this returns, and nothing is handed back for the caller to free.
+///
+/// # Safety
+/// `style` came from `goat_style_new` and is not freed; `text` is valid for
+/// `len` bytes, or null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn goat_style_complete(
+    style: *const StyleEngine,
+    ticket: u64,
+    text_: *const u8,
+    len: usize,
+    cursor: usize,
+) {
+    // SAFETY: the caller guarantees both pointers.
+    if let Some(style) = unsafe { style.as_ref() } {
+        style.complete(ticket, &unsafe { text(text_, len) }, cursor);
     }
 }
 

@@ -1,14 +1,5 @@
-use goat_checker::export::{Failure, certify};
+use goat_testkit::corpus::check_under_a_host;
 use std::collections::{BTreeMap, HashSet};
-
-fn reason(failure: &Failure) -> String {
-    match failure {
-        Failure::Gap(what) => format!("calculus gap: {what}"),
-        Failure::Recursive(_) => "recursive type".to_string(),
-        Failure::Internal(why) => format!("certificate gap: {why}"),
-        Failure::Verify(e) => format!("unclassified: {} {}", e.rule, e.why),
-    }
-}
 
 pub fn report(sources: &[String], samples: bool) {
     let (mut accepted, mut certified) = (0usize, 0usize);
@@ -18,15 +9,16 @@ pub fn report(sources: &[String], samples: bool) {
         if !seen.insert(source.as_str()) {
             continue;
         }
-        let Ok(checked) = goat_testkit::turtle::check(source) else {
+        let Some(verdict) = check_under_a_host(source) else {
             continue;
         };
         accepted += 1;
-        match certify(&checked) {
-            Ok(()) => certified += 1,
-            Err(failure) => {
+        match verdict {
+            Ok(_) => certified += 1,
+            Err(refused) => {
+                let why = refused.labels.into_iter().map(|label| label.message);
                 let entry = failed
-                    .entry(reason(&failure))
+                    .entry(why.collect())
                     .or_insert_with(|| (0, source.clone()));
                 entry.0 += 1;
             }

@@ -24,6 +24,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write as _};
 
+use goat_abi::tasks::Stop;
 use goat_mir::*;
 
 mod closures;
@@ -148,6 +149,7 @@ pub const INSTANCE_FIELDS: &[(&str, &str)] = &[
     ("frame_cap", "i32"),
     ("stack_limit", "ptr"),
     ("heap_share", "ptr"),
+    ("stop", "i32"),
 ];
 
 /// The index of `name` among the fields of the `goat_host` type, where
@@ -210,12 +212,6 @@ pub fn emit(program: &Program) -> Result<String, EmitError> {
 }
 
 pub fn emit_with_options(program: &Program, options: EmitOptions) -> Result<String, EmitError> {
-    if program.interactive.is_some() && program.profile == Profile::Embedded {
-        return Err(EmitError::Unsupported(
-            Backend::Native,
-            "an interactive program on the embedded profile",
-        ));
-    }
     let mut module = Module::new(program, options);
     let mut functions = String::new();
     for (index, func) in program.funcs.iter().enumerate() {
@@ -264,6 +260,9 @@ impl Val {
     }
 }
 
+/// What a destructure binds for its body.
+type Bound = Vec<(Local, Val)>;
+
 /// A `Let`'s binding while its body is lowered: `height` is how many nodes
 /// were waiting beneath the `Let`, so the binding ends when that many remain.
 struct Scope {
@@ -273,8 +272,8 @@ struct Scope {
 }
 
 /// How deeply `expr` may nest before the emitter gives up with a diagnostic
-/// instead of overflowing the thread's stack. Chains of `Let`s and operators
-/// are walked iteratively and do not count.
+/// instead of overflowing the thread's stack. Chains of `Let`s, destructures and
+/// operators are walked iteratively and do not count.
 const MAX_NESTING: usize = 512;
 
 /// `None` is a computation that traps: nothing after it runs.
@@ -658,6 +657,18 @@ impl<'m, 'a> FuncLower<'m, 'a> {
         self.start(&go);
     }
 
+    /// Like [`Self::trap_if`], for a stop the program's own code didn't raise: the instance
+    /// says which before the host's trap is called.
+    fn stop_if(&mut self, cond: &str, stop: Stop, message: &str) {
+        let (trap, go) = (self.label("trap"), self.label("go"));
+        self.line(format!("br i1 {cond}, label %{trap}, label %{go}"));
+        self.start(&trap);
+        let slot = self.instance_field("stop");
+        self.line(format!("store i32 {}, ptr {slot}", stop as u32));
+        self.trap(message);
+        self.start(&go);
+    }
+
     /// The address of `field` in the instance.
     fn instance_field(&mut self, field: &str) -> String {
         let slot = instance_slot(field);
@@ -673,6 +684,17 @@ impl<'m, 'a> FuncLower<'m, 'a> {
             "call void {trap}(ptr {ctx}, ptr @goat.text.{index}, i64 {len}) noreturn nounwind"
         ));
         self.line("unreachable".to_string());
+    }
+
+    fn trap_text(&mut self, x: Local) -> Result<(), EmitError> {
+        let text = self.string(x)?;
+        let (bytes, len) = self.string_text(&text);
+        let (trap, ctx) = self.host_entry("trap");
+        self.line(format!(
+            "call void {trap}(ptr {ctx}, ptr {bytes}, i64 {len}) noreturn nounwind"
+        ));
+        self.line("unreachable".to_string());
+        Ok(())
     }
 
     /// Lowers `expr`, failing once nesting passes `MAX_NESTING` so a deep
@@ -696,9 +718,26 @@ impl<'m, 'a> FuncLower<'m, 'a> {
         let mut scopes: Vec<Scope> = Vec::new();
         let mut node = expr;
         loop {
-            while let Some(first) = node.leading_operand() {
-                waiting.push(OperandWait::First(node));
-                node = first;
+            loop {
+                if let Some(first) = node.leading_operand() {
+                    waiting.push(OperandWait::First(node));
+                    node = first;
+                    continue;
+                }
+                let (bound, body) = match node {
+                    Expr::TakeFields(x, taken, body) => (self.take_fields(*x, taken)?, body),
+                    Expr::Unpack(x, tag, binds, body) => (self.unpack(*x, *tag, binds)?, body),
+                    _ => break,
+                };
+                for (local, value) in bound {
+                    let shadowed = self.locals.insert(local, value);
+                    scopes.push(Scope {
+                        height: waiting.len(),
+                        local,
+                        shadowed,
+                    });
+                }
+                node = body;
             }
             let mut value = self.leaf(node)?;
             loop {
@@ -743,6 +782,10 @@ impl<'m, 'a> FuncLower<'m, 'a> {
                     .ok_or(EmitError::UnboundLocal(*l))?,
             ),
             Expr::CallDirect(callee, args) => self.call(*callee, args, false)?,
+            Expr::TrapText(x) => {
+                self.trap_text(*x)?;
+                None
+            }
             Expr::Trap(message) => {
                 self.trap(message);
                 None
@@ -1071,7 +1114,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
         let limit = self.emit(format!("load ptr, ptr {limit}"));
         let limit = self.emit(format!("ptrtoint ptr {limit} to i64"));
         let over = self.emit(format!("icmp ult i64 {here}, {limit}"));
-        self.trap_if(&over, STACK_OVERFLOW);
+        self.stop_if(&over, Stop::StackOverflow, STACK_OVERFLOW);
     }
 
     /// Emits `call`, which waits on a result and returns `ret`. On the
@@ -1090,7 +1133,7 @@ impl<'m, 'a> FuncLower<'m, 'a> {
             self.line(format!("store i32 {waiting}, ptr {depth}"));
             let limit = self.module.options.call_depth;
             let over = self.emit(format!("icmp ugt i32 {waiting}, {limit}"));
-            self.trap_if(&over, STACK_OVERFLOW);
+            self.stop_if(&over, Stop::StackOverflow, STACK_OVERFLOW);
         }
         let result = if ret == MTy::Unit {
             self.line(call);

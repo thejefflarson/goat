@@ -48,7 +48,7 @@ test("every import, the wasm and the fetched sources in the page resolve inside 
 test("every import in a built module stays inside its own version directory", () => {
   const dist = `${outDir}/v/${build}/dist`;
   const root = `${outDir}/v/${build}`;
-  for (const name of readdirSync(dist).filter((n) => n.endsWith(".js") && !n.endsWith(".bundle.js"))) {
+  for (const name of readdirSync(dist).filter((n) => n.endsWith(".js"))) {
     for (const spec of relativeSpecifiers(readFileSync(`${dist}/${name}`, "utf8"))) {
       assert.match(spec, /^\.\.?\//, `${name} imports ${spec}`);
       const target = resolve(dist, spec);
@@ -89,6 +89,16 @@ test("a build id that is not 12 hex digits is refused", () => {
   }
 });
 
+// The board flasher is run from a checkout and never deployed with the editor (ADR 0053).
+test("the deployed image holds nothing of the board flasher", () => {
+  const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
+  const served = readdirSync(outDir, { recursive: true }) as string[];
+  assert.deepEqual(served.filter((file) => file.includes("flash") || file.endsWith(".bin")), []);
+  assert.match(read("Dockerfile.dockerignore"), /^web\/flash$/m);
+  assert.doesNotMatch(read("Dockerfile"), /--features|flash/);
+  assert.doesNotMatch(read("tsconfig.json"), /flash/);
+});
+
 test("the page references only relative paths", () => {
   assert.equal(compilerUrl, `${versionDir}goat_web.wasm`);
   for (const spec of [...relativeSpecifiers(html), compilerUrl]) {
@@ -107,9 +117,6 @@ async function servedClosure(entries: URL[]): Promise<Set<string>> {
     assert.equal(url.origin, origin);
     const response = await fetch(url);
     assert.equal(response.status, 200, url.href);
-    // A bundle has no imports left to follow, and its library text would only
-    // fool the scan.
-    if (url.pathname.endsWith(".bundle.js")) continue;
     for (const spec of relativeSpecifiers(await response.text())) {
       assert.match(spec, /^\.\.?\//, `${url.pathname} imports ${spec}`);
       queue.push(new URL(spec, url));
@@ -123,11 +130,16 @@ test("every module the page imports is served, transitively", async () => {
   assert.ok([...seen].some((href) => href.endsWith("/dist/runtime.js")));
 });
 
-test("the editor is one served bundle that imports nothing by package name", async () => {
-  assert.ok(relativeSpecifiers(html).includes(`${versionDir}dist/editor.bundle.js`));
-  const bundle = await (await fetch(new URL(`${versionDir}dist/editor.bundle.js`, page))).text();
-  assert.match(bundle, /export\s*\{[^}]*\bmountEditor\b/);
-  assert.doesNotMatch(bundle, /^\s*import[\s{*"']/);
+test("the editor is served as modules that import nothing by package name", async () => {
+  const entry = new URL(`${versionDir}dist/surface.js`, page);
+  assert.ok(relativeSpecifiers(html).includes(`${versionDir}dist/surface.js`));
+  const seen = await servedClosure([entry, new URL(`${versionDir}dist/document.js`, page)]);
+  assert.ok([...seen].some((href) => href.endsWith("/dist/problems-view.js")));
+});
+
+test("the page has one editor, whatever its address says", () => {
+  assert.doesNotMatch(html, /get\("editor"\)/);
+  assert.match(html, /mountSurface\(sourceHost/);
 });
 
 test("the worker the supervisor spawns is served with all it imports", async () => {
@@ -136,6 +148,14 @@ test("the worker the supervisor spawns is served with all it imports", async () 
   assert.ok(seen.has(workerUrl.href));
   assert.ok([...seen].some((href) => href.endsWith("/dist/worker-core.js")));
   assert.ok(readFileSync(`${outDir}/v/${build}/dist/browser.js`, "utf8").includes('"./worker.js"'));
+});
+
+test("the completer's worker is served with all it imports", async () => {
+  const workerUrl = new URL(`${versionDir}dist/complete-worker.js`, page);
+  const seen = await servedClosure([workerUrl]);
+  assert.ok(seen.has(workerUrl.href));
+  assert.ok([...seen].some((href) => href.endsWith("/dist/completer.js")));
+  assert.ok(readFileSync(`${outDir}/v/${build}/dist/surface.js`, "utf8").includes('"./complete-worker.js"'));
 });
 
 test("every response carries the headers that cross-origin isolate the page", async () => {

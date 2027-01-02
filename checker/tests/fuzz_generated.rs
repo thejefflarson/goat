@@ -4,6 +4,7 @@
 //! leaf cases and ends recursion, so shrinking the bytes shrinks the program.
 
 use bolero::check;
+use goat_testkit::assert_no_goat_bug;
 use std::fmt::{self, Display};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::time::Duration;
@@ -179,7 +180,8 @@ fn generated_programs_never_panic() {
         .with_iterations(ITERATIONS)
         .with_max_len(256)
         .for_each(|data: &[u8]| {
-            let _ = goat_testkit::turtle::check(&program(data));
+            let source = program(data);
+            assert_no_goat_bug(&source, &goat_testkit::turtle::check(&source));
         });
 }
 
@@ -191,7 +193,10 @@ fn generated_programs_mostly_parse_and_some_type_check() {
         .with_max_len(256)
         .for_each(|data: &[u8]| {
             total += 1;
-            match goat_testkit::turtle::check(&program(data)) {
+            let source = program(data);
+            let result = goat_testkit::turtle::check(&source);
+            assert_no_goat_bug(&source, &result);
+            match result {
                 Ok(_) => checked += 1,
                 Err(errors) => {
                     if errors[0].message.starts_with("parse error") {
@@ -204,6 +209,7 @@ fn generated_programs_mostly_parse_and_some_type_check() {
         parse_failures * 100 <= total,
         "{parse_failures}/{total} failed to parse"
     );
+    eprintln!("{checked}/{total} type-checked, {parse_failures} failed to parse");
     assert!(checked * 10 >= total, "only {checked}/{total} type-checked");
 }
 

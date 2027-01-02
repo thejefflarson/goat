@@ -108,12 +108,13 @@ pub proof fn lemma_if(d: Denv, g: Ctx, e1: SExp, e2: SExp, e3: SExp, t: STyp)
 pub proof fn lemma_conv(d: Denv, g: Ctx, e: SExp, t0: STyp, t: STyp)
     requires
         derivable(d, g, e, t0),
-        teq_d(d, t0, t),
+        converts(d, t0, t),
     ensures
         derivable(d, g, e, t),
 {
     let p1 = choose|p: Deriv| valid(p, d, g, e, t0);
-    let dv = Deriv::V_Conv { t0, p1: Box::new(p1) };
+    let v = choose|v: Seq<(STyp, STyp)>| checked(d, v) && #[trigger] agree(d, v, t0, t);
+    let dv = Deriv::V_Conv { t0, v, p1: Box::new(p1) };
     assert(valid(dv, d, g, e, t));
 }
 
@@ -470,38 +471,6 @@ pub proof fn lemma_obj(d: Denv, g: Ctx, fs: SFields, r: SRow, rt: SRow)
     let pf = choose|p: FDeriv| valid_fields(p, d, g, fs, r);
     let dv = Deriv::V_Obj { rt, pf: Box::new(pf) };
     assert(valid(dv, d, g, SExp::Rec(Box::new(fs)), STyp::Record(Box::new(r))));
-}
-
-pub proof fn lemma_fold(d: Denv, g: Ctx, e1: SExp, b: STyp)
-    requires
-        lct(0, STyp::Mu(Box::new(b))),
-        guarded(b),
-        derivable(d, g, e1, open_typ(0, STyp::Mu(Box::new(b)), b)),
-    ensures
-        derivable(d, g, SExp::Fold(Box::new(e1)), STyp::Mu(Box::new(b))),
-{
-    let p1 = choose|p: Deriv| valid(p, d, g, e1, open_typ(0, STyp::Mu(Box::new(b)), b));
-    let dv = Deriv::V_Fold { p1: Box::new(p1) };
-    assert(valid(dv, d, g, SExp::Fold(Box::new(e1)), STyp::Mu(Box::new(b))));
-}
-
-pub proof fn lemma_unfold(d: Denv, g: Ctx, e1: SExp, b: STyp)
-    requires
-        lct(0, STyp::Mu(Box::new(b))),
-        guarded(b),
-        derivable(d, g, e1, STyp::Mu(Box::new(b))),
-    ensures
-        derivable(d, g, SExp::Unfold(Box::new(e1)), open_typ(0, STyp::Mu(Box::new(b)), b)),
-{
-    let p1 = choose|p: Deriv| valid(p, d, g, e1, STyp::Mu(Box::new(b)));
-    let dv = Deriv::V_Unfold { b, p1: Box::new(p1) };
-    assert(valid(
-        dv,
-        d,
-        g,
-        SExp::Unfold(Box::new(e1)),
-        open_typ(0, STyp::Mu(Box::new(b)), b),
-    ));
 }
 
 pub proof fn lemma_letrec(

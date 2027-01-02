@@ -46,7 +46,7 @@ fn a_task_computes_on_its_own_thread_and_the_root_receives_its_result() {
         "job = spawn(program() do 6 * 7 done);\nprint(job.receive());\nprint(job.try_receive())",
     );
     assert_eq!(run.result, Ok(()));
-    assert_eq!(run.printed, ["42", "Found(42)"]);
+    assert_eq!(run.printed, ["Ok(42)", "Some(Ok(42))"]);
     assert_eq!(run.live_allocs, 0);
 }
 
@@ -56,7 +56,7 @@ fn a_task_of_every_kind_of_result_hands_it_back() {
     let run = run("words = spawn(program() do \"a task says\" done);
 nothing = spawn(program() do print(\"quiet\") done);
 pair = spawn(program() do {x: 1, y: [2, 3]} done);
-print(words.receive());
+print(unwrap(words.receive()));
 print(pair.receive());
 print(pair.receive());
 print(nothing.try_receive() == nothing.try_receive())");
@@ -66,7 +66,7 @@ print(nothing.try_receive() == nothing.try_receive())");
     assert_eq!(
         run.printed
             .iter()
-            .filter(|l| *l == "{x: 1, y: [2, 3]}")
+            .filter(|l| *l == "Ok({x: 1, y: [2, 3]})")
             .count(),
         2
     );
@@ -108,7 +108,7 @@ produce = program(n) do
 done;
 job = spawn(program() do produce(300) done);
 print(sum(talk, 300, 0));
-print(job.receive())"
+print(unwrap(job.receive()))"
     ));
     assert_eq!(run.result, Ok(()));
     assert_eq!(run.printed, ["45150", "0"]);
@@ -147,13 +147,13 @@ fn a_parallel_map_gives_the_results_in_list_order() {
     let run = run("square = program(n) do n * n done
 start = program(list, jobs) do
   if length(list) == 0 then jobs else
-    head = first(list);
-    start(rest(list), add(jobs, spawn(program() do square(head) done)))
+    head = expect(first(list), \"more\");
+    start(expect(rest(list), \"more\"), add(jobs, spawn(program() do square(head) done)))
   done
 done
 collect = program(jobs, results) do
   if length(jobs) == 0 then results else
-    collect(rest(jobs), add(results, first(jobs).receive()))
+    collect(expect(rest(jobs), \"more\"), add(results, unwrap(expect(first(jobs), \"more\").receive())))
   done
 done
 print(collect(start([1, 2, 3, 4, 5, 6, 7, 8], []), []))");
@@ -195,18 +195,71 @@ fn a_task_that_is_stuck_just_ends_and_the_root_goes_on() {
 }
 
 #[test]
-fn a_trap_in_a_task_comes_out_of_the_receive_that_asks_for_it() {
+fn a_failed_task_answers_err_and_the_program_carries_on() {
     need_clang!();
-    assert_eq!(
-        stopped("job = spawn(program() do trap(\"boom\") done);\njob.receive()"),
-        "boom"
-    );
-    assert_eq!(
-        stopped(
-            "job = spawn(program() do trap(\"boom\") done);\nprint(job.receive());\njob.try_receive()"
-        ),
-        "boom"
-    );
+    let (source, printed, _) = conformance::failures::contained();
+    for limit in [1, 2, 8] {
+        let run = run_with_threads(&source, limit);
+        assert_eq!(run.result, Ok(()), "{limit} threads");
+        assert_eq!(run.printed, printed, "{limit} threads");
+    }
+    let run = run_deterministically(&source);
+    assert_eq!(run.result, Ok(()));
+    assert_eq!(run.printed, printed);
+}
+
+#[test]
+fn a_failed_task_that_must_stop_the_program_does() {
+    need_clang!();
+    for (source, message) in conformance::failures::stopping() {
+        assert_eq!(stopped(&source), message, "{source}");
+    }
+}
+
+#[test]
+fn a_failed_task_out_of_memory_still_stops_the_program() {
+    need_clang!();
+    let source = "grow = program(xs) do grow(link(join_text(\"a long enough line\", \"to fill the heap\"), xs)) done
+job = spawn(program() do grow([]) done)
+match job.receive() do Ok(n) then print(n) Err(why) then print(why) done";
+    assert_eq!(stopped(source), goat::HEAP_BUDGET_EXHAUSTED);
+}
+
+#[test]
+fn a_failed_task_keeps_what_its_unfinished_calls_held() {
+    need_clang!();
+    let run = run("fail = program(n) do
+  if n > 0 then
+    job = spawn(program() do 1 // 0 done);
+    ignored = job.receive();
+    fail(n - 1)
+  else 0 done
+done
+print(fail(100))");
+    assert_eq!(run.printed, ["0"]);
+    // One block each: the job's closure, which the trap left the frame holding.
+    assert_eq!(run.live_allocs, 100);
+}
+
+#[test]
+fn a_failed_task_and_two_waiting_on_it_stress() {
+    need_clang!();
+    let source = "always = program() do true done
+fail = program() do spawn(program() do if always() then trap(\"boom\") else 1 done done) done
+words = program(job) do match job.receive() do Ok(n) then \"ok\" Err(why) then why done done
+once = program(n, total) do
+  if n == 0 then total else
+    job = fail();
+    other = spawn(program() do words(job) done);
+    third = spawn(program() do words(job) done);
+    heard = [words(job), unwrap(other.receive()), unwrap(third.receive())];
+    once(n - 1, total + length(heard))
+  done
+done
+print(once(200, 0))";
+    let run = run(source);
+    assert_eq!(run.result, Ok(()));
+    assert_eq!(run.printed, ["600"]);
 }
 
 #[test]
@@ -216,13 +269,13 @@ fn a_parallel_map_reports_the_trap_a_sequential_one_would() {
         "inverse = program(n) do if n == 0 then trap(\"twelve over zero\") else 12 // n done done
 start = program(list, jobs) do
   if length(list) == 0 then jobs else
-    head = first(list);
-    start(rest(list), add(jobs, spawn(program() do inverse(head) done)))
+    head = expect(first(list), \"more\");
+    start(expect(rest(list), \"more\"), add(jobs, spawn(program() do inverse(head) done)))
   done
 done
 collect = program(jobs, results) do
   if length(jobs) == 0 then results else
-    collect(rest(jobs), add(results, first(jobs).receive()))
+    collect(expect(rest(jobs), \"more\"), add(results, unwrap(expect(first(jobs), \"more\").receive())))
   done
 done
 print(collect(start([4, 3, 0, 2], []), []))";
@@ -246,7 +299,7 @@ fn a_trap_in_a_task_whose_handle_is_dropped_unheard_stops_the_program() {
 }
 
 #[test]
-fn tasks_past_the_limit_are_a_resource_trap() {
+fn goat_sets_no_cap_on_the_tasks_running_at_once() {
     need_clang!();
     let source = "gate = channel();
 wait = program() do gate.receive() done;
@@ -256,11 +309,27 @@ start = program(n) do
     start(n - 1)
   done
 done
-start(300)";
-    assert_eq!(
-        stopped(source),
-        "too many tasks are running at once (the most is 256)"
-    );
+start(300);
+gate.receive()";
+    assert_eq!(stopped(source), "waiting for a message nobody can send");
+}
+
+/// Tasks still running the program's code when the root traps must be parked before the run
+/// returns, since the caller may unload the library the moment it does.
+#[test]
+fn a_root_trap_waits_for_tasks_still_running_program_code_to_park() {
+    need_clang!();
+    let source = "gate = channel();
+spin = program(n) do if n == 0 then gate.receive() else spin(n - 1) done done;
+start = program(n) do
+  if n == 0 then 0 else
+    spawn(program() do spin(30000000) done);
+    start(n - 1)
+  done
+done
+start(4);
+trap(\"root gave up\")";
+    assert_eq!(stopped(source), "root gave up");
 }
 
 #[test]
@@ -271,7 +340,7 @@ fn many_tasks_one_after_another_reuse_the_instances_and_free_everything() {
     talk = channel();
     talk.send(n);
     job = spawn(program() do talk.receive() done);
-    total(n - 1, sum + job.receive())
+    total(n - 1, sum + unwrap(job.receive()))
   done
 done
 print(total(600, 0))");
@@ -374,8 +443,8 @@ done
 a = spawn(program() do count(\"a\", 3) done);
 b = spawn(program() do count(\"b\", 3) done);
 print(\"root\");
-a.receive();
-b.receive()";
+ignored = a.receive();
+also = b.receive()";
 
 #[test]
 fn the_deterministic_scheduler_runs_tasks_in_spawn_order_and_hands_over_at_a_wait() {
@@ -384,8 +453,8 @@ fn the_deterministic_scheduler_runs_tasks_in_spawn_order_and_hands_over_at_a_wai
         "a = spawn(program() do print(\"task a\") done);
 b = spawn(program() do print(\"task b\") done);
 print(\"root\");
-a.receive();
-b.receive();
+ignored = a.receive();
+also = b.receive();
 print(\"root again\")",
     );
     assert_eq!(run.result, Ok(()));
@@ -413,7 +482,7 @@ fn deterministic_runs_of_a_program_with_several_printing_tasks_repeat_exactly() 
             "{step: 2, task: \"b\"}",
             "{step: 1, task: \"a\"}",
             "{step: 1, task: \"b\"}",
-            "0",
+            "Ok(0)",
         ]
     );
 }
@@ -425,8 +494,8 @@ fn the_deterministic_scheduler_lets_a_polling_root_see_a_task_finish() {
         "job = spawn(program() do 6 * 7 done);
 wait = program(job) do
   match job.try_receive() do
-    Found(answer) then answer
-    Missing then wait(job)
+    Some(answer) then unwrap(answer)
+    None then wait(job)
   done
 done
 print(wait(job))",
@@ -446,12 +515,12 @@ fn the_deterministic_scheduler_still_finds_a_stuck_program_and_a_trap() {
         Ok(()) => panic!("a receive nobody can answer stops the program"),
     }
     let run = run_deterministically(
-        "job = spawn(program() do trap(\"boom\") done);\nprint(\"before\");\njob.receive()",
+        "job = spawn(program() do trap(\"boom\") done);\nprint(\"before\");\nunwrap(job.receive())",
     );
     assert_eq!(run.printed, ["before"]);
     match run.result {
         Err(stopped) => assert_eq!(stopped.message, "boom"),
-        Ok(()) => panic!("the task's trap is raised again in the receiver"),
+        Ok(()) => panic!("unwrapping a failed task stops the program"),
     }
 }
 
@@ -499,8 +568,8 @@ fn a_thread_budget_of_one_lets_a_polling_root_see_a_task_finish() {
         "job = spawn(program() do 6 * 7 done);
 wait = program(job) do
   match job.try_receive() do
-    Found(answer) then answer
-    Missing then wait(job)
+    Some(answer) then unwrap(answer)
+    None then wait(job)
   done
 done
 print(wait(job))",

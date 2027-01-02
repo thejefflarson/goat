@@ -6,6 +6,8 @@ export interface LintDiagnostic {
   to: number;
   message: string;
   severity: "error" | "info";
+  // Nothing is underlined or marked, and there is nowhere to jump to.
+  wholeProgram?: true;
 }
 
 // Fits the checker's diagnostics to a document of `length` code units. A span
@@ -23,8 +25,10 @@ export function lintDiagnostics(found: Diagnostic[], length: number): LintDiagno
     }
     return { from, to };
   };
-  return found.flatMap(({ message, labels = [], ...place }) => [
-    { ...fit(place), severity: "error" as const, message },
+  return found.flatMap(({ message, labels = [], wholeProgram, ...place }) => [
+    wholeProgram
+      ? { ...place, severity: "error" as const, message, wholeProgram }
+      : { ...fit(place), severity: "error" as const, message },
     ...labels.map((label) => ({ ...fit(label), severity: "info" as const, message: `note: ${label.message}` })),
   ]);
 }

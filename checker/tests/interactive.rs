@@ -2,6 +2,7 @@
 //! and `draw` must give them compatible types, and each failure points at the
 //! binding that broke it.
 
+use goat_checker::export::certify;
 use goat_testkit::turtle::PRELUDE;
 use goat_testkit::{accepted, errors_of};
 
@@ -392,4 +393,107 @@ fn a_key_tag_cannot_be_redeclared() {
         "{message}"
     );
     assert_eq!(text, "Up");
+}
+
+/// The three bindings, with `@0` to `@3` where lines that take lists apart go.
+const SPREAD_OUT: &str = "xs = [1, 2]
+@0
+init = {x: 0}
+@1
+update = program(model, event) do
+  match event do
+    Tick(dt) then {x: model.x + dt}
+  done
+done
+@2
+draw = program(model) do [Line({x1: 0, y1: 0, x2: model.x, y2: 0, color: \"red\"})] done
+@3
+";
+
+const LIST_LINES: [&str; 4] = [
+    "print(0);\n[m, n] = xs",
+    "[a, b] = xs",
+    "[c, ...rest] = xs",
+    "r = {ys: xs}\n{ys} = r\n[f, g] = ys\n[h, ...i] = ys",
+];
+
+fn spread_out(lines: [&str; 4]) -> String {
+    lines
+        .iter()
+        .enumerate()
+        .fold(SPREAD_OUT.to_string(), |s, (i, line)| {
+            s.replace(&format!("@{i}"), line)
+        })
+}
+
+fn is_interactive(source: &str) -> bool {
+    let checked = accepted(PRELUDE, source);
+    certify(&checked).unwrap_or_else(|e| panic!("{source}: {e}"));
+    checked.interactive.is_some()
+}
+
+#[test]
+fn the_three_bindings_count_after_a_list_destructuring() {
+    for at in 0..4 {
+        for line in LIST_LINES {
+            let mut lines = [""; 4];
+            lines[at] = line;
+            let source = spread_out(lines);
+            assert!(is_interactive(&source), "{source}");
+        }
+    }
+    let all = spread_out([LIST_LINES[0], LIST_LINES[1], "[j, k] = xs", LIST_LINES[3]]);
+    assert!(is_interactive(&all), "{all}");
+}
+
+#[test]
+fn a_name_the_list_pattern_binds_counts_as_any_binding() {
+    let source = format!("fs = [{{x: 0, y: 0}}]\n[init] = fs\n{UPDATE}{DRAW}");
+    assert!(is_interactive(&source));
+    let three = format!("init = {{x: 0, y: 0}}\n{UPDATE}{DRAW}");
+    let source = format!("fs = [{{x: 0, y: 0}}]\n{three}[init] = fs\n");
+    assert!(!is_interactive(&source));
+    assert!(!is_interactive(&format!(
+        "{three}xs = [1]\n[k] = xs\ninit = 5\n"
+    )));
+}
+
+#[test]
+fn a_wrong_shape_is_refused_as_after_any_other_binding() {
+    for (init, update, draw) in [
+        ("{x: 0}", "update = program(model, event) do 1 done\n", DRAW),
+        ("{x: 0}", UPDATE, "draw = program(model) do 1 done\n"),
+        ("{x: 0}", "update = program(model) do model done\n", DRAW),
+        ("{x: program() do 1 done}", UPDATE, DRAW),
+        ("{x: 0}", "update = 3\n", DRAW),
+    ] {
+        let program = interactive(init, update, draw);
+        let [list, plain] = ["xs = [1]\n[k] = xs\n", "xs = [1]\n k = 1\n"].map(|line| {
+            let source = format!(
+                "{OFF_CONTRACT_TAGS}{line}{}",
+                &program[OFF_CONTRACT_TAGS.len()..]
+            );
+            let errors = errors_of(PRELUDE, &source);
+            let blamed = |span: goat_checker::hir::Span| source[span.start..span.end].to_string();
+            errors
+                .into_iter()
+                .map(|e| (e.message, blamed(e.span)))
+                .collect::<Vec<_>>()
+        });
+        assert!(!plain.is_empty(), "{program}");
+        assert_eq!(list, plain, "{program}");
+    }
+}
+
+#[test]
+fn only_the_top_level_binds_the_contract() {
+    let bindings = "init = {x: 0}\nupdate = program(model, event) do model done\n\
+                    draw = program(model) do [] done\n1";
+    for source in [
+        format!("o = program() do\nxs = [1]\n[k] = xs\n{bindings}\ndone\no()"),
+        format!("xs = [1]\nmatch xs do\n[k] then {bindings}\nelse 0\ndone"),
+        format!("xs = [1]\n[k] = xs\nmatch xs do\n[j] then {bindings}\nelse 0\ndone"),
+    ] {
+        assert!(!is_interactive(&source), "{source}");
+    }
 }

@@ -23,7 +23,10 @@
 //! - `gw_compile` takes `target` next: `TARGET_PLAIN` for a desktop module, or
 //!   `TARGET_LIVE`, which emits an interactive program as a reloadable module
 //!   that imports `goat.memory`, `goat.heap` and `goat.live` (ADR 0015,
-//!   addendum), so a recompile can replace a running one.
+//!   addendum), so a recompile can replace a running one. `TARGET_THREADS` emits a run-once
+//!   program with threads, as a module that imports a shared `goat.memory` and `goat.refill`
+//!   (ADR 0048); `TARGET_PAGE` emits the plain module for a page that is not cross-origin
+//!   isolated, where a task that would wait says "tasks can't wait for messages here".
 //! - `gw_check` runs the same compile as `gw_compile` with `TARGET_PLAIN` but
 //!   reports structured diagnostics. `TAG_OK` has an empty payload; `TAG_ERR`
 //!   has one entry per error: `start: u32`, `end: u32` (byte offsets into the
@@ -39,8 +42,8 @@
 //! - `gw_reload_says` takes what a reload did, as UTF-8 lines: `refreshed`, or
 //!   `reset` followed by the reason's kind and its names, one per line. It
 //!   returns `TAG_OK` with the sentence the editor shows (`goat::Reloaded::says`).
-//! - `gw_stuck_message` takes no input and returns `TAG_OK` with what a host says
-//!   when it stops a program that outlived its frame budget.
+//! - `gw_task_policy` takes no input and returns `TAG_OK` with the sizes and words a host
+//!   that runs each task on a thread of its own shares with every other, one per line.
 //! - `gw_clamp_step` takes a frame's elapsed milliseconds and returns the step to
 //!   report in a `Tick`, as a plain `f64` (`goat::clamp_step`).
 //! - `gw_complete` takes the source and a byte offset for the cursor, and
@@ -68,6 +71,13 @@ pub const HOST_DOCUMENT: u32 = 4;
 
 pub const TARGET_PLAIN: u32 = 0;
 pub const TARGET_LIVE: u32 = 1;
+pub const TARGET_THREADS: u32 = 2;
+pub const TARGET_PAGE: u32 = 3;
+// The ESP32-C3's vocabulary and module, only in a build for flashing a board.
+#[cfg(feature = "board")]
+pub const HOST_BOARD: u32 = 16;
+#[cfg(feature = "board")]
+pub const TARGET_BOARD_C3: u32 = 16;
 
 pub const TOKEN_COMMENT: u8 = 0;
 pub const TOKEN_KEYWORD: u8 = 1;
@@ -159,6 +169,8 @@ fn host_kind(code: u32) -> Result<HostKind, String> {
         HOST_EDITOR => Ok(HostKind::Editor),
         HOST_THEME => Ok(HostKind::Theme),
         HOST_DOCUMENT => Ok(HostKind::Document),
+        #[cfg(feature = "board")]
+        HOST_BOARD => Ok(HostKind::Board),
         _ => Err(format!("unknown host {code}")),
     }
 }
@@ -167,6 +179,10 @@ fn target(code: u32) -> Result<Target, String> {
     match code {
         TARGET_PLAIN => Ok(Target::Wasm(Profile::Desktop)),
         TARGET_LIVE => Ok(Target::Live),
+        TARGET_THREADS => Ok(Target::WasmThreads),
+        TARGET_PAGE => Ok(Target::WasmPage),
+        #[cfg(feature = "board")]
+        TARGET_BOARD_C3 => Ok(Target::Embedded(goat::EmbeddedLimits::C3)),
         _ => Err(format!("unknown target {code}")),
     }
 }
@@ -274,14 +290,30 @@ pub unsafe extern "C" fn gw_reload_says(src_ptr: u32, src_len: u32) -> u32 {
     unsafe { reload_says_at(src_ptr as usize as *const u8, src_len as usize) as usize as u32 }
 }
 
-/// What a host says when it stops a stuck program; returns the result record's address.
+/// What a host that runs each task on a thread of its own agrees on, as `TAG_OK` with one value
+/// per line: what a root that waits for nobody says, the bytes of an instance's free-list table, what a task's host
+/// call that it cannot use says up to the call's name, what a heap that cannot grow says, and the names of the
+/// stops a task's failure is contained for, separated by commas.
 #[unsafe(no_mangle)]
-pub extern "C" fn gw_stuck_message() -> u32 {
-    stuck_message_record() as usize as u32
+pub extern "C" fn gw_task_policy() -> u32 {
+    task_policy_record() as usize as u32
 }
 
-fn stuck_message_record() -> *mut u8 {
-    make_record(TAG_OK, goat::STUCK_MESSAGE.as_bytes().to_vec())
+fn task_policy_record() -> *mut u8 {
+    use goat::task_limits as tasks;
+    let lines = [
+        tasks::WAITING_FOR_A_MESSAGE.to_string(),
+        goat::TABLE_BYTES.to_string(),
+        tasks::CANNOT_USE.to_string(),
+        goat::HEAP_BUDGET_EXHAUSTED.to_string(),
+        tasks::Stop::ALL
+            .into_iter()
+            .filter(|stop| stop.contained())
+            .map(tasks::Stop::name)
+            .collect::<Vec<_>>()
+            .join(","),
+    ];
+    make_record(TAG_OK, lines.join("\n").into_bytes())
 }
 
 /// The step a frame event reports for `elapsed_ms` since the last one.
@@ -305,7 +337,17 @@ fn compile(
     target: Target,
     source: &str,
 ) -> Result<Vec<u8>, Vec<goat_checker::GoatError>> {
-    goat::compile(source, target, &HostInterface::of(host)).map(|compiled| compiled.code)
+    goat::compile(source, target, &compiling(host)).map(|compiled| compiled.code)
+}
+
+/// `host` as a module is compiled for it: a board's also names what its firmware provides.
+fn compiling(host: HostKind) -> HostInterface {
+    #[cfg(feature = "board")]
+    if host == HostKind::Board {
+        use goat::hosts::board;
+        return HostInterface::of(host).providing(board::functions(board::Chip::C3));
+    }
+    HostInterface::of(host)
 }
 
 /// Address-width-neutral core of `gw_compile`, so host tests can call it with
@@ -486,12 +528,14 @@ fn host_of(kind: HostKind) -> &'static Host {
     static EDITOR: OnceLock<Host> = OnceLock::new();
     static THEME: OnceLock<Host> = OnceLock::new();
     static DOCUMENT: OnceLock<Host> = OnceLock::new();
+    static BOARD: OnceLock<Host> = OnceLock::new();
     let cell = match kind {
         HostKind::Turtle => &TURTLE,
         HostKind::Canvas => &CANVAS,
         HostKind::Editor => &EDITOR,
         HostKind::Theme => &THEME,
         HostKind::Document => &DOCUMENT,
+        HostKind::Board => &BOARD,
     };
     cell.get_or_init(|| Host::new(HostInterface::of(kind)))
 }
@@ -570,6 +614,30 @@ mod tests {
     use super::*;
 
     const PLAIN: Target = Target::Wasm(Profile::Desktop);
+
+    #[cfg(feature = "board")]
+    fn for_c3(source: &str) -> Result<Vec<u8>, Vec<goat_checker::GoatError>> {
+        let target = target(TARGET_BOARD_C3).unwrap();
+        compile(host_kind(HOST_BOARD).unwrap(), target, source)
+    }
+
+    #[cfg(feature = "board")]
+    #[test]
+    fn a_board_program_compiles_for_the_c3() {
+        let strip = include_str!("../../examples/board/rainbow.goat");
+        assert!(for_c3(strip).unwrap().starts_with(b"\0asm"));
+    }
+
+    #[cfg(feature = "board")]
+    #[test]
+    fn a_board_program_may_not_name_what_the_board_lacks() {
+        let errors = for_c3("forward(10)").unwrap_err();
+        let messages: Vec<String> = errors.iter().map(|e| e.to_string()).collect();
+        assert!(
+            messages.join(" ").contains("this board has no `forward`"),
+            "{messages:?}"
+        );
+    }
 
     unsafe fn compile_at(ptr: *const u8, len: usize) -> *mut u8 {
         // SAFETY: forwarded from the caller's contract.
@@ -657,12 +725,26 @@ mod tests {
     }
 
     #[test]
+    fn the_task_policy_is_the_runtimes_limits_and_words() {
+        let (tag, payload) = record_of(|_, _| task_policy_record(), b"");
+        assert_eq!(tag, TAG_OK);
+        let text = String::from_utf8(payload).unwrap();
+        let lines: Vec<&str> = text.split('\n').collect();
+        assert_eq!(lines.len(), 5);
+        assert_eq!(lines[0], "waiting for a message nobody can send");
+        assert_eq!(lines[1], goat::TABLE_BYTES.to_string());
+        assert_eq!(lines[3], "the program ran out of memory");
+        assert_eq!(lines[4], "program,host");
+        assert_eq!(
+            format!("{}turtle.forward", lines[2]),
+            goat::task_limits::cannot_use("turtle", "forward")
+        );
+    }
+
+    #[test]
     fn the_frame_policy_is_goats() {
         assert_eq!(gw_clamp_step(16.0), 16.0);
         assert_eq!(gw_clamp_step(5_000.0), 250.0);
-        let (tag, payload) = record_of(|_, _| stuck_message_record(), b"");
-        assert_eq!(tag, TAG_OK);
-        assert_eq!(payload, goat::STUCK_MESSAGE.as_bytes());
     }
 
     fn run(source: &[u8]) -> (u8, Vec<u8>) {
@@ -784,6 +866,25 @@ mod tests {
             "../../examples/arrow_draw.goat"
         )));
         assert_eq!(record_of(compile_live_at, b"1 + true").0, TAG_ERR);
+    }
+
+    #[test]
+    fn the_threaded_and_page_targets_differ_from_the_plain_module() {
+        let source = "talk = channel();\nspawn(program() do talk.send(1) done);\ntalk.receive()";
+        let compiled = |target: Target| compile(HostKind::Turtle, target, source).unwrap();
+        let plain = compiled(PLAIN);
+        let threaded = compiled(Target::WasmThreads);
+        assert_ne!(plain, threaded);
+        assert!(
+            threaded.windows(6).any(|w| w == b"refill"),
+            "a threaded module imports goat.refill"
+        );
+        let page = compiled(Target::WasmPage);
+        let says = |wasm: &[u8], message: &str| {
+            wasm.windows(message.len()).any(|w| w == message.as_bytes())
+        };
+        assert!(says(&page, "tasks can't wait for messages here"));
+        assert!(!says(&plain, "tasks can't wait for messages here"));
     }
 
     #[test]
@@ -942,7 +1043,7 @@ mod tests {
         // SAFETY: `record` came from `compile_record` and is freed once.
         unsafe { free_record(record) };
         assert_eq!(host_kind(5), Err("unknown host 5".to_string()));
-        assert_eq!(target(2), Err("unknown target 2".to_string()));
+        assert_eq!(target(4), Err("unknown target 4".to_string()));
     }
 
     #[test]
@@ -981,6 +1082,21 @@ mod tests {
         assert!(turtle.windows(2).all(|pair| pair[0] < pair[1]));
         let hosts: HashSet<_> = turtle.iter().cloned().collect();
         assert_eq!(hosts, host_of(HostKind::Turtle).tags);
+    }
+
+    #[test]
+    fn checking_and_compiling_certify_once_and_completion_does_not() {
+        use goat_checker::export::certifications;
+        let turtle = &host_of(HostKind::Turtle).interface;
+        type Entry = unsafe fn(*const u8, usize) -> *mut u8;
+        for entry in [check_at as Entry, compile_at, compile_live_at] {
+            let before = certifications();
+            assert_eq!(record_of(entry, b"forward(10)").0, TAG_OK);
+            assert_eq!(certifications() - before, 1);
+        }
+        let before = certifications();
+        assert!(!completion::complete(turtle, "x = 1\nx", 7).is_empty());
+        assert_eq!(certifications(), before, "completion");
     }
 
     #[test]

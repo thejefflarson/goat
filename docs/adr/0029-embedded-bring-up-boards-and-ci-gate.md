@@ -6,6 +6,9 @@
   development. The C6, C3 and RP2040 stay the boards, and the RP2040 is built
   natively with a trampoline for the tail calls Thumb-1 cannot make. A native board's heap is not limited to whole 64 KiB
   pages, so the presets below are revisited when native boards run.
+- Amended by [ADR 0052](0052-board-events-come-from-an-interrupt-ring.md) (2026-12-29):
+  decision 2 no longer holds for events. An interactive program runs on a board, which has a
+  host vocabulary for it.
 - Decision:
   1. **Two boards, two jobs.** The ESP32-C6 is the first *engineering* bring-up board:
      it has first-party WAMR support through ESP-IDF, and its 512 KB of SRAM holds the
@@ -51,6 +54,16 @@
   confirmed, with 15 KB of pool to spare. Bringing it up found that `esp_hal::init` arms a
   hardware watchpoint on the stack guard word, so a stack painter that writes it panics on
   silicon but not under QEMU, which has no watchpoints.
+- Amended (2026-12-30): LED strips, still foreign-first. `strip.set(index, red, green, blue)`
+  paints one WS2812 light of a frame, counting from 0, and `strip.show(pin)` sends the frame to
+  a pin. The pulses are timed by hardware, never by goat: the RMT peripheral on the ESP32-C3. A frame is 64 lights (192 bytes of static RAM). RMT reads pulse codes from memory and a
+  gap between lights would latch a strip half sent, so `show` expands the frame into codes (96
+  bytes a light, 6 KB) on the stack. A static code buffer does not fit: the C3 interpreter image
+  has about 5 KB of stack above its 16 KiB link floor. A light
+  from 64 up, a colour outside 0 to 255, or a pin `gpio.write` would not drive, changes nothing.
+  `Native::on` records which chips back a native, and `--board` refuses a call the chip does not.
+  Only the C3 has a strip: nothing has run a C6, and the RP2040 would take PIO. A module built
+  without `--board` that calls one there traps.
 - Context: Phase 12 (`docs/plan.md` "Microcontrollers"), ADR 0019 (WAMR on device, with
   a feature floor of tail calls and bulk memory), ADR 0025 (the host driver's two
   interpreters) and ADR 0026 (the fixed arena). Before any board runs goat, the build
@@ -71,3 +84,53 @@
     the board's budget; `goat build` does not yet warn about it.
   - The ESP-IDF build of the C6 uses Espressif's WAMR component, not `firmware/`. The
     CI cross-build covers the architecture, not that port.
+- Amended (2026-12-30): with `--board`, the checker refuses a program that names a `foreign`
+  function the board does not provide, with a span on the name ("this board has no `forward`").
+  Without it such a program builds and traps on the board at the first call, because WAMR leaves
+  the import unlinked.
+  - What a board provides is `goat_board::TABLE`, less the runtime's own imports. A declaration
+    must also have the signature the native has. The compiler's `math` and `text` functions are
+    not imports and are always available. A program's own `foreign` declarations are held to the
+    same rule.
+  - "Names" covers a call, a function passed or stored as a value, and a use inside a function
+    nothing calls, so the verdict depends on neither reachability nor statement order. A
+    declaration nothing names is accepted, except as the last statement of an inner block, which
+    hands the function on without naming it.
+  - The check runs after type checking, so a program refused for another reason keeps that error.
+  - `goat build --wasm --target embedded` without `--board` is unrestricted, for custom firmware.
+    A native (machine code) board build requires `--board`, so it has no unrestricted form.
+  - `goat run --board` only sizes the module for the desktop turtle and is unrestricted.
+
+## Amendment (2026-12-30): the ESP32-C3 preset is 2 pages
+
+The owner approved lowering `EmbeddedLimits::C3` from 4 pages (256 KiB) to 2 pages (128 KiB),
+so that larger programs load. A 4-page module's linear memory takes nearly all of the
+firmware's 280 KiB WAMR pool, which also has to hold the loaded module. The C6 and RP2040
+presets are unchanged. Native builds are unchanged too: their heap is the firmware's 224 KiB
+static array, and `heap_bytes` does not apply to them.
+
+The cost: a program under WAMR has about 120 KiB of heap (`heap_bytes` is 122880) instead of
+248 KiB.
+
+Two pages alone are not enough. The loader rewrites a copy of the module, and a copy kept
+beside the stack fails the link's 16 KiB stack floor above about 6 KB. On the C3 and the C6
+the copy therefore sits in the RAM the bootloader hands back (`dram2_seg`, 66320 and 65536
+bytes), which costs neither stack nor pool. The pool stays 280 KiB.
+
+Measured under Espressif's QEMU 9.2.2, not on a board, with a 4 KiB operand stack and a
+286720-byte pool. "Highmark" is the peak pool use.
+
+| | 4 pages, copy beside the stack | 2 pages, copy in `dram2_seg` |
+|---|---|---|
+| Highmark, blink (1043-byte module) | 271584 | 140536 |
+| Highmark, `examples/board/button_counter.goat` (4211 bytes, scripted presses) | 284144 | 153096 |
+| Largest generated module that runs | 4603 bytes (5380 fails) | 42191 bytes (42390 fails) |
+
+At 2 pages every example that `--board c3` accepts loads, up to `dict` (36190 bytes, highmark
+270384). `examples/board/rainbow.goat` loads and then stalls at its first `strip.show`, because
+QEMU does not model the RMT peripheral. The 4-page column was measured before the firmware
+gained LED strips, which moved the 2-page highmarks by 24 bytes and not the largest module.
+
+The pool is what stops a larger module: the board reports `load failed` or `instantiate
+failed`, which the linker cannot foresee. A module that does not fit `dram2_seg` fails the
+link.

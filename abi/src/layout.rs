@@ -29,7 +29,7 @@ pub const FREE_LISTS: usize = CLASSES as usize;
 /// The oldest `goat_host` and `goat_instance` the native backend's code runs
 /// against; the runtime that serves the code stamps its tables with these.
 pub const HOST_VERSION: u32 = 2;
-pub const INSTANCE_VERSION: u32 = 5;
+pub const INSTANCE_VERSION: u32 = 6;
 
 #[cfg(test)]
 mod tests {

@@ -1,0 +1,2 @@
+# Change the message and click Flash. The board runs the program over and over.
+print("hello from goat")

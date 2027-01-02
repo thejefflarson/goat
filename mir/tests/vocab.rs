@@ -74,6 +74,7 @@ fn toy() -> Vocab {
         ],
         keys: pad,
         prelude: "pad_of = program(n) do if n == 0 then A else B done done\n".into(),
+        run_once: Vec::new(),
     }
 }
 
@@ -179,10 +180,11 @@ fn only_the_events_the_program_handles_get_a_constructor() {
     let program = lower(&toy(), &source);
     let mut labels: Vec<_> = program
         .interactive
+        .as_ref()
         .unwrap()
         .events
-        .into_iter()
-        .map(|e| e.label)
+        .iter()
+        .map(|e| e.label.clone())
         .collect();
     labels.sort();
     assert_eq!(labels, ["Button", "Touch"]);

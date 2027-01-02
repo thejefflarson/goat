@@ -9,6 +9,7 @@ use core::fmt::{self, Write};
 use goat_abi::imports::RuntimeImport;
 use goat_abi::layout::{STR_BYTES, STR_LEN};
 
+use crate::strip::{self, Strip};
 use crate::{Board, Native, TABLE};
 
 type ExecEnv = *mut c_void;
@@ -230,6 +231,30 @@ unsafe extern "C" fn serial_print(env: ExecEnv, args: *mut u64) {
     }
 }
 
+unsafe fn with_strip(env: ExecEnv, call: impl FnOnce(&mut dyn Strip)) {
+    match board().strip() {
+        Some(strip) => call(strip),
+        // SAFETY: `env` is the running native's.
+        None => unsafe {
+            wasm_runtime_set_exception(
+                wasm_runtime_get_module_inst(env),
+                c"this board has no strip".as_ptr(),
+            );
+        },
+    }
+}
+
+unsafe extern "C" fn strip_set(env: ExecEnv, args: *mut u64) {
+    // SAFETY: WAMR passes one 64-bit slot per parameter.
+    let [index, red, green, blue] = unsafe { *args.cast::<[i64; 4]>() };
+    unsafe { with_strip(env, |lights| strip::set(lights, index, red, green, blue)) };
+}
+
+unsafe extern "C" fn strip_show(env: ExecEnv, args: *mut u64) {
+    let pin = unsafe { *args } as i64;
+    unsafe { with_strip(env, |lights| strip::show(lights, pin)) };
+}
+
 fn raw(native: Native) -> RawNative {
     match native {
         Native::Runtime(RuntimeImport::PrintNumber) => print_number,
@@ -245,6 +270,8 @@ fn raw(native: Native) -> RawNative {
         Native::TimerDelay => timer_delay,
         Native::TimerMillis => timer_millis,
         Native::SerialPrint => serial_print,
+        Native::StripSet => strip_set,
+        Native::StripShow => strip_show,
     }
 }
 

@@ -29,7 +29,7 @@ pub(super) fn scalar_kind(literal: &Expr) -> std::mem::Discriminant<ExprKind> {
     }
 }
 
-pub(super) fn is_program_literal(expr: &Node) -> bool {
+pub(crate) fn is_program_literal(expr: &Node) -> bool {
     let mut kids = expr.clone().children();
     matches!((kids.next(), kids.next()), (Some(p), None) if p.is_rule(Rule::Function))
 }
@@ -110,10 +110,7 @@ impl Lower {
         children: Vec<Node<'i>>,
     ) -> Expr {
         if self.budget.depth + children.len() > MAX_DEPTH {
-            self.diag.errors.push(GoatError::new(
-                span,
-                "`match` has too many arms to write out",
-            ));
+            self.refuse_depth(span, "`match` has too many arms to write out");
             return self.node(span, ExprKind::Unit);
         }
         let charged = children.len();
@@ -180,6 +177,7 @@ impl Lower {
             _ => (self.fresh_symbol(), Some(scrutinee)),
         };
         let name: String = "match".into();
+        let written = bind.as_ref().map(|value| value.span);
         for (literal, body) in rows.into_iter().rev() {
             let subject = self.node(
                 literal.span,
@@ -188,6 +186,9 @@ impl Lower {
                     name: name.clone(),
                 },
             );
+            if let Some(written) = written {
+                self.known.stands_for.insert(subject.id, written);
+            }
             let test = self.node(
                 literal.span,
                 ExprKind::Bin {
@@ -218,7 +219,7 @@ impl Lower {
         pattern: &Pattern,
         first: &mut Option<(String, Option<Arc<Group>>)>,
     ) {
-        if !self.tags.by_name.contains_key(&pattern.tag) {
+        if !self.tags.by_name.contains_key(surface_name(&pattern.tag)) {
             return;
         }
         let Some((first_tag, first_group)) = first else {
@@ -230,8 +231,19 @@ impl Lower {
             (None, None) => true,
             _ => false,
         };
-        if !same {
-            let tag_span = Span::new(pattern.span.start, pattern.span.start + pattern.tag.len());
+        // A program's tag beside the goat tags it replaced is the checker's to
+        // explain, once it knows what the scrutinee is.
+        let replaces = |tag: &str, other: &Option<Arc<Group>>| {
+            let goats = surface_name(tag);
+            goats != tag
+                && other
+                    .as_ref()
+                    .is_some_and(|g| g.tags.iter().any(|(t, _)| t == goats))
+        };
+        let clash = replaces(&pattern.tag, first_group) || replaces(first_tag, &pattern.group);
+        if !same && !clash {
+            let written = surface_name(&pattern.tag).len();
+            let tag_span = Span::new(pattern.span.start, pattern.span.start + written);
             self.diag.errors.push(GoatError::new(
                 tag_span,
                 format!(
@@ -258,8 +270,12 @@ impl Lower {
         let span = self.span_of(&pair);
         let mut inner = pair.children();
         let head = required(inner.next(), "a pattern begins with a tag name");
-        let tag = head.text().to_string();
-        if !self.tags.by_name.contains_key(&tag) {
+        let mut tag = head.text().to_string();
+        let mut renamed = false;
+        if let Some(now) = self.old_tag_name(&tag, self.span_of(&head)) {
+            tag = now.to_string();
+            renamed = true;
+        } else if !self.tags.by_name.contains_key(&tag) {
             let hint = self
                 .tags
                 .similar(&tag)
@@ -287,6 +303,8 @@ impl Lower {
             });
         }
         let payload = match binders.len() {
+            0 if renamed => PatternPayload::None,
+            1 if renamed => PatternPayload::Whole(binders.remove(0)),
             0 => {
                 let head_span = self.span_of(&head);
                 tags::check_not_bare(&self.tags, &mut self.diag, &tag, head_span);
@@ -303,7 +321,7 @@ impl Lower {
         };
         let group = self.tags.by_name.get(&tag).cloned().flatten();
         Pattern {
-            tag,
+            tag: self.tags.label(&tag),
             group,
             span,
             payload,

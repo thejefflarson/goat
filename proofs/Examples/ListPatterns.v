@@ -119,34 +119,34 @@ Lemma literal_known : Forall (goat_known []) literal_ts. Proof. known_all. Qed.
 Lemma param_known : Forall (goat_known []) param_ts. Proof. known_all. Qed.
 
 Example match_denotes_lc : forall var_of,
-  exists t e, match_ts = [t] /\ Den_goat var_of [] t e /\ lc_exp e /\ lc e.
+  exists t e, match_ts = [t] /\ Den_goat var_of [] (fun _ => false) t e /\ lc_exp e /\ lc e /\ has_try e = false.
 Proof.
   intros var_of.
-  exact (parse_denotes_accepted var_of [] match_program match_ts []
+  exact (parse_denotes_accepted var_of [] (fun _ => false) match_program match_ts []
            match_parses match_core match_complete match_known match_accepted).
 Qed.
 
 Example destructure_denotes_lc : forall var_of,
-  exists t e, destructure_ts = [t] /\ Den_goat var_of [] t e /\ lc_exp e /\ lc e.
+  exists t e, destructure_ts = [t] /\ Den_goat var_of [] (fun _ => false) t e /\ lc_exp e /\ lc e /\ has_try e = false.
 Proof.
   intros var_of.
-  exact (parse_denotes_accepted var_of [] destructure_program destructure_ts []
+  exact (parse_denotes_accepted var_of [] (fun _ => false) destructure_program destructure_ts []
            destructure_parses destructure_core destructure_complete destructure_known
            destructure_accepted).
 Qed.
 
 Example literal_denotes_lc : forall var_of,
-  exists t e, literal_ts = [t] /\ Den_goat var_of [] t e /\ lc_exp e /\ lc e.
+  exists t e, literal_ts = [t] /\ Den_goat var_of [] (fun _ => false) t e /\ lc_exp e /\ lc e /\ has_try e = false.
 Proof.
   intros var_of.
-  exact (parse_denotes_accepted var_of [] literal_program literal_ts []
+  exact (parse_denotes_accepted var_of [] (fun _ => false) literal_program literal_ts []
            literal_parses literal_core literal_complete literal_known literal_accepted).
 Qed.
 
 Example param_denotes_lc : forall var_of,
-  exists t e, param_ts = [t] /\ Den_goat var_of [] t e /\ lc_exp e /\ lc e.
+  exists t e, param_ts = [t] /\ Den_goat var_of [] (fun _ => false) t e /\ lc_exp e /\ lc e /\ has_try e = false.
 Proof.
   intros var_of.
-  exact (parse_denotes_accepted var_of [] param_program param_ts []
+  exact (parse_denotes_accepted var_of [] (fun _ => false) param_program param_ts []
            param_parses param_core param_complete param_known param_accepted).
 Qed.

@@ -1,5 +1,9 @@
 use super::*;
 
+/// The most bytes of locals and code an engine loads in one function
+/// (wasmparser's `MAX_WASM_FUNCTION_SIZE`; V8 and JavaScriptCore agree).
+const MAX_BODY_BYTES: usize = 7_654_321;
+
 pub(crate) fn lower_func(shared: &mut Shared, func: &Func) -> Result<Function, EmitError> {
     let mut cx = FuncCx {
         program: shared.program,
@@ -17,12 +21,19 @@ pub(crate) fn lower_func(shared: &mut Shared, func: &Func) -> Result<Function, E
         cx.bind(local, ty);
     }
     cx.declared.clear();
+    let params = cx.next_local;
     let mut code = Code::new();
     cx.lower(&func.body, &mut code)?;
-    Ok(assemble(
-        Function::new_with_locals_types(cx.declared),
-        &code,
-    ))
+    let slots = locals::share(params, &cx.declared, &mut code)?;
+    let function = assemble(Function::new_with_locals_types(slots), &code);
+    if function.byte_len() > MAX_BODY_BYTES {
+        return Err(EmitError::Unsupported(
+            Backend::Wasm,
+            "a function or top level too long to load (over 7654321 bytes of code): \
+             move parts of it into smaller functions",
+        ));
+    }
+    Ok(function)
 }
 
 pub(crate) struct FuncCx<'a, 'p> {
@@ -43,6 +54,12 @@ pub(crate) fn expect_operand(found: Ty, want: MTy) -> Result<(), EmitError> {
         Some(ty) if ty != want => Err(EmitError::Malformed("operand type")),
         _ => Ok(()),
     }
+}
+
+struct Slot {
+    ptr: u32,
+    ty: MTy,
+    offset: u32,
 }
 
 impl<'p> FuncCx<'_, 'p> {
@@ -122,6 +139,37 @@ impl<'p> FuncCx<'_, 'p> {
         }
     }
 
+    /// Where the value a `Field` or `Payload` node reads is held.
+    fn slot_of(&mut self, e: &Expr) -> Result<Slot, EmitError> {
+        match e {
+            Expr::Field(x, i) => {
+                let (ptr, kind) = self.pointer(*x)?;
+                let HeapKind::Record(l) = kind else {
+                    return Err(EmitError::Malformed("field of a non-record"));
+                };
+                let Some(Layout::Record(types)) = self.program.layouts.get(l.0 as usize) else {
+                    return Err(EmitError::Malformed("record layout"));
+                };
+                let ty = *types.get(*i).ok_or(EmitError::Malformed("field index"))?;
+                let offset = layout::slot(layout::HEADER, *i);
+                Ok(Slot { ptr, ty, offset })
+            }
+            Expr::Payload(x, tag, i) => {
+                let (ptr, kind) = self.pointer(*x)?;
+                let (HeapKind::Variant(l) | HeapKind::List(l)) = kind else {
+                    return Err(EmitError::Malformed("payload of a non-variant"));
+                };
+                let ty = *self
+                    .payload_types(l, *tag)?
+                    .get(*i)
+                    .ok_or(EmitError::Malformed("payload index"))?;
+                let offset = layout::slot(layout::PAYLOAD, *i);
+                Ok(Slot { ptr, ty, offset })
+            }
+            _ => Err(EmitError::Malformed("peek of no load")),
+        }
+    }
+
     /// Loads a slot, leaving a fresh owned reference when it holds a pointer.
     pub(crate) fn load_slot(&mut self, ptr: u32, ty: MTy, offset: u32, out: &mut Code) {
         let Some(load) = load(self.program.profile, ty, offset) else {
@@ -131,13 +179,12 @@ impl<'p> FuncCx<'_, 'p> {
         if ty.is_ptr() {
             let temp = self.scratch(ValType::I32);
             out.push(Instruction::LocalTee(temp));
-            retain(temp, out);
+            retain(self.shared.counting, temp, out);
         }
     }
 
     /// Overwrites the record's cell when the count is 1, releasing the fields
-    /// it held; otherwise drops this reference (the cell is shared, so the
-    /// count cannot reach zero) and allocates.
+    /// it held; otherwise drops this reference and allocates.
     pub(crate) fn reuse_record(
         &mut self,
         x: Local,
@@ -157,7 +204,7 @@ impl<'p> FuncCx<'_, 'p> {
         let result = self.scratch(ValType::I32);
         out.extend([
             Instruction::LocalGet(base),
-            rc_load(),
+            self.shared.counting.load(),
             Instruction::I32Const(1),
             Instruction::I32Eq,
             Instruction::If(BlockType::Empty),
@@ -181,8 +228,7 @@ impl<'p> FuncCx<'_, 'p> {
         }
         out.extend([Instruction::LocalGet(base), Instruction::LocalSet(result)]);
         out.push(Instruction::Else);
-        adjust_rc(base, Instruction::I32Sub, true, out);
-        out.push(Instruction::End);
+        self.drop_shared(base, HeapKind::Record(l), out)?;
         let ptr = self.allocate(layout::object_size(layout::HEADER, fields.len()), out);
         self.fill(ptr, &slots, layout::HEADER, out);
         out.extend([
@@ -194,49 +240,102 @@ impl<'p> FuncCx<'_, 'p> {
         Ok(Some(MTy::Ptr(HeapKind::Record(l))))
     }
 
-    /// Releases the fields of a record held once and returns the cell, or
-    /// drops this reference to a shared one and returns 0.
-    pub(crate) fn hollow(&mut self, x: Local, out: &mut Code) -> Result<Ty, EmitError> {
-        let (base, kind) = self.pointer(x)?;
+    /// Binds each `(local, type, offset)` to what the cell holds there, and
+    /// returns the wasm locals that now hold a pointer.
+    fn load_binds(
+        &mut self,
+        cell: u32,
+        slots: impl IntoIterator<Item = (Local, MTy, u32)>,
+        out: &mut Code,
+    ) -> Vec<u32> {
+        let mut pointers = Vec::new();
+        for (bind, ty, offset) in slots {
+            let Some(index) = self.bind(bind, ty) else {
+                continue;
+            };
+            if let Some(load) = load(self.program.profile, ty, offset) {
+                out.extend([
+                    Instruction::LocalGet(cell),
+                    load,
+                    Instruction::LocalSet(index),
+                ]);
+                if ty.is_ptr() {
+                    pointers.push(index);
+                }
+            }
+        }
+        pointers
+    }
+
+    /// Moves the taken fields out of the record `x` holds. A cell held once
+    /// releases the fields not taken and stays in `x` as the reuse token; a
+    /// shared one has each taken pointer retained and this reference dropped,
+    /// and the token is 0.
+    pub(crate) fn take_fields(
+        &mut self,
+        x: Local,
+        taken: &[(usize, Local)],
+        out: &mut Code,
+    ) -> Result<(), EmitError> {
+        let (cell, kind) = self.pointer(x)?;
         let HeapKind::Record(l) = kind else {
-            return Err(EmitError::Malformed("hollow of a non-record"));
+            return Err(EmitError::Malformed("take from a non-record"));
         };
         let Some(Layout::Record(types)) = self.program.layouts.get(l.0 as usize) else {
             return Err(EmitError::Malformed("record layout"));
         };
-        let result = self.scratch(ValType::I32);
+        let mut slots = Vec::with_capacity(taken.len());
+        for &(i, bind) in taken {
+            let ty = *types.get(i).ok_or(EmitError::Malformed("field index"))?;
+            slots.push((bind, ty, layout::slot(layout::HEADER, i)));
+        }
+        let pointers = self.load_binds(cell, slots, out);
         out.extend([
-            Instruction::LocalGet(base),
-            rc_load(),
+            Instruction::LocalGet(cell),
+            self.shared.counting.load(),
             Instruction::I32Const(1),
             Instruction::I32Eq,
             Instruction::If(BlockType::Empty),
         ]);
         for (i, &ty) in types.iter().enumerate() {
+            if taken.iter().any(|&(t, _)| t == i) {
+                continue;
+            }
             if let (MTy::Ptr(kind), Some(load)) = (
                 ty,
                 load(self.program.profile, ty, layout::slot(layout::HEADER, i)),
             ) {
                 let old = self.scratch(ValType::I32);
                 out.extend([
-                    Instruction::LocalGet(base),
+                    Instruction::LocalGet(cell),
                     load,
                     Instruction::LocalSet(old),
                 ]);
                 release(self.shared, old, kind, out)?;
             }
         }
-        out.extend([Instruction::LocalGet(base), Instruction::LocalSet(result)]);
         out.push(Instruction::Else);
-        adjust_rc(base, Instruction::I32Sub, true, out);
+        for index in pointers {
+            retain(self.shared.counting, index, out);
+        }
+        self.drop_shared(cell, kind, out)?;
         out.extend([
-            Instruction::End,
             Instruction::I32Const(0),
-            Instruction::LocalSet(result),
+            Instruction::LocalSet(cell),
             Instruction::End,
-            Instruction::LocalGet(result),
         ]);
-        Ok(Some(MTy::Ptr(HeapKind::Record(l))))
+        Ok(())
+    }
+
+    /// Drops one reference to an object whose count was not 1. Another thread can drop its own
+    /// after that test, so a counted module must free the object if this drop was the last.
+    fn drop_shared(&mut self, p: u32, kind: HeapKind, out: &mut Code) -> Result<(), EmitError> {
+        if self.shared.counting != Counting::Plain {
+            return release(self.shared, p, kind, out);
+        }
+        adjust_rc(self.shared.counting, p, Instruction::I32Sub, true, out);
+        out.push(Instruction::End);
+        Ok(())
     }
 
     /// Overwrites a field of the record `x` holds and releases the value it
@@ -326,16 +425,16 @@ impl<'p> FuncCx<'_, 'p> {
 
     /// Moves the payload out of the cell `x` solely owns. A cell held once is
     /// left hollow and stays in `x` as the reuse token; a shared one has each
-    /// pointer field retained and this reference dropped (the count cannot
-    /// reach zero), and the token is 0.
+    /// pointer field retained and this reference dropped, and the token is 0.
+    /// Another thread can drop its reference between the test and the drop, so
+    /// a counted module releases in full.
     pub(crate) fn unpack(
         &mut self,
         x: Local,
         tag: u32,
         binds: &[Local],
-        body: &Expr,
         out: &mut Code,
-    ) -> Result<Ty, EmitError> {
+    ) -> Result<(), EmitError> {
         let (cell, kind) = self.pointer(x)?;
         let (HeapKind::Variant(l) | HeapKind::List(l)) = kind else {
             return Err(EmitError::Malformed("unpack of a non-variant"));
@@ -344,40 +443,29 @@ impl<'p> FuncCx<'_, 'p> {
         if types.len() != binds.len() {
             return Err(EmitError::Malformed("unpack arity"));
         }
-        let mut pointers = Vec::new();
-        for (i, (&bind, &ty)) in binds.iter().zip(types).enumerate() {
-            let Some(index) = self.bind(bind, ty) else {
-                continue;
-            };
-            if let Some(load) = load(self.program.profile, ty, layout::slot(layout::PAYLOAD, i)) {
-                out.extend([
-                    Instruction::LocalGet(cell),
-                    load,
-                    Instruction::LocalSet(index),
-                ]);
-                if ty.is_ptr() {
-                    pointers.push(index);
-                }
-            }
-        }
+        let slots = binds
+            .iter()
+            .zip(types)
+            .enumerate()
+            .map(|(i, (&bind, &ty))| (bind, ty, layout::slot(layout::PAYLOAD, i)));
+        let pointers = self.load_binds(cell, slots, out);
         out.extend([
             Instruction::LocalGet(cell),
-            rc_load(),
+            self.shared.counting.load(),
             Instruction::I32Const(1),
             Instruction::I32Ne,
             Instruction::If(BlockType::Empty),
         ]);
         for index in pointers {
-            retain(index, out);
+            retain(self.shared.counting, index, out);
         }
-        adjust_rc(cell, Instruction::I32Sub, true, out);
+        self.drop_shared(cell, kind, out)?;
         out.extend([
-            Instruction::End,
             Instruction::I32Const(0),
             Instruction::LocalSet(cell),
             Instruction::End,
         ]);
-        self.lower(body, out)
+        Ok(())
     }
 
     /// Writes the variant into the token's cell, or allocates when the token
@@ -514,6 +602,19 @@ impl<'p> FuncCx<'_, 'p> {
                 waiting.push(OperandWait::First(node));
                 node = first;
             }
+            match node {
+                Expr::TakeFields(x, taken, body) => {
+                    self.take_fields(*x, taken, out)?;
+                    node = body;
+                    continue;
+                }
+                Expr::Unpack(x, tag, binds, body) => {
+                    self.unpack(*x, *tag, binds, out)?;
+                    node = body;
+                    continue;
+                }
+                _ => {}
+            }
             let mut ty = self.lower_leaf(node, out)?;
             loop {
                 let Some(wait) = waiting.pop() else {
@@ -535,8 +636,8 @@ impl<'p> FuncCx<'_, 'p> {
         }
     }
 
-    /// A node with no operand to wait on first: everything `lower` does not
-    /// walk itself.
+    /// A node with no operand to wait on first and no body that carries on the
+    /// block: everything `lower` does not walk itself.
     pub(crate) fn lower_leaf(&mut self, expr: &Expr, out: &mut Code) -> Result<Ty, EmitError> {
         match expr {
             Expr::Const(c) => Ok(Some(match *c {
@@ -576,7 +677,9 @@ impl<'p> FuncCx<'_, 'p> {
             | Expr::FloatFn(..)
             | Expr::BinFloat(..)
             | Expr::Cmp(..)
-            | Expr::If(..) => unreachable!("`lower` walks every node with a leading operand"),
+            | Expr::If(..)
+            | Expr::Unpack(..)
+            | Expr::TakeFields(..) => unreachable!("`lower` walks these itself"),
             Expr::CallDirect(f, args) => {
                 let callee = self
                     .program
@@ -643,24 +746,23 @@ impl<'p> FuncCx<'_, 'p> {
                 Ok(result)
             }
             Expr::ReuseRecord(x, l, fields) => self.reuse_record(*x, *l, fields, out),
-            Expr::Hollow(x) => self.hollow(*x, out),
             Expr::RefillRecord(x, l, fields) => self.refill_record(*x, *l, fields, out),
             Expr::SetField(x, i, value) => self.set_field(*x, *i, value, out),
-            Expr::Field(x, i) => {
-                let (ptr, kind) = self.pointer(*x)?;
-                let HeapKind::Record(l) = kind else {
-                    return Err(EmitError::Malformed("field of a non-record"));
-                };
-                let Some(Layout::Record(types)) = self.program.layouts.get(l.0 as usize) else {
-                    return Err(EmitError::Malformed("record layout"));
-                };
-                let ty = *types.get(*i).ok_or(EmitError::Malformed("field index"))?;
-                self.load_slot(ptr, ty, layout::slot(layout::HEADER, *i), out);
-                Ok(Some(ty))
+            Expr::Field(..) | Expr::Payload(..) => {
+                let slot = self.slot_of(expr)?;
+                self.load_slot(slot.ptr, slot.ty, slot.offset, out);
+                Ok(Some(slot.ty))
+            }
+            Expr::Peek(load_of) => {
+                let slot = self.slot_of(load_of)?;
+                if let Some(load) = load(self.program.profile, slot.ty, slot.offset) {
+                    out.extend([Instruction::LocalGet(slot.ptr), load]);
+                }
+                Ok(Some(slot.ty))
             }
             Expr::Dup(x) => {
                 let (ptr, _) = self.pointer(*x)?;
-                retain(ptr, out);
+                retain(self.shared.counting, ptr, out);
                 Ok(Some(MTy::Unit))
             }
             Expr::Drop(x) => {
@@ -669,6 +771,7 @@ impl<'p> FuncCx<'_, 'p> {
                 Ok(Some(MTy::Unit))
             }
             Expr::Trap(message) => self.trap(message, out),
+            Expr::TrapText(s) => self.trap_text(*s, out),
             Expr::Site(start, end) => self.site(*start, *end, out),
             Expr::Switch(x, arms, default) => {
                 let (ptr, kind) = self.pointer(*x)?;
@@ -716,24 +819,21 @@ impl<'p> FuncCx<'_, 'p> {
                 out.push(Instruction::LocalGet(ptr));
                 Ok(result)
             }
-            Expr::Payload(x, tag, i) => {
-                let (ptr, kind) = self.pointer(*x)?;
-                let (HeapKind::Variant(l) | HeapKind::List(l)) = kind else {
-                    return Err(EmitError::Malformed("payload of a non-variant"));
-                };
-                let ty = *self
-                    .payload_types(l, *tag)?
-                    .get(*i)
-                    .ok_or(EmitError::Malformed("payload index"))?;
-                self.load_slot(ptr, ty, layout::slot(layout::PAYLOAD, *i), out);
-                Ok(Some(ty))
-            }
-            Expr::Unpack(x, tag, binds, body) => self.unpack(*x, *tag, binds, body, out),
             Expr::ReuseVariant(x, l, tag, fields) => self.reuse_variant(*x, *l, *tag, fields, out),
-            Expr::Free(_) => Err(EmitError::Unsupported(
-                Backend::Wasm,
-                "freeing a reuse token",
-            )),
+            Expr::Free(token) => {
+                let (cell, _) = self.pointer(*token)?;
+                out.extend([
+                    Instruction::LocalGet(cell),
+                    Instruction::If(BlockType::Empty),
+                    Instruction::LocalGet(cell),
+                    Instruction::I32Const(0),
+                    rc_store(),
+                    Instruction::LocalGet(cell),
+                    Instruction::Call(self.shared.free_fn),
+                    Instruction::End,
+                ]);
+                Ok(Some(MTy::Unit))
+            }
             Expr::StrLit(d) => {
                 self.shared.push_data_address(self.string_address(*d)?, out);
                 Ok(Some(MTy::Ptr(HeapKind::Str)))
@@ -810,7 +910,7 @@ impl<'p> FuncCx<'_, 'p> {
                 let (ptr, _) = self.pointer(*x)?;
                 out.extend([
                     Instruction::LocalGet(ptr),
-                    rc_load(),
+                    self.shared.counting.load(),
                     Instruction::I32Const(2),
                     Instruction::I32Sub,
                     Instruction::I32Const(-3),
@@ -829,7 +929,7 @@ impl<'p> FuncCx<'_, 'p> {
                     out.push(Instruction::I32WrapI64);
                 }
                 out.push(Instruction::LocalSet(ptr));
-                retain(ptr, out);
+                retain(self.shared.counting, ptr, out);
                 out.push(Instruction::LocalGet(ptr));
                 Ok(Some(*ty))
             }
@@ -838,7 +938,7 @@ impl<'p> FuncCx<'_, 'p> {
                 let (len, ptr) = (self.scratch(ValType::I32), self.scratch(ValType::I32));
                 out.extend([
                     Instruction::LocalGet(s),
-                    rc_load(),
+                    self.shared.counting.load(),
                     Instruction::I32Const(IMMORTAL),
                     Instruction::I32Eq,
                     Instruction::If(BlockType::Result(ValType::I32)),
@@ -867,7 +967,7 @@ impl<'p> FuncCx<'_, 'p> {
                     Instruction::LocalGet(ptr),
                     Instruction::Else,
                 ]);
-                retain(s, out);
+                retain(self.shared.counting, s, out);
                 out.extend([Instruction::LocalGet(s), Instruction::End]);
                 Ok(Some(MTy::Ptr(HeapKind::Str)))
             }

@@ -14,6 +14,7 @@ mod allocator;
 mod float;
 mod frame;
 mod func;
+mod locals;
 mod module;
 mod numeric;
 mod runtime;
@@ -49,10 +50,11 @@ const HOST_PROFILE: Profile = Profile::Desktop;
 /// none), and the custom section that maps each number to a source range. A
 /// host reads both when `goat.trap` fires to blame the user's call.
 const SITE_GLOBAL: u32 = 2;
-/// The embedded profile's count of calls waiting on a result. An embedded
-/// module is never interactive, so this shares an index with the first
-/// interactive-only global.
+/// The embedded profile's count of calls waiting on a result, which follows the
+/// site in a run-once module and the frame buffer's globals in an interactive
+/// one.
 const DEPTH_GLOBAL: u32 = 3;
+const INTERACTIVE_DEPTH_GLOBAL: u32 = frame::CAP_GLOBAL + 1;
 /// The module globals that hold an interactive program's `update` and `draw`
 /// closures, after the site.
 const UPDATE_GLOBAL: u32 = 3;
@@ -66,6 +68,11 @@ const DATA_BASE_GLOBAL: u32 = 7;
 /// Where a reloadable module expects the host's heap to begin: the free-list
 /// table sits at `DATA_BASE`, the heap right after it.
 pub const HOSTED_HEAP_START: u32 = DATA_BASE + allocator::TABLE_BYTES;
+/// Bytes of one instance's free-list heads, which a threaded module's host gives each thread.
+pub const TABLE_BYTES: u32 = allocator::TABLE_BYTES;
+/// The most pages a threaded module's shared memory may grow to: all of wasm32's 4 GiB, of
+/// which a host reserves address space and commits only what the program uses.
+pub const SHARED_MAX_PAGES: u64 = 65536;
 
 /// wasm32 object layout (`docs/mir.md`); every offset below derives from these.
 mod layout {
@@ -164,10 +171,9 @@ impl EmbeddedLimits {
 
     /// ESP32-C6: 512 KB of SRAM holds a 4-page (256 KiB) arena.
     pub const C6: EmbeddedLimits = Self::in_pages(4, 1024);
-    /// ESP32-C3: the same 4-page arena as the C6. Measured on an ESP32-C3-DevKit-RUST-2
-    /// (2026-12-06): a 4-page module peaks at 271272 bytes of the firmware's 280 KiB pool
-    /// (286720), and the C stack at 2072 of its 23888 bytes.
-    pub const C3: EmbeddedLimits = Self::in_pages(4, 1024);
+    /// ESP32-C3: 2 pages, so that the firmware's 280 KiB pool has room left to load a larger
+    /// program (ADR 0029). Native builds take the heap the firmware gives instead.
+    pub const C3: EmbeddedLimits = Self::in_pages(2, 1024);
     /// RP2040: measured on an Adafruit Feather RP2040, a 2-page module peaks at
     /// 140200 bytes of the firmware's 160 KiB pool; a third page would not fit.
     pub const RP2040: EmbeddedLimits = Self::in_pages(2, 256);
@@ -194,6 +200,15 @@ pub struct EmitOptions {
     /// of an update's time and needs `memory.fill`, so it defaults to debug
     /// builds (which includes the test and fuzz profiles).
     pub poison_freed: bool,
+    /// Counts references with atomic instructions, imports a shared memory instead of owning
+    /// one, and keeps each instance's free lists apart, so several instances (one per thread)
+    /// can run over the memory (ADR 0048). A desktop run-once program only. The host needs
+    /// wasm threads, which the Pulley runtime lacks.
+    pub threads: bool,
+    /// Counts references through the `goat.rc-*` imports, which the host serves under a mutex,
+    /// for the Pulley interpreter, which has no wasm atomics. Tasks run at `spawn`, so it cannot
+    /// combine with `threads`.
+    pub locked_counts: bool,
 }
 
 impl Default for EmitOptions {
@@ -201,6 +216,8 @@ impl Default for EmitOptions {
         EmitOptions {
             limits: EmbeddedLimits::default(),
             poison_freed: cfg!(debug_assertions),
+            threads: false,
+            locked_counts: false,
         }
     }
 }
@@ -223,6 +240,49 @@ pub fn emit_with_limits(program: &Program, limits: EmbeddedLimits) -> Result<Vec
 
 pub fn emit_with_options(program: &Program, options: EmitOptions) -> Result<Vec<u8>, EmitError> {
     emit_module(program, false, options)
+}
+
+/// Like [`emit`] for a module that several threads run over one shared memory, with atomic
+/// reference counts. Lower the program with `Tasks::Threads` to give `spawn` a thread.
+pub fn emit_threaded(program: &Program) -> Result<Vec<u8>, EmitError> {
+    emit_with_options(
+        program,
+        EmitOptions {
+            threads: true,
+            ..EmitOptions::default()
+        },
+    )
+}
+
+/// Like [`emit`] for the Pulley interpreter: every reference-count operation calls a host routine
+/// that takes a mutex (ADR 0048), so counts stay correct if a host runs the module's code from
+/// more than one thread.
+pub fn emit_locked(program: &Program) -> Result<Vec<u8>, EmitError> {
+    emit_with_options(
+        program,
+        EmitOptions {
+            locked_counts: true,
+            ..EmitOptions::default()
+        },
+    )
+}
+
+/// Like [`emit_reloadable`] with locked counts, for a live editor on Pulley.
+pub fn emit_reloadable_locked(program: &Program) -> Result<Vec<u8>, EmitError> {
+    if program.interactive.is_none() {
+        return Err(EmitError::Unsupported(
+            Backend::Wasm,
+            "a reloadable run-once program",
+        ));
+    }
+    emit_module(
+        program,
+        true,
+        EmitOptions {
+            locked_counts: true,
+            ..EmitOptions::default()
+        },
+    )
 }
 
 /// Like [`emit`] for an interactive program, but the module imports its

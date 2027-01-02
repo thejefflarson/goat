@@ -97,6 +97,7 @@ impl Mono<'_> {
                     ret,
                     body,
                     locals: BTreeMap::new(),
+                    borrowed: Default::default(),
                 });
                 self.funcs.wrappers.insert(target, id);
                 id

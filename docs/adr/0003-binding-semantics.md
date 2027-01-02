@@ -70,3 +70,128 @@ right of `score = …` is ambiguous. ML resolves this with an explicit
   group (`describe` reading `n`), the group cannot be typed first; that is the
   use-before-definition error above, now also what the checker reports when it
   cannot reorder.
+
+## Amendment (2026-12-22): generalize by call cycle
+
+Names are still one order-free group: every function sees every function of its
+scope. Generalization is finer. The checker generalizes together only the
+functions that call each other (the strongly connected components of the use
+graph), and infers a function after the groups it uses are generalized, wherever
+they are written.
+
+Joining every function that merely mentions a later one made verdicts depend on
+definition order: a caller that joined a waiting group fixed its monotype, so
+moving one definition could accept or reject the program.
+
+- A function outside a cycle may use a function at any number of types.
+- Within a cycle, each member has one type, as before.
+- Every use of a binding is a name in the source, so the groups and the order
+  are known before inference starts, and both are computed in linear time.
+- The calculus is unchanged: the program is a `letrec` per group, nested in the
+  order of use, which `T-Letrec` already types.
+- Value bindings are still inferred in source order. A value pulls up the
+  functions it uses, with what those read, and nothing else.
+
+The Rocq denotation (`proofs/Syntax/Denotation/`) does not group by call cycle:
+it puts every function whose group opens at the same place into one `letrec`. It
+states which term a program denotes and evaluates alike; typing of accepted
+programs rests on the certificate (ADR 0045), which is read with the finer
+groups.
+
+## Amendment (2026-12-22): a statement does not end the group
+
+The functions of a scope are one group however many statements stand between
+them. A function may call one written after a `;`, and a `;` between two
+functions gives the same verdict and output as a value binding there.
+
+The group's names are bound at the scope's first function (superseded by the
+2026-12-23 amendment, which binds them at the top of the block):
+
+- **A function wins over an earlier value of the same name.** A value bound
+  before the scope's first function is hidden from that function on, so in
+  `x = 1  a = program() do x done  x = program() do 2 done`, `a` reads the
+  function `x`. A value bound after the first function shadows from where it is
+  written, like any value.
+- **A name defined twice.** The first definition is the group's member: every
+  function written before the second one sees the first, even across a
+  statement. The second definition shadows it from where it is written, for
+  what follows.
+- A later function also wins over a name from an enclosing scope or the prelude.
+
+The Rocq denotation follows the same rules (`proofs/Syntax/Denotation/Blocks.v`).
+It reads a block as a list of bindings and statements, decides which definition
+each name is, and opens each function's group above the values it can be, as
+`proofs/Examples/FunctionGroups.v` works through on the programs above. One
+difference remains: the checker also binds the functions written after a record
+destructuring (`{n} = r`), and the denotation does not, so it leaves a call from
+above that destructuring to a function below it unbound.
+
+Typing of accepted programs rests on the certificate (ADR 0045), not on the
+denotation.
+
+## Amendment (2026-12-23): functions are visible from the top of their block
+
+A block's function names are bound before its first line, as a Rust `fn` is.
+Binding them at the first function let a function nothing names decide whether a
+program ran. This replaces the first two rules of the 2026-12-22 amendment.
+
+**A name means the last definition above it. With none above, it means the
+function of that name later in the block.** A function's own line counts as above
+its body.
+
+- Any line may call any function of its block. Running one before a value it
+  reads is bound is still the error above, wherever the call stands.
+- A function of the block wins over the prelude, an enclosing block, a parameter
+  or a pattern binding in every line that has no nearer definition.
+- A value shadows from the line where it is written, as any value does, until
+  the function's own line. So in `x = 1  a = program() do x done
+  x = program() do 2 done`, `a` reads the value.
+- A name defined twice is unchanged: lines above the second definition get the
+  first, and lines after it get the second.
+- Where nothing in the block is a function called `x`, `x = x + 1` reads what it
+  read before.
+
+Two other rules for a shared name were weighed. Letting the function win over
+every earlier value hides `x` in `x = 1  print(x);  x = program() do 2 done`,
+which prints 1. Refusing the shared name rejects programs that run. Over 3,527
+programs (every `.goat` file and every goat program quoted in a test), two have a
+value above a function of its name, both tests of this rule, so the choice rests
+on the rule being short.
+
+The Rocq denotation follows the rule (`definition_at` in
+`proofs/Syntax/Denotation/Blocks.v`). A host's declaration is a link of its own
+there, which no name of the block reaches into.
+
+A list destructuring has two readings there, as it has two lowerings in the
+checker. In one, what follows is a block of its own, inside the arm of a `match`.
+In the other (`DK_chain_list`), each cell is checked and read in turn and each
+name is a link of the block, so a line above may call a function below. The
+relation admits both and does not say which the checker picks, which turns on how
+names resolve, on the host's entry points and on the nesting limit. So a program that calls across a
+destructuring has a reading that leaves the call unbound beside the one that
+matches the checker. `proofs/Syntax/Denotation/ListChain.v` proves the two agree
+where they read the same rest of the block.
+
+A record destructuring (`{n} = r`) has only the first reading. The denotation
+leaves a call from above it to a function below it unbound, and where a value
+above it shares its name with a function below it, the lines between them get the
+function, while the checker gives them the value.
+
+The editor offers every function of the surrounding blocks at any cursor
+(`checker/src/query.rs`).
+
+## Amendment (2026-12-28): a block may unpack any number of times
+
+What follows an unpacking is the rest of its block, not a level of nesting, so
+the nesting limit does not count unpackings one after another.
+
+The `match` form holds the rest of the block inside its arm, which every later
+stage would walk by recursion. It is kept for every program it fits, because it
+builds less code. A program it does not fit is lowered a second time, with each
+list destructuring as a chain, each other destructuring as links of the block,
+and no depth charged for either. When the second pass also passes the limit, the
+program really is nested, and the first pass's errors are reported.
+
+The chain form costs a record for each item it checks. Programs that fit the
+`match` form lower as before.
+

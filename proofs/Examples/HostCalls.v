@@ -13,6 +13,7 @@ Require Import Goat.Calculus.Defs.
 Require Import Goat.Calculus.Subst.
 Require Import Goat.Soundness.Meta.
 Require Import Goat.Soundness.Sound.
+Require Import Goat.Calculus.IsoRecursive.
 Require Import Goat.Syntax.Denotation.Denotation.
 
 (* `forward = foreign "turtle" "forward" (Number) -> Unit` *)
@@ -224,17 +225,69 @@ Proof.
   - apply T_Num; [ exact HG | exact I ].
 Qed.
 
+(* A [trap] whose message the program computes: the same loop as a function of
+   [String], applied to the message, so the message is typed (ADR 0023). *)
+Definition diverge_with (message : exp) : exp :=
+  e_app
+    (e_letrec (fs_cons 0 (e_abs (e_app (e_proj (e_fvar_b 1) 0) (e_fvar_b 0))) fs_nil)
+              (e_proj (e_fvar_b 0) 0))
+    message.
+
+Lemma typing_diverge_with : forall D G message T,
+  uniq G -> typing D G message typ_String -> typing D G (diverge_with message) T.
+Proof.
+  intros D G message T HG Hm. unfold diverge_with.
+  eapply T_App; [ | exact Hm ].
+  set (R := row_Ext 0 (typ_Arrow typ_String T) row_Empty).
+  apply T_Letrec with (L := dom G) (R := R) (k := fun _ => k_Any) (rk := rk_triv).
+  - repeat constructor. intros H. simpl in H. contradiction.
+  - intros p Hp.
+    unfold open_fields_wrt_exp. cbn [open_fields_wrt_exp_rec open_exp_wrt_exp_rec].
+    eapply FT_cons; [ | apply FT_nil; solve_uniq ].
+    apply T_Abs with (L := dom G `union` {{p}}). intros x Hx.
+    cbn [open_exp_wrt_exp open_exp_wrt_exp_rec].
+    eapply T_App.
+    + eapply T_Proj.
+      apply T_Var with (s := sch_mono (typ_Record R));
+        [ solve_uniq | apply binds_cons_3; apply binds_cons_2; reflexivity
+        | apply inst_mono_self ].
+    + apply T_Var with (s := sch_mono typ_String);
+        [ solve_uniq | apply binds_cons_2; reflexivity | apply inst_mono_self ].
+  - intros p Hp.
+    cbn [open_exp_wrt_exp open_exp_wrt_exp_rec].
+    eapply T_Proj.
+    apply T_Var with (s := gen G (typ_Record R) (fun _ => k_Any) rk_triv);
+      [ solve_uniq | apply binds_cons_2; reflexivity | ].
+    exists idt, idr. split; [ | split; [ | split; [ | split; [ | split ] ] ] ].
+    + intros a Ha. reflexivity.
+    + intros r Hr. reflexivity.
+    + symmetry. apply ap_typ_pointwise_id; reflexivity.
+    + intros a Ha. apply sat_any.
+    + intros r Hr. split; [ apply finer_any | intros l Hl; discriminate Hl ].
+    + apply lc_sub_id.
+Qed.
+
+Example computed_trap_in_a_branch : forall G q,
+  uniq G ->
+  typing d_any G (e_ite e_true (diverge_with (e_str q)) (e_num 1)) typ_Int.
+Proof.
+  intros G q HG. apply T_If.
+  - apply T_True. exact HG.
+  - apply typing_diverge_with; [ exact HG | apply T_Str; exact HG ].
+  - apply T_Num; [ exact HG | exact I ].
+Qed.
+
 (* The built-in channels (ADR 0048).  [channel] is a polymorphic host name:
    its scheme quantifies the message type [a] and the handle's own type [h],
    because each function of the handle takes the handle first and ignores it.
    The host's answer is a closed value typed at every instance of the scheme,
    in every context.  Here is one, whose [send] drops its arguments and whose
    [receive] and [try_receive] never return. *)
-Definition lookup_group_host_calls : gdecl := ([7; 8], [nil; [6]]).
+Definition option_group_host_calls : gdecl := ([7; 8], [nil; [6]]).
 
 Definition channel_scheme (a h : atom) : scheme :=
   poly_scheme a h
-    (typ_Arrow typ_Unit (channel_handle 0 1 2 lookup_group_host_calls a h)).
+    (typ_Arrow typ_Unit (channel_handle 0 1 2 option_group_host_calls a h)).
 
 Definition channel_ctx (x a h : atom) : ctx := [(x, channel_scheme a h)].
 

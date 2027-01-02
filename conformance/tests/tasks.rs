@@ -2,7 +2,9 @@
 //! it is spawned. Every program runs on the MIR interpreter and as wasm, and the backends must
 //! agree and leave nothing allocated.
 
-use conformance::{Runtime, compiled_on, interpret_on, trap_text};
+use conformance::{
+    OnFailure, Runtime, compiled_on, failures, interpret_on, on_failure, task_host, trap_text,
+};
 use goat::Profile::{self, Desktop, Embedded};
 use std::fs;
 
@@ -53,7 +55,7 @@ print(talk.try_receive());
 talk.send(\"hi\");
 print(talk.try_receive());
 print(talk.try_receive())";
-    assert_eq!(run(runtime, src), "Missing\nFound(\"hi\")\nMissing");
+    assert_eq!(run(runtime, src), "None\nSome(\"hi\")\nNone");
 }
 
 fn a_task_runs_at_spawn_and_its_handle_holds_the_result(runtime: Runtime) {
@@ -61,14 +63,33 @@ fn a_task_runs_at_spawn_and_its_handle_holds_the_result(runtime: Runtime) {
         // A native task runs on a thread of its own, so its print may fall either side of the
         // root's; the root prints only what it receives.
         let src = "job = spawn(program() do 6 * 7 done);\nprint(job.receive());\nprint(job.try_receive())";
-        assert_eq!(run(runtime, src), "42\nFound(42)");
+        assert_eq!(run(runtime, src), "Ok(42)\nSome(Ok(42))");
         return;
     }
     let src = "job = spawn(program() do print(\"working\");\n6 * 7 done);
 print(\"spawned\");
 print(job.receive());
 print(job.try_receive())";
-    assert_eq!(run(runtime, src), "working\nspawned\n42\nFound(42)");
+    assert_eq!(run(runtime, src), "working\nspawned\nOk(42)\nSome(Ok(42))");
+}
+
+fn a_finished_task_answers_ok_whatever_it_gives(runtime: Runtime) {
+    let src = "text = spawn(program() do join_text(\"go\", \"at\") done);
+half = spawn(program() do 1 / 2 done);
+list = spawn(program() do [1, 2] done);
+pair = spawn(program() do {x: 1, y: [\"a\"]} done);
+tagged = spawn(program() do Err(\"the task's own\") done);
+print(text.receive());
+print(half.receive());
+print(list.receive());
+print(pair.receive());
+print(tagged.receive());
+print(list.try_receive());
+print(length(unwrap(list.receive())) + unwrap(pair.receive()).x)";
+    assert_eq!(
+        run(runtime, src),
+        "Ok(\"goat\")\nOk(0.5)\nOk([1, 2])\nOk({x: 1, y: [\"a\"]})\nOk(Err(\"the task's own\"))\nSome(Ok([1, 2]))\n3"
+    );
 }
 
 fn a_task_sends_on_a_channel_it_is_handed(runtime: Runtime) {
@@ -156,7 +177,7 @@ talk = make();
 talk.send(5);
 start = spawn;
 job = start(program() do talk.receive() * 2 done);
-print(job.receive())";
+print(unwrap(job.receive()))";
     assert_eq!(run(runtime, src), "10");
 }
 
@@ -166,7 +187,7 @@ fn many_channels_and_tasks_are_freed(runtime: Runtime) {
     talk = channel();
     talk.send(n);
     job = spawn(program() do talk.receive() done);
-    total(n - 1, sum + job.receive())
+    total(n - 1, sum + unwrap(job.receive()))
   done
 done
 print(total(200, 0))";
@@ -175,10 +196,22 @@ print(total(200, 0))";
 
 fn the_channels_example_prints_what_it_says(runtime: Runtime) {
     let path = format!("{}/../examples/channels.goat", env!("CARGO_MANIFEST_DIR"));
-    assert_eq!(
-        run(runtime, &fs::read_to_string(path).unwrap()),
-        "25\nhello\ngoat\nMissing\nfrom a task\n3"
-    );
+    let source = fs::read_to_string(path).unwrap();
+    let said = "25\nhello\ngoat\nNone\nfrom a task\n3";
+    let before = failures::without_failures(&source);
+    assert_ne!(before, source, "the example has a task that fails");
+    assert_eq!(run_on(runtime, Embedded, before), said);
+    if on_failure(task_host(runtime)) == OnFailure::Contains {
+        // What the failed task's unfinished calls held stays allocated (ADR 0050).
+        let prelude = goat::hosts::turtle::PRELUDE;
+        let (printed, _) = compiled_on(runtime, Desktop, prelude, &source);
+        assert_eq!(
+            printed.join("\n"),
+            format!("{said}\nthe oven is too hot\nstill baking")
+        );
+    } else {
+        assert_eq!(run_on(runtime, Desktop, before), said);
+    }
 }
 
 fn the_tasks_stress_example_prints_its_total(runtime: Runtime) {
@@ -208,6 +241,21 @@ change_together([1, 2, 3, 4], check)";
     assert_eq!(trap_text(runtime, src), "trap: three is unlucky");
 }
 
+fn a_task_handle_with_an_unresolved_type_variable_lowers(runtime: Runtime) {
+    let src =
+        "go = program(xs) do change_each(xs, program(p) do spawn(program() do p done) done) done
+x = go([])
+print(length(go([1])))";
+    assert_eq!(run(runtime, src), "1");
+}
+
+fn change_together_on_an_empty_list_then_a_full_one(runtime: Runtime) {
+    let src = "square = program(n) do n * n done
+print(change_together([], square));
+print(change_together([3, 4], square))";
+    assert_eq!(run(runtime, src), "[]\n[9, 16]");
+}
+
 fn an_agent_ends_with_the_state_it_stopped_at(runtime: Runtime) {
     let src = "inbox = channel();
 inbox.send(1);
@@ -215,9 +263,9 @@ inbox.send(2);
 inbox.send(3);
 inbox.send(0);
 inbox.send(100);
-add = program(total, n) do if n == 0 then Missing else Found(total + n) done done
+add = program(total, n) do if n == 0 then None else Some(total + n) done done
 worker = agent(inbox, 10, add);
-print(worker.receive());
+print(unwrap(worker.receive()));
 print(inbox.receive())";
     assert_eq!(run(runtime, src), "16\n100");
 }
@@ -230,4 +278,4 @@ fn the_creatures_example_prints_what_it_says(runtime: Runtime) {
     );
 }
 
-conformance::suite!(Wasmtime Wamr Native; messages_come_out_oldest_first try_receive_never_waits a_task_runs_at_spawn_and_its_handle_holds_the_result a_task_sends_on_a_channel_it_is_handed tasks_pass_messages_along_a_pipeline a_bounded_channel_takes_its_capacity_and_no_more a_receive_that_would_wait_stops_the_program channels_of_every_kind_of_message_leave_nothing_allocated a_channel_may_carry_a_channel the_built_ins_work_as_values many_channels_and_tasks_are_freed the_channels_example_prints_what_it_says the_tasks_stress_example_prints_its_total change_together_gives_the_results_of_change_each_in_order change_together_reports_the_trap_change_each_would an_agent_ends_with_the_state_it_stopped_at the_creatures_example_prints_what_it_says);
+conformance::suite!(Wasmtime Wamr Native; messages_come_out_oldest_first try_receive_never_waits a_task_runs_at_spawn_and_its_handle_holds_the_result a_finished_task_answers_ok_whatever_it_gives a_task_sends_on_a_channel_it_is_handed tasks_pass_messages_along_a_pipeline a_bounded_channel_takes_its_capacity_and_no_more a_receive_that_would_wait_stops_the_program channels_of_every_kind_of_message_leave_nothing_allocated a_channel_may_carry_a_channel the_built_ins_work_as_values many_channels_and_tasks_are_freed the_channels_example_prints_what_it_says the_tasks_stress_example_prints_its_total change_together_gives_the_results_of_change_each_in_order change_together_reports_the_trap_change_each_would a_task_handle_with_an_unresolved_type_variable_lowers change_together_on_an_empty_list_then_a_full_one an_agent_ends_with_the_state_it_stopped_at the_creatures_example_prints_what_it_says);

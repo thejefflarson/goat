@@ -58,24 +58,24 @@ private final class DocumentBinding {
     }
 }
 
-/// The texts the SwiftUI binding and the text view have recently held. The binding
-/// catches up a moment after the view, so an update that carries one of them is an
-/// echo of an older keystroke, not an edit from outside.
+/// The texts the text view has held since the last one the SwiftUI binding handed back.
+/// The binding can lag by any number of keystrokes but never goes back, so an update
+/// that carries one of these is an echo of the view's own typing, not an edit from outside.
 struct BindingEcho {
-    private var seen: [Int]
-    private static let remembered = 16
+    private var pending: [Int]
 
-    init(_ text: String) { seen = [text.hashValue] }
+    init(_ text: String) { pending = [text.hashValue] }
 
-    mutating func record(_ text: String) {
-        seen.append(text.hashValue)
-        if seen.count > Self.remembered { seen.removeFirst() }
-    }
+    mutating func record(_ text: String) { pending.append(text.hashValue) }
 
     /// Whether `text`, handed in by the binding, is a change from outside the view.
     mutating func isExternal(_ text: String, viewText: String) -> Bool {
-        guard text != viewText, !seen.contains(text.hashValue) else { return false }
-        record(text)
+        if let passed = pending.firstIndex(of: text.hashValue) {
+            pending.removeFirst(passed)
+            return false
+        }
+        guard text != viewText else { return false }
+        pending = [text.hashValue]
         return true
     }
 }
@@ -93,10 +93,15 @@ enum EditorWrap {
 #if os(macOS)
 /// The text view of the macOS editor. While goat owns the document, the system's
 /// undo goes to goat's history.
-final class GoatNSTextView: NSTextView, DocumentView {
+final class GoatNSTextView: NSTextView, CompletionView {
     private var binding: DocumentBinding?
     private weak var link: DocumentLink?
     private var pasted = false
+    private var completing = false
+    private var typed = false
+    private(set) var completion: CompletionController?
+    private var completionList: CompletionList?
+    private var theme = Theme.standard
     private var painter = StylePainter()
     private var rotors: [ProblemsRotor] = []
     var didApply: (() -> Void)?
@@ -106,6 +111,7 @@ final class GoatNSTextView: NSTextView, DocumentView {
 
     /// Colours the text from `style`, if its spans describe the text now shown.
     func show(_ style: StyleLink) {
+        theme = style.theme
         guard let layout = layoutManager, style.styledText == string else { return }
         painter.paint(style.ranges, theme: style.theme, in: layout, length: (string as NSString).length)
     }
@@ -124,10 +130,31 @@ final class GoatNSTextView: NSTextView, DocumentView {
     }
 
     private static let returnKeyCode: UInt16 = 36
+    private static let spaceKeyCode: UInt16 = 49
+    private static let backquoteKeyCode: UInt16 = 50
+    private static let popupKeys: [UInt16: PopupKey] = [
+        36: .enter, 76: .enter, 53: .escape, 125: .down, 126: .up, 116: .pageUp, 121: .pageDown,
+    ]
+
+    func offerCompletion(_ completer: Completer) {
+        completion = CompletionController(completer: completer, view: self)
+    }
+
+    /// Takes the keys of the completion popup, and the two that open it. Tab is not one.
+    private func completes(_ event: NSEvent) -> Bool {
+        guard let completion, !hasMarkedText() else { return false }
+        let held = event.modifierFlags.intersection([.command, .control, .option])
+        if held.isEmpty, let key = Self.popupKeys[event.keyCode], completion.press(key) { return true }
+        let asks = held.contains(.control) && event.keyCode == Self.spaceKeyCode
+            || held.contains(.option) && event.keyCode == Self.backquoteKeyCode
+        if asks { completion.request() }
+        return asks
+    }
 
     /// Enter is the one chord the Edit menu cannot carry: a menu key equivalent would take
     /// Return from an input method that is composing.
     override func keyDown(with event: NSEvent) {
+        if completes(event) { return }
         let plain = event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
         if plain, event.keyCode == Self.returnKeyCode, !hasMarkedText(), link?.pressed("Enter") == true {
             return
@@ -138,7 +165,19 @@ final class GoatNSTextView: NSTextView, DocumentView {
     /// Where the change just made came from.
     func takeGroup() -> ChangeGroup {
         defer { pasted = false }
-        return pasted ? .paste : .type
+        return completing ? .complete : pasted ? .paste : .type
+    }
+
+    /// Whether the change just made was typed, which alone opens the popup.
+    func takeTyped() -> Bool {
+        defer { typed = false }
+        return typed
+    }
+
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        let inserted = (string as? NSAttributedString)?.string ?? string as? String ?? ""
+        typed = !hasMarkedText() && !inserted.isEmpty && inserted != "\n"
+        super.insertText(string, replacementRange: replacementRange)
     }
 
     /// Keeps `link`'s document in this view and hands the system goat's undo while it answers.
@@ -183,17 +222,68 @@ final class GoatNSTextView: NSTextView, DocumentView {
             undoManagers: [binding?.goatUndo, super.undoManager])
         setSelectedRange(selecting)
         didApply?()
+        completion?.textReplaced()
     }
 
     func announce(_ label: String) {
         NSAccessibility.post(
-            element: self, notification: .announcementRequested,
+            element: NSApp.mainWindow ?? self, notification: .announcementRequested,
             userInfo: [.announcement: label, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
     }
 
     override func paste(_ sender: Any?) {
         pasted = true
         super.paste(sender)
+    }
+
+    // MARK: Completion
+
+    func replaceByCompletion(_ range: NSRange, with label: String) {
+        completing = true
+        defer { completing = false }
+        breakUndoCoalescing()
+        insertText(label, replacementRange: range)
+        setSelectedRange(NSRange(location: range.location + label.utf16.count, length: 0))
+        breakUndoCoalescing()
+    }
+
+    func showCompletions(_ popup: CompletionPopup) {
+        guard popup.phase != .closed, let container = enclosingScrollView else {
+            completionList?.removeFromSuperview()
+            completionList = nil
+            return
+        }
+        let list = completionList ?? CompletionList()
+        if completionList == nil {
+            list.onChoose = { [weak self] row in self?.completion?.accept(row: row) }
+            list.onMove = { [weak self] in self?.placeCompletions() }
+            completionList = list
+            container.addSubview(list)
+        }
+        list.show(popup, theme: theme)
+        placeCompletions()
+    }
+
+    /// Below or above the line the word starts on, inside the editor.
+    private func placeCompletions() {
+        guard let list = completionList, let container = list.superview, let window, let completion else { return }
+        let popup = completion.popup
+        let start = NSRange(location: popup.phase == .list ? popup.from : popup.caret, length: 0)
+        let screen = firstRect(forCharacterRange: start, actualRange: nil)
+        var line = container.convert(window.convertFromScreen(screen), from: nil)
+        let viewport = container.bounds
+        // Placement measures downwards.
+        if !container.isFlipped { line.origin.y = viewport.maxY - line.maxY }
+        var frame = CompletionPopup.place(
+            list.naturalSize, at: line, in: viewport, rowHeight: CompletionList.rowHeight)
+        if !container.isFlipped { frame.origin.y = viewport.maxY - frame.maxY }
+        list.frame = frame
+        list.needsLayout = true
+    }
+
+    override func resignFirstResponder() -> Bool {
+        completion?.close()
+        return super.resignFirstResponder()
     }
 }
 
@@ -297,6 +387,7 @@ struct CodeEditor: NSViewRepresentable {
         }
 
         func attach(_ view: GoatNSTextView) {
+            if let style = parent.style { view.offerCompletion(style) }
             guard let link = parent.link else { return }
             view.didApply = { [weak self, weak view] in
                 guard let self, let view else { return }
@@ -311,28 +402,37 @@ struct CodeEditor: NSViewRepresentable {
             guard echo.isExternal(text, viewText: view.string) else { return }
             view.string = text
             parent.link?.loaded()
+            (view as? GoatNSTextView)?.completion?.textReplaced()
         }
 
         func textDidChange(_ notification: Notification) {
             guard let view = notification.object as? NSTextView else { return }
             echo.record(view.string)
             parent.text = view.string
-            parent.link?.changed((view as? GoatNSTextView)?.takeGroup() ?? .type)
+            let goat = view as? GoatNSTextView
+            parent.link?.changed(goat?.takeGroup() ?? .type)
             parent.link?.selected()
+            goat?.completion?.textChanged(typed: goat?.takeTyped() ?? false)
         }
 
         func textViewDidChangeSelection(_ notification: Notification) {
             parent.link?.selected()
+            (notification.object as? GoatNSTextView)?.completion?.selectionChanged()
         }
     }
 }
 #else
 /// The text view of the iOS editor. While goat owns the document, shake to undo, the
 /// three-finger gestures and the shortcut bar go to goat's history.
-final class GoatUITextView: UITextView, DocumentView {
+final class GoatUITextView: UITextView, CompletionView {
     private var binding: DocumentBinding?
     private weak var link: DocumentLink?
     private var pasted = false
+    private var completing = false
+    private var typed = false
+    private(set) var completion: CompletionController?
+    private var completionList: CompletionList?
+    private var theme = Theme.standard
     private var painter = StylePainter()
     var didApply: (() -> Void)?
 
@@ -341,6 +441,7 @@ final class GoatUITextView: UITextView, DocumentView {
 
     /// Colours the text from `style`, if its spans describe the text now shown.
     func show(_ style: StyleLink) {
+        theme = style.theme
         guard let layout = textLayoutManager, style.styledText == text else { return }
         painter.paint(style.ranges, theme: style.theme, in: layout, length: (text as NSString).length)
     }
@@ -399,7 +500,49 @@ final class GoatUITextView: UITextView, DocumentView {
             keyCommand.wantsPriorityOverSystemBehavior = true
             return keyCommand
         }
-        return commands + (super.keyCommands ?? [])
+        let popup = completionCommands
+        let taken = Set(popup.map { "\($0.modifierFlags.rawValue) \($0.input ?? "")" })
+        let others = commands.filter { !taken.contains("\($0.modifierFlags.rawValue) \($0.input ?? "")") }
+        return popup + others + (super.keyCommands ?? [])
+    }
+
+    func offerCompletion(_ completer: Completer) {
+        completion = CompletionController(completer: completer, view: self)
+    }
+
+    private static let popupInputs: [(PopupKey, String)] = [
+        (.up, UIKeyCommand.inputUpArrow), (.down, UIKeyCommand.inputDownArrow),
+        (.pageUp, UIKeyCommand.inputPageUp), (.pageDown, UIKeyCommand.inputPageDown),
+        (.enter, "\r"), (.escape, UIKeyCommand.inputEscape),
+    ]
+
+    /// The keys of a hardware keyboard that open the popup, and those it takes while it is
+    /// open. Tab is not one.
+    private var completionCommands: [UIKeyCommand] {
+        guard let completion, !isComposing else { return [] }
+        var keys: [(String, UIKeyModifierFlags)] = [(" ", .control), ("`", .alternate)]
+        switch completion.popup.phase {
+        case .closed: break
+        case .note: keys.append((UIKeyCommand.inputEscape, []))
+        case .list: keys += Self.popupInputs.map { ($0.1, []) }
+        }
+        return keys.map { input, flags in
+            let command = UIKeyCommand(input: input, modifierFlags: flags, action: #selector(completionKey(_:)))
+            command.wantsPriorityOverSystemBehavior = true
+            return command
+        }
+    }
+
+    @objc private func completionKey(_ sender: UIKeyCommand) {
+        guard sender.modifierFlags.intersection([.control, .alternate]).isEmpty else {
+            completion?.request()
+            return
+        }
+        guard let key = Self.popupInputs.first(where: { $0.1 == sender.input })?.0 else { return }
+        // A list that no longer fits the text leaves Enter to the editor.
+        if completion?.press(key) != true, key == .enter, link?.pressed("Enter") != true {
+            insertText("\n")
+        }
     }
 
     @objc private func commandPressed(_ sender: UIKeyCommand) {
@@ -409,7 +552,24 @@ final class GoatUITextView: UITextView, DocumentView {
     /// Where the change just made came from.
     func takeGroup() -> ChangeGroup {
         defer { pasted = false }
-        return pasted ? .paste : .type
+        return completing ? .complete : pasted ? .paste : .type
+    }
+
+    /// Whether the change just made was typed, which alone opens the popup.
+    func takeTyped() -> Bool {
+        defer { typed = false }
+        return typed
+    }
+
+    /// What the keyboard is about to put in. False for a Return that the popup or goat took:
+    /// the on-screen keyboard reports it only as a newline to type. Neither takes one while
+    /// an input method is composing.
+    func allowsTyping(_ replacement: String) -> Bool {
+        if replacement == "\n", !pasted, completion?.press(.enter) == true || link?.pressed("Enter") == true {
+            return false
+        }
+        typed = !pasted && !isComposing && !replacement.isEmpty && replacement != "\n"
+        return true
     }
 
     /// Keeps `link`'s document in this view and hands the system goat's undo while it answers.
@@ -439,15 +599,77 @@ final class GoatUITextView: UITextView, DocumentView {
             undoManagers: [binding?.goatUndo, super.undoManager])
         selectedRange = selecting
         didApply?()
+        completion?.textReplaced()
     }
 
+    /// Queued, so that the keyboard's echo of the letter just typed does not cut it off.
     func announce(_ label: String) {
-        UIAccessibility.post(notification: .announcement, argument: label)
+        UIAccessibility.post(
+            notification: .announcement,
+            argument: NSAttributedString(string: label, attributes: [.accessibilitySpeechQueueAnnouncement: true]))
     }
 
     override func paste(_ sender: Any?) {
         pasted = true
         super.paste(sender)
+    }
+
+    // MARK: Completion
+
+    func replaceByCompletion(_ range: NSRange, with label: String) {
+        guard let start = position(from: beginningOfDocument, offset: range.location),
+            let end = position(from: start, offset: range.length), let target = textRange(from: start, to: end)
+        else { return }
+        completing = true
+        defer { completing = false }
+        replace(target, withText: label)
+        selectedRange = NSRange(location: range.location + label.utf16.count, length: 0)
+    }
+
+    /// The list lies over the window, not inside the text view, whose pane can be only a few
+    /// lines high above the keyboard.
+    func showCompletions(_ popup: CompletionPopup) {
+        guard popup.phase != .closed, let window else {
+            completionList?.removeFromSuperview()
+            completionList = nil
+            return
+        }
+        let list = completionList ?? CompletionList()
+        if completionList == nil {
+            list.onChoose = { [weak self] row in self?.completion?.accept(row: row) }
+            list.onMove = { [weak self] in self?.placeCompletions() }
+            completionList = list
+            window.addSubview(list)
+        }
+        list.show(popup, theme: theme)
+        placeCompletions()
+    }
+
+    /// Below or above the line the word starts on, clear of the keyboard.
+    private func placeCompletions() {
+        guard let list = completionList, let window, let completion,
+            let start = position(
+                from: beginningOfDocument,
+                offset: completion.popup.phase == .list ? completion.popup.from : completion.popup.caret)
+        else { return }
+        var viewport = window.bounds.inset(by: window.safeAreaInsets)
+        if let root = window.rootViewController?.view {
+            let keyboard = root.convert(root.keyboardLayoutGuide.layoutFrame, to: window)
+            viewport.size.height = max(0, min(viewport.maxY, keyboard.minY) - viewport.minY)
+        }
+        list.frame = CompletionPopup.place(
+            list.naturalSize, at: convert(caretRect(for: start), to: window), in: viewport,
+            rowHeight: list.rowHeight)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        placeCompletions()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil { completion?.close() }
     }
 }
 
@@ -509,6 +731,7 @@ struct CodeEditor: UIViewRepresentable {
         }
 
         func attach(_ view: GoatUITextView) {
+            if let style = parent.style { view.offerCompletion(style) }
             guard let link = parent.link else { return }
             view.didApply = { [weak self, weak view] in
                 guard let self, let view else { return }
@@ -523,17 +746,29 @@ struct CodeEditor: UIViewRepresentable {
             guard echo.isExternal(text, viewText: view.text) else { return }
             view.text = text
             parent.link?.loaded()
+            (view as? GoatUITextView)?.completion?.textReplaced()
         }
 
         func textViewDidChange(_ view: UITextView) {
             echo.record(view.text)
             parent.text = view.text
-            parent.link?.changed((view as? GoatUITextView)?.takeGroup() ?? .type)
+            let goat = view as? GoatUITextView
+            parent.link?.changed(goat?.takeGroup() ?? .type)
             parent.link?.selected()
+            goat?.completion?.textChanged(typed: goat?.takeTyped() ?? false)
+        }
+
+        func textView(_ view: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+            (view as? GoatUITextView)?.allowsTyping(text) ?? true
+        }
+
+        func textViewDidEndEditing(_ view: UITextView) {
+            (view as? GoatUITextView)?.completion?.close()
         }
 
         func textViewDidChangeSelection(_ view: UITextView) {
             parent.link?.selected()
+            (view as? GoatUITextView)?.completion?.selectionChanged()
         }
     }
 }

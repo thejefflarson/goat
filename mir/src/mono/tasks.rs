@@ -4,7 +4,8 @@
 //! A handle is a record of closures. A channel's closures share a cell, a record of one field
 //! that holds the waiting messages as the prelude's `queue_*` functions keep them; `send` and
 //! `receive` replace the field with `SetField`, the one node that mutates. `spawn` calls the task
-//! at once, so a task's handle holds its result already and its two functions hand it back. A
+//! at once, so a task's handle holds `Ok` of its result already and its two functions hand that
+//! back. A
 //! `send` that finds the channel full, or a `receive` that finds it empty, would wait for a task
 //! that cannot run, so it traps with the message of a program that is stuck.
 
@@ -12,7 +13,7 @@ use super::{FnCx, Mono, Subst};
 
 mod threads;
 use crate::canon::ground_fields;
-use crate::mir::{Const, Env, Expr, FuncId, HeapKind, Local, MTy};
+use crate::mir::{Const, DataId, Env, Expr, ForeignId, FuncId, HeapKind, Local, MTy};
 use goat_checker::hir::{Builtin, Span};
 use goat_checker::ty::{Row, Ty};
 use goat_checker::{GoatError, Target};
@@ -33,6 +34,16 @@ struct Queue {
     peek: FuncId,
 }
 
+/// The host's call that stops a program waiting for what nothing can bring, and the words it
+/// stops with.
+#[derive(Clone, Copy)]
+struct Stuck {
+    call: ForeignId,
+    words: DataId,
+    /// `queue_is_full`, so a `send` with no room says it is waiting before `queue_put` traps.
+    is_full: FuncId,
+}
+
 fn local(x: Local) -> Expr {
     Expr::Local(x)
 }
@@ -50,11 +61,11 @@ impl Mono<'_> {
         }
         let id = self.funcs.reserve();
         self.funcs.tasks.insert((builtin, ty.clone()), id);
-        let Ty::Func(params, handle) = ty else {
+        let Ty::Func(tys, handle) = ty else {
             unreachable!("a task built-in has a function type");
         };
         let mut cx = FnCx::new(Subst::new());
-        let params: Vec<(Local, MTy)> = params
+        let params: Vec<(Local, MTy)> = tys
             .iter()
             .map(|p| {
                 let mty = self.lower_ty(p);
@@ -73,12 +84,16 @@ impl Mono<'_> {
             _ => unreachable!("a handle has a `receive`"),
         };
         let threads = self.src.threads;
+        let caught = self.src.caught;
         let body = match (builtin, params.first()) {
-            (Builtin::Spawn, Some(&(task, task_ty))) if threads => {
-                self.spawn_body(&mut cx, (task, task_ty), (&methods, handle), &message, span)
-            }
-            (Builtin::Spawn, Some(&(task, _))) => {
-                self.task_body(&mut cx, task, (&methods, handle), &message, span)
+            (Builtin::Spawn, Some(&(task, task_ty))) => {
+                let finished = self.task_finished(&tys[0], &message, span);
+                let task = (task, task_ty, finished);
+                if threads || caught {
+                    self.spawn_body(&mut cx, task, (&methods, handle), &message, span)
+                } else {
+                    self.task_body(&mut cx, task, (&methods, handle), &message, span)
+                }
             }
             (_, limit) => {
                 let limit = limit.map_or(Expr::Const(Const::Int(-1)), |&(limit, _)| local(limit));
@@ -103,6 +118,15 @@ impl Mono<'_> {
             return (FuncId(0), Ty::Unit);
         };
         self.request(&Subst::new(), Target::Named(symbol), use_ty, span)
+    }
+
+    /// `task_finished` at the type of `task`, a `() -> a`, answering `outcome`.
+    fn task_finished(&mut self, task: &Ty, outcome: &Ty, span: Span) -> FuncId {
+        let Ty::Func(_, value) = task.unfold_head() else {
+            unreachable!("a task is a function");
+        };
+        let use_ty = Ty::Func(vec![(*value).clone()], Arc::new(outcome.clone()));
+        self.prelude_fn("task_finished", use_ty, span).0
     }
 
     /// `queue_new` at the message type, and the type of the queue it makes.
@@ -203,7 +227,15 @@ impl Mono<'_> {
             unreachable!("a cell is a record");
         };
         let (queue_local, cell_local) = (cx.fresh(queue_mty), cx.fresh(cell_mty));
-        let waiting = self.src.profile.waiting_message();
+        let waiting = self.src.waiting;
+        let stuck = self.src.caught.then(|| {
+            let is_full = Ty::Func(vec![queue_ty.clone()], Arc::new(Ty::Bool));
+            Stuck {
+                call: self.host_call("stuck", vec![MTy::Ptr(HeapKind::Str)], MTy::Unit),
+                words: self.layouts.intern(waiting),
+                is_full: self.prelude_fn("queue_is_full", is_full, span).0,
+            }
+        });
         let closures = methods
             .iter()
             .map(|(label, ty)| {
@@ -214,7 +246,7 @@ impl Mono<'_> {
                         label,
                         params,
                         (cell_mty, message, ret),
-                        (&queue, waiting),
+                        (&queue, (waiting, stuck)),
                     )
                 });
                 Expr::MakeClosure(id, vec![local(cell_local)])
@@ -233,11 +265,11 @@ impl Mono<'_> {
         )
     }
 
-    /// A task already run: its result, and the closures that hand it back.
+    /// A task already run: its outcome, and the closures that hand it back.
     fn task_body(
         &mut self,
         cx: &mut FnCx,
-        task: Local,
+        (task, _, finished): (Local, MTy, FuncId),
         (methods, handle): (&[(String, Ty)], &Ty),
         message: &Ty,
         span: Span,
@@ -261,9 +293,10 @@ impl Mono<'_> {
             })
             .collect();
         let handle_layout = self.record_layout(handle);
+        let ran = Expr::CallClosure(Box::new(local(task)), Vec::new());
         Expr::Let(
             result,
-            Box::new(Expr::CallClosure(Box::new(local(task)), Vec::new())),
+            Box::new(Expr::CallDirect(finished, vec![ran])),
             Box::new(Expr::AllocRecord(handle_layout, closures)),
         )
     }
@@ -276,7 +309,7 @@ fn channel_method(
     label: &str,
     params: &[Local],
     (cell_mty, message, ret): (MTy, MTy, MTy),
-    (queue, waiting): (&Queue, &str),
+    (queue, (waiting, stuck)): (&Queue, (&str, Option<Stuck>)),
 ) -> Expr {
     let cell = cx.fresh(cell_mty);
     let call = |f: FuncId, mut args: Vec<Expr>| {
@@ -286,12 +319,22 @@ fn channel_method(
     let replace = |value: Box<Expr>| Expr::SetField(cell, 0, value);
     let empty = || call(queue.is_empty, Vec::new());
     let body = match label {
-        SEND => replace(call(queue.put, vec![local(params[1])])),
+        SEND => {
+            let put = replace(call(queue.put, vec![local(params[1])]));
+            match stuck {
+                Some(stuck) => Expr::If(
+                    call(stuck.is_full, Vec::new()),
+                    Box::new(wait(cx, waiting, Some(stuck))),
+                    Box::new(put),
+                ),
+                None => put,
+            }
+        }
         RECEIVE => {
             let (taken, unit) = (cx.fresh(message), cx.fresh(MTy::Unit));
             Expr::If(
                 empty(),
-                Box::new(Expr::Trap(waiting.to_string())),
+                Box::new(wait(cx, waiting, stuck)),
                 Box::new(Expr::lets(
                     vec![
                         (taken, *call(queue.first, Vec::new())),
@@ -319,4 +362,23 @@ fn channel_method(
         }
     };
     Expr::Let(cell, Box::new(Expr::Capture(0)), Box::new(body))
+}
+
+/// What a `receive` or `send` that would have to wait does: the program stops, and a host that
+/// contains a task's failure hears that this one is not for it to contain.
+fn wait(cx: &mut FnCx, waiting: &str, stuck: Option<Stuck>) -> Expr {
+    let trap = Expr::Trap(waiting.to_string());
+    let Some(stuck) = stuck else {
+        return trap;
+    };
+    // The host takes the call as the stop itself, and doesn't return.
+    let words = cx.fresh(MTy::Ptr(HeapKind::Str));
+    let called = cx.fresh(MTy::Unit);
+    Expr::lets(
+        vec![
+            (words, Expr::StrLit(stuck.words)),
+            (called, Expr::CallForeign(stuck.call, vec![words])),
+        ],
+        trap,
+    )
 }

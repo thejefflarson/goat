@@ -4,6 +4,7 @@ use crate::hir::Boundary;
 pub use goat_unify::types::ops::*;
 pub use goat_unify::types::show::{Names, foreign_short, name_variables};
 pub use goat_unify::types::ty::*;
+use goat_unify::unifier::row_shape;
 use std::sync::Arc;
 
 /// The goat type of a value crossing the host boundary as `boundary`.
@@ -18,14 +19,34 @@ pub fn ty_of(boundary: Boundary) -> Ty {
     }
 }
 
+/// Ends the label of a program tag that replaces a prelude tag of the same
+/// name, so the two stay different constructors (ADR 0016). No source name can
+/// spell it, and it sorts just after the name it ends. No text a reader sees may
+/// carry it.
+pub const SHADOW_MARK: char = '\u{1}';
+
+/// The name a program writes for the tag `label`.
+pub fn surface_name(label: &str) -> &str {
+    label.strip_suffix(SHADOW_MARK).unwrap_or(label)
+}
+
+/// `text` with every tag label in it written as the program writes it.
+pub fn surface_text(mut text: String) -> String {
+    text.retain(|c| c != SHADOW_MARK);
+    text
+}
+
 /// `ty` as a reader sees it under `names`; both numeric types read `Number`.
 pub fn show(ty: &Ty, names: &Names) -> String {
-    goat_unify::types::show::show(&compact_handles(ty), names)
+    surface_text(goat_unify::types::show::show(&compact_handles(ty), names))
 }
 
 /// [`show`] with `Int` and `Float` kept apart.
 pub fn show_exact(ty: &Ty, names: &Names) -> String {
-    goat_unify::types::show::show_exact(&compact_handles(ty), names)
+    surface_text(goat_unify::types::show::show_exact(
+        &compact_handles(ty),
+        names,
+    ))
 }
 
 /// The labels of the records a channel or a task makes (ADR 0048).
@@ -34,9 +55,32 @@ const HANDLE_LABELS: [&[&str]; 2] = [
     &["receive", "try_receive"],
 ];
 
+/// The prelude's two types that wrap a value (ADR 0050).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Wrapper {
+    Option,
+    Result,
+}
+
+impl Wrapper {
+    /// Which of goat's own `Option` and `Result` `row` is. A program's tags of the same names
+    /// carry [`SHADOW_MARK`], so they are never taken for them.
+    pub(crate) fn of(row: &Row) -> Option<Wrapper> {
+        let (tags, _) = row_shape(row);
+        let only = |names: [&str; 2]| {
+            !tags.is_empty() && tags.iter().all(|tag| names.contains(&tag.as_str()))
+        };
+        if only(["None", "Some"]) {
+            Some(Wrapper::Option)
+        } else {
+            only(["Ok", "Err"]).then_some(Wrapper::Result)
+        }
+    }
+}
+
 /// `ty` for display, with each handle written without the knot that ties it: a record whose every
 /// field is a function taking the record itself first, `{receive: (h) -> a, send: (h, a) -> Unit,
-/// try_receive: (h) -> Lookup(a)}`, becomes `{receive: () -> a, send: (a) -> Unit, ...}`, which is
+/// try_receive: (h) -> Option(a)}`, becomes `{receive: () -> a, send: (a) -> Unit, ...}`, which is
 /// how a call on it reads, since the dot passes the record. Display only: inference never sees it.
 fn compact_handles(ty: &Ty) -> Ty {
     match ty {

@@ -20,7 +20,6 @@ fn run_source(name: &str, source: &str) -> Output {
 /// A finite loop that takes far longer than a few milliseconds.
 const LONG_LOOP: &str =
     "count = program(n) do if n >= 300000000 then n else count(n + 1) done done\nprint(count(0))";
-const SPIN: &str = "spin = program(n) do if n < 0 then n else spin(n + 1) done done\nspin(0)";
 
 fn run_with_args(source: &str, args: &[&str]) -> Output {
     let dir = tempfile::tempdir().expect("temp dir");
@@ -30,39 +29,21 @@ fn run_with_args(source: &str, args: &[&str]) -> Output {
 }
 
 #[test]
-fn a_runaway_program_is_stopped_by_timeout() {
-    let out = run_with_args(SPIN, &["--timeout", "200"]);
-    assert!(!out.status.success());
-    let stderr = String::from_utf8_lossy(&out.stderr);
+fn a_long_program_runs_to_the_end() {
+    let out = run_with_args(LONG_LOOP, &[]);
     assert!(
-        stderr.contains("trap") && stderr.contains("looks stuck"),
-        "{stderr}"
-    );
-}
-
-#[test]
-fn without_timeout_a_long_program_runs_to_the_end() {
-    let bounded = run_with_args(LONG_LOOP, &["--timeout", "1"]);
-    assert!(!bounded.status.success(), "the loop outlasts 1 ms");
-    let unbounded = run_with_args(LONG_LOOP, &[]);
-    assert!(
-        unbounded.status.success(),
+        out.status.success(),
         "{}",
-        String::from_utf8_lossy(&unbounded.stderr)
+        String::from_utf8_lossy(&out.stderr)
     );
-    assert_eq!(
-        String::from_utf8_lossy(&unbounded.stdout).trim(),
-        "300000000"
-    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "300000000");
 }
 
 #[test]
-fn timeout_must_be_a_positive_number_of_milliseconds() {
-    for bad in ["0", "soon", "-5"] {
-        let out = run_with_args("1", &["--timeout", bad]);
-        assert!(!out.status.success(), "{bad}");
-        assert!(String::from_utf8_lossy(&out.stderr).contains("--timeout"));
-    }
+fn goat_run_refuses_a_flag_it_does_not_know() {
+    let out = run_with_args("1", &["--timeout", "200"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("unknown flag --timeout"));
 }
 
 fn stdout_of(source: &str) -> String {
@@ -397,23 +378,17 @@ fn failure_of(source: &str) -> (String, String) {
 
 #[test]
 fn a_trap_names_its_message_and_the_users_call() {
-    let (_, stderr) = failure_of("x = 1\nfirst([]) + x");
-    assert!(
-        stderr.contains("trap: 2:1: first of an empty list"),
-        "{stderr}"
-    );
-    assert!(stderr.contains("first([])"), "{stderr}");
+    let (_, stderr) = failure_of("x = 1\nexpect(first([]), \"no scores\") + x");
+    assert!(stderr.contains("trap: 2:1: no scores"), "{stderr}");
+    assert!(stderr.contains("expect(first([])"), "{stderr}");
     assert!(!stderr.contains("in the prelude"), "{stderr}");
 }
 
 #[test]
 fn a_nested_call_is_blamed_on_the_call_that_trapped() {
-    let (_, stderr) = failure_of("x = 1\nfirst(rest([1]))");
-    assert!(
-        stderr.contains("trap: 2:1: first of an empty list"),
-        "{stderr}"
-    );
-    let (_, stderr) = failure_of("x = 1\nitem([1, 2], 3)");
+    let (_, stderr) = failure_of("x = 1\nexpect(and_then(rest([1]), first), \"none left\")");
+    assert!(stderr.contains("trap: 2:1: none left"), "{stderr}");
+    let (_, stderr) = failure_of("x = 1\nbyte_at(\"ab\", 3)");
     assert!(stderr.contains("trap: 2:1: "), "{stderr}");
 }
 
@@ -421,6 +396,17 @@ fn a_nested_call_is_blamed_on_the_call_that_trapped() {
 fn a_users_own_trap_is_blamed_where_it_is_written() {
     let (_, stderr) = failure_of("x = 1\ntrap(\"stop here\")");
     assert!(stderr.contains("trap: 2:1: stop here"), "{stderr}");
+}
+
+#[test]
+fn a_list_that_does_not_fit_is_blamed_on_the_pattern_of_a_program_that_calls_across_it() {
+    let (_, stderr) = failure_of(
+        "a = program() do b() done\nxs = [3]\n[m, n] = xs\nb = program() do 2 done\nprint(a())",
+    );
+    assert!(
+        stderr.contains("trap: 3:1: this list has 1 item but the pattern takes 2"),
+        "{stderr}"
+    );
 }
 
 #[test]
@@ -452,9 +438,10 @@ fn a_comparison_of_values_nested_too_deeply_is_blamed_on_the_comparison() {
 
 #[test]
 fn lines_printed_before_a_trap_survive() {
-    let (stdout, stderr) = failure_of("a = print(1)\nb = print(\"two\")\nfirst([]) + 1");
+    let (stdout, stderr) =
+        failure_of("a = print(1)\nb = print(\"two\")\nexpect(first([]), \"nothing there\") + 1");
     assert_eq!(stdout, "1\ntwo\n");
-    assert!(stderr.contains("first of an empty list"), "{stderr}");
+    assert!(stderr.contains("nothing there"), "{stderr}");
 }
 
 #[test]
@@ -581,6 +568,44 @@ fn check_and_build_warn_on_stderr_and_succeed() {
     }
 }
 
+const TURTLE_WINDOW: &str = "tag Rng
+x = Rng
+init = {n: 1}
+update = program(m, event) do match event do Tick(dt) then m else m done done
+draw = program(m) do [Circle({x: 0, y: 0, r: 5, color: \"red\"})] done
+";
+
+const CANVAS_WINDOW: &str = "tag Rng
+x = Rng
+init = {n: 1}
+update = program(m, event) do match event do Frame(dt) then m else m done done
+draw = program(m) do [Dot({x: 0, y: 0, r: 5, fill: \"red\"})] done
+";
+
+fn assert_warns_of_rng_alone(out: &Output, what: &str) {
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{what}: {stderr}");
+    assert_eq!(stderr.matches("warning in ").count(), 1, "{what}: {stderr}");
+    assert!(stderr.contains("tag `Rng`"), "{what}: {stderr}");
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("warning"));
+}
+
+#[test]
+fn run_warns_on_stderr_for_a_window_program() {
+    for source in [TURTLE_WINDOW, CANVAS_WINDOW] {
+        assert_warns_of_rng_alone(&run_source("p.goat", source), source);
+    }
+}
+
+#[test]
+fn check_does_not_warn_about_the_shapes_a_window_draws() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("p.goat");
+    fs::write(&path, TURTLE_WINDOW).unwrap();
+    let path = path.to_str().unwrap();
+    assert_warns_of_rng_alone(&goat(&["check", path]), "check");
+}
+
 #[test]
 fn clean_program_prints_no_warnings() {
     let out = run_source("p.goat", "print(1)");
@@ -663,4 +688,318 @@ fn wit_prints_the_foreign_declarations_of_a_world() {
     );
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("skipped blob"), "{stderr}");
+}
+
+fn stdout(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+fn stderr(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+fn run_with_env(source: &str, key: &str, value: &str) -> Output {
+    run_in_env(source, &[(key, Some(value))])
+}
+
+/// `goat run` on `source` with each variable set to its value, or unset for `None`.
+fn run_in_env(source: &str, vars: &[(&str, Option<&str>)]) -> Output {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("p.goat");
+    fs::write(&path, source).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_goat"));
+    command.args(["run", path.to_str().unwrap()]);
+    for &(key, value) in vars {
+        match value {
+            Some(value) => command.env(key, value),
+            None => command.env_remove(key),
+        };
+    }
+    command.output().expect("run goat")
+}
+
+const TASKS_THAT_PRINT: &str = "a = spawn(program() do print(\"task a\") done);
+b = spawn(program() do print(\"task b\") done);
+print(\"root\");
+ignored = a.receive();
+also = b.receive();
+print(\"root again\")";
+
+#[test]
+fn a_task_runs_on_a_thread_under_goat_run() {
+    let out = run_source(
+        "tasks.goat",
+        "job = spawn(program() do 6 * 7 done);\nprint(job.receive())",
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "Ok(42)\n");
+}
+
+#[test]
+fn goat_run_reports_a_receive_nobody_can_answer() {
+    let out = run_source("stuck.goat", "talk = channel();\ntalk.receive()");
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("waiting for a message nobody can send"),
+        "{}",
+        stderr(&out)
+    );
+}
+
+#[test]
+fn goat_run_reports_the_trap_of_a_task_nobody_holds() {
+    let out = run_source(
+        "trap.goat",
+        "spawn(program() do trap(\"boom\") done);\ntalk = channel();\ntalk.receive()",
+    );
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("boom"), "{}", stderr(&out));
+}
+
+#[test]
+fn goat_deterministic_prints_the_tasks_in_a_fixed_order() {
+    for _ in 0..5 {
+        // Pulley, which CI's Pulley lane selects, runs each task at spawn and has no scheduler.
+        let out = run_in_env(
+            TASKS_THAT_PRINT,
+            &[("GOAT_DETERMINISTIC", Some("1")), ("GOAT_RUNTIME", None)],
+        );
+        assert!(out.status.success(), "{}", stderr(&out));
+        assert_eq!(stdout(&out), "root\ntask a\ntask b\nroot again\n");
+    }
+}
+
+#[test]
+fn the_pulley_runtime_runs_each_task_at_spawn() {
+    let out = run_with_env(
+        "job = spawn(program() do print(\"working\");\n6 * 7 done);\nprint(\"spawned\");\nprint(job.receive())",
+        "GOAT_RUNTIME",
+        "pulley",
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "working\nspawned\nOk(42)\n");
+}
+
+#[test]
+fn the_task_examples_print_the_same_on_pulley_with_locked_counts() {
+    for name in ["creatures", "tasks_stress", "channels"] {
+        let path = format!("{}/../examples/{name}.goat", env!("CARGO_MANIFEST_DIR"));
+        let run = |runtime: &str| {
+            let out = Command::new(env!("CARGO_BIN_EXE_goat"))
+                .args(["run", &path])
+                .env("GOAT_RUNTIME", runtime)
+                .env("GOAT_DETERMINISTIC", "1")
+                .output()
+                .expect("run goat");
+            assert!(out.status.success(), "{name}: {}", stderr(&out));
+            stdout(&out)
+        };
+        assert_eq!(run("pulley"), run("cranelift"), "{name}");
+    }
+}
+
+#[test]
+fn interpret_runs_a_program_on_the_mir_interpreter() {
+    let out = run_with_args("print(1 + 2);\nprint(\"done\")", &["--interpret"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "3\ndone\n");
+}
+
+// bench/run.py tells an old binary, which ignores the flag, from a new one by this difference.
+#[test]
+fn interpret_has_no_host_so_a_turtle_command_stops_it() {
+    assert!(run_with_args("forward(10)", &[]).status.success());
+    assert!(
+        !run_with_args("forward(10)", &["--interpret"])
+            .status
+            .success()
+    );
+}
+
+#[test]
+fn every_benchmark_workload_type_checks() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../bench/workloads");
+    let mut checked = 0;
+    for entry in fs::read_dir(dir).expect("bench/workloads") {
+        let path = entry.unwrap().path();
+        let out = goat(&["check", path.to_str().unwrap()]);
+        assert!(
+            out.status.success(),
+            "{}: {}",
+            path.display(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        checked += 1;
+    }
+    assert!(checked >= 3, "found {checked} workloads");
+}
+
+/// A window program whose frame is named `tick`, printing from all three parts.
+fn window_program(tick: &str, update: &str, draw: &str) -> String {
+    format!(
+        "print(\"init\");
+init = {{n: 0}};
+update = program(m, e) do match e do {tick}(dt) then {update}; {{n: m.n + 1}} done done
+draw = program(m) do {draw} done"
+    )
+}
+
+fn frames(last: u32) -> String {
+    let each: String = (0..last)
+        .map(|n| format!("update\n{n}\ndraw\n{}\n", n + 1))
+        .collect();
+    format!("init\ndraw\n0\n{each}")
+}
+
+const PRINTS_N: &str = "print(\"update\"); print(m.n)";
+const DRAWS_N: &str = "print(\"draw\"); print(m.n); []";
+
+#[test]
+fn goat_run_prints_what_a_window_program_prints_as_the_frames_pass() {
+    for tick in ["Tick", "Frame"] {
+        let out = run_source("w.goat", &window_program(tick, PRINTS_N, DRAWS_N));
+        assert!(out.status.success(), "{tick}: {}", stderr(&out));
+        assert_eq!(stdout(&out), frames(60), "{tick}");
+        assert_eq!(stderr(&out), "goat: ran 60 frames\n", "{tick}");
+    }
+}
+
+#[test]
+fn goat_run_keeps_what_a_window_program_printed_before_it_stopped() {
+    for tick in ["Tick", "Frame"] {
+        let update = format!("{PRINTS_N}; print(10 // (2 - m.n))");
+        let out = run_source("w.goat", &window_program(tick, &update, DRAWS_N));
+        assert_eq!(out.status.code(), Some(1), "{tick}");
+        assert_eq!(
+            stdout(&out),
+            "init\ndraw\n0\nupdate\n0\n5\ndraw\n1\nupdate\n1\n10\ndraw\n2\nupdate\n2\n",
+            "{tick}"
+        );
+        assert!(
+            stderr(&out).starts_with("goat: trap: 3:") && stderr(&out).contains("division by zero"),
+            "{tick}: {}",
+            stderr(&out)
+        );
+    }
+}
+
+#[test]
+fn goat_run_reports_where_setup_and_draw_stopped() {
+    let setup = "print(\"first\");
+x = 1 // 0;
+init = {n: x};
+update = program(m, e) do match e do Tick(dt) then m done done
+draw = program(m) do [] done";
+    let out = run_source("w.goat", setup);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(stdout(&out), "first\n");
+    assert!(
+        stderr(&out).starts_with("goat: trap: 2:5: division by zero"),
+        "{}",
+        stderr(&out)
+    );
+
+    let draw = window_program("Tick", "0", "print(\"drawing\"); print(1 // m.n); []");
+    let out = run_source("w.goat", &draw);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(stdout(&out), "init\ndrawing\n");
+    assert!(
+        stderr(&out).starts_with("goat: trap: 4:"),
+        "{}",
+        stderr(&out)
+    );
+}
+
+#[test]
+fn goat_run_draws_a_window_program_that_takes_no_frames_once() {
+    let source = "init = {n: 0};
+update = program(m, e) do match e do KeyDown(key) then m done done
+draw = program(m) do print(\"drawn\"); [] done";
+    let out = run_source("w.goat", source);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "drawn\n");
+    assert_eq!(stderr(&out), "goat: ran 0 frames\n");
+}
+
+#[test]
+fn a_task_that_fails_in_a_window_program_answers_err() {
+    let source =
+        "init = {job: spawn(program() do trap(\"boom\") done), good: spawn(program() do 7 done)};
+update = program(m, e) do match e do Tick(dt) then m done done
+draw = program(m) do print(m.job.receive()); print(m.good.receive()); [] done";
+    for runtime in ["cranelift", "pulley"] {
+        let out = run_with_env(source, "GOAT_RUNTIME", runtime);
+        assert!(out.status.success(), "{runtime}: {}", stderr(&out));
+        assert_eq!(
+            stdout(&out),
+            "Err(\"boom\")\nOk(7)\n".repeat(61),
+            "{runtime}"
+        );
+    }
+}
+
+#[test]
+fn a_window_program_stops_for_a_failed_task_nobody_hears() {
+    let source = "init = {job: spawn(program() do trap(\"boom\") done)};
+update = program(m, e) do match e do Tick(dt) then m done done
+draw = program(m) do print(\"drawn\"); [] done";
+    let out = run_source("w.goat", source);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(stdout(&out), "drawn\n".repeat(61));
+    assert!(
+        stderr(&out).starts_with("goat: trap: 1:") && stderr(&out).contains("boom"),
+        "{}",
+        stderr(&out)
+    );
+}
+
+#[test]
+fn goat_run_saves_the_last_picture_of_a_window_program() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let (path, svg) = (dir.path().join("w.goat"), dir.path().join("w.svg"));
+    let source = "init = {x: 0};
+update = program(m, e) do match e do Tick(dt) then {x: m.x + 1} done done
+draw = program(m) do
+  [Line({x1: 0, y1: 0, x2: m.x, y2: 2, color: \"red\"}),
+   Polyline({points: [{x: 1, y: 2}, {x: m.x, y: 4}], color: \"blue\"})]
+done";
+    fs::write(&path, source).unwrap();
+    let out = goat(&["run", path.to_str().unwrap(), "-o", svg.to_str().unwrap()]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert!(
+        stderr(&out).contains("goat: ran 60 frames\ngoat: wrote "),
+        "{}",
+        stderr(&out)
+    );
+    let svg = fs::read_to_string(svg).unwrap();
+    assert!(
+        svg.contains("<line x1=\"0\" y1=\"0\" x2=\"60\" y2=\"2\" stroke=\"red\"/>"),
+        "{svg}"
+    );
+    assert!(
+        svg.contains("<polyline fill=\"none\" stroke=\"blue\" points=\"1,2 60,4 \"/>"),
+        "{svg}"
+    );
+}
+
+#[test]
+fn goat_run_interpret_refuses_a_window_program() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    for tick in ["Tick", "Frame"] {
+        let path = dir.path().join(format!("{tick}.goat"));
+        fs::write(&path, window_program(tick, PRINTS_N, DRAWS_N)).unwrap();
+        let out = goat(&["run", path.to_str().unwrap(), "--interpret"]);
+        assert_eq!(out.status.code(), Some(1), "{tick}");
+        assert_eq!(stdout(&out), "", "{tick}");
+        assert_eq!(
+            stderr(&out),
+            "goat: --interpret runs a program once through: drop it to run an interactive program\n",
+            "{tick}"
+        );
+    }
 }

@@ -86,18 +86,18 @@ Definition step_precedence (st : state) (it : item) : option state :=
       end
   end.
 
-Fixpoint run_precedence (st : state) (is : list item) {struct is} : option state :=
-  match is with
+Fixpoint run_precedence (st : state) (items : list item) {struct items} : option state :=
+  match items with
   | [] => Some st
-  | it :: is' =>
+  | it :: items' =>
       match step_precedence st it with
-      | Some st' => run_precedence st' is'
+      | Some st' => run_precedence st' items'
       | None => None
       end
   end.
 
-Definition resolve (is : list item) : option exp :=
-  match run_precedence ([], []) is with
+Definition resolve (items : list item) : option exp :=
+  match run_precedence ([], []) items with
   | Some (xs, ops) =>
       match pop_ge 0 xs ops with
       | Some ([e], []) => Some e
@@ -180,10 +180,10 @@ Qed.
    operands joined by infix operators. *)
 Inductive Opd : list item -> Prop :=
   | Opd_val : forall e, Opd [I_val e]
-  | Opd_not : forall is, Opd is -> Opd (I_not :: is).
+  | Opd_not : forall items, Opd items -> Opd (I_not :: items).
 
 Inductive Run : list item -> Prop :=
-  | Run_one : forall is, Opd is -> Run is
+  | Run_one : forall items, Opd items -> Run items
   | Run_more : forall is1 o is2,
       Opd is1 -> o <> L_not -> Run is2 -> Run (is1 ++ I_op o :: is2).
 
@@ -235,21 +235,21 @@ Proof.
   - destruct (step_precedence st it); [ apply IH | reflexivity ].
 Qed.
 
-Lemma opd_ok : forall is, Opd is ->
+Lemma opd_ok : forall items, Opd items ->
   forall xs ops, length xs = pending ops ->
-  exists xs' ops', run_precedence (xs, ops) is = Some (xs', ops') /\ length xs' = S (pending ops').
+  exists xs' ops', run_precedence (xs, ops) items = Some (xs', ops') /\ length xs' = S (pending ops').
 Proof.
-  intros is H. induction H as [e | is H IH]; intros xs ops Hlen.
+  intros items H. induction H as [e | items H IH]; intros xs ops Hlen.
   - exists (e :: xs), ops. split; [ reflexivity | simpl; lia ].
   - simpl. exact (IH xs (L_not :: ops) Hlen).
 Qed.
 
-Lemma run_ok : forall is, Run is ->
+Lemma run_ok : forall items, Run items ->
   forall xs ops, length xs = pending ops ->
-  exists xs' ops', run_precedence (xs, ops) is = Some (xs', ops') /\ length xs' = S (pending ops').
+  exists xs' ops', run_precedence (xs, ops) items = Some (xs', ops') /\ length xs' = S (pending ops').
 Proof.
-  intros is H. induction H as [is Hopd | is1 o is2 Hopd Ho Hrun IH]; intros xs ops Hlen.
-  - exact (opd_ok is Hopd xs ops Hlen).
+  intros items H. induction H as [items Hopd | is1 o is2 Hopd Ho Hrun IH]; intros xs ops Hlen.
+  - exact (opd_ok items Hopd xs ops Hlen).
   - rewrite run_app.
     destruct (opd_ok is1 Hopd xs ops Hlen) as (xs1 & ops1 & Hr1 & Hl1).
     rewrite Hr1.
@@ -259,10 +259,10 @@ Proof.
 Qed.
 
 (* A run_precedence of operands joined by operators has a reading. *)
-Theorem resolve_total : forall is, Run is -> exists e, resolve is = Some e.
+Theorem resolve_total : forall items, Run items -> exists e, resolve items = Some e.
 Proof.
-  intros is H. unfold resolve.
-  destruct (run_ok is H [] [] eq_refl) as (xs & ops & Hr & Hl).
+  intros items H. unfold resolve.
+  destruct (run_ok items H [] [] eq_refl) as (xs & ops & Hr & Hl).
   rewrite Hr.
   destruct (pop_ge_ok ops 0 xs Hl) as (xs' & ops' & Hp & Hl').
   rewrite Hp.
@@ -302,11 +302,11 @@ Proof.
     + inversion H; subst. exact Hxs.
 Qed.
 
-Lemma run_lc : forall is xs ops xs' ops',
-  Forall item_lc is -> Forall lc xs ->
-  run_precedence (xs, ops) is = Some (xs', ops') -> Forall lc xs'.
+Lemma run_lc : forall items xs ops xs' ops',
+  Forall item_lc items -> Forall lc xs ->
+  run_precedence (xs, ops) items = Some (xs', ops') -> Forall lc xs'.
 Proof.
-  induction is as [| it is IH]; intros xs ops xs' ops' His Hxs H; simpl in H.
+  induction items as [| it items IH]; intros xs ops xs' ops' His Hxs H; simpl in H.
   - inversion H; subst. exact Hxs.
   - inversion His as [| ? ? Hit His']; subst.
     destruct it as [e | | o]; simpl in H.
@@ -316,12 +316,12 @@ Proof.
       exact (IH _ _ _ _ His' (pop_ge_lc _ _ _ _ _ Hxs Hp) H).
 Qed.
 
-Theorem resolve_lc : forall is e,
-  Forall item_lc is -> resolve is = Some e -> lc e.
+Theorem resolve_lc : forall items e,
+  Forall item_lc items -> resolve items = Some e -> lc e.
 Proof.
-  intros is e His H. unfold resolve in H.
-  destruct (run_precedence ([], []) is) as [[xs ops] |] eqn:Hr; [ | discriminate ].
-  pose proof (run_lc is [] [] xs ops His (Forall_nil _) Hr) as Hxs.
+  intros items e His H. unfold resolve in H.
+  destruct (run_precedence ([], []) items) as [[xs ops] |] eqn:Hr; [ | discriminate ].
+  pose proof (run_lc items [] [] xs ops His (Forall_nil _) Hr) as Hxs.
   destruct (pop_ge 0 xs ops) as [[xs' ops'] |] eqn:Hp; [ | discriminate ].
   pose proof (pop_ge_lc ops 0 xs xs' ops' Hxs Hp) as Hxs'.
   destruct xs' as [| x [| y xs'']]; try discriminate.

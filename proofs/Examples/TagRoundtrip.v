@@ -74,7 +74,7 @@ Qed.
 Example area_roundtrip : forall var_of,
   names_distinct var_of ->
   exists t, peg (E_rule R_goat) (print [shape_tag_roundtrip] area) (Ok [t] []) /\
-            Den_goat_with var_of [] [] t area /\ declared_groups t = [shape_tag_roundtrip].
+            (forall kinds, Den_goat_with var_of [] [] kinds t area) /\ declared_groups t = [shape_tag_roundtrip].
 Proof.
   intros var_of Hdistinct.
   exact (print_parse_roundtrip var_of [shape_tag_roundtrip] area Hdistinct shape_wf area_tags

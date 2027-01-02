@@ -8,7 +8,7 @@ where the detail lives. It links to those places and does not repeat them.
 | --- | --- | --- | --- |
 | 1. The calculus | A Rocq model: the typing rules, the semantics, soundness, and `vtyping_sound` | Rocq | `coq` |
 | 2. The real unifier and the certificate checker | The shipped Rust in `unify/` and `cert/` | Verus | `verus` |
-| 3. Certified acceptance | Every program the shipped checker accepts | `goat_cert` (layer 2) over `vtyping` (layer 1) | shadow mode, in tests |
+| 3. Certified acceptance | Every program the shipped checker accepts | `goat_cert` (layer 2) over `vtyping` (layer 1) | every check (enforced) |
 | 4. Differential testing | The shipped lexer and parser against the extracted Rocq ones | OCaml drivers | `coq` |
 | 5. The proof gate | The pairing of language changes with proof changes | a shell script | `proof-gate` |
 
@@ -37,12 +37,24 @@ What is proved, by theorem (the list is `proofs/assumptions.expected`):
 - **Elaboration.** `erase_step`, `erase_traps`, `coerce_typing`: a program with explicit folds and
   unfolds behaves as its erasure.
 - **Equi-recursive soundness.** `typing_typing_eq`, `soundness_q`, `soundness_fold_free`: the
-  fold-free calculus `typing_eq`, in which a recursive type equals its unrolling, is also sound
-  ([design](design/equi-recursive-conversion.md)).
+  fold-free calculus `typing_eq`, in which a recursive type equals its unrolling anywhere in a
+  type, is also sound, and `checked_sound` proves a finite check for that equality sound. Certificates
+  are checked against it ([design](design/equi-recursive-conversion.md)).
 - **The syntax.** `peg_deterministic` (a token stream has at most one parse), `parse_denotes_lc`
-  (a parse tree denotes a locally closed term), `print_parse_roundtrip`, and the lexer results
+  (a parse tree lowering accepts denotes a locally closed term; `?` denotes the `match` it is
+  rewritten to, and no mark of one is left in the term,
+  [ADR 0051](adr/0051-question-mark-is-rewritten-to-match.md)), `try_at_head` with `take_success`
+  and `take_failure` (that `match` goes on with a success's payload and hands a failure back),
+  `list_forms_fit` and `list_forms_fail` (the two terms a list destructuring can be, a `match` and
+  a chain of one read per cell, reach the same rest of the block with the same values, and neither
+  returns on a wrong length; the denotation admits both and does not say which the checker picks,
+  [ADR 0003](adr/0003-binding-semantics.md)). A `match` on list patterns denotes one term,
+  `lmatch`, which writes each arm once
+  ([ADR 0016](adr/0016-tags-declared-not-capitalized.md)); no theorem says it runs the first arm
+  that fits.
+  `print_parse_roundtrip`, and the lexer results
   (`lex_concat`, `step_longest`, `word_boundary`, `edits_preserve_parse`).
-- **Certificates.** `vtyping_sound`: a `vtyping` derivation gives a `typing` derivation.
+- **Certificates.** `vtyping_sound`: a `vtyping` derivation gives a `typing_eq` derivation.
 - **No completeness theorem and no model of inference.** The minimum proof structure is the
   calculus with its soundness (the specification), `vtyping_sound`, and the enforced Verus
   certificate checker ([ADR 0037](adr/0037-the-proofs-cover-the-whole-language.md), 2026-12-19
@@ -88,7 +100,12 @@ specifications mean, and the registry of trusted items.
 - **`cert/`** ([ADR 0045](adr/0045-certified-acceptance.md)). The certificate checker `check`
   implements the Verus specification `vtyping` in `cert/src/spec/`, rule for rule. The audit table
   that maps each Rocq constructor to its Verus variant is
-  [`docs/design/vtyping-audit.md`](design/vtyping-audit.md).
+  [`docs/design/vtyping-audit.md`](design/vtyping-audit.md). A certificate lists each type once, so
+  verifying it costs what the table holds and not what its types come to written out. A call inside
+  a group of functions projects the group's record, and the projection rule wants that member's
+  field first. The exporter writes those rows so that they share their rests, `n log n` nodes for
+  `n` members, and `cert/src/table/groups.rs` checks each against the group's row in time linear in
+  its new nodes, without sorting it.
 
 Run them with `proofs/verus/install.sh` once, then `proofs/verus/run.sh unify` or
 `proofs/verus/run.sh cert`. A change to `unify/**` or `cert/**` needs the `verus` check green; the
@@ -125,17 +142,61 @@ gets that claim program by program.
    certificate (`checker/src/export.rs`): the type of every node, the instantiation at every use of
    a polymorphic name, and the sorts and row kinds chosen at every generalizing `let`.
 2. `goat_cert::check` (layer 2) re-checks the certificate rule for rule against `vtyping`.
-3. A Rocq theorem (`vtyping_sound`, layer 1) turns a `vtyping` derivation into a `typing`
-   derivation, and `typing` is sound.
+3. A Rocq theorem (`vtyping_sound`, layer 1) turns a `vtyping` derivation into a `typing_eq`
+   derivation, and `typing_eq` is sound.
 
-**Status: shadow mode.** With `GOAT_CERT_SHADOW` set, `goat_checker::check` certifies every accepted
-program, counts the outcome (`export::shadow_counts`), and changes nothing a user sees. Nothing in
-CI sets that variable. A disagreement shows through the per-PR tests that call the certifier
-directly (`checker/tests/certify.rs`, `certify_scale.rs`); the corpus tool's `--certify` mode
-(`cargo run -p goat_testkit --bin corpus -- --certify`) runs on demand. Enforcement,
-which would reject a program whose certificate fails with a diagnostic that says the compiler has
-a bug, is not on. The inventory of which HIR node maps to which rule is
+**Status: enforced.** `goat_checker::check` certifies every program it would accept, and accepts
+it only when `goat_cert` does (`checker/src/export/enforce.rs`). Every path that runs, builds or
+reports a program as fine goes through `check`: the CLI's `check`, `run` and `build`, the native
+and embedded targets, the web compiler and the Apple engine. Nothing turns it off. A certificate
+the verifier refuses, or one the exporter cannot write, is an error that says goat has a bug, the
+program is not at fault and to report it; the verifier's or exporter's own words follow as a note.
+It blames the whole program, because neither says where it failed. A program the checker rejects
+is not certified, and editor queries over a half-typed program (`goat_checker::query`) do not
+certify.
+
+`checker/tests/certified_paths.rs` and `goat/tests/certified_paths.rs` hold each path to one
+certification per check. `certify.rs` also certifies every accepted program the other test
+directories quote, and the corpus tool's `--certify` mode
+(`cargo run -p goat_testkit --bin corpus -- --certify`) counts the accepted and refused programs
+of its corpus. The inventory of which HIR node maps to which rule is
 [`docs/design/certified-acceptance-inventory.md`](design/certified-acceptance-inventory.md).
+
+Certifying may add 25 ms or a third of checking time, whichever is larger. No timed test holds it:
+check it by hand when the exporter or `cert/` changes. Two shapes are over it: about 8,000 second
+names for one value, and one function of more than about 2,000 parameters.
+
+A certificate attests that the program's term is well typed, at the checker's types. Where the
+exporter's derivation of a node has another type than the checker gave that node, it writes a
+conversion to the checker's type and the verifier judges it (`checker/src/export/cert.rs`). The
+exporter compares no types itself, so a wrong checker type is refused as a conversion that does not
+hold (`checker/tests/certify.rs` types a record, a function and an object wrongly, one node at a
+time, and each is refused). "The checker's type" is its type as the exporter writes it:
+
+- Recursive types that unroll alike may be written one way, in a program with a method in a record literal
+  (`checker/src/export/spelling.rs`). They are equal types.
+- A variable that only `/` constrains is written `Float`, and the certificate then attests the
+  program at `Float`. One that some use gives a type that is not a number, directly or through
+  other such variables, as when a record is divided through it, is written as the variable
+  (`checker/src/export/quotients.rs`). The choice is made per variable, from the checker's types,
+  and the program is written once.
+- A variable no `let` generalizes is written as a type of its sort: `Unit`, `Int` or `Float`.
+- A variable that a `let` or a recursive group quantifies is named by its place among the names in
+  scope, so definitions that differ only in the checker's numbering of their variables are written
+  alike (`checker/src/export/names.rs`). Renaming a quantified variable leaves the scheme the same.
+
+The term differs from the program in one way a `let` needs. A function of a recursive group is
+read as a field of the group, which the calculus's `let` does not generalize. Where a `let`'s value
+holds one, as in `g = f` or `{v: f}`, the term holds `program(x) do f(x) done`, which does what `f`
+does (`checker/src/export/read.rs`).
+
+Some nodes' types are not read at all: a `let` block's (its last value's is), a trap's, a `foreign`
+declaration's (the certificate takes the declared signature), and that of the record of a tag's
+several values (each value's is).
+
+That every program the checker would accept has a certificate is not proved, and one without is
+refused. The exporter gives up on a recursive type whose one spelling would pass 50,000 nodes
+(`checker/src/export/spelling.rs`).
 
 What it does not cover: a program the checker rejects but `typing` accepts. Completeness of the
 checker is not scheduled; the differential tests, the fuzzers and the Verus unifier proof are the
@@ -144,12 +205,14 @@ evidence.
 ## Layer 4: differential testing
 
 Differential tests run the shipped Rust and the extracted Rocq artifacts on the same inputs.
-`make -C proofs differential` (part of `make ci`) does two comparisons:
+`make -C proofs differential` (part of `make ci`) does three comparisons:
 
 - **Lexer.** The extracted lexer against `goat_parser`'s lexer (`differential/lex_driver.ml`), on
   every source the corpus `testkit/src/bin/corpus/` writes.
 - **Parser.** The extracted PEG parser against `goat_parser`
   (`differential/parse_driver.ml`).
+- **The `?` rewrite.** The extracted model of it against `checker/src/tries.rs`
+  (`differential/tries_driver.ml`), on programs that hold a `?`.
 
 The extracted Algorithm W and its row fuzzer are retired with Rocq W (ADR 0037, 2026-12-19
 amendment).
@@ -166,7 +229,7 @@ driver skips. Beside these, per-PR property tests run in `parser`, `checker` and
 `checker/src/ty`, or `prelude/prelude.goat` MUST also change the calculus's rule or its soundness case or the certificate clause, all under
 `proofs/` (ADR 0037, 2026-12-19 amendment). The `proof-gate` check
 ([`.github/scripts/proof-gate.sh`](../.github/scripts/proof-gate.sh)) enforces it today as a change
-under `proofs/`; narrowing it to the calculus and `vtyping` lands with certificate enforcement.
+under `proofs/`; ADR 0037's narrowing of it to the calculus and `vtyping` is not done.
 
 - **Waiver.** A PR that touches a gated file but changes no typing rule, grammar or evaluation
   semantics (a diagnostic's wording, a performance change, a host-reason rejection outside the

@@ -121,11 +121,11 @@ fn a_group_inside_a_function_body_is_generalized_after_all_its_members() {
 
 #[test]
 fn a_member_still_has_one_type_inside_its_group() {
-    // `g` is used at two types in `f`, which is inside `g`'s group.
+    // `f` and `g` call each other, so `f` uses `g` at one type.
     let errors = errors_of(
         NO_PRELUDE,
         "f = program(x) do {a: g(1), b: g(true)} done\n\
-         g = program(y) do y done\n\
+         g = program(y) do if false then f(y) else y done done\n\
          f(1)",
     );
     assert!(!errors.is_empty());

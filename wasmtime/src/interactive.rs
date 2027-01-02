@@ -1,7 +1,7 @@
 //! The host side of ADR 0015: instantiate an interactive module, feed it
 //! events, and stream each frame it draws to a [`SceneSink`].
 
-use super::Guest;
+use super::{Cutoff, Guest};
 pub use goat::{Event, EventValue, Leaf, Payload, Reloaded, ResetReason};
 use goat::{Host, Scene, SceneSink};
 use std::time::{Duration, Instant};
@@ -60,32 +60,27 @@ impl<S: SceneSink + 'static> Interactive<S> {
 
     /// Like `new`, but each call into the program (setup, every event's
     /// `update`, every `draw`) is stopped with a trap if it runs longer than
-    /// `timeout`.
+    /// `timeout`: a budget for goat's own helper programs.
     pub fn with_timeout(wasm: &[u8], sink: S, timeout: Duration) -> Result<Self, String> {
         Self::start(Guest::with_timeout(wasm, Scene(sink), timeout)?)
     }
 
-    /// Like `with_timeout`, on `engine` rather than a default one, and with no
-    /// memory growing past `heap_limit` bytes.
+    /// Like `new`, on `engine` rather than a default one, with `cutoff` able to
+    /// end each call, and with no memory growing past `heap_limit` bytes.
     pub fn in_engine(
         engine: &Engine,
         wasm: &[u8],
         sink: S,
-        timeout: Duration,
+        cutoff: Cutoff,
         heap_limit: Option<usize>,
     ) -> Result<Self, String> {
         Self::start(Guest::in_engine(
             engine,
             wasm,
             Scene(sink),
-            timeout,
+            cutoff,
             heap_limit,
         )?)
-    }
-
-    /// Change how long each later call into the program may run.
-    pub fn set_timeout(&mut self, timeout: Duration) {
-        self.guest.set_timeout(timeout);
     }
 
     /// The lines the program has finished printing since the last call.
@@ -94,14 +89,19 @@ impl<S: SceneSink + 'static> Interactive<S> {
     }
 
     fn start(mut guest: Guest<Scene<S>>) -> Result<Self, String> {
-        let subscriptions = subscriptions(&mut guest);
         let model = guest.call("goat_setup", ())?;
-        Ok(Interactive {
+        Ok(Self::running(guest, model))
+    }
+
+    /// A program whose setup on `guest` gave `model`.
+    pub(crate) fn running(mut guest: Guest<Scene<S>>, model: i32) -> Self {
+        let subscriptions = subscriptions(&mut guest);
+        Interactive {
             guest,
             model: Some(model),
             subscriptions,
             carried: Duration::ZERO,
-        })
+        }
     }
 
     /// Swap in a recompiled program over the same heap (ADR 0035). The old
@@ -116,6 +116,10 @@ impl<S: SceneSink + 'static> Interactive<S> {
         let (old, mut new) = (guest.instance, guest.spawn(wasm)?);
         let mut fresh: i32 = guest.on(new, |guest| guest.call("goat_setup", ()))?;
 
+        // A program that stopped left tasks nothing can reach any more.
+        if self.model.is_none() {
+            guest.store.data_mut().tasks = Default::default();
+        }
         let mut abandoned = false;
         let (model, outcome) = match self.model.take() {
             None => (fresh, Reloaded::Reset(ResetReason::reshaped())),
@@ -147,6 +151,7 @@ impl<S: SceneSink + 'static> Interactive<S> {
                         // keeping, `fresh` included: start the heap over and
                         // set the new module up in it again.
                         guest.reset_heap()?;
+                        guest.store.data_mut().tasks = Default::default();
                         new = guest.spawn(wasm)?;
                         fresh = guest.on(new, |guest| guest.call("goat_setup", ()))?;
                         abandoned = true;
@@ -168,8 +173,7 @@ impl<S: SceneSink + 'static> Interactive<S> {
     }
 
     /// How long the last reload spent in the old module's snapshot and the new
-    /// module's refresh: the part of a reload that grows with the model, and
-    /// the part a host's per-call budget applies to.
+    /// module's refresh: the part of a reload that grows with the model.
     pub fn carry_time(&self) -> Duration {
         self.carried
     }
@@ -210,11 +214,26 @@ impl<S: SceneSink + 'static> Interactive<S> {
     /// Tear the program down and hand back the sink with the heap blocks
     /// still allocated, which is zero for a correct program.
     pub fn finish(mut self) -> Result<(S, u32), String> {
+        let live = self.tear_down()?;
+        Ok((self.guest.into_host().0, live))
+    }
+
+    /// [`Interactive::finish`], keeping the program to be asked why if it fails.
+    pub(crate) fn tear_down(&mut self) -> Result<u32, String> {
         let model = self.model.ok_or(STOPPED)?;
         self.guest.call::<_, ()>("goat_release_model", model)?;
         self.guest.call::<_, ()>("goat_shutdown", ())?;
         let live = self.guest.live_allocs()?;
-        Ok((self.guest.into_host().0, live))
+        if let Some(unheard) = self.guest.store.data().tasks.unheard().cloned() {
+            let message = unheard.message.clone();
+            self.guest.halted = Some(unheard);
+            return Err(message);
+        }
+        Ok(live)
+    }
+
+    pub(crate) fn guest_mut(&mut self) -> &mut Guest<Scene<S>> {
+        &mut self.guest
     }
 
     /// Heap blocks allocated and not yet freed, the model's among them.

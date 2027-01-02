@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 macro_rules! id {
     ($($name:ident),*) => {$(
@@ -118,6 +118,24 @@ pub struct Program {
     pub task_main: Option<FuncId>,
 }
 
+impl Program {
+    /// The functions a host or the runtime calls by name rather than through a call node, which
+    /// keep the convention every host knows: a parameter is owned.
+    pub fn host_called(&self) -> BTreeSet<FuncId> {
+        let mut called = BTreeSet::from([self.entry]);
+        called.extend(self.task_main);
+        called.extend(self.method_sites.iter().map(|site| site.func));
+        if let Some(app) = &self.interactive {
+            called.extend([app.update, app.draw]);
+            called.extend(app.events.iter().map(|event| event.func));
+            if let Some(reload) = &app.reload {
+                called.extend([reload.snapshot, reload.refresh, reload.part]);
+            }
+        }
+        called
+    }
+}
+
 /// A function made from a method literal, and the site key it answers to.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MethodSite {
@@ -146,7 +164,8 @@ pub struct Interactive {
     /// The root record's slot of the closures `setup` makes for the methods a
     /// refreshed model can be rebound to (ADR 0035).
     pub sites_slot: usize,
-    pub reload: Reload,
+    /// Absent on the embedded profile, where a board does not swap programs.
+    pub reload: Option<Reload>,
 }
 
 /// The functions that carry a model across a reload (ADR 0035). Images are
@@ -238,9 +257,20 @@ pub struct Func {
     /// The type of every `Let` and `Unpack` binder in `body`. Parameters and
     /// `env` are typed by their own declarations.
     pub locals: BTreeMap<Local, MTy>,
+    /// The pointer parameters the function reads and does not own: each caller keeps its
+    /// reference to what it passes (ADR 0004).
+    pub borrowed: BTreeSet<Local>,
 }
 
 impl Func {
+    /// Whether each parameter, in order, is borrowed.
+    pub fn lent(&self) -> Vec<bool> {
+        self.params
+            .iter()
+            .map(|p| self.borrowed.contains(&p.0))
+            .collect()
+    }
+
     pub fn local_ty(&self, x: Local) -> Option<MTy> {
         let param = self.params.iter().find(|(l, _)| *l == x).map(|(_, t)| *t);
         let env = self
@@ -279,6 +309,10 @@ pub const NOT_A_WHOLE_NUMBER: &str = "this number can't be made a whole number";
 /// What a `receive` that would have to wait, and a `send` that would, stop the program with on a
 /// host that runs a task to the end when it is spawned (ADR 0048).
 pub use goat_abi::tasks::WAITING_FOR_A_MESSAGE;
+
+/// What the same stop says on a page that is not cross-origin isolated, which can give a task
+/// no thread to wait on.
+pub const BROWSER_CANNOT_WAIT: &str = "tasks can't wait for messages here";
 
 /// What the same stop says on the embedded profile, where the wait is a limit of the device (no
 /// second task can run) rather than a program nobody answers.
@@ -391,6 +425,15 @@ impl FrameItem {
             FrameItem::Byte(_) | FrameItem::Lit(_) => None,
         }
     }
+
+    pub(crate) fn local_mut(&mut self) -> Option<&mut Local> {
+        match self {
+            FrameItem::Int(x) | FrameItem::Float(x) | FrameItem::Bool(x) | FrameItem::Str(x) => {
+                Some(x)
+            }
+            FrameItem::Byte(_) | FrameItem::Lit(_) => None,
+        }
+    }
 }
 
 /// The buffer a frame's shapes are encoded into before the host sees them:
@@ -434,6 +477,9 @@ pub enum Expr {
     Field(Local, usize),
     AllocVariant(LayoutId, u32, Vec<Expr>),
     Payload(Local, u32, usize),
+    /// The `Field` or `Payload` load under it, taking no reference to what it loads: the value is
+    /// held by the cell it came from, which outlives it. It only binds a borrowed local.
+    Peek(Box<Expr>),
     Unpack(Local, u32, Vec<Local>, Box<Expr>),
     ReuseVariant(Local, LayoutId, u32, Vec<Expr>),
     /// A record of the same layout as the local, built from the field values:
@@ -441,13 +487,13 @@ pub enum Expr {
     /// reference (`rc == 1`), and a fresh cell is allocated otherwise. It moves
     /// the local after evaluating the fields, which may still borrow it.
     ReuseRecord(Local, LayoutId, Vec<Expr>),
-    /// Empties the record a local holds so its cell can be written again: a
-    /// cell with `rc == 1` releases the fields it held and is the result (a
-    /// reuse token), and a shared one drops this reference and the result is
-    /// the empty token. A caller that has already loaded the fields it needs
-    /// owns them outright once the cell lets go. Moves the local. The token
-    /// must be consumed by exactly one `RefillRecord`.
-    Hollow(Local),
+    /// The consuming destructure of a record: each listed field moves into its
+    /// local, in the one body below. A cell with `rc == 1` releases the fields
+    /// it held that are not listed, and the record's local is left as a reuse
+    /// token. A shared one has each listed pointer field retained and drops
+    /// this reference, and the token is empty. The token must be consumed by
+    /// exactly one `RefillRecord` or `Free`.
+    TakeFields(Local, Vec<(usize, Local)>, Box<Expr>),
     /// A record of the layout built from the field values: written into the
     /// token's cell when the token holds one, allocated when it is empty.
     /// Consumes the token after evaluating the fields.
@@ -520,12 +566,46 @@ pub enum Expr {
     Dup(Local),
     Drop(Local),
     Trap(String),
+    /// `Trap` with the text of a string local; borrows it.
+    TrapText(Local),
     /// Names the source range `start..end` as the user code now running a
     /// call into the prelude, so a trap inside it can be blamed on that call.
     Site(usize, usize),
 }
 
+impl Drop for Program {
+    fn drop(&mut self) {
+        for func in &mut self.funcs {
+            std::mem::replace(&mut func.body, Expr::Const(Const::Unit)).drop_in_loop();
+        }
+    }
+}
+
 impl Expr {
+    /// Drops the tree with no stack proportional to its depth, where dropping it whole
+    /// would use native stack for each link of a long block, wherever the block sits.
+    pub fn drop_in_loop(self) {
+        let mut pending = vec![self];
+        while let Some(mut e) = pending.pop() {
+            let at = pending.len();
+            e.for_each_child_mut(&mut |c| {
+                pending.push(std::mem::replace(c, Expr::Const(Const::Unit)));
+            });
+            pending[at..].reverse();
+        }
+    }
+
+    /// A copy that costs no stack per link of the block this expression starts.
+    pub(crate) fn clone_block(&self) -> Expr {
+        let mut links = Vec::new();
+        let mut rest = self;
+        while let Expr::Let(x, value, body) = rest {
+            links.push((*x, (**value).clone()));
+            rest = body;
+        }
+        Expr::lets(links, rest.clone())
+    }
+
     /// Nests `bindings` as `Let`s around `body`, the first binding outermost.
     pub fn lets(bindings: Vec<(Local, Expr)>, body: Expr) -> Expr {
         bindings.into_iter().rev().fold(body, |body, (l, value)| {
@@ -542,7 +622,6 @@ impl Expr {
             | Expr::Field(..)
             | Expr::Payload(..)
             | Expr::Free(_)
-            | Expr::Hollow(_)
             | Expr::StrLit(_)
             | Expr::StrEq(..)
             | Expr::HandleEq(..)
@@ -563,6 +642,7 @@ impl Expr {
             | Expr::Dup(_)
             | Expr::Drop(_)
             | Expr::Trap(_)
+            | Expr::TrapText(_)
             | Expr::Site(..) => {}
             Expr::Let(_, a, b)
             | Expr::BinInt(_, a, b)
@@ -597,8 +677,9 @@ impl Expr {
                 }
                 args.iter().for_each(f);
             }
-            Expr::Unpack(_, _, _, body) => f(body),
+            Expr::Unpack(_, _, _, body) | Expr::TakeFields(_, _, body) => f(body),
             Expr::IntToFloat(value)
+            | Expr::Peek(value)
             | Expr::FloatFn(_, value)
             | Expr::SetField(_, _, value)
             | Expr::Write(Write::Number(value)) => f(value),
@@ -614,7 +695,6 @@ impl Expr {
             | Expr::Field(..)
             | Expr::Payload(..)
             | Expr::Free(_)
-            | Expr::Hollow(_)
             | Expr::StrLit(_)
             | Expr::StrEq(..)
             | Expr::HandleEq(..)
@@ -635,6 +715,7 @@ impl Expr {
             | Expr::Dup(_)
             | Expr::Drop(_)
             | Expr::Trap(_)
+            | Expr::TrapText(_)
             | Expr::Site(..) => {}
             Expr::Let(_, a, b)
             | Expr::BinInt(_, a, b)
@@ -669,8 +750,9 @@ impl Expr {
                 }
                 args.iter_mut().for_each(f);
             }
-            Expr::Unpack(_, _, _, body) => f(body),
+            Expr::Unpack(_, _, _, body) | Expr::TakeFields(_, _, body) => f(body),
             Expr::IntToFloat(value)
+            | Expr::Peek(value)
             | Expr::FloatFn(_, value)
             | Expr::SetField(_, _, value)
             | Expr::Write(Write::Number(value)) => f(value),

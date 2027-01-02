@@ -6,12 +6,12 @@
 
 use crate::abi::{Ctx, DEFAULT_HEAP_BYTES, GoatHost, GoatInstance, Instance};
 use crate::adapter::Adapter;
-use crate::tasks::{Role, TaskLink, Tasks};
+use crate::tasks::{Role, TaskLink, Tasks, park_forever};
 use crate::thread::Thunk;
 use crate::turtle::TurtleHost;
 use std::ffi::{CStr, c_char, c_int};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use std::sync::{Arc, OnceLock};
 
 type GoatMain = unsafe extern "C" fn(*const GoatHost, Ctx, *mut GoatInstance) -> i32;
@@ -131,8 +131,13 @@ unsafe extern "C" fn trap(_: Ctx, message: *const u8, len: u64) -> ! {
     report(&message, site)
 }
 
-/// Prints a trap the way `goat run` does and exits non-zero.
+/// Prints a trap the way `goat run` does and exits non-zero. Several threads can find the
+/// program over at once: the first to call this speaks, and the exit ends the rest.
 fn report(message: &str, site: Option<(usize, usize)>) -> ! {
+    static REPORTED: AtomicBool = AtomicBool::new(false);
+    if REPORTED.swap(true, Ordering::Relaxed) {
+        park_forever();
+    }
     let source = SOURCE.get().map_or("", String::as_str);
     eprintln!(
         "goat: {}",

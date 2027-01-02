@@ -37,7 +37,7 @@ class ThreadWorker implements WorkerLike {
 
 const capable = { crossOriginIsolated: true, SharedArrayBuffer, Worker: class {}, OffscreenCanvas: class {} };
 
-function threaded(frameMs: number) {
+function threaded(budgetMs: number) {
   const threads: ThreadWorker[] = [];
   const supervisor = new Supervisor(
     {
@@ -54,7 +54,7 @@ function threaded(frameMs: number) {
       },
     },
     capable,
-    { frameMs, pollMs: 20 },
+    { budgetMs, pollMs: 20 },
   );
   return { supervisor, threads };
 }

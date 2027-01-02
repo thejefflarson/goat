@@ -1,6 +1,6 @@
 //! Expressions: operators and their precedence, calls, numbers, strings, and names.
 
-use super::decl::Binding;
+use super::decl::{Binding, Link};
 use super::*;
 use crate::invariant::required;
 
@@ -62,11 +62,25 @@ pub(super) fn chain_depth(kids: &Peekable<Children>) -> usize {
     others / 2 + 1 + nots
 }
 
+/// Whether the statement at the front of `kids` is a destructuring and nothing else.
+fn is_last_unpacking(kids: &Peekable<Children>) -> bool {
+    let mut kids = kids.clone();
+    kids.next()
+        .is_some_and(|first| first.is_rule(Rule::Destructure))
+        && kids.next().is_none()
+}
+
 impl Lower {
     pub(super) fn lower_goat(&mut self, goat: Goat) -> Expr {
         let span = self.span_of(&goat.node());
         self.names.scopes.push();
-        let body = goat.body().map(|block| self.lower_expr(block.node()));
+        let body = goat.body().map(|block| {
+            if self.file == FileId::User {
+                self.names.contract_chains =
+                    interactive::contract_chains(block.node(), |link| self.span_of(link).start);
+            }
+            self.lower_expr(block.node())
+        });
         self.names.scopes.pop();
         body.unwrap_or_else(|| self.node(span, ExprKind::Unit))
     }
@@ -78,7 +92,11 @@ impl Lower {
     /// operator.
     pub(super) fn lower_expr(&mut self, pair: Node) -> Expr {
         let scopes = self.names.scopes.len();
-        let end = self.span_of(&pair);
+        let mut end = self.span_of(&pair);
+        if !self.names.continuations.remove(&end.start) {
+            self.names.scopes.push();
+            self.reserve_block(pair, &mut HashSet::new());
+        }
         let mut inner = pair.children().peekable();
         let mut spine = Vec::new();
         let mut tail = None;
@@ -94,19 +112,29 @@ impl Lower {
             let span = self.span_of(first);
             let added = if is_binding { 1 } else { chain_depth(&inner) };
             if self.budget.depth + added > MAX_DEPTH {
-                self.diag
-                    .errors
-                    .push(GoatError::new(span, "expression nested too deeply"));
+                self.refuse_depth(span, "expression nested too deeply");
                 tail = Some(self.node(span, ExprKind::Unit));
                 break;
             }
             self.budget.depth += added;
             if is_binding {
                 let declaration = required(inner.next(), "a declaration was peeked");
-                let mut binding = self.lower_declaration_head(declaration, inner.clone());
+                let mut binding = self.lower_declaration_head(declaration);
                 binding.span = binding.span.to(end);
-                spine.push(binding);
+                spine.push(Link::Bind(binding));
                 self.budget.depth -= added;
+                continue;
+            }
+            if self.budget.flat_unpackings && is_last_unpacking(&inner) {
+                self.budget.depth -= added;
+                let pair = required(inner.next(), "a destructuring was peeked");
+                let (rest, empty) = self.destructure_flat(pair, &mut spine);
+                tail = empty;
+                let Some(rest) = rest else { break };
+                end = self.span_of(&rest);
+                let reserved = self.names.continuations.remove(&end.start);
+                debug_assert!(reserved, "reserving a block follows its destructurings");
+                inner = rest.children().peekable();
                 continue;
             }
             let (expr, sequenced) = self.lower_expr_chain(&mut inner);
@@ -116,19 +144,23 @@ impl Lower {
                 break;
             }
             let span = expr.span.to(end);
-            spine.push(Binding {
+            self.known.dropped.insert(expr.id);
+            spine.push(Link::Bind(Binding {
                 span,
                 symbol: None,
                 name: DISCARD_NAME.into(),
                 value: expr,
-            });
+            }));
             if inner.peek().is_none() {
                 tail = Some(self.node(span, ExprKind::Unit));
             }
         }
         self.names.scopes.truncate(scopes);
-        while let Some(binding) = spine.pop() {
-            tail = Some(self.bound(binding, tail));
+        while let Some(link) = spine.pop() {
+            tail = match link {
+                Link::Bind(binding) => Some(self.bound(binding, tail)),
+                Link::Fields(source, name, pattern) => self.unpack(source, &name, pattern, tail),
+            };
         }
         required(tail, "a chain of statements ends in an expression")
     }
@@ -194,6 +226,7 @@ impl Lower {
 
     pub(super) fn discard(&mut self, span: Span, value: Expr, rest: Expr) -> Expr {
         let symbol = self.fresh_symbol();
+        self.known.dropped.insert(value.id);
         self.node(
             span,
             ExprKind::Let {
@@ -210,10 +243,25 @@ impl Lower {
         if first.is_rule(Rule::Negation) {
             return self.lower_negation(first);
         }
-        let expr = if first.is_rule(Rule::Name) && self.is_tag(first.text()) {
-            self.lower_tag(first, inner)
-        } else {
-            self.lower_primary(first)
+        let mut tag = None;
+        if first.is_rule(Rule::Name) {
+            let written = first.text();
+            let span = self.span_of(&first);
+            if let Some(now) = self.old_tag_name(written, span) {
+                let bare = inner.peek().is_none_or(|p| !p.is_rule(Rule::Call));
+                // Written the wrong way for its new name too, which one message covers.
+                if bare == (now == "Some") {
+                    let gone = self.unknown_value(span, now);
+                    return self.lower_postfixes(gone, inner);
+                }
+                tag = Some(now.to_string());
+            } else if self.is_tag(written) {
+                tag = Some(written.to_string());
+            }
+        }
+        let expr = match tag {
+            Some(tag) => self.lower_tag(first, tag, inner),
+            None => self.lower_primary(first),
         };
         self.lower_postfixes(expr, inner)
     }
@@ -227,12 +275,16 @@ impl Lower {
         inner: &mut Peekable<Children>,
     ) -> Expr {
         let mut after_access = false;
-        while let Some(postfix) =
-            inner.next_if(|p| matches!(p.rule(), Some(Rule::Access | Rule::Take | Rule::Call)))
-        {
+        while let Some(postfix) = inner.next_if(|p| {
+            matches!(
+                p.rule(),
+                Some(Rule::Access | Rule::Take | Rule::Call | Rule::TryOp)
+            )
+        }) {
             let span = expr.span.to(self.span_of(&postfix));
             let was_access = std::mem::replace(&mut after_access, postfix.is_rule(Rule::Access));
             expr = match postfix.rule() {
+                Some(Rule::TryOp) => self.lower_try(span, expr),
                 Some(Rule::Access | Rule::Take) => {
                     let label = required(
                         postfix.first_child(),
@@ -374,18 +426,18 @@ impl Lower {
     }
 
     pub(super) fn lower_trap(&mut self, span: Span, args: Vec<Expr>) -> Expr {
-        match <[Expr; 1]>::try_from(args)
-            .map(|[mut arg]| std::mem::replace(&mut arg.kind, ExprKind::Unit))
-        {
-            Ok(ExprKind::Str(message)) => self.node(span, ExprKind::Trap(message)),
-            _ => {
-                self.diag.errors.push(GoatError::new(
-                    span,
-                    "`trap` takes one message, written out in quotes",
-                ));
-                self.node(span, ExprKind::Unit)
-            }
-        }
+        let Ok([mut message]) = <[Expr; 1]>::try_from(args) else {
+            self.diag.errors.push(GoatError::new(
+                span,
+                "`trap` takes one message, like `trap(\"what went wrong\")`",
+            ));
+            return self.node(span, ExprKind::Unit);
+        };
+        let kind = match &mut message.kind {
+            ExprKind::Str(text) => ExprKind::Trap(std::mem::take(text)),
+            _ => ExprKind::TrapText(Box::new(message)),
+        };
+        self.node(span, kind)
     }
 
     /// A literal with a `.` or an exponent is a `Float`; bare digits are an
@@ -430,9 +482,12 @@ impl Lower {
         let minus = required(inner.next(), "negation begins with `-`");
         let mut ahead = inner.clone();
         let bare_number = ahead.next().is_some_and(|n| n.is_rule(Rule::Number))
-            && ahead
-                .peek()
-                .is_none_or(|p| !matches!(p.rule(), Some(Rule::Access | Rule::Take | Rule::Call)));
+            && ahead.peek().is_none_or(|p| {
+                !matches!(
+                    p.rule(),
+                    Some(Rule::Access | Rule::Take | Rule::Call | Rule::TryOp)
+                )
+            });
         if bare_number {
             let number = required(inner.next(), "a bare number follows the `-`");
             return self.lower_number(span, number.text(), true);
@@ -567,6 +622,13 @@ impl Lower {
         out
     }
 
+    /// A stand-in, bound to nothing, for a value already reported.
+    fn unknown_value(&mut self, span: Span, name: &str) -> Expr {
+        let symbol = self.fresh_symbol();
+        let name = name.to_string();
+        self.node(span, ExprKind::Var { symbol, name })
+    }
+
     pub(super) fn var(&mut self, span: Span, name: String) -> Expr {
         if self.is_tag(&name) {
             return self.tag_node(span, name, Vec::new());
@@ -598,6 +660,7 @@ impl Lower {
             self.diag.errors.push(GoatError::new(span, message));
             self.fresh_symbol()
         });
+        self.names.used.insert(symbol);
         self.node(span, ExprKind::Var { symbol, name })
     }
 

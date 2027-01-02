@@ -3,13 +3,10 @@
 //! binder (`mu`) is an index too, and type and row variables are atoms.
 //!
 //! The types and the functions the verified checker calls sit inside `verus!`, and `view.rs`
-//! gives each type its twin in `spec/`. The rest is plain Rust that only the rules not yet
-//! verified call.
+//! gives each type its twin in `spec/`.
 
-use crate::trusted::*;
 #[cfg(verus_keep_ghost)]
 use crate::{bridge::*, spec, view::*};
-use std::collections::BTreeSet;
 use std::sync::Arc;
 use vstd::prelude::*;
 
@@ -244,158 +241,6 @@ impl Row {
     }
 }
 
-pub fn ftv_typ(t: &Typ, out: &mut BTreeSet<Atom>)
-    ensures
-        nat_set(final(out)@) == nat_set(old(out)@).union(spec::ftv_typ(t@)),
-    decreases t,
-{
-    match t {
-        Typ::Var(a) => {
-            set_insert(out, *a);
-            proof {
-                lemma_nat_set_insert(old(out)@, *a);
-                assert(nat_set(out@) =~= nat_set(old(out)@).union(spec::ftv_typ(t@)));
-            }
-        },
-        Typ::Arrow(a, b) => {
-            let ghost start = out@;
-            ftv_typ(a, out);
-            ftv_typ(b, out);
-            proof {
-                assert(nat_set(out@) =~= nat_set(start).union(spec::ftv_typ(t@)));
-            }
-        },
-        Typ::Record(r) => ftv_row(r, out),
-        Typ::Mu(b) | Typ::Grp(_, b) => ftv_typ(b, out),
-        Typ::Int | Typ::Float | Typ::Bool | Typ::Unit | Typ::String | Typ::Bvar(_) => {
-            proof {
-                assert(nat_set(out@) =~= nat_set(old(out)@).union(spec::ftv_typ(t@)));
-            }
-        },
-    }
-}
-
-pub fn ftv_row(r: &Row, out: &mut BTreeSet<Atom>)
-    ensures
-        nat_set(final(out)@) == nat_set(old(out)@).union(spec::ftv_row(r@)),
-    decreases r,
-{
-    match r {
-        Row::Empty | Row::Var(_) => {
-            proof {
-                assert(nat_set(out@) =~= nat_set(old(out)@).union(spec::ftv_row(r@)));
-            }
-        },
-        Row::Ext(_, t, rest) => {
-            let ghost start = out@;
-            ftv_typ(t, out);
-            ftv_row(rest, out);
-            proof {
-                assert(nat_set(out@) =~= nat_set(start).union(spec::ftv_row(r@)));
-            }
-        },
-        Row::Maybe(_, p, t, rest) => {
-            let ghost start = out@;
-            ftv_typ(p, out);
-            ftv_typ(t, out);
-            ftv_row(rest, out);
-            proof {
-                assert(nat_set(out@) =~= nat_set(start).union(spec::ftv_row(r@)));
-            }
-        },
-    }
-}
-
-pub fn frv_typ(t: &Typ, out: &mut BTreeSet<Atom>)
-    ensures
-        nat_set(final(out)@) == nat_set(old(out)@).union(spec::frv_typ(t@)),
-    decreases t,
-{
-    match t {
-        Typ::Arrow(a, b) => {
-            let ghost start = out@;
-            frv_typ(a, out);
-            frv_typ(b, out);
-            proof {
-                assert(nat_set(out@) =~= nat_set(start).union(spec::frv_typ(t@)));
-            }
-        },
-        Typ::Record(r) => frv_row(r, out),
-        Typ::Mu(b) | Typ::Grp(_, b) => frv_typ(b, out),
-        Typ::Int | Typ::Float | Typ::Bool | Typ::Unit | Typ::String | Typ::Var(_) | Typ::Bvar(_) => {
-            proof {
-                assert(nat_set(out@) =~= nat_set(old(out)@).union(spec::frv_typ(t@)));
-            }
-        },
-    }
-}
-
-pub fn frv_row(r: &Row, out: &mut BTreeSet<Atom>)
-    ensures
-        nat_set(final(out)@) == nat_set(old(out)@).union(spec::frv_row(r@)),
-    decreases r,
-{
-    match r {
-        Row::Empty => {
-            proof {
-                assert(nat_set(out@) =~= nat_set(old(out)@).union(spec::frv_row(r@)));
-            }
-        },
-        Row::Var(s) => {
-            set_insert(out, *s);
-            proof {
-                lemma_nat_set_insert(old(out)@, *s);
-                assert(nat_set(out@) =~= nat_set(old(out)@).union(spec::frv_row(r@)));
-            }
-        },
-        Row::Ext(_, t, rest) => {
-            let ghost start = out@;
-            frv_typ(t, out);
-            frv_row(rest, out);
-            proof {
-                assert(nat_set(out@) =~= nat_set(start).union(spec::frv_row(r@)));
-            }
-        },
-        Row::Maybe(_, p, t, rest) => {
-            let ghost start = out@;
-            frv_typ(p, out);
-            frv_typ(t, out);
-            frv_row(rest, out);
-            proof {
-                assert(nat_set(out@) =~= nat_set(start).union(spec::frv_row(r@)));
-            }
-        },
-    }
-}
-
-/// Every index of `t` is bound by one of `k` enclosing mus.
-pub fn lct(k: u32, t: &Typ) -> (r: bool)
-    ensures
-        r ==> spec::lct(k as nat, t@),
-    decreases t,
-{
-    match t {
-        Typ::Arrow(a, b) => lct(k, a) && lct(k, b),
-        Typ::Record(r) => lcr(k, r),
-        Typ::Bvar(n) => *n < k,
-        Typ::Mu(b) => k < u32::MAX && lct(k + 1, b),
-        Typ::Grp(_, a) => lct(k, a),
-        Typ::Int | Typ::Float | Typ::Bool | Typ::Unit | Typ::String | Typ::Var(_) => true,
-    }
-}
-
-pub fn lcr(k: u32, r: &Row) -> (x: bool)
-    ensures
-        x ==> spec::lcr(k as nat, r@),
-    decreases r,
-{
-    match r {
-        Row::Empty | Row::Var(_) => true,
-        Row::Ext(_, t, rest) => lct(k, t) && lcr(k, rest),
-        Row::Maybe(_, p, t, rest) => lct(k, p) && lct(k, t) && lcr(k, rest),
-    }
-}
-
 /// The binary operators, in the order of `proofs/goat_ln.ott`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Bop {
@@ -462,13 +307,6 @@ pub enum Exp {
     Unfold(Box<Exp>),
 }
 
-pub fn is_unit(t: &Typ) -> (r: bool)
-    ensures
-        r == spec::is_unit(t@),
-{
-    matches!(t, Typ::Unit)
-}
-
 pub fn is_abs(t: &Typ) -> (r: bool)
     ensures
         r == spec::is_abs(t@),
@@ -518,8 +356,61 @@ fn gen_fields(owner: &Exp, fs: &Vec<Field>, i: usize) -> (r: bool)
 
 impl Exp {
     /// Does every free variable of `self` sit in `names`, and is no index loose? `depth` counts
-    /// the binders above.
+    /// the binders above. A spine is as long as the program, so it is walked with a loop.
     pub fn closed_over(&self, depth: u32, names: &Vec<Atom>) -> (r: bool)
+        ensures
+            r ==> closed(self@, depth as nat, atoms(names@)),
+        decreases self, 2nat, 0nat,
+    {
+        let mut e = self;
+        let mut level = depth;
+        loop
+            invariant
+                *e == *self || decreases_to!(*self => *e),
+                closed(e@, level as nat, atoms(names@)) ==> closed(
+                    self@,
+                    depth as nat,
+                    atoms(names@),
+                ),
+            decreases *e,
+        {
+            match e {
+                Exp::Abs(b) => {
+                    if level == u32::MAX {
+                        return false;
+                    }
+                    level += 1;
+                    e = b;
+                },
+                Exp::App(a, b) => {
+                    if !b.closed_over(level, names) {
+                        return false;
+                    }
+                    e = a;
+                },
+                Exp::Let(a, b) => {
+                    if !a.closed_over(level, names) || level == u32::MAX {
+                        return false;
+                    }
+                    level += 1;
+                    e = b;
+                },
+                Exp::Letrec(fs, b) => {
+                    if level == u32::MAX || !closed_fields_from(Ghost(*e), fs, 0, level + 1, names) {
+                        return false;
+                    }
+                    level += 1;
+                    e = b;
+                },
+                _ => return e.closed_off_spine(level, names),
+            }
+        }
+    }
+
+    /// `closed_over` for a term the loop does not walk.
+    fn closed_off_spine(&self, depth: u32, names: &Vec<Atom>) -> (r: bool)
+        requires
+            !(*self is Abs || *self is App || *self is Let || *self is Letrec),
         ensures
             r ==> closed(self@, depth as nat, atoms(names@)),
         decreases self, 1nat, 0nat,
@@ -528,16 +419,9 @@ impl Exp {
             Exp::Bvar(i) => *i < depth,
             Exp::Fvar(a) => atom_in(names, *a),
             Exp::Num(_) | Exp::Dec | Exp::True | Exp::False | Exp::Unit | Exp::Str(_) => true,
-            Exp::Abs(b) => depth < u32::MAX && b.closed_over(depth + 1, names),
-            Exp::App(a, b) | Exp::Bin(a, _, b) | Exp::Spread(a, _, b) => a.closed_over(depth, names)
+            Exp::Bin(a, _, b) | Exp::Spread(a, _, b) => a.closed_over(depth, names)
                 && b.closed_over(depth, names),
-            Exp::Let(a, b) => a.closed_over(depth, names) && depth < u32::MAX && b.closed_over(
-                depth + 1,
-                names,
-            ),
-            Exp::Letrec(fs, b) => depth < u32::MAX && closed_fields_from(self, fs, 0, depth + 1, names)
-                && b.closed_over(depth + 1, names),
-            Exp::Rec(fs) => closed_fields_from(self, fs, 0, depth, names),
+            Exp::Rec(fs) => closed_fields_from(Ghost(*self), fs, 0, depth, names),
             Exp::Proj(e, _) | Exp::Restrict(e, _) | Exp::ToFloat(e) | Exp::Con(_, _, e) | Exp::Fold(
                 e,
             ) | Exp::Unfold(e) => e.closed_over(depth, names),
@@ -550,6 +434,8 @@ impl Exp {
                 depth,
                 names,
             ),
+            // The loop takes these.
+            Exp::Abs(_) | Exp::App(..) | Exp::Let(..) | Exp::Letrec(..) => false,
         }
     }
 }
@@ -579,19 +465,29 @@ fn atom_in(names: &Vec<Atom>, a: Atom) -> (r: bool)
     false
 }
 
-fn closed_fields_from(owner: &Exp, fs: &Vec<Field>, i: usize, depth: u32, names: &Vec<Atom>) -> (r: bool)
+fn closed_fields_from(Ghost(owner): Ghost<Exp>, fs: &Vec<Field>, i: usize, depth: u32, names: &Vec<Atom>) -> (r: bool)
     requires
-        decreases_to!(*owner => *fs),
+        decreases_to!(owner => *fs),
         i <= fs.len(),
     ensures
-        r ==> closed_fields(fields_view(*owner, *fs, i as nat), depth as nat, atoms(names@)),
-    decreases *owner, 0nat, fs.len() - i,
+        r ==> closed_fields(fields_view(owner, *fs, i as nat), depth as nat, atoms(names@)),
+    decreases owner, 0nat, 0nat,
 {
-    if i == fs.len() {
-        return true;
+    let mut j = fs.len();
+    while j > i
+        invariant
+            i <= j <= fs.len(),
+            decreases_to!(owner => *fs),
+            closed_fields(fields_view(owner, *fs, j as nat), depth as nat, atoms(names@)),
+        decreases j,
+    {
+        j -= 1;
+        assert(decreases_to!(owner => fs[j as int].value));
+        if !fs[j].value.closed_over(depth, names) {
+            return false;
+        }
     }
-    assert(decreases_to!(*owner => fs[i as int].value));
-    fs[i].value.closed_over(depth, names) && closed_fields_from(owner, fs, i + 1, depth, names)
+    true
 }
 
 fn closed_arms_from(owner: &Exp, ars: &Arms, i: usize, depth: u32, names: &Vec<Atom>) -> (r: bool)
@@ -729,44 +625,6 @@ pub fn open_row(k: u32, u: &Typ, r: &Row) -> (x: Option<Row>)
             Some(Row::maybe(*l, p2, t2, rest2))
         },
     }
-}
-
-/// Every mention of the index `k` sits under a record field and under a function type (ADR 0032);
-/// `r` and `f` record whether the traversal has passed one of each.
-fn gd(r: bool, f: bool, k: u32, t: &Typ) -> (out: bool)
-    ensures
-        out ==> spec::gd(r, f, k as nat, t@),
-    decreases t,
-{
-    match t {
-        Typ::Arrow(a, b) => gd(r, true, k, a) && gd(r, true, k, b),
-        Typ::Record(row) => gdr(true, f, k, row),
-        Typ::Bvar(n) => *n != k || (r && f),
-        Typ::Mu(b) => k < u32::MAX && gd(r, f, k + 1, b),
-        Typ::Grp(_, a) => gd(true, true, k, a),
-        Typ::Int | Typ::Float | Typ::Bool | Typ::Unit | Typ::String | Typ::Var(_) => true,
-    }
-}
-
-fn gdr(r: bool, f: bool, k: u32, row: &Row) -> (out: bool)
-    ensures
-        out ==> spec::gdr(r, f, k as nat, row@),
-    decreases row,
-{
-    match row {
-        Row::Empty | Row::Var(_) => true,
-        Row::Ext(_, t, rest) => gd(r, f, k, t) && gdr(r, f, k, rest),
-        Row::Maybe(_, p, t, rest) => {
-            gd(r, f, k, p) && (is_abs(p) || gd(r, f, k, t)) && gdr(r, f, k, rest)
-        },
-    }
-}
-
-pub fn guarded(b: &Typ) -> (r: bool)
-    ensures
-        r ==> spec::guarded(b@),
-{
-    gd(false, false, 0, b)
 }
 
 } // verus!

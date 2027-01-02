@@ -1,0 +1,6 @@
+# A board runs a task at spawn, so its failure stops the program there.
+job = spawn(program() do if true then trap("a task failed") else 0 done done);
+match job.receive() do
+  Ok(n) then print(n)
+  Err(why) then print(why)
+done

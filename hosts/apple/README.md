@@ -28,6 +28,8 @@ hosts/apple/
     StyleLink.swift        the theme and the syntax spans (rendering attributes only); StyleEngine.swift: the C style engine's runner
     StyleAttributes.swift  paints spans as temporary attributes of the layout manager
     Theme.swift            the six style roles' colours, checked for contrast; ProblemRotor.swift: the "Problems" rotor
+    CompletionPopup.swift  the popup's state (web/popup.ts); CompletionController.swift: when it asks
+                           and what a key does; CompletionList.swift: the AppKit and UIKit lists
     EditorScreen.swift     editor + canvas + problems panel + toolbar
   Player/PlayerApp.swift  GoatPlayer-macOS: the engine and canvas without the editor, for exported apps
                          (also carries AppIcon.icns from native/appkit, the goat head)
@@ -62,7 +64,7 @@ in the compiler crates it depends on is not detected; rerun the script). SwiftPM
 tested under `xcodebuild test`.
 
 `NativeEngineTests` drives the real `Engine`: the starter program's pixels land on the
-canvas view, a stuck program shows its message and Run works again, and a second Run
+canvas view, Stop ends a spinning program and Run works again, and a second Run
 keeps the model (`reloaded kept`). `EngineLinkTests` checks the raw C seam. Under
 `xcodebuild test` they run inside `GoatTestHost-macOS`, a windowless app with `Goat-macOS`'s
 sandbox entitlements. An unsigned build is unsandboxed, so it cannot catch a missing one.
@@ -79,6 +81,11 @@ no Play button (its canvas already sits beside the editor).
 
 `scripts/check-doc-types.sh` (run in CI after `xcodegen generate`) fails if the
 document type, the exported UTI and `UTType.goatSource` stop naming the same identifier.
+
+Both editor apps carry the icon exported apps get, taken by path from `native/appkit/AppIcon.icns`
+(macOS) and `native/uikit/Assets.xcassets` (iOS). `scripts/check-app-icons.sh MAC_APP IOS_APP`,
+which CI runs on the two built apps, fails if either lacks it or its `Info.plist` does not name it.
+Both files are rendered from `native/icon/AppIcon.svg`; after editing it, run `native/icon/render.sh`.
 
 ## Signing
 
@@ -131,9 +138,8 @@ editor.
   `FrameSlot`, so a frame the canvas never got to draw is replaced by a newer one.
 - `reloaded` shows under the problems panel: "Reloaded: your program's data was kept." or
   "...started over because ...", with the engine's reason.
-- Budgets (1 s a frame, 10 s for setup, a reload or a run-once program) are the engine's, not
-  the app's: a program over budget comes back as a `failed` state, shown in the problems panel,
-  and the next Run starts clean (ADR 0021).
+- Nothing limits how long a program runs (ADR 0049). Stop, closing the editor and Run end a
+  program that is spinning.
 - Releasing the `Engine` frees the C engine, which waits for a callback in flight; callbacks
   never wait on the main actor, so that cannot deadlock.
 
@@ -159,7 +165,9 @@ undo, the program restarts from the view's text, and the problems panel says "Un
 The commands come from the latest `Bind` list, so the keys are whatever `editor/document.goat` binds.
 On macOS they are a section of the Edit menu (`EditorCommands`, through a focused scene value), each
 titled with its `Bind.label` and showing its key; plain Enter cannot be a menu key equivalent without
-taking Return from an input method, so the text view's `keyDown` sends it. On iPad they are
+taking Return from an input method, so the text view's `keyDown` sends it. The iOS on-screen keyboard
+reports Return only as a newline about to be typed, so the text view's delegate sends that as Enter
+(a pasted newline is left alone). On iPad they are
 `UIKeyCommand`s with the label as `discoverabilityTitle` (hold Command for the list). Undo and redo are
 left out of both, since the view's `undoManager` already carries them. Pressing a command sends
 `Pressed` and the program's answer speaks the label (`announce`: an accessibility announcement).
@@ -250,6 +258,24 @@ reasons under `swift test`, and the real native build (inside the sandbox, with 
 copy of the runtime) under `xcodebuild test -scheme GoatKitTests-macOS`;
 `engine/tests/native_export.rs` covers the engine call.
 
+## Export Xcode Project for iPhone…
+
+On macOS, File > Export Xcode Project for iPhone… saves a folder holding the project that
+`goat build --target ios --xcode` writes, enabled under the same conditions as Export App…. To run
+it, open `Name.xcodeproj` in Xcode, choose your team under Signing & Capabilities, choose the
+iPhone and press Run. Writing the project needs no developer tools; building it needs Xcode. The
+runtime libraries it carries are `libgoat_native-ios.a` and `libgoat_native-ios-sim.a` in Goat's
+Resources, staged by `scripts/stage-engine.sh`.
+
+Exporting over a previous export replaces it, including the team chosen in Xcode. A folder goat did
+not write, or one with files added to it, is refused.
+
+Tests: `XcodeExportTests.swift` writes the project inside the sandbox;
+`engine/tests/native_export.rs` covers what may be replaced, and its ignored test builds a project
+holding the staged runtimes with `xcodebuild` for both SDKs, which CI's `apple` job runs (after
+`scripts/stage-engine.sh`, `cargo test -p goat_apple --release --target aarch64-apple-darwin
+--test native_export -- --ignored`); `cli/tests/native_build.rs` covers the CLI's projects.
+
 ## iOS app, exported ahead of time (simulator and device)
 
 `goat build --target ios-sim FILE -o Name.app` writes an iOS simulator app of an interactive
@@ -274,10 +300,12 @@ become pointer events and a hardware keyboard sends keys, with the same names as
 
 Check: `--headless N [--key NAME]...` also works, and prints the picture to the launching
 terminal with `xcrun simctl launch --console booted local.goat.catch --headless 2`.
-`GOAT_IOS_SIMULATOR_TEST=1 cargo nextest run -p goat_cli the_app_draws_what_the_mac_binary_draws`
-does this and compares the output with the Mac binary's (the falling shape's height depends on
-wall time and is not compared). Without the variable, the tests only build, link and verify the
-bundle; `native/tests/uikit.rs` type-checks the host with warnings as errors.
+`cargo nextest run -p goat_cli the_app_draws_what_the_mac_binary_draws --run-ignored all` does
+this and compares the output with the Mac binary's (the falling shape's height depends on wall
+time and is not compared). It uses the first available iPhone simulator, or the device
+`$GOAT_IOS_SIMULATOR_DEVICE` names. CI's `native-macos` job runs it. The other iOS tests only
+build, link and verify the bundle, and skip when the SDK or rustup target is missing (in CI they
+fail instead); `native/tests/uikit.rs` type-checks the host with warnings as errors.
 
 ### Device build and an Xcode project
 
@@ -333,7 +361,7 @@ Guideline 2.5.2 forbids an app from downloading or executing code that changes t
 features. Goat runs only the program the user typed: source is always visible and editable in the
 native editor, including while a program runs, and the engine never fetches anything (the apps
 have no network entitlement). Programs are interpreted in this process (Pulley), so the apps need
-no JIT entitlement. iOS has no export in the editor; `goat build --target ios-sim`, `--target ios` and `--target ios --xcode` are the command-line paths. On macOS, Export App… writes an app that runs the same
+no JIT entitlement. iOS has no export in the editor (the Mac editor writes the Xcode project, above); `goat build --target ios-sim`, `--target ios` and `--target ios --xcode` are the command-line paths. On macOS, Export App… writes an app that runs the same
 program the user wrote, to a file the user chose.
 
 Game-style programs read keys from the canvas, so click the picture before using
@@ -345,3 +373,15 @@ Bundle id `com.thejefflarson.goat`, minimum macOS 13 / iOS 17, unsigned by defau
 Distribution signing is not set up. The macOS sandbox carries only app-sandbox and
 user-selected read-write files: the engine interprets (Pulley), so no JIT entitlement, and it
 never touches the network, so no network entitlement. Hardened Runtime is on for notarization.
+
+## Completion
+
+The editor suggests names as the web editor does, from the checker's `query::complete`
+(`goat_style_complete`, answered on the style engine's thread, so typing never waits). Typing a
+letter, a `.` or `::` opens the list; Ctrl-Space or Alt-backquote opens it anywhere. Up, Down,
+Page Up and Page Down move, Enter or a tap uses a suggestion, Escape closes it, and Tab is never
+taken. A suggestion used is one step of goat's undo (the `complete` change group). An answer for
+text or a caret that has since moved is dropped, and nothing shows while an input method is
+composing. VoiceOver hears the count, then each suggestion as it is reached. On macOS the list
+lies over the editor; on iOS over the window, clear of the on-screen keyboard. The newest question
+asked while the style engine is still starting is answered once it is ready.

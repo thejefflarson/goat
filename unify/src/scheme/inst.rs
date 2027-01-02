@@ -218,12 +218,77 @@ fn look(m: &Table<u32>, v: u32) -> (w: u32)
     }
 }
 
+/// Whether `a` and `b` are one body in memory, and so read alike: both are alive here, so one
+/// address is one allocation, and nothing changes a type behind an `Arc`. The pinned `vstd`
+/// specifies no pointer equality for `Arc`.
+#[verifier::external_body]
+pub(crate) fn same_body(a: &Arc<Ty>, b: &Arc<Ty>) -> (r: bool)
+    ensures
+        r ==> typ_of(**a) == typ_of(**b),
+{
+    Arc::ptr_eq(a, b)
+}
+
+/// Another mention of `body`.
+pub(crate) fn share(body: &Arc<Ty>) -> (r: Arc<Ty>)
+    ensures
+        typ_of(*r) == typ_of(**body),
+{
+    body.clone()
+}
+
 /// `t` renamed by `m`.
 pub fn rename_ty(t: &Ty, m: &Table<u32>) -> (r: Ty)
     requires
         m.wf(),
     ensures
         typ_of(r) == rn_typ(m, typ_of(*t)),
+{
+    let mut done: Vec<(Arc<Ty>, Arc<Ty>)> = Vec::new();
+    rename_ty_in(t, m, &mut done)
+}
+
+/// Whether each pair of `done` is a recursive body and what `m` renames it to.
+pub open spec fn renamed_all(m: &Table<u32>, done: Seq<(Arc<Ty>, Arc<Ty>)>) -> bool {
+    forall|i: int|
+        0 <= i < done.len() ==> typ_of(*(#[trigger] done[i]).1) == rn_typ(m, typ_of(*done[i].0))
+}
+
+/// The renamed body `done` holds for `body`.
+fn renamed_body(
+    done: &[(Arc<Ty>, Arc<Ty>)],
+    body: &Arc<Ty>,
+    Ghost(m): Ghost<&Table<u32>>,
+) -> (r: Option<Arc<Ty>>)
+    requires
+        renamed_all(m, done@),
+    ensures
+        r is Some ==> typ_of(*r->Some_0) == rn_typ(m, typ_of(**body)),
+{
+    let mut i: usize = 0;
+    while i < done.len()
+        invariant
+            i <= done@.len(),
+            renamed_all(m, done@),
+        decreases done.len() - i,
+    {
+        if same_body(&done[i].0, body) {
+            return Some(share(&done[i].1));
+        }
+        i += 1;
+    }
+    None
+}
+
+/// [`rename_ty`], renaming a recursive body once however often it is mentioned, so the mentions
+/// of the result share one body too.
+fn rename_ty_in(t: &Ty, m: &Table<u32>, done: &mut Vec<(Arc<Ty>, Arc<Ty>)>) -> (r: Ty)
+    requires
+        m.wf(),
+        renamed_all(m, old(done)@),
+    ensures
+        typ_of(r) == rn_typ(m, typ_of(*t)),
+        renamed_all(m, final(done)@),
     decreases *t,
 {
     match t {
@@ -237,16 +302,17 @@ pub fn rename_ty(t: &Ty, m: &Table<u32>) -> (r: Ty)
                     i <= args.len(),
                     out@.len() == i,
                     m.wf(),
+                    renamed_all(m, done@),
                     forall|j: int| 0 <= j < args@.len() ==> decreases_to!(*t => args@[j]),
                     forall|j: int|
                         0 <= j < i ==> typ_of(#[trigger] out@[j]) == rn_typ(m, typ_of(args@[j])),
                 decreases args.len() - i,
             {
-                let a = rename_ty(&args[i], m);
+                let a = rename_ty_in(&args[i], m, done);
                 out.push(a);
                 i += 1;
             }
-            let r = rename_ty(ret, m);
+            let r = rename_ty_in(ret, m, done);
             let res = func_ty(out, r);
             proof {
                 let tt = typ_of(*t);
@@ -259,36 +325,48 @@ pub fn rename_ty(t: &Ty, m: &Table<u32>) -> (r: Ty)
             }
             res
         },
-        Ty::Record(row) => record_ty(rename_row(row, m)),
-        Ty::Variant(row) => variant_ty(rename_row(row, m)),
-        Ty::Rec(b, body) => rec_ty(look(m, *b), rename_ty(body, m)),
+        Ty::Record(row) => record_ty(rename_row(row, m, done)),
+        Ty::Variant(row) => variant_ty(rename_row(row, m, done)),
+        Ty::Rec(b, body) => {
+            let new = match renamed_body(done, body, Ghost(m)) {
+                Some(known) => known,
+                None => {
+                    let new = Arc::new(rename_ty_in(body, m, done));
+                    done.push((share(body), share(&new)));
+                    new
+                },
+            };
+            Ty::Rec(look(m, *b), new)
+        },
         _ => copy_const(t),
     }
 }
 
-pub fn rename_row(r: &Row, m: &Table<u32>) -> (res: Row)
+fn rename_row(r: &Row, m: &Table<u32>, done: &mut Vec<(Arc<Ty>, Arc<Ty>)>) -> (res: Row)
     requires
         m.wf(),
+        renamed_all(m, old(done)@),
     ensures
         rw_of(res) == rn_rw(m, rw_of(*r)),
+        renamed_all(m, final(done)@),
     decreases *r,
 {
     match r {
         Row::Empty => empty_row(),
         Row::Var(v) => var_row(look(m, *v)),
         Row::Extend { label, field, method, at, rest } => {
-            let f = rename_ty(field, m);
-            let g = rename_ty(method, m);
-            let tail = rename_row(rest, m);
+            let f = rename_ty_in(field, m, done);
+            let g = rename_ty_in(method, m, done);
+            let tail = rename_row(rest, m, done);
             proof {
                 reveal_with_fuel(rn_rw, 2);
             }
             extend_row(label, f, g, at, tail)
         },
         Row::Maybe { label, pres, field, method, rest } => {
-            let f = rename_ty(field, m);
-            let g = rename_ty(method, m);
-            let tail = rename_row(rest, m);
+            let f = rename_ty_in(field, m, done);
+            let g = rename_ty_in(method, m, done);
+            let tail = rename_row(rest, m, done);
             proof {
                 reveal_with_fuel(rn_rw, 2);
                 reveal_with_fuel(rn_typ, 2);

@@ -22,6 +22,13 @@
 //! reserved for the pending thunk, which leaves `SPILL_WORDS - 1` for arguments.
 //! A tail call carrying more words than that is an ordinary call that the
 //! call-depth bound counts.
+//!
+//! A call with more spilled arguments than the area holds fills all but the
+//! area's last usable word and passes the rest in a block in the caller's
+//! frame, whose address goes in that last word; the callee copies the block out
+//! before it does anything else. The block dies with the caller's frame, so such
+//! a call is never a `musttail` call: it is an ordinary call the depth bound
+//! counts (ADR 0042, "Calls wider than the spill area").
 
 use super::heap::CLOSURE_CODE_AT;
 use super::*;
@@ -92,6 +99,16 @@ pub const SPILL_WORDS: usize = 8;
 /// The spill word that holds the thunk a tail call left pending, or zero. A
 /// target with a trampoline never spills an ordinary argument into it.
 const PENDING_WORD: usize = SPILL_WORDS - 1;
+
+/// Where a call argument travels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Spill {
+    Register,
+    /// This word of the instance's spill area.
+    Word(usize),
+    /// This word of the block the last usable spill word points to.
+    Block(usize),
+}
 
 /// What a tail call that bounces through the trampoline calls.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -337,37 +354,55 @@ impl Module<'_> {
     }
 
     /// For each of `tys`, the arguments after a signature's `fixed`
-    /// integer-class ones (the instance, the environment, `which`): `None` when
-    /// it travels in a register, or the spill word it uses.
-    pub(crate) fn spill_plan(
-        &self,
-        fixed: usize,
-        tys: &[&str],
-    ) -> Result<Vec<Option<usize>>, EmitError> {
+    /// integer-class ones (the instance, the environment, `which`): where each
+    /// travels. When more are spilled than the area holds, the last usable word
+    /// holds the address of a block carrying the overflow.
+    pub(crate) fn spill_plan(&self, fixed: usize, tys: &[&str]) -> Vec<Spill> {
         let abi = self.options.abi;
         let room = self.spill_room();
-        let (mut ints, mut floats, mut spilled) = (fixed, 0, 0);
-        tys.iter()
+        let (mut ints, mut floats) = (fixed, 0);
+        let in_register: Vec<bool> = tys
+            .iter()
             .map(|ty| {
                 let (used, budget) = if matches!(*ty, "float" | "double") {
                     (&mut floats, abi.float_registers)
                 } else {
                     (&mut ints, abi.int_registers)
                 };
-                if *used < budget {
-                    *used += 1;
-                    return Ok(None);
+                let fits = *used < budget;
+                *used += usize::from(fits);
+                fits
+            })
+            .collect();
+        let count = in_register.iter().filter(|r| !**r).count();
+        let in_words = if count > room { room - 1 } else { room };
+        let mut next = 0;
+        in_register
+            .into_iter()
+            .map(|in_register| {
+                if in_register {
+                    return Spill::Register;
                 }
-                spilled += 1;
-                if spilled > room {
-                    return Err(EmitError::Unsupported(
-                        Backend::Native,
-                        "a call with more arguments than registers and the spill area hold",
-                    ));
+                next += 1;
+                if next <= in_words {
+                    Spill::Word(next - 1)
+                } else {
+                    Spill::Block(next - 1 - in_words)
                 }
-                Ok(Some(spilled - 1))
             })
             .collect()
+    }
+
+    /// Whether a call with these arguments passes some through a block.
+    pub(crate) fn overflows(&self, fixed: usize, tys: &[&str]) -> bool {
+        self.spill_plan(fixed, tys)
+            .iter()
+            .any(|spill| matches!(spill, Spill::Block(_)))
+    }
+
+    /// The spill word that holds a block's address.
+    fn block_word(&self) -> usize {
+        self.spill_room() - 1
     }
 }
 
@@ -588,12 +623,14 @@ impl<'a> FuncLower<'_, 'a> {
             return self.bounce(Bounce::Direct(callee), None, &operands, target.ret);
         }
         let (name, prefix, operands) = self.direct_target(callee, &values);
+        let wide = self.passes_a_block(prefix.len(), &operands);
         let arguments = self.call_arguments(prefix, &operands)?;
         let ret = self.module.ret_ty(target.ret)?;
         self.finish_call(
             format!("call {} {ret} {name}({arguments})", self.cc()),
             target.ret,
             tail,
+            wide,
         )
     }
 
@@ -643,28 +680,38 @@ impl<'a> FuncLower<'_, 'a> {
         let word = self.load_i64_at(&env, CLOSURE_CODE_AT);
         let code = self.emit(format!("inttoptr i64 {word} to ptr"));
         let prefix = vec!["ptr %inst".to_string(), format!("ptr {env}")];
+        let wide = self.passes_a_block(prefix.len(), &operands);
         let arguments = self.call_arguments(prefix, &operands)?;
         let ret = self.module.ret_ty(sig.ret)?;
         self.finish_call(
             format!("call {} {ret} {code}({arguments})", self.cc()),
             sig.ret,
             tail,
+            wide,
         )
     }
 
-    /// Emits `call`: a tail call, or one that waits on a result.
+    fn passes_a_block(&self, fixed: usize, operands: &[(&'static str, String)]) -> bool {
+        let tys: Vec<_> = operands.iter().map(|(ty, _)| *ty).collect();
+        self.module.overflows(fixed, &tys)
+    }
+
+    /// Emits `call`: a tail call, or one that waits on a result. `wide` is a
+    /// call that passes arguments in a block of this frame, which a tail call
+    /// would pop before the callee reads it.
     pub(crate) fn finish_call(
         &mut self,
         call: String,
         ret: MTy,
         tail: bool,
+        wide: bool,
     ) -> Result<Lowered, EmitError> {
         if !tail {
             return Ok(Some(self.bound_call(call, ret)?));
         }
         let abi = self.module.options.abi;
-        if !abi.musttail {
-            if !abi.trampoline {
+        if wide || !abi.musttail {
+            if !abi.musttail && !abi.trampoline {
                 return Err(EmitError::Unsupported(
                     Backend::Native,
                     "a tail call on a target without guaranteed tail calls",
@@ -797,20 +844,39 @@ impl<'a> FuncLower<'_, 'a> {
         operands: &[(&'static str, String)],
     ) -> Result<String, EmitError> {
         let tys: Vec<_> = operands.iter().map(|(ty, _)| *ty).collect();
-        let plan = self.module.spill_plan(prefix.len(), &tys)?;
+        let plan = self.module.spill_plan(prefix.len(), &tys);
+        let blocked = plan.iter().filter(|s| matches!(s, Spill::Block(_))).count();
+        let block = (blocked > 0).then(|| self.alloca(&format!("[{blocked} x i64]")));
         let mut passed = prefix;
         for ((ty, operand), spill) in operands.iter().zip(plan) {
             match spill {
-                None => passed.push(format!("{ty} {operand}")),
-                Some(word) if operand != UNUSED => {
+                Spill::Register => passed.push(format!("{ty} {operand}")),
+                _ if operand == UNUSED => {}
+                Spill::Word(word) => {
                     let value = self.spill_word(ty, operand);
                     let at = self.spill_address(word);
                     self.line(format!("store i64 {value}, ptr {at}"));
                 }
-                Some(_) => {}
+                Spill::Block(index) => {
+                    let value = self.spill_word(ty, operand);
+                    let at = self.block_address(block.as_deref(), index);
+                    self.line(format!("store i64 {value}, ptr {at}"));
+                }
             }
         }
+        if let Some(block) = block {
+            let address = self.emit(format!("ptrtoint ptr {block} to i64"));
+            let at = self.spill_address(self.module.block_word());
+            self.line(format!("store i64 {address}, ptr {at}"));
+        }
         Ok(passed.join(", "))
+    }
+
+    fn block_address(&mut self, block: Option<&str>, index: usize) -> String {
+        let block = block.expect("a block argument has a block");
+        self.emit(format!(
+            "getelementptr inbounds i64, ptr {block}, i64 {index}"
+        ))
     }
 
     fn spill_word(&mut self, ty: &str, operand: &str) -> String {
@@ -850,20 +916,28 @@ impl<'a> FuncLower<'_, 'a> {
         names: &[(&'static str, String)],
     ) -> Result<(String, Vec<String>), EmitError> {
         let tys: Vec<_> = names.iter().map(|(ty, _)| *ty).collect();
-        let plan = self.module.spill_plan(fixed.len(), &tys)?;
+        let plan = self.module.spill_plan(fixed.len(), &tys);
+        let block = plan
+            .iter()
+            .any(|spill| matches!(spill, Spill::Block(_)))
+            .then(|| {
+                let at = self.spill_address(self.module.block_word());
+                let address = self.emit(format!("load i64, ptr {at}"));
+                self.emit(format!("inttoptr i64 {address} to ptr"))
+            });
         let mut operands = Vec::new();
         for ((ty, name), spill) in names.iter().zip(plan) {
-            operands.push(match spill {
-                None => {
+            let at = match spill {
+                Spill::Register => {
                     fixed.push(format!("{ty} {name}"));
-                    name.clone()
+                    operands.push(name.clone());
+                    continue;
                 }
-                Some(word) => {
-                    let at = self.spill_address(word);
-                    let loaded = self.emit(format!("load i64, ptr {at}"));
-                    self.unspill_word(ty, &loaded)
-                }
-            });
+                Spill::Word(word) => self.spill_address(word),
+                Spill::Block(index) => self.block_address(block.as_deref(), index),
+            };
+            let loaded = self.emit(format!("load i64, ptr {at}"));
+            operands.push(self.unspill_word(ty, &loaded));
         }
         self.prologue = std::mem::take(&mut self.body);
         Ok((fixed.join(", "), operands))
