@@ -84,5 +84,7 @@ headers ^\.github/workflows/ci\.yml$
 
 # apple.yml: the SwiftUI hosts. The engine's Rust crates are covered by `rust` on Linux.
 apple ^hosts/apple/
+apple ^cli/src/ios_project\.rs$
+apple ^native/uikit/
 apple ^editor/document\.goat$
 apple ^\.github/workflows/apple\.yml$
