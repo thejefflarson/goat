@@ -1,0 +1,12 @@
+# conformance/tests/threads.rs swaps this no-op for a host call that logs each answer.
+note = program(n) do done
+norm = program(r) do r.v.x + r.w.x done
+walk = program(n, sum, r) do
+  if n == 0 then sum else walk(n - 1, sum + norm(r), r) done
+done
+r = {v: {x: 1}, w: {x: 2}}
+walker = program() do walk(20000, 0, r) done
+one = spawn(walker)
+two = spawn(walker)
+three = spawn(walker)
+note(walk(20000, 0, r) + unwrap(one.receive()) + unwrap(two.receive()) + unwrap(three.receive()))

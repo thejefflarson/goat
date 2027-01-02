@@ -1,0 +1,33 @@
+# conformance/tests/threads.rs swaps this no-op for a host call that logs each answer.
+note = program(n) do done
+stage = program(inbox, outbox) do
+  n = inbox.receive();
+  if n == 0 then outbox.send(0) else
+    outbox.send(n + 1);
+    stage(inbox, outbox)
+  done
+done
+feed = program(outbox, n) do
+  if n > 40 then outbox.send(0) else
+    outbox.send(n);
+    feed(outbox, n + 1)
+  done
+done
+drain = program(inbox, total) do
+  n = inbox.receive();
+  if n == 0 then total else
+    note(n);
+    drain(inbox, total + n)
+  done
+done
+a = channel();
+b = channel();
+c = channel();
+d = channel();
+e = channel();
+feed(a, 1);
+spawn(program() do stage(a, b) done);
+spawn(program() do stage(b, c) done);
+spawn(program() do stage(c, d) done);
+spawn(program() do stage(d, e) done);
+print(drain(e, 0))

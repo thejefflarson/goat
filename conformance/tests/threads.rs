@@ -145,148 +145,42 @@ print(answer)"
     }
 }
 
+/// The no-op `note` each Kahn program in native/tsan/kahn defines, which ThreadSanitizer's job
+/// runs as a standalone binary with no test host.
+const NOTE_STUB: &str = "note = program(n) do done\n";
+
+/// A program shared with the ThreadSanitizer job, its `note` made a host call.
+fn kahn(name: &'static str, shared: &str) -> Program {
+    assert!(shared.contains(NOTE_STUB), "{name} defines the no-op note");
+    Program {
+        name,
+        source: shared.replacen(NOTE_STUB, NOTE, 1),
+    }
+}
+
 /// A chain of stages that each add one, fed 1 to 40 before any stage starts.
 fn increment_pipeline() -> Program {
-    let source = format!(
-        "{NOTE}stage = program(inbox, outbox) do
-  n = inbox.receive();
-  if n == 0 then outbox.send(0) else
-    outbox.send(n + 1);
-    stage(inbox, outbox)
-  done
-done
-feed = program(outbox, n) do
-  if n > 40 then outbox.send(0) else
-    outbox.send(n);
-    feed(outbox, n + 1)
-  done
-done
-drain = program(inbox, total) do
-  n = inbox.receive();
-  if n == 0 then total else
-    note(n);
-    drain(inbox, total + n)
-  done
-done
-a = channel();
-b = channel();
-c = channel();
-d = channel();
-e = channel();
-feed(a, 1);
-spawn(program() do stage(a, b) done);
-spawn(program() do stage(b, c) done);
-spawn(program() do stage(c, d) done);
-spawn(program() do stage(d, e) done);
-print(drain(e, 0))"
-    );
-    Program {
-        name: "increment pipeline",
-        source,
-    }
+    kahn(
+        "increment pipeline",
+        include_str!("../../native/tsan/kahn/increment.goat"),
+    )
 }
 
 /// A sieve: one stage per prime drops the multiples of its prime from what flows through.
 fn filter_pipeline() -> Program {
-    let source = format!(
-        "{NOTE}filter = program(prime, inbox, outbox) do
-  n = inbox.receive();
-  if n == 0 then outbox.send(0) else
-    if n % prime == 0 and n != prime then filter(prime, inbox, outbox) else
-      outbox.send(n);
-      filter(prime, inbox, outbox)
-    done
-  done
-done
-feed = program(outbox, n) do
-  if n > 150 then outbox.send(0) else
-    outbox.send(n);
-    feed(outbox, n + 1)
-  done
-done
-drain = program(inbox, kept) do
-  n = inbox.receive();
-  if n == 0 then kept else
-    note(n);
-    drain(inbox, kept + 1)
-  done
-done
-c0 = channel();
-c1 = channel();
-c2 = channel();
-c3 = channel();
-c4 = channel();
-c5 = channel();
-c6 = channel();
-feed(c0, 2);
-spawn(program() do filter(2, c0, c1) done);
-spawn(program() do filter(3, c1, c2) done);
-spawn(program() do filter(5, c2, c3) done);
-spawn(program() do filter(7, c3, c4) done);
-spawn(program() do filter(11, c4, c5) done);
-spawn(program() do filter(13, c5, c6) done);
-print(drain(c6, 0))"
-    );
-    Program {
-        name: "filter pipeline",
-        source,
-    }
+    kahn(
+        "filter pipeline",
+        include_str!("../../native/tsan/kahn/sieve.goat"),
+    )
 }
 
 /// Six workers with an inbox and an outbox each, dealt numbers by the root and read in lane
 /// order. A worker counts the primes up to fifty times its number.
 fn worker_pipeline() -> Program {
-    let counting = before(&example("canvas/background.goat"), "init = ");
-    let source = format!(
-        "{NOTE}{counting}
-worker = program(inbox, outbox) do
-  n = inbox.receive();
-  if n == 0 then outbox.send(0) else
-    outbox.send(primes_to(n * 50, 2, 0));
-    worker(inbox, outbox)
-  done
-done
-lane = program() do {{inbox: channel(), outbox: channel()}} done
-deal = program(inbox, n) do
-  if n > 60 then inbox.send(0) else
-    inbox.send(n);
-    deal(inbox, n + 6)
-  done
-done
-feed = program(lanes, first) do
-  match lanes do
-    [one, ...rest] then deal(one.inbox, first); feed(rest, first + 1)
-    [] then 0
-  done
-done
-start = program(lanes) do
-  match lanes do
-    [one, ...rest] then spawn(program() do worker(one.inbox, one.outbox) done); start(rest)
-    [] then 0
-  done
-done
-collect = program(outbox, total) do
-  n = outbox.receive();
-  if n == 0 then total else
-    note(n);
-    collect(outbox, total + n)
-  done
-done
-collect_all = program(lanes, total) do
-  match lanes do
-    [one, ...rest] then collect_all(rest, collect(one.outbox, total))
-    [] then total
-  done
-done
-lanes = [lane(), lane(), lane(), lane(), lane(), lane()];
-feed(lanes, 1);
-start(lanes);
-print(collect_all(lanes, 0))"
-    );
-    Program {
-        name: "worker pipeline",
-        source,
-    }
+    kahn(
+        "worker pipeline",
+        include_str!("../../native/tsan/kahn/workers.goat"),
+    )
 }
 
 /// What the interpreter, which runs each task to the end at `spawn`, says `program` does.
@@ -417,12 +311,17 @@ fn agrees_with_the_interpreter(runtime: Runtime, program: &Program) {
         }
         return;
     }
+    native_agrees(program, &oracle);
+}
+
+/// `program` built natively agrees with `oracle` under every setting.
+fn native_agrees(program: &Program, oracle: &Observed) {
     let mut library = build(program);
     for setting in SETTINGS {
         library = setting.apply(library);
         for run in 1..=setting.runs() {
             assert_eq!(
-                observe(run_library(&library, TestHost::default())),
+                &observe(run_library(&library, TestHost::default())),
                 oracle,
                 "{}: {setting:?}, run {run}",
                 program.name
@@ -457,26 +356,10 @@ fn the_worker_pipeline_agrees_everywhere(runtime: Runtime) {
 
 /// Tasks walk the same list at once, so each cell is unpacked while others hold it.
 fn shared_walk() -> Program {
-    Program {
-        name: "shared walk",
-        source: format!(
-            "{NOTE}build = program(i, acc) do
-  if i == 0 then acc else build(i - 1, link({{v: i}}, acc)) done
-done
-walk = program(xs, sum) do
-  match xs do
-    [q, ...later] then walk(later, sum + q.v)
-    [] then sum
-  done
-done
-xs = build(500, [])
-walker = program() do walk(xs, 0) done
-one = spawn(walker)
-two = spawn(walker)
-three = spawn(walker)
-note(walk(xs, 0) + unwrap(one.receive()) + unwrap(two.receive()) + unwrap(three.receive()))"
-        ),
-    }
+    kahn(
+        "shared walk",
+        include_str!("../../native/tsan/kahn/shared_walk.goat"),
+    )
 }
 
 fn a_list_walked_by_several_tasks_agrees_everywhere(runtime: Runtime) {
@@ -485,37 +368,10 @@ fn a_list_walked_by_several_tasks_agrees_everywhere(runtime: Runtime) {
 
 /// Tasks take apart the same records at once, so their fields are read while others hold them.
 fn shared_records() -> Program {
-    Program {
-        name: "shared records",
-        source: format!(
-            "{NOTE}build = program(i, acc) do
-  if i == 0 then acc else
-    build(i - 1, link({{a: link(i, []), b: link(i, []), c: link(i, [])}}, acc))
-  done
-done
-head = program(xs) do
-  match xs do
-    [x, ...later] then x
-    [] then 0
-  done
-done
-step = program(r) do {{a: r.b, b: r.a, c: r.c}} done
-walk = program(xs, sum) do
-  match xs do
-    [r, ...later] then
-      s = step(r)
-      walk(later, sum + head(s.a) + head(s.c))
-    [] then sum
-  done
-done
-xs = build(500, [])
-walker = program() do walk(xs, 0) done
-one = spawn(walker)
-two = spawn(walker)
-three = spawn(walker)
-note(walk(xs, 0) + unwrap(one.receive()) + unwrap(two.receive()) + unwrap(three.receive()))"
-        ),
-    }
+    kahn(
+        "shared records",
+        include_str!("../../native/tsan/kahn/shared_records.goat"),
+    )
 }
 
 fn records_read_by_several_tasks_agree_everywhere(runtime: Runtime) {
@@ -524,25 +380,63 @@ fn records_read_by_several_tasks_agree_everywhere(runtime: Runtime) {
 
 /// Tasks lend the same records to a leaf function at once, so none of them counts what it reads.
 fn shared_lenders() -> Program {
-    Program {
-        name: "shared lenders",
-        source: format!(
-            "{NOTE}norm = program(r) do r.v.x + r.w.x done
-walk = program(n, sum, r) do
-  if n == 0 then sum else walk(n - 1, sum + norm(r), r) done
-done
-r = {{v: {{x: 1}}, w: {{x: 2}}}}
-walker = program() do walk(20000, 0, r) done
-one = spawn(walker)
-two = spawn(walker)
-three = spawn(walker)
-note(walk(20000, 0, r) + unwrap(one.receive()) + unwrap(two.receive()) + unwrap(three.receive()))"
-        ),
-    }
+    kahn(
+        "shared lenders",
+        include_str!("../../native/tsan/kahn/shared_lenders.goat"),
+    )
 }
 
 fn records_lent_by_several_tasks_agree_everywhere(runtime: Runtime) {
     agrees_with_the_interpreter(runtime, &shared_lenders());
+}
+
+/// `n` rounds of tasks that fail holding nothing of their own: one whose closure captures
+/// nothing, one that captures, and one that traps, each heard twice.
+fn failed_tasks(n: usize) -> Program {
+    Program {
+        name: "failed tasks that hold nothing",
+        source: format!(
+            "always = program() do true done
+hear = program(job) do
+  ignored = job.receive();
+  ignored_again = job.try_receive();
+  0
+done
+go = program(i, n) do
+  if i < n then
+    hear(spawn(program() do 1 // 0 done));
+    hear(spawn(program() do i // 0 done));
+    hear(spawn(program() do if always() then trap(\"no\") else 1 done done));
+    go(i + 1, n)
+  else n done
+done
+print(go(0, {n}))"
+        ),
+    }
+}
+
+fn a_failed_task_leaves_nothing_of_its_own_allocated(runtime: Runtime) {
+    if on_failure(task_host(runtime)) == OnFailure::Stops {
+        return;
+    }
+    for n in [1, 200] {
+        let program = failed_tasks(n);
+        let oracle = Observed {
+            printed: vec![n.to_string()],
+            log: Vec::new(),
+            live: 0,
+        };
+        assert_eq!(expected(&program), oracle, "{n} rounds, the interpreter");
+        let (printed, live) = compiled(runtime, &program.source);
+        assert_eq!((printed, live), (oracle.printed.clone(), 0), "{n} rounds");
+        if runtime == Runtime::Wasmtime {
+            threaded_wasm_agrees(&program, &oracle);
+            pulley_agrees(&program, &oracle);
+        }
+        if runtime == Runtime::Native {
+            native_agrees(&program, &oracle);
+        }
+    }
 }
 
 fn a_failed_task_does_what_its_host_says(runtime: Runtime) {
@@ -577,7 +471,7 @@ fn a_failed_task_that_must_stop_the_program_does(runtime: Runtime) {
     }
 }
 
-conformance::suite!(Wasmtime Wamr Native; a_failed_task_does_what_its_host_says a_failed_task_that_must_stop_the_program_does mandelbrot_agrees_everywhere creatures_agree_everywhere the_background_job_agrees_everywhere the_increment_pipeline_agrees_everywhere the_filter_pipeline_agrees_everywhere the_worker_pipeline_agrees_everywhere a_list_walked_by_several_tasks_agrees_everywhere records_read_by_several_tasks_agree_everywhere records_lent_by_several_tasks_agree_everywhere);
+conformance::suite!(Wasmtime Wamr Native; a_failed_task_does_what_its_host_says a_failed_task_leaves_nothing_of_its_own_allocated a_failed_task_that_must_stop_the_program_does mandelbrot_agrees_everywhere creatures_agree_everywhere the_background_job_agrees_everywhere the_increment_pipeline_agrees_everywhere the_filter_pipeline_agrees_everywhere the_worker_pipeline_agrees_everywhere a_list_walked_by_several_tasks_agrees_everywhere records_read_by_several_tasks_agree_everywhere records_lent_by_several_tasks_agree_everywhere);
 
 /// Two tasks that each poll for a message only the other sends, while the root waits on the
 /// first. Stuck detection counts a thread as blocked only inside `receive` or a task's `receive`,

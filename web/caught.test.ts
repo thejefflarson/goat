@@ -96,8 +96,7 @@ for i from 1 to 10000 do
 done`);
   const { output, liveAllocs } = await run(module);
   assert.deepEqual(output, ["no"]);
-  // What a failed task's unfinished calls held stays allocated (ADR 0050): a few blocks a task.
-  assert.ok(liveAllocs! <= 10 * 10000, String(liveAllocs));
+  assert.equal(liveAllocs, 0);
 });
 
 // A window that spawns a failing task in every `update` and `draw`, and draws a circle whose

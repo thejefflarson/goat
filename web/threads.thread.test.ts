@@ -146,14 +146,35 @@ test("a task's host call the page refuses is its failure", async () => {
 test("a failed task keeps what its unfinished calls held, and its seat goes to the next", async () => {
   const events = await ends(`fail = program(n) do
   if n > 0 then
-    job = spawn(program() do 1 // 0 done);
+    job = spawn(program() do trap(join_text("n", "o")) done);
     ignored = job.receive();
     fail(n - 1)
   else 0 done
 done
 print(fail(100))`);
-  // One block each: the job's closure.
+  // One block each: the text `trap` was given, which the stopped call still held.
   assert.deepEqual(events, ["output:0", "finished:100"]);
+});
+
+test("a failed task leaves nothing of its own allocated", async () => {
+  for (const rounds of [1, 20]) {
+    const events = await ends(`always = program() do true done
+hear = program(job) do
+  ignored = job.receive();
+  ignored_again = job.try_receive();
+  0
+done
+go = program(i, n) do
+  if i < n then
+    hear(spawn(program() do 1 // 0 done));
+    hear(spawn(program() do i // 0 done));
+    hear(spawn(program() do if always() then trap("no") else 1 done done));
+    go(i + 1, n)
+  else n done
+done
+print(go(0, ${rounds}))`);
+    assert.deepEqual(events, [`output:${rounds}`, "finished:0"], String(rounds));
+  }
 });
 
 test("a task that runs out of stack still stops the program", async () => {
