@@ -1,0 +1,15 @@
+# The shared list and record are read by every task `change_together` starts.
+build = program(i, acc) do
+  if i == 0 then acc else build(i - 1, link({v: i}, acc)) done
+done
+walk = program(xs, sum) do
+  match xs do
+    [q, ...later] then walk(later, sum + q.v)
+    [] then sum
+  done
+done
+shared = build(300, [])
+scale = {by: 3}
+part = program(q) do {v: walk(shared, q.v) * scale.by} done
+results = change_together(build(64, []), part);
+print(walk(results, 0))

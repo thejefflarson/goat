@@ -1,0 +1,23 @@
+# Tasks that fail answer `Err`, each received where only one thread prints at a time.
+always = program() do true done
+fail = program(why) do spawn(program() do if always() then trap(why) else 1 done done) done
+say = program(job) do match job.receive() do Ok(n) then print(n) Err(why) then print(why) done done
+job = fail("boom");
+say(job);
+say(job);
+print(job.try_receive());
+say(fail(join_text("né ", "boom")));
+print(spawn(program() do 1 // 0 done).receive());
+part = program(xs) do [a, b] = xs; a + b done
+print(spawn(program() do part([1]) done).receive());
+one = fail("one");
+two = fail("two");
+say(two);
+say(one);
+waiter = spawn(program() do say(fail("inner")); 7 done);
+say(waiter);
+handles = channel();
+handles.send(fail("sent along"));
+reader = spawn(program() do say(handles.receive()); 8 done);
+say(reader);
+print("still running")

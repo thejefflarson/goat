@@ -145,148 +145,42 @@ print(answer)"
     }
 }
 
+/// The no-op `note` each Kahn program in native/tsan/kahn defines, which ThreadSanitizer's job
+/// runs as a standalone binary with no test host.
+const NOTE_STUB: &str = "note = program(n) do done\n";
+
+/// A program shared with the ThreadSanitizer job, its `note` made a host call.
+fn kahn(name: &'static str, shared: &str) -> Program {
+    assert!(shared.contains(NOTE_STUB), "{name} defines the no-op note");
+    Program {
+        name,
+        source: shared.replacen(NOTE_STUB, NOTE, 1),
+    }
+}
+
 /// A chain of stages that each add one, fed 1 to 40 before any stage starts.
 fn increment_pipeline() -> Program {
-    let source = format!(
-        "{NOTE}stage = program(inbox, outbox) do
-  n = inbox.receive();
-  if n == 0 then outbox.send(0) else
-    outbox.send(n + 1);
-    stage(inbox, outbox)
-  done
-done
-feed = program(outbox, n) do
-  if n > 40 then outbox.send(0) else
-    outbox.send(n);
-    feed(outbox, n + 1)
-  done
-done
-drain = program(inbox, total) do
-  n = inbox.receive();
-  if n == 0 then total else
-    note(n);
-    drain(inbox, total + n)
-  done
-done
-a = channel();
-b = channel();
-c = channel();
-d = channel();
-e = channel();
-feed(a, 1);
-spawn(program() do stage(a, b) done);
-spawn(program() do stage(b, c) done);
-spawn(program() do stage(c, d) done);
-spawn(program() do stage(d, e) done);
-print(drain(e, 0))"
-    );
-    Program {
-        name: "increment pipeline",
-        source,
-    }
+    kahn(
+        "increment pipeline",
+        include_str!("../../native/tsan/kahn/increment.goat"),
+    )
 }
 
 /// A sieve: one stage per prime drops the multiples of its prime from what flows through.
 fn filter_pipeline() -> Program {
-    let source = format!(
-        "{NOTE}filter = program(prime, inbox, outbox) do
-  n = inbox.receive();
-  if n == 0 then outbox.send(0) else
-    if n % prime == 0 and n != prime then filter(prime, inbox, outbox) else
-      outbox.send(n);
-      filter(prime, inbox, outbox)
-    done
-  done
-done
-feed = program(outbox, n) do
-  if n > 150 then outbox.send(0) else
-    outbox.send(n);
-    feed(outbox, n + 1)
-  done
-done
-drain = program(inbox, kept) do
-  n = inbox.receive();
-  if n == 0 then kept else
-    note(n);
-    drain(inbox, kept + 1)
-  done
-done
-c0 = channel();
-c1 = channel();
-c2 = channel();
-c3 = channel();
-c4 = channel();
-c5 = channel();
-c6 = channel();
-feed(c0, 2);
-spawn(program() do filter(2, c0, c1) done);
-spawn(program() do filter(3, c1, c2) done);
-spawn(program() do filter(5, c2, c3) done);
-spawn(program() do filter(7, c3, c4) done);
-spawn(program() do filter(11, c4, c5) done);
-spawn(program() do filter(13, c5, c6) done);
-print(drain(c6, 0))"
-    );
-    Program {
-        name: "filter pipeline",
-        source,
-    }
+    kahn(
+        "filter pipeline",
+        include_str!("../../native/tsan/kahn/sieve.goat"),
+    )
 }
 
 /// Six workers with an inbox and an outbox each, dealt numbers by the root and read in lane
 /// order. A worker counts the primes up to fifty times its number.
 fn worker_pipeline() -> Program {
-    let counting = before(&example("canvas/background.goat"), "init = ");
-    let source = format!(
-        "{NOTE}{counting}
-worker = program(inbox, outbox) do
-  n = inbox.receive();
-  if n == 0 then outbox.send(0) else
-    outbox.send(primes_to(n * 50, 2, 0));
-    worker(inbox, outbox)
-  done
-done
-lane = program() do {{inbox: channel(), outbox: channel()}} done
-deal = program(inbox, n) do
-  if n > 60 then inbox.send(0) else
-    inbox.send(n);
-    deal(inbox, n + 6)
-  done
-done
-feed = program(lanes, first) do
-  match lanes do
-    [one, ...rest] then deal(one.inbox, first); feed(rest, first + 1)
-    [] then 0
-  done
-done
-start = program(lanes) do
-  match lanes do
-    [one, ...rest] then spawn(program() do worker(one.inbox, one.outbox) done); start(rest)
-    [] then 0
-  done
-done
-collect = program(outbox, total) do
-  n = outbox.receive();
-  if n == 0 then total else
-    note(n);
-    collect(outbox, total + n)
-  done
-done
-collect_all = program(lanes, total) do
-  match lanes do
-    [one, ...rest] then collect_all(rest, collect(one.outbox, total))
-    [] then total
-  done
-done
-lanes = [lane(), lane(), lane(), lane(), lane(), lane()];
-feed(lanes, 1);
-start(lanes);
-print(collect_all(lanes, 0))"
-    );
-    Program {
-        name: "worker pipeline",
-        source,
-    }
+    kahn(
+        "worker pipeline",
+        include_str!("../../native/tsan/kahn/workers.goat"),
+    )
 }
 
 /// What the interpreter, which runs each task to the end at `spawn`, says `program` does.
@@ -462,26 +356,10 @@ fn the_worker_pipeline_agrees_everywhere(runtime: Runtime) {
 
 /// Tasks walk the same list at once, so each cell is unpacked while others hold it.
 fn shared_walk() -> Program {
-    Program {
-        name: "shared walk",
-        source: format!(
-            "{NOTE}build = program(i, acc) do
-  if i == 0 then acc else build(i - 1, link({{v: i}}, acc)) done
-done
-walk = program(xs, sum) do
-  match xs do
-    [q, ...later] then walk(later, sum + q.v)
-    [] then sum
-  done
-done
-xs = build(500, [])
-walker = program() do walk(xs, 0) done
-one = spawn(walker)
-two = spawn(walker)
-three = spawn(walker)
-note(walk(xs, 0) + unwrap(one.receive()) + unwrap(two.receive()) + unwrap(three.receive()))"
-        ),
-    }
+    kahn(
+        "shared walk",
+        include_str!("../../native/tsan/kahn/shared_walk.goat"),
+    )
 }
 
 fn a_list_walked_by_several_tasks_agrees_everywhere(runtime: Runtime) {
@@ -490,37 +368,10 @@ fn a_list_walked_by_several_tasks_agrees_everywhere(runtime: Runtime) {
 
 /// Tasks take apart the same records at once, so their fields are read while others hold them.
 fn shared_records() -> Program {
-    Program {
-        name: "shared records",
-        source: format!(
-            "{NOTE}build = program(i, acc) do
-  if i == 0 then acc else
-    build(i - 1, link({{a: link(i, []), b: link(i, []), c: link(i, [])}}, acc))
-  done
-done
-head = program(xs) do
-  match xs do
-    [x, ...later] then x
-    [] then 0
-  done
-done
-step = program(r) do {{a: r.b, b: r.a, c: r.c}} done
-walk = program(xs, sum) do
-  match xs do
-    [r, ...later] then
-      s = step(r)
-      walk(later, sum + head(s.a) + head(s.c))
-    [] then sum
-  done
-done
-xs = build(500, [])
-walker = program() do walk(xs, 0) done
-one = spawn(walker)
-two = spawn(walker)
-three = spawn(walker)
-note(walk(xs, 0) + unwrap(one.receive()) + unwrap(two.receive()) + unwrap(three.receive()))"
-        ),
-    }
+    kahn(
+        "shared records",
+        include_str!("../../native/tsan/kahn/shared_records.goat"),
+    )
 }
 
 fn records_read_by_several_tasks_agree_everywhere(runtime: Runtime) {
@@ -529,21 +380,10 @@ fn records_read_by_several_tasks_agree_everywhere(runtime: Runtime) {
 
 /// Tasks lend the same records to a leaf function at once, so none of them counts what it reads.
 fn shared_lenders() -> Program {
-    Program {
-        name: "shared lenders",
-        source: format!(
-            "{NOTE}norm = program(r) do r.v.x + r.w.x done
-walk = program(n, sum, r) do
-  if n == 0 then sum else walk(n - 1, sum + norm(r), r) done
-done
-r = {{v: {{x: 1}}, w: {{x: 2}}}}
-walker = program() do walk(20000, 0, r) done
-one = spawn(walker)
-two = spawn(walker)
-three = spawn(walker)
-note(walk(20000, 0, r) + unwrap(one.receive()) + unwrap(two.receive()) + unwrap(three.receive()))"
-        ),
-    }
+    kahn(
+        "shared lenders",
+        include_str!("../../native/tsan/kahn/shared_lenders.goat"),
+    )
 }
 
 fn records_lent_by_several_tasks_agree_everywhere(runtime: Runtime) {

@@ -1,0 +1,3 @@
+# ThreadSanitizer suppressions for the tsan CI job (.github/workflows/ci.yml). Empty on purpose:
+# a race in the runtime or the generated code is a bug to fix, not to silence. Add an entry only
+# with a comment above it naming the race, why it is benign or foreign, and the issue that removes it.

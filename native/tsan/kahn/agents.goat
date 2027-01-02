@@ -1,0 +1,16 @@
+# Agents that each own a running total, fed from the root, which then reads what they ended with.
+tally = program(total, n) do if n == 0 then None else Some(total + n) done done
+feed = program(inbox, n) do
+  if n > 200 then inbox.send(0) else
+    inbox.send(n);
+    feed(inbox, n + 1)
+  done
+done
+start = program(first) do
+  inbox = channel();
+  job = agent(inbox, 0, tally);
+  feed(inbox, first);
+  job
+done
+jobs = change_each([1, 2, 3, 4, 5, 6], start);
+print(change_each(jobs, program(job) do unwrap(job.receive()) done))
