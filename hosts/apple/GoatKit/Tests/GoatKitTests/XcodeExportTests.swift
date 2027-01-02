@@ -64,48 +64,6 @@ final class XcodeProjectTests: XCTestCase {
             "the project file parses")
     }
 
-    /// Xcode builds what the sandbox wrote, unsigned, for both SDKs, so the
-    /// project file, its escaped name and the runtimes Goat carries all hold up.
-    func testXcodeBuildsTheExportedProjectForTheSimulatorAndForDevices() throws {
-        let runtimes = try carried()
-        let folder = scratch.appendingPathComponent(projectName)
-        let outcome = XcodeExport.run(program: interactive, runtimes: runtimes, to: folder)
-        guard case .written(let project) = outcome else {
-            return XCTFail(outcome.problem ?? "no project")
-        }
-        for sdk in ["iphonesimulator", "iphoneos"] {
-            let derived = scratch.appendingPathComponent("dd-\(sdk)")
-            let (status, log) = try xcodebuild([
-                "-project", project.path, "-scheme", projectName, "-sdk", sdk,
-                "-configuration", "Release", "-derivedDataPath", derived.path,
-                "CODE_SIGNING_ALLOWED=NO", "build",
-            ])
-            XCTAssertEqual(
-                status, 0,
-                log.split(separator: "\n").filter { $0.contains("error:") }.joined(separator: "\n"))
-            let executable = derived.appendingPathComponent(
-                "Build/Products/Release-\(sdk)/\(projectName).app/\(projectName)")
-            XCTAssertTrue(FileManager.default.isExecutableFile(atPath: executable.path), sdk)
-        }
-    }
-
-    /// The selected Xcode's own `xcodebuild`: the sandbox refuses the `/usr/bin` shim.
-    private func xcodebuild(_ arguments: [String]) throws -> (Int32, String) {
-        let developer =
-            (try? FileManager.default.destinationOfSymbolicLink(atPath: "/var/db/xcode_select_link"))
-            ?? "/Applications/Xcode.app/Contents/Developer"
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: developer + "/usr/bin/xcodebuild")
-        process.arguments = arguments
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = pipe
-        try process.run()
-        let log = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        return (process.terminationStatus, String(decoding: log, as: UTF8.self))
-    }
-
     func testAFolderGoatDidNotMakeIsRefusedAndLeftAlone() throws {
         let runtimes = try carried()
         let folder = scratch.appendingPathComponent("Documents")

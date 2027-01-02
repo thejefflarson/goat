@@ -213,3 +213,43 @@ fn a_run_once_program_writes_no_project() {
     );
     assert!(!project.exists());
 }
+
+/// Xcode builds a project holding the runtimes `stage-engine.sh` puts in Goat,
+/// unsigned, for both SDKs. It runs here and not in the sandboxed test host,
+/// where `actool` finds no simulator runtime on CI's runner.
+#[test]
+#[ignore = "needs the staged runtimes and Xcode's iOS platform"]
+fn xcode_builds_a_project_holding_the_staged_runtimes() {
+    let staged = Path::new(env!("CARGO_MANIFEST_DIR")).with_file_name("Frameworks");
+    let runtimes = Runtimes {
+        device: staged.join("libgoat_native-ios.a"),
+        simulator: Some(staged.join("libgoat_native-ios-sim.a")),
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let name = "Kid's \"Best\" Café";
+    let project = dir.path().join(name);
+    export_xcode(BOUNCE, &project, &runtimes).unwrap_or_else(|e| panic!("{e:?}"));
+    for sdk in ["iphonesimulator", "iphoneos"] {
+        let derived = dir.path().join(format!("dd-{sdk}"));
+        let built = Command::new("xcodebuild")
+            .arg("-project")
+            .arg(project.join(format!("{name}.xcodeproj")))
+            .args(["-scheme", name, "-sdk", sdk, "-configuration", "Release"])
+            .arg("-derivedDataPath")
+            .arg(&derived)
+            .args(["CODE_SIGNING_ALLOWED=NO", "build"])
+            .output()
+            .expect("run xcodebuild");
+        assert!(
+            built.status.success(),
+            "{sdk}: {}",
+            String::from_utf8_lossy(&built.stdout)
+                .lines()
+                .filter(|line| line.contains("error:"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+        let executable = derived.join(format!("Build/Products/Release-{sdk}/{name}.app/{name}"));
+        assert!(executable.is_file(), "{sdk}");
+    }
+}

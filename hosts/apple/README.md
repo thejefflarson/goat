@@ -263,9 +263,11 @@ Resources, staged by `scripts/stage-engine.sh`.
 Exporting over a previous export replaces it, including the team chosen in Xcode. A folder goat did
 not write, or one with files added to it, is refused.
 
-Tests: `XcodeExportTests.swift` exports inside the sandbox and builds the project there with
-`xcodebuild` for both SDKs (it needs Xcode and its iOS platform); `engine/tests/native_export.rs`
-covers what may be replaced; `cli/tests/native_build.rs` covers the CLI's projects.
+Tests: `XcodeExportTests.swift` writes the project inside the sandbox;
+`engine/tests/native_export.rs` covers what may be replaced, and its ignored test builds a project
+holding the staged runtimes with `xcodebuild` for both SDKs, which CI's `apple` job runs (after
+`scripts/stage-engine.sh`, `cargo test -p goat_apple --release --target aarch64-apple-darwin
+--test native_export -- --ignored`); `cli/tests/native_build.rs` covers the CLI's projects.
 
 ## iOS app, exported ahead of time (simulator and device)
 
