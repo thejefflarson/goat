@@ -645,9 +645,9 @@ fn an_ios_target_builds_an_app_and_nothing_else() {
 
 /// An iOS simulator app (ADR 0043), cross-built on a Mac with Xcode's iOS
 /// simulator SDK and the runtime built for `aarch64-apple-ios-sim`
-/// (`rustup target add aarch64-apple-ios-sim`). Without them the tests skip.
-/// Running the app needs a simulator, so that test is opt-in:
-/// `GOAT_IOS_SIMULATOR_TEST=1`.
+/// (`rustup target add aarch64-apple-ios-sim`). Without them the tests skip,
+/// except in CI (`$CI`), where they fail. Running the app boots a simulator, so
+/// that test is `#[ignore]`d: `cargo nextest run --run-ignored all` runs it.
 #[cfg(target_os = "macos")]
 mod ios_simulator {
     use super::*;
@@ -661,6 +661,11 @@ mod ios_simulator {
         out.status
             .success()
             .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+    }
+
+    fn skip(why: &str) {
+        assert!(std::env::var_os("CI").is_none(), "CI must not skip: {why}");
+        eprintln!("skipped: {why}");
     }
 
     /// The runtime library for the simulator, built into the workspace's
@@ -715,10 +720,9 @@ mod ios_simulator {
 
     #[test]
     fn the_app_is_an_ios_simulator_bundle_with_a_signature() {
-        needs_clang!();
         let lib = match runtime() {
             Ok(lib) => lib,
-            Err(why) => return eprintln!("skipped: {why}"),
+            Err(why) => return skip(&why),
         };
         let dir = tempfile::tempdir().unwrap();
         let app = build_ios_app(dir.path(), CATCH, &lib);
@@ -748,10 +752,9 @@ mod ios_simulator {
 
     #[test]
     fn a_device_app_is_an_ios_bundle_with_an_icon_and_a_signature() {
-        needs_clang!();
         let lib = match runtime_for("iphoneos", DEVICE_TARGET) {
             Ok(lib) => lib,
-            Err(why) => return eprintln!("skipped: {why}"),
+            Err(why) => return skip(&why),
         };
         let dir = tempfile::tempdir().unwrap();
         let app = dir.path().join("Catch.app");
@@ -900,13 +903,12 @@ mod ios_simulator {
     /// icon and the runtime for each SDK all have to be right.
     #[test]
     fn xcode_builds_the_exported_project_for_the_simulator_and_for_devices() {
-        needs_clang!();
         if tool(&["xcodebuild", "-version"]).is_none() {
-            return eprintln!("skipped: Xcode is not installed");
+            return skip("Xcode is not installed");
         }
         for (sdk, target) in [("iphonesimulator", TARGET), ("iphoneos", DEVICE_TARGET)] {
             if let Err(why) = runtime_for(sdk, target) {
-                return eprintln!("skipped: {why}");
+                return skip(&why);
             }
         }
         let dir = tempfile::tempdir().unwrap();
@@ -968,12 +970,23 @@ mod ios_simulator {
             .collect()
     }
 
-    #[test]
-    fn the_app_draws_what_the_mac_binary_draws() {
-        needs_clang!();
-        if std::env::var_os("GOAT_IOS_SIMULATOR_TEST").is_none() {
-            return eprintln!("skipped: set GOAT_IOS_SIMULATOR_TEST=1 to run in the simulator");
+    /// The first available iPhone, unless `$GOAT_IOS_SIMULATOR_DEVICE` names one.
+    fn simulator() -> String {
+        if let Ok(named) = std::env::var("GOAT_IOS_SIMULATOR_DEVICE") {
+            return named;
         }
+        tool(&["xcrun", "simctl", "list", "devices", "available"])
+            .expect("simctl lists the devices")
+            .lines()
+            .find(|line| line.contains("iPhone"))
+            .and_then(|line| line.split(['(', ')']).nth(1))
+            .expect("an available iPhone simulator")
+            .to_string()
+    }
+
+    #[test]
+    #[ignore = "boots an iOS simulator"]
+    fn the_app_draws_what_the_mac_binary_draws() {
         let lib = runtime().expect("the iOS runtime builds");
         let dir = tempfile::tempdir().unwrap();
         let app = build_ios_app(dir.path(), CATCH, &lib);
@@ -994,13 +1007,7 @@ mod ios_simulator {
         let expected = Command::new(&mac).args(args).output().unwrap();
         assert!(expected.status.success());
 
-        let devices = tool(&["xcrun", "simctl", "list", "devices", "available"]).unwrap();
-        let device = devices
-            .lines()
-            .find(|line| line.contains("iPhone"))
-            .and_then(|line| line.split(['(', ')']).nth(1))
-            .expect("an available iPhone simulator")
-            .to_string();
+        let device = simulator();
         let simctl = |args: &[&str]| {
             Command::new("xcrun")
                 .arg("simctl")
@@ -1045,7 +1052,9 @@ mod ios_simulator {
             .collect();
         assert_eq!(
             stable(&picture),
-            stable(&String::from_utf8_lossy(&expected.stdout))
+            stable(&String::from_utf8_lossy(&expected.stdout)),
+            "{}",
+            String::from_utf8_lossy(&ran.stderr)
         );
     }
 }

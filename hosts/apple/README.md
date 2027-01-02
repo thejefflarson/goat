@@ -291,10 +291,12 @@ become pointer events and a hardware keyboard sends keys, with the same names as
 
 Check: `--headless N [--key NAME]...` also works, and prints the picture to the launching
 terminal with `xcrun simctl launch --console booted local.goat.catch --headless 2`.
-`GOAT_IOS_SIMULATOR_TEST=1 cargo nextest run -p goat_cli the_app_draws_what_the_mac_binary_draws`
-does this and compares the output with the Mac binary's (the falling shape's height depends on
-wall time and is not compared). Without the variable, the tests only build, link and verify the
-bundle; `native/tests/uikit.rs` type-checks the host with warnings as errors.
+`cargo nextest run -p goat_cli the_app_draws_what_the_mac_binary_draws --run-ignored all` does
+this and compares the output with the Mac binary's (the falling shape's height depends on wall
+time and is not compared). It uses the first available iPhone simulator, or the device
+`$GOAT_IOS_SIMULATOR_DEVICE` names. CI's `native-macos` job runs it. The other iOS tests only
+build, link and verify the bundle, and skip when the SDK or rustup target is missing (in CI they
+fail instead); `native/tests/uikit.rs` type-checks the host with warnings as errors.
 
 ### Device build and an Xcode project
 
