@@ -29,6 +29,12 @@ enum Headless {
 
     static func run(_ options: Options) -> Never {
         let link = Link()
+        start(options, link)
+        dispatchMain()
+    }
+
+    /// Runs the program on `link` and exits the process when it is done.
+    static func start(_ options: Options, _ link: Link) {
         let queue = DispatchQueue(label: "goat.headless")
         var seen = 0
         var keysSent = false
@@ -63,7 +69,6 @@ enum Headless {
             exit(1)
         }
         link.start()
-        dispatchMain()
     }
 
     /// The picture as the window shows it, white background and all.
