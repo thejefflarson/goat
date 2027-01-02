@@ -5,7 +5,8 @@ import Foundation
 protocol Completer: AnyObject {
     var canComplete: Bool { get }
     var onCompletions: ((_ ticket: UInt64, _ found: RawCompletions) -> Void)? { get set }
-    /// `cursor` counts UTF-8 bytes.
+    /// `cursor` counts UTF-8 bytes. Asked while `canComplete` is false, the newest question
+    /// is answered once it is true.
     func complete(_ text: String, cursor: Int, ticket: UInt64)
 }
 
@@ -135,11 +136,8 @@ final class CompletionController {
     private func ask(explicit: Bool, caret: Int) {
         popup = popup.asking()
         let question = Question(ticket: popup.ticket, text: seen, caret: caret, explicit: explicit)
-        guard completer.canComplete else {
-            asked = nil
-            return show(popup.arrive(answer(to: question, ready: false)))
-        }
         asked = question
+        if !completer.canComplete { show(popup.arrive(answer(to: question, ready: false))) }
         completer.complete(
             String(decoding: seen, as: UTF16.self),
             cursor: DocumentOffsets.utf8Length(seen, end: caret), ticket: popup.ticket)

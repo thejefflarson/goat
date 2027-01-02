@@ -90,12 +90,17 @@ final class StyleLink: ObservableObject, Completer {
     private var sent: UInt64 = 0
     private var requested: String?
     private var waiting: String?
+    private var waitingQuestion: (text: String, cursor: Int, ticket: UInt64)?
     var onCompletions: ((UInt64, RawCompletions) -> Void)?
 
     var canComplete: Bool { ready }
 
     func complete(_ text: String, cursor: Int, ticket: UInt64) {
-        if ready { runner.complete(text, cursor: cursor, ticket: ticket) }
+        guard ready else {
+            waitingQuestion = (text, cursor, ticket)
+            return
+        }
+        runner.complete(text, cursor: cursor, ticket: ticket)
     }
 
     init(runner: StyleRunner) { self.runner = runner }
@@ -118,6 +123,7 @@ final class StyleLink: ObservableObject, Completer {
     func stop() {
         started = false
         ready = false
+        waitingQuestion = nil
         runner.stop()
     }
 
@@ -143,6 +149,10 @@ final class StyleLink: ObservableObject, Completer {
             waiting = nil
             send(text)
         }
+        if let question = waitingQuestion {
+            waitingQuestion = nil
+            runner.complete(question.text, cursor: question.cursor, ticket: question.ticket)
+        }
     }
 
     private func themed(_ swatches: [RawSwatch]) {
@@ -166,6 +176,7 @@ final class StyleLink: ObservableObject, Completer {
     /// The highlighter died: the text shows unstyled, as the widget's own.
     private func failed() {
         ready = false
+        waitingQuestion = nil
         ranges = []
         styledText = ""
         runner.stop()
