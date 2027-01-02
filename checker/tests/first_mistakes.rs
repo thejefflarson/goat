@@ -192,3 +192,47 @@ fn pointing_at_an_argument_stays_cheap_for_a_record_that_mentions_itself_often()
     let text = "type mismatch: expected `Number`, found `String`";
     says(&source, text, "make(\"s\")");
 }
+
+#[test]
+fn a_word_that_cannot_be_called_there_is_not_asked_for_brackets() {
+    for source in [
+        "while true do print(1) done",
+        "loop 4 do right(90) done",
+        "import math",
+        "foo 5",
+        "speed = 5; speed 6",
+        "name = \"Bo\"; name \"x\"",
+        "forward = 1; forward 6",
+        "tag Dot; Dot 5",
+        "sort_onto 5",
+        "go = program() do done; f = program() do inner = 1 done; inner 5",
+    ] {
+        let messages = said(source);
+        assert!(!messages.is_empty(), "{source}");
+        let asked = messages.iter().any(|(m, _)| m.contains("brackets"));
+        assert!(!asked, "{source}: {messages:?}");
+    }
+}
+
+#[test]
+fn a_name_that_can_be_called_there_is_asked_for_brackets() {
+    for (source, written, at) in [
+        ("print hello", "print(hello)", "hello"),
+        ("forward speed", "forward(speed)", "speed"),
+        ("d = dict(); d.set 1", "d.set(1)", "1"),
+        (
+            "math = {double: program(n) do n done}; math::double 5",
+            "math::double(5)",
+            "5",
+        ),
+        ("hop = program(n) do forward(n) done; hop 5", "hop(5)", "5"),
+        ("f = program(g) do g 5 done", "g(5)", "5"),
+        ("go = program(n) do go n done", "go(n)", "n"),
+        ("tag Box(_)\nBox 5", "Box(5)", "5"),
+        ("Some 5", "Some(5)", "5"),
+        ("trap \"stop\"", "trap(\"stop\")", "\"stop\""),
+    ] {
+        let message = format!("parse error: calls need brackets: write `{written}`");
+        says(source, &message, at);
+    }
+}

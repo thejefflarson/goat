@@ -22,6 +22,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::iter::Peekable;
 use std::sync::Arc;
 
+mod brackets;
 mod decl;
 mod expr;
 mod interactive;
@@ -367,6 +368,7 @@ fn report_unclosed_text(source: &str, diagnostics: &mut Vec<Diagnostic>) {
         span: quote..quote + 1,
         message: "this text has no closing `\"`".into(),
         too_deep: false,
+        bare_call: None,
     });
     diagnostics.sort_by_key(|d| d.span.start);
 }
@@ -549,6 +551,7 @@ impl Lower {
         }
         if !diagnostics.is_empty() {
             report_unclosed_text(source, &mut diagnostics);
+            self.ask_for_brackets(&recovered.cst, &mut diagnostics);
             return Err(diagnostics
                 .into_iter()
                 .map(|d| {

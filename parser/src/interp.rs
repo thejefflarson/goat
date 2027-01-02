@@ -43,6 +43,18 @@ pub struct Diagnostic {
     pub message: String,
     /// The nesting limit was passed here; every other diagnostic is a cascade of it.
     pub too_deep: bool,
+    /// Set when the skipped text reads as an argument to the name before it. Only
+    /// a caller that knows the names in scope can tell whether it is one.
+    pub bare_call: Option<BareCall>,
+}
+
+/// A name directly followed by what would be its argument, as in `forward 50`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BareCall {
+    /// The name, or the path of names such as `d.set`.
+    pub callee: Range<usize>,
+    /// The argument, where it is short enough to quote.
+    pub argument: Option<Range<usize>>,
 }
 
 #[derive(Clone, Debug)]
@@ -95,6 +107,7 @@ pub fn parse_recovering(source: &str) -> Recovered {
             span: placed[at].start..placed[at].end,
             message: TOO_DEEP.into(),
             too_deep: true,
+            bare_call: None,
         });
     }
     diagnostics.sort_by_key(|d| d.span.start);
@@ -504,6 +517,7 @@ impl<'a> Run<'a> {
             span: 0..0,
             message,
             too_deep: false,
+            bare_call: None,
         });
         self.events.push(Event::Missing(label));
     }
@@ -542,6 +556,7 @@ impl<'a> Run<'a> {
             span: self.tokens[self.position].start..self.tokens[end - 1].end,
             message: message.into(),
             too_deep: false,
+            bare_call: None,
         });
         self.skip_tokens(end);
     }
@@ -561,13 +576,18 @@ impl<'a> Run<'a> {
             return;
         }
         let Some(message) = self.missing_semicolon() else {
-            let hint = self.missing_brackets(end);
-            return self.junk(end, hint.as_deref().unwrap_or(otherwise));
+            let bare_call = self.bare_call(end);
+            self.junk(end, otherwise);
+            if let Some(skipped) = self.diagnostics.last_mut() {
+                skipped.bare_call = bare_call;
+            }
+            return;
         };
         self.diagnostics.push(Diagnostic {
             span: 0..0,
             message,
             too_deep: false,
+            bare_call: None,
         });
         self.events.push(Event::Missing(";"));
         self.skip_tokens(end);
@@ -609,13 +629,12 @@ impl<'a> Run<'a> {
         })
     }
 
-    /// The hint for junk that reads as an argument to the name before it, as in
-    /// `forward 50`. A number or text there is hardly ever the next statement,
+    /// Whether junk reads as an argument to the name before it. A number or text there is hardly ever the next statement,
     /// so it counts wherever the name stands. A name or a bracket could well be
     /// one, so those count only after a name that starts a statement, and a name
     /// only when it ends one: `a b` may just lack a `;`. A `=` or `:` later on
     /// the line means something else was being written.
-    fn missing_brackets(&self, end: usize) -> Option<String> {
+    fn bare_call(&self, end: usize) -> Option<BareCall> {
         let last = self.position.checked_sub(1)?;
         let (callee, argument) = (self.tokens.get(last)?, self.tokens.get(self.position)?);
         let same_line = |a: &Token, b: &Token| !self.source[a.end..b.start].contains('\n');
@@ -658,13 +677,10 @@ impl<'a> Run<'a> {
         {
             return None;
         }
-        let head = &self.source[self.tokens[first].start..callee.end];
-        let written = if quoted {
-            self.text(self.position)
-        } else {
-            "…"
-        };
-        Some(format!("calls need brackets: write `{head}({written})`"))
+        Some(BareCall {
+            callee: self.tokens[first].start..callee.end,
+            argument: quoted.then_some(argument.start..argument.end),
+        })
     }
 
     fn text(&self, at: usize) -> &str {
