@@ -2,7 +2,7 @@
 # Builds each Kahn program in native/tsan/kahn, and the examples that run tasks, with `goat build`
 # under ThreadSanitizer (tsan-clang.sh), linked against a libgoat_native.a built for
 # x86_64-unknown-linux-gnutsan. Each runs at 2 and 8 threads and under the deterministic
-# scheduler. A report stops the program (halt_on_error=1) and fails the job; the output must also
+# scheduler, through tsan-run.sh. A report stops the program (halt_on_error=1) and fails the job; the output must also
 # match what `goat run` prints, so a program that races to a wrong answer fails too.
 #
 # Usage: tsan-kahn.sh GOAT LIBGOAT_NATIVE.a
@@ -32,7 +32,7 @@ for program in native/tsan/kahn/*.goat examples/{channels,creatures,tasks_stress
     continue
   fi
   for mode in GOAT_THREADS=2 GOAT_THREADS=8 GOAT_DETERMINISTIC=1; do
-    got=$(env "$mode" "$work/$name" 2>"$work/$name.err")
+    got=$(env "$mode" .github/scripts/tsan-run.sh "$work/$name" 2>"$work/$name.err")
     code=$?
     if [ "$code" -ne 0 ]; then
       cat "$work/$name.err"

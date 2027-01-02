@@ -1,8 +1,8 @@
 ; Two threads each hold one reference to a cell {count, payload}. Each reads the payload and drops
 ; its reference as goat's generated code does, and the last one writes the payload. As written the
-; program is race-free; without the `fence` line it is a data race ThreadSanitizer must report.
-; .github/scripts/tsan-test.sh builds both through tsan-clang.sh to prove the tsan job can pass and
-; can fail on generated code.
+; program is race-free; with a `monotonic` decrement in place of the `release` one it is a data race
+; ThreadSanitizer must report. .github/scripts/tsan-test.sh builds both through tsan-clang.sh to
+; prove the tsan job can pass and can fail on generated code.
 @cell = global [2 x i32] [i32 2, i32 7]
 
 declare i32 @pthread_create(ptr, ptr, ptr, ptr)

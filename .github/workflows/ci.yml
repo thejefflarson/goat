@@ -360,6 +360,9 @@ jobs:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GOAT_CLANG: clang-23
       TSAN_OPTIONS: halt_on_error=1 exitcode=66 suppressions=${{ github.workspace }}/native/tsan/tsan.supp
+      # Non-PIE and run through tsan-run.sh: the memory layout has to fit with ASLR left on.
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNUTSAN_RUSTFLAGS: -Crelocation-model=static
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNUTSAN_RUNNER: ${{ github.workspace }}/.github/scripts/tsan-run.sh
     steps:
       - uses: actions/checkout@v7
 
@@ -371,6 +374,14 @@ jobs:
 
       - name: Add the ThreadSanitizer target
         run: rustup target add x86_64-unknown-linux-gnutsan
+
+      - name: Count the attempts the memory layout takes
+        run: |
+          uname -r
+          cat /proc/sys/vm/mmap_rnd_bits 2>/dev/null || sudo -n cat /proc/sys/vm/mmap_rnd_bits ||
+            echo "vm.mmap_rnd_bits is not readable here"
+          : > "$RUNNER_TEMP/tsan-attempts"
+          echo "TSAN_ATTEMPT_LOG=$RUNNER_TEMP/tsan-attempts" >> "$GITHUB_ENV"
 
       - name: Test the runtime and the scheduler under ThreadSanitizer
         run: cargo nextest run --profile ci -p goat_native -p goat_tasks --target x86_64-unknown-linux-gnutsan
@@ -388,6 +399,13 @@ jobs:
           .github/scripts/tsan-kahn.sh
           "$PWD/target/debug/goat"
           "$PWD/target/x86_64-unknown-linux-gnutsan/debug/libgoat_native.a"
+
+      - name: Attempts the memory layout took
+        if: always()
+        run: |
+          awk '{ n++; total += $1; if ($1 > worst) worst = $1 }
+               END { if (n) printf "%d processes, %.2f attempts each on average, worst %d\n", n, total / n, worst }' \
+            "$TSAN_ATTEMPT_LOG"
 
       - name: sccache stats
         if: always()
