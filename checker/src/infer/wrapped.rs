@@ -195,7 +195,7 @@ impl Inferer {
         })
     }
 
-    fn node_ty(&self, id: ExprId) -> Option<Ty> {
+    pub(super) fn node_ty(&self, id: ExprId) -> Option<Ty> {
         self.out.node_types.get(&id).cloned()
     }
 

@@ -56,6 +56,14 @@ pub fn lex(source: &str) -> Vec<Token> {
     tokens
 }
 
+/// The first `"` that opens no complete string.
+pub fn unpaired_quote(source: &str) -> Option<usize> {
+    lex(source)
+        .into_iter()
+        .filter(|t| t.kind == TokenKind::Unknown)
+        .find_map(|t| Some(t.start + source[t.start..t.end].find('"')?))
+}
+
 /// Every token of `source` in order, whitespace aside. Unrecognized characters
 /// produce no token.
 pub fn tokenize(source: &str) -> Vec<Token> {

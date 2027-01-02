@@ -43,7 +43,8 @@ impl Inferer {
                 .diag
                 .text(&self.solver.undecided_as_int(self.solver.u.resolve(&ty)));
             self.solver.unify_use(operand, &ty, &Ty::Bool, operand.span);
-            if !self.explain_wrapped(before, operand, &ty, &Ty::Bool)
+            let wrapped = self.explain_wrapped(before, operand, &ty, &Ty::Bool);
+            if !wrapped
                 && let Some(err) = self.solver.diag.errors[before..].first_mut()
                 && err.kind == ErrorKind::Mismatch
             {
@@ -53,6 +54,9 @@ impl Inferer {
                     format!("the operand of `{op}`")
                 };
                 err.message = format!("{which} must be a Bool, found `{found}`");
+            }
+            if !wrapped {
+                self.explain_binding_condition(before, operand, &ty);
             }
         }
         Ty::Bool
@@ -124,7 +128,9 @@ impl Inferer {
                 let cond_ty = self.infer(cond);
                 let before = self.solver.diag.errors.len();
                 self.solver.unify_use(cond, &cond_ty, &Ty::Bool, cond.span);
-                self.explain_wrapped(before, cond, &cond_ty, &Ty::Bool);
+                if !self.explain_wrapped(before, cond, &cond_ty, &Ty::Bool) {
+                    self.explain_binding_condition(before, cond, &cond_ty);
+                }
                 let then_ty = self.infer(then_branch);
                 match else_branch {
                     Some(else_expr) => {

@@ -212,7 +212,7 @@ fn a_helpers_failed_requirement_is_a_second_location_on_stderr() {
          ball = {x: 1, moved: program(self) do self.x done}\n\
          step(ball)",
     );
-    assert!(stderr.contains("3:1: type mismatch"), "{stderr}");
+    assert!(stderr.contains("3:6: type mismatch"), "{stderr}");
     assert!(stderr.contains("1:37: note: "), "{stderr}");
     assert!(
         stderr.contains("  step = program(p) do q = p.moved(); q.x done"),

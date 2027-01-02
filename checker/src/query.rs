@@ -413,7 +413,7 @@ pub struct TagInfo {
 }
 
 /// The tags `cst` declares, numbering each group from `next_group`.
-fn declared_tags(cst: &Cst, next_group: &mut usize) -> Vec<TagInfo> {
+pub(crate) fn declared_tags(cst: &Cst, next_group: &mut usize) -> Vec<TagInfo> {
     let source = cst.source();
     let mut found = Vec::new();
     let decls = Goat::cast(cst.root())
@@ -536,7 +536,7 @@ fn block_functions(block: Node) -> Vec<(String, usize)> {
 /// The names in scope at `offset`, a later entry shadowing an earlier one, each
 /// with the offset of its name: what is bound above, and every function of the
 /// blocks around.
-fn visible_names(cst: &Cst, offset: usize) -> Vec<(String, usize)> {
+pub(crate) fn visible_names(cst: &Cst, offset: usize) -> Vec<(String, usize)> {
     let path = cst.enclosing_path(offset);
     let mut found = Vec::new();
     for (i, node) in path.iter().enumerate() {

@@ -72,7 +72,7 @@ error user:41..56 Other: `g` gets `{x: Number}` here and `{x: Number, y: Number}
 Pass a separate function for each kind, or give the function a name with `=` where you use it.
     note user:25..34: `g` gets `{x: Number}` here
     note user:41..56: `g` gets `{x: Number, y: Number}` here
-error user:66..73 Mismatch: type mismatch: expected `({x: Number}) -> a`, found `Number`
+error user:71..72 Mismatch: type mismatch: expected `({x: Number}) -> a`, found `Number`
     note user:25..34: this is the use the call has to satisfy
 
 == checker/tests/equivalence/reject_024.goat
@@ -80,7 +80,7 @@ error user:38..42 Other: `m.id` gets a Number here and a Bool there, but a value
 Pass a separate value for each kind, or give it a name with `=` where you use it.
     note user:24..28: `m.id` gets a Number here
     note user:38..42: `m.id` gets a Bool here
-error user:67..73 Mismatch: type mismatch: expected `{id: Number, …}`, found `Number`
+error user:71..72 Mismatch: type mismatch: expected `{id: Number, …}`, found `Number`
     note user:38..42: this is the use the call has to satisfy
 
 == checker/tests/equivalence/reject_025.goat
@@ -157,7 +157,7 @@ error user:27640..27644 Other: unknown name `Bind`
 error user:27725..27728 Other: unknown name `Doc`
 
 == editor/format.goat
-error user:9180..9184 Other: unknown name `Edit`
+error user:9180..9184 Other: unknown name `Edit`, did you mean `edits`?
 error user:23522..23526 Other: unknown name `Edit`
 error user:24237..24243 Other: unknown tag `Edited`
 
@@ -184,11 +184,11 @@ type {init: {x: Number, y: Number, path: List({x: Number, y: Number})}, update: 
 
 == examples/bench/particles.goat
 error user:987..992 Other: unknown tag `Frame`
-error user:1086..1089 Other: unknown name `Dot`
+error user:1086..1089 Other: unknown name `Dot`, did you mean `dot`?
 
 == examples/bench/particles_flat.goat
 error user:939..944 Other: unknown tag `Frame`
-error user:1038..1041 Other: unknown name `Dot`
+error user:1038..1041 Other: unknown name `Dot`, did you mean `dot`?
 
 == examples/blink.goat
 let led: (Number, Bool) -> Unit

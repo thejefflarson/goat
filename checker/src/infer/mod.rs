@@ -27,6 +27,7 @@ mod diagnose;
 mod expr;
 mod flowed;
 mod held;
+mod hints;
 mod numbers;
 mod quotient;
 mod records;

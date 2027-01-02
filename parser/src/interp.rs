@@ -43,6 +43,18 @@ pub struct Diagnostic {
     pub message: String,
     /// The nesting limit was passed here; every other diagnostic is a cascade of it.
     pub too_deep: bool,
+    /// Set when the skipped text reads as an argument to the name before it. Only
+    /// a caller that knows the names in scope can tell whether it is one.
+    pub bare_call: Option<BareCall>,
+}
+
+/// A name directly followed by what would be its argument, as in `forward 50`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BareCall {
+    /// The name, or the path of names such as `d.set`.
+    pub callee: Range<usize>,
+    /// The argument, where it is short enough to quote.
+    pub argument: Option<Range<usize>>,
 }
 
 #[derive(Clone, Debug)]
@@ -95,6 +107,7 @@ pub fn parse_recovering(source: &str) -> Recovered {
             span: placed[at].start..placed[at].end,
             message: TOO_DEEP.into(),
             too_deep: true,
+            bare_call: None,
         });
     }
     diagnostics.sort_by_key(|d| d.span.start);
@@ -504,6 +517,7 @@ impl<'a> Run<'a> {
             span: 0..0,
             message,
             too_deep: false,
+            bare_call: None,
         });
         self.events.push(Event::Missing(label));
     }
@@ -542,6 +556,7 @@ impl<'a> Run<'a> {
             span: self.tokens[self.position].start..self.tokens[end - 1].end,
             message: message.into(),
             too_deep: false,
+            bare_call: None,
         });
         self.skip_tokens(end);
     }
@@ -561,12 +576,18 @@ impl<'a> Run<'a> {
             return;
         }
         let Some(message) = self.missing_semicolon() else {
-            return self.junk(end, otherwise);
+            let bare_call = self.bare_call(end);
+            self.junk(end, otherwise);
+            if let Some(skipped) = self.diagnostics.last_mut() {
+                skipped.bare_call = bare_call;
+            }
+            return;
         };
         self.diagnostics.push(Diagnostic {
             span: 0..0,
             message,
             too_deep: false,
+            bare_call: None,
         });
         self.events.push(Event::Missing(";"));
         self.skip_tokens(end);
@@ -605,6 +626,60 @@ impl<'a> Run<'a> {
             format!("put a `;` after `{line}` to start a new statement")
         } else {
             "put a `;` here to start a new statement".into()
+        })
+    }
+
+    /// Whether junk reads as an argument to the name before it. A number or text there is hardly ever the next statement,
+    /// so it counts wherever the name stands. A name or a bracket could well be
+    /// one, so those count only after a name that starts a statement, and a name
+    /// only when it ends one: `a b` may just lack a `;`. A `=` or `:` later on
+    /// the line means something else was being written.
+    fn bare_call(&self, end: usize) -> Option<BareCall> {
+        let last = self.position.checked_sub(1)?;
+        let (callee, argument) = (self.tokens.get(last)?, self.tokens.get(self.position)?);
+        let same_line = |a: &Token, b: &Token| !self.source[a.end..b.start].contains('\n');
+        if callee.kind != TokenKind::Name || !same_line(callee, argument) {
+            return None;
+        }
+        let mut first = last;
+        while first >= 2 && matches!(self.text(first - 1), "." | "::") {
+            first -= 2;
+        }
+        let starts_statement = match first.checked_sub(1) {
+            None => true,
+            Some(before) => {
+                matches!(self.text(before), ";" | "do" | "then" | "else")
+                    || !same_line(&self.tokens[before], &self.tokens[first])
+            }
+        };
+        let ends_statement = self.tokens.get(self.position + 1).is_none_or(|next| {
+            matches!(
+                &self.source[next.start..next.end],
+                ";" | ")" | "done" | "else"
+            ) || !same_line(argument, next)
+        });
+        let quoted = match argument.kind {
+            TokenKind::Number | TokenKind::String | TokenKind::Literal => ends_statement,
+            TokenKind::Name if starts_statement && ends_statement => true,
+            TokenKind::Punct
+                if starts_statement && matches!(self.text(self.position), "[" | "{") =>
+            {
+                false
+            }
+            _ => return None,
+        };
+        let on_this_line = self.tokens[self.position..end]
+            .iter()
+            .take_while(|t| !self.source[argument.start..t.start].contains('\n'));
+        if on_this_line
+            .map(|t| &self.source[t.start..t.end])
+            .any(|t| matches!(t, "=" | ":"))
+        {
+            return None;
+        }
+        Some(BareCall {
+            callee: self.tokens[first].start..callee.end,
+            argument: quoted.then_some(argument.start..argument.end),
         })
     }
 

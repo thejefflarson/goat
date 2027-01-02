@@ -305,6 +305,7 @@ impl Solver {
         self.settle_unified();
         if self.diag.errors.len() > before {
             self.explain_flowed_cycle(before, a, b);
+            self.suggest_fields(before, a, b);
         }
     }
 
