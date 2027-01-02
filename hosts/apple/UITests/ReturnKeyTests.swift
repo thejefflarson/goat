@@ -39,6 +39,16 @@ final class ReturnKeyTests: XCTestCase {
         XCTAssertEqual(text(editor), expected, message)
     }
 
+    /// Types the opener and returns the text once all of it is there.
+    private func typeOpener(into editor: XCUIElement) -> String {
+        editor.typeText(Self.opener)
+        let typed = NSPredicate { element, _ in
+            ((element as? XCUIElement)?.value as? String ?? "").contains(Self.opener)
+        }
+        wait(for: [expectation(for: typed, evaluatedWith: editor)], timeout: 30)
+        return text(editor)
+    }
+
     private func tapOnScreenReturn() {
         let key = app.keyboards.buttons.matching(NSPredicate(format: "identifier ==[c] 'return'")).firstMatch
         XCTAssertTrue(key.waitForExistence(timeout: 30), "no on-screen Return key:\n\(app.debugDescription)")
@@ -64,8 +74,7 @@ final class ReturnKeyTests: XCTestCase {
 
     private func assertReturnIndentsAndOneUndoTakesItBack(_ pressReturn: (XCUIElement) -> Void) {
         let editor = launch()
-        editor.typeText(Self.opener)
-        let before = text(editor)
+        let before = typeOpener(into: editor)
         pressReturn(editor)
         wait(editor, for: indented(before), "Return did not indent")
         app.buttons["undoLikeShake"].tap()
@@ -101,8 +110,7 @@ final class ReturnKeyTests: XCTestCase {
         // Below the last line, so that the caret is at the end of the document both times.
         let end = editor.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9))
         end.tap()
-        editor.typeText(Self.opener)
-        let before = text(editor)
+        let before = typeOpener(into: editor)
         XCTAssertTrue(before.hasSuffix(Self.opener), "the caret was not at the end: \(before)")
         end.press(forDuration: 1)
         let paste = app.menuItems["Paste"]
