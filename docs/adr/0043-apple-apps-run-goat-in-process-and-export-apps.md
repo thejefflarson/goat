@@ -296,10 +296,9 @@ not embedded in `goat` (the embedded copy is the host's); it is found at
 
 Verified on the iOS 27 simulator: the app launched with `--headless 2 --key ArrowLeft --key
 ArrowLeft` prints the same picture as the Mac binary (the falling shape's height depends on wall
-time), and launched normally it draws the canvas full width. The test is opt-in
-(`GOAT_IOS_SIMULATOR_TEST=1`) because it boots a simulator; the default suite builds, links and
-checks the bundle's platform and signature. The comparison is
-against the Mac native binary, not a wasm run directly.
+time), and launched normally it draws the canvas full width. The test is `#[ignore]`d because it
+boots a simulator; the default suite builds, links and checks the bundle's platform and signature.
+The comparison is against the Mac native binary, not a wasm run directly.
 
 ### Implementation note: the iOS device build and the exported Xcode project
 
@@ -321,6 +320,10 @@ a user of the CLI does not have; the test suite builds an exported project with 
 both SDKs.
 
 The app icon is `native/uikit/Assets.xcassets`, one 1024-point opaque image. The flat bundles
-compile it with `actool` into `Assets.car`; the project lets Xcode do it. CI still has no
-simulator or device job; the opt-in simulator test and a job that builds both runtimes remain a
-follow-up.
+compile it with `actool` into `Assets.car`; the project lets Xcode do it.
+
+CI's `native-macos` job builds both iOS runtimes and runs these tests, the simulator one included;
+there an iOS test fails instead of skipping. It is that job rather than `apple`, which already
+boots a simulator, because the paths the export is built from (`native/`, `llvm/`,
+`cli/src/native_build.rs`) wake `native-macos`, and waking `apple` on them would add the editor's
+whole build. No job runs an app on a device.

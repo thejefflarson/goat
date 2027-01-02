@@ -268,11 +268,18 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: native-macos-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: native-macos-${{ runner.os }}-
+          key: native-macos-ios-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            native-macos-ios-${{ runner.os }}-
+            native-macos-${{ runner.os }}-
 
       - name: Build the standalone runtime library
         run: cargo build -p goat_native
+
+      - name: Build the iOS runtime libraries
+        run: |
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+          cargo build -p goat_native --target aarch64-apple-ios --target aarch64-apple-ios-sim
 
       # Hosted macOS images do not bake nextest, unlike the self-hosted runners.
       - name: Install cargo-nextest
@@ -299,8 +306,10 @@ jobs:
       - name: Doctests of the llvm and native crates
         run: cargo test --doc -p goat_llvm -p goat_native -p goat_native_driver -p goat_tasks
 
-      - name: Test goat build
-        run: cargo nextest run --profile ci -p goat_cli --test native_build
+      # `--run-ignored all` adds the test that boots an iPhone simulator and
+      # runs the exported app in it. The iOS tests fail rather than skip in CI.
+      - name: Test goat build, and an exported iPhone app in the simulator
+        run: cargo nextest run --profile ci -p goat_cli --test native_build --run-ignored all
 
       # The AppKit host links with swiftc; --headless runs the linked binary
       # without a window, so the runner needs no display. The native_build

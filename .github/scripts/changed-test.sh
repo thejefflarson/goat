@@ -55,6 +55,8 @@ expect .github/scripts/headers-test.sh headers=true
 expect web/supervisor.ts headers=false rust=true
 expect firmware/esp32/tests/atomics.wat firmware=true rust=true
 expect firmware/esp32/tests/atomics.ll firmware=true rust=false
+expect cli/src/ios_project.rs rust=true native=true
+expect examples/canvas/catch.goat rust=true native=true
 expect hosts/apple/GoatKit/Sources/GoatCanvas/Frame.swift rust=true native=true apple=true
 expect hosts/apple/App/GoatApp.swift apple=true rust=false native=false
 expect differential/lex_driver.ml coq=true rust=false
