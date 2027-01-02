@@ -337,6 +337,7 @@ project name may not contain `$`, which Xcode expands.
 
 Goat carries `libgoat_native.a` for `aarch64-apple-ios` and `aarch64-apple-ios-sim`, staged without
 debug symbols. Each is 2.7 MB (19.4 MB with symbols), so together they add 5.5 MB to the
-uncompressed app, about 1.6 MB gzipped (measured 2027-01-01). The simulator's is worth its half: it
+uncompressed app (about 5% of a 110 MB Release `Goat.app`), about 1.6 MB gzipped (measured
+2027-01-01). The simulator's is worth its half: it
 lets someone run the program before they have a team or a phone. Neither is built for x86_64, since
 the project builds arm64 only.
