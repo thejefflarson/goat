@@ -20,5 +20,5 @@ pub use engine::{Budgets, Engine, Sink};
 pub use events::Pointer;
 pub use ffi::*;
 #[cfg(target_os = "macos")]
-pub use native_export::{NativeExportError, Toolchain, export_native};
+pub use native_export::{NativeExportError, Runtimes, Toolchain, export_native, export_xcode};
 pub use style::{Highlighter, StyleEngine};

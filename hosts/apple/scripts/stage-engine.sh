@@ -23,9 +23,14 @@ for target in aarch64-apple-darwin x86_64-apple-darwin; do
   cargo build -j "${GOAT_JOBS:-2}" -p goat_native --release --target "$target"
 done
 
+# The runtimes an exported Xcode project links, for an iPhone and for the simulator.
+for target in aarch64-apple-ios aarch64-apple-ios-sim; do
+  cargo build -j "${GOAT_JOBS:-2}" -p goat_native --release --target "$target"
+done
+
 lib() { echo "$root/target/$1/release/libgoat_apple.a"; }
 
-rm -rf "$work" "$out/GoatEngine.xcframework" "$out/libgoat_native.a"
+rm -rf "$work" "$out/GoatEngine.xcframework" "$out"/libgoat_native*.a
 mkdir -p "$work/headers" "$work/macos" "$out"
 cp "$here/engine/include/goat_engine.h" "$work/headers/"
 cat > "$work/headers/module.modulemap" <<'MAP'
@@ -39,6 +44,10 @@ lipo -create "$(lib aarch64-apple-darwin)" "$(lib x86_64-apple-darwin)" -output 
 
 lipo -create "$root/target/aarch64-apple-darwin/release/libgoat_native.a" \
   "$root/target/x86_64-apple-darwin/release/libgoat_native.a" -output "$out/libgoat_native.a"
+
+# Without their debug symbols, which no export needs and which would ship in Goat.
+strip -S -o "$out/libgoat_native-ios.a" "$root/target/aarch64-apple-ios/release/libgoat_native.a"
+strip -S -o "$out/libgoat_native-ios-sim.a" "$root/target/aarch64-apple-ios-sim/release/libgoat_native.a"
 
 xcodebuild -create-xcframework \
   -library "$work/macos/libgoat_apple.a" -headers "$work/headers" \
