@@ -263,8 +263,9 @@ Resources, staged by `scripts/stage-engine.sh`.
 Exporting over a previous export replaces it, including the team chosen in Xcode. A folder goat did
 not write, or one with files added to it, is refused.
 
-Tests: `XcodeExportTests.swift` exports inside the sandbox; `engine/tests/native_export.rs` covers
-what may be replaced; `cli/tests/native_build.rs` builds an exported project with `xcodebuild`.
+Tests: `XcodeExportTests.swift` exports inside the sandbox and builds the project there with
+`xcodebuild` for both SDKs (it needs Xcode and its iOS platform); `engine/tests/native_export.rs`
+covers what may be replaced; `cli/tests/native_build.rs` covers the CLI's projects.
 
 ## iOS app, exported ahead of time (simulator and device)
 

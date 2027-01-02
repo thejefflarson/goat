@@ -23,15 +23,15 @@ enum EngineExport {
         program: String, runtimes: PhoneRuntimes, to folder: URL
     ) -> XcodeExportOutcome {
         let (code, message) = call(program) { source, length, message in
-            withOptionalCString(runtimes.simulator?.path) { simulator in
-                goat_xcode_export(
-                    source, length, folder.path, runtimes.device.path, simulator, message)
-            }
+            goat_xcode_export(
+                source, length, folder.path, runtimes.device.path, runtimes.simulator?.path,
+                message)
         }
         switch code {
         case 0:
             return .written(
-                project: folder.appendingPathComponent("\(folder.lastPathComponent).xcodeproj"))
+                project: folder.appendingPathComponent(
+                    "\(folder.lastPathComponent).xcodeproj", isDirectory: true))
         case 1: return .notInteractive
         default: return .failed(message)
         }
@@ -50,13 +50,6 @@ enum EngineExport {
         }
         defer { goat_string_free(message) }
         return (code, message.map { String(cString: $0) } ?? "unknown error")
-    }
-
-    private static func withOptionalCString<Result>(
-        _ string: String?, _ body: (UnsafePointer<CChar>?) -> Result
-    ) -> Result {
-        guard let string else { return body(nil) }
-        return string.withCString(body)
     }
 }
 #endif

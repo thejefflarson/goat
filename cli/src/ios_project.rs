@@ -75,10 +75,7 @@ pub fn write(ll: &str, source: &str, dir: &Path, runtimes: &Runtimes) -> Result<
                 dir.display()
             )
         })?;
-    for lib in [Some(&runtimes.device), runtimes.simulator.as_ref()]
-        .into_iter()
-        .flatten()
-    {
+    for lib in std::iter::once(&runtimes.device).chain(&runtimes.simulator) {
         if !lib.is_file() {
             return Err(format!("no runtime library at {}", lib.display()));
         }
